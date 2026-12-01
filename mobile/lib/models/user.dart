@@ -1,4 +1,5 @@
 import '../utils/legal_constants.dart';
+import 'task.dart';
 
 class User {
   final String id;
@@ -78,14 +79,14 @@ class User {
     final rawDob = json['dob'] ?? json['date_of_birth'] ?? json['dateOfBirth'];
     return User(
       id: json['id']?.toString() ?? json['_id']?.toString() ?? '',
-      name: json['name'] ?? '',
+      name: Task.unescapeHtml((json['name'] ?? '').toString()),
       email: json['email'] ?? '',
       phone: json['phone'],
       dob: rawDob != null && rawDob.toString().trim().isNotEmpty
           ? DateTime.tryParse(rawDob.toString().trim())
           : null,
       avatar: json['avatar'] ?? json['profilePhoto'],
-      bio: json['bio'],
+      bio: json['bio'] != null ? Task.unescapeHtml(json['bio'].toString()) : null,
       gender: json['gender']?.toString(),
       skills: (json['skills'] as List? ?? []).map((s) => s.toString()).toList(),
       rating: double.tryParse((json['rating'] ?? 0).toString()) ?? 0.0,

@@ -108,7 +108,7 @@ class SelectedGroceryItem {
 
   factory SelectedGroceryItem.fromJson(Map<String, dynamic> json) {
     final id = json['id']?.toString() ?? '';
-    final name = json['name']?.toString() ?? '';
+    final name = GroceryCatalog.unescapeHtml(json['name']?.toString() ?? '');
     String resolvedImg = (json['image_url'] ?? json['imageUrl'])?.toString() ?? '';
     if (resolvedImg.isEmpty && (id.isNotEmpty || name.isNotEmpty)) {
       for (final c in GroceryCatalog.allItems) {
@@ -122,7 +122,7 @@ class SelectedGroceryItem {
     return SelectedGroceryItem(
       id: id,
       name: name,
-      category: json['category']?.toString() ?? 'Groceries',
+      category: GroceryCatalog.unescapeHtml(json['category']?.toString() ?? 'Groceries'),
       imageUrl: resolvedImg,
       emoji: json['emoji']?.toString() ?? '🛒',
       package: json['package']?.toString() ?? '',
@@ -1058,15 +1058,24 @@ class GroceryCatalog {
   /// Unescapes HTML entities that the backend's `html_escape()` applies to descriptions/addresses.
   static String unescapeHtml(String s) {
     if (!s.contains('&')) return s;
-    return s
-        .replaceAll('&quot;', '"')
-        .replaceAll('&#34;', '"')
-        .replaceAll('&#x27;', "'")
-        .replaceAll('&#39;', "'")
-        .replaceAll('&apos;', "'")
-        .replaceAll('&lt;', '<')
-        .replaceAll('&gt;', '>')
-        .replaceAll('&amp;', '&');
+    var result = s;
+    for (var i = 0; i < 3 && result.contains('&'); i++) {
+      final decoded = result
+          .replaceAll('&quot;', '"')
+          .replaceAll('&#34;', '"')
+          .replaceAll('&#x27;', "'")
+          .replaceAll('&#39;', "'")
+          .replaceAll('&apos;', "'")
+          .replaceAll('&lt;', '<')
+          .replaceAll('&gt;', '>')
+          .replaceAll('&nbsp;', ' ')
+          .replaceAll('&#38;', '&')
+          .replaceAll('&#x26;', '&')
+          .replaceAll('&amp;', '&');
+      if (decoded == result) break;
+      result = decoded;
+    }
+    return result;
   }
 
   /// Serializes grocery items into a safe JSON tag for description storage.

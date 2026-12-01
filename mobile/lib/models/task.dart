@@ -182,6 +182,36 @@ class Task {
     return _parseRfc1123(s)?.toUtc();
   }
 
+  /// Decodes HTML entities applied by backend sanitization (`html_escape()`),
+  /// handling single or repeatedly escaped entities like `&amp;amp;`.
+  static String unescapeHtml(String s) {
+    if (!s.contains('&')) return s;
+    var result = s;
+    for (var i = 0; i < 3 && result.contains('&'); i++) {
+      final decoded = result
+          .replaceAll('&quot;', '"')
+          .replaceAll('&#34;', '"')
+          .replaceAll('&#x27;', "'")
+          .replaceAll('&#39;', "'")
+          .replaceAll('&apos;', "'")
+          .replaceAll('&lt;', '<')
+          .replaceAll('&gt;', '>')
+          .replaceAll('&nbsp;', ' ')
+          .replaceAll('&#38;', '&')
+          .replaceAll('&#x26;', '&')
+          .replaceAll('&amp;', '&');
+      if (decoded == result) break;
+      result = decoded;
+    }
+    return result;
+  }
+
+  static String? _unescapeNullable(String? s) {
+    if (s == null) return null;
+    final clean = unescapeHtml(s);
+    return clean;
+  }
+
   /// Returns the first non-empty string value found in [map] for any of [keys].
   static String _firstNonEmpty(Map<String, dynamic>? map, List<String> keys) {
     if (map == null) return '';
@@ -261,9 +291,9 @@ class Task {
 
     return Task(
       id: json['id']?.toString() ?? json['_id']?.toString() ?? '',
-      title: (json['title'] ?? '').toString(),
-      description: (json['description'] ?? '').toString(),
-      category: (json['category'] ?? '').toString(),
+      title: unescapeHtml((json['title'] ?? '').toString()),
+      description: unescapeHtml((json['description'] ?? '').toString()),
+      category: unescapeHtml((json['category'] ?? '').toString()),
       budget: double.tryParse(
           (json['budget'] ?? json['price'] ?? json['amount'] ?? 0).toString()
       ) ?? 0.0,
@@ -272,7 +302,7 @@ class Task {
           : null,
       status: status,
       posterId: posterId,
-      posterName: posterName.isNotEmpty ? posterName : 'Anonymous',
+      posterName: posterName.isNotEmpty ? unescapeHtml(posterName) : 'Anonymous',
       posterAvatar: json['poster_avatar']?.toString() ?? (() {
             final a = _firstNonEmpty(postedBy, const [
               'avatar', 'profilePicture', 'profile_picture', 'photo', 'image',
@@ -281,7 +311,7 @@ class Task {
           })(),
       posterRating: posterRating,
       helperId: (helperIdRaw?.isEmpty ?? true) ? null : helperIdRaw,
-      helperName: helperName,
+      helperName: _unescapeNullable(helperName),
       helperPhone: (helperPhone?.isEmpty ?? true) ? null : helperPhone,
       latitude: double.tryParse(
           (locLat ?? (pickup is Map ? pickup['lat'] : null) ?? json['latitude'] ?? json['lat'] ?? json['location_lat'] ?? 0).toString()
@@ -289,11 +319,11 @@ class Task {
       longitude: double.tryParse(
           (locLng ?? (pickup is Map ? pickup['lng'] : null) ?? json['longitude'] ?? json['lng'] ?? json['location_lng'] ?? 0).toString()
       ) ?? 0.0,
-      address: locAddr?.toString()
+      address: _unescapeNullable(locAddr?.toString()
           ?? (pickup is Map ? pickup['address'] : null)?.toString()
           ?? json['address']?.toString()
-          ?? json['location_address']?.toString(),
-      city: json['city']?.toString(),
+          ?? json['location_address']?.toString()),
+      city: _unescapeNullable(json['city']?.toString()),
       distanceKm: (json['distance_km'] ?? json['distanceKm']) != null
           ? double.tryParse(
               (json['distance_km'] ?? json['distanceKm']).toString()
@@ -330,7 +360,7 @@ class Task {
       isHidden: json['is_hidden'] == true,
       posterHasRatedHelper: json['poster_has_rated_helper'] == true,
       helperHasRatedPoster: json['helper_has_rated_poster'] == true,
-      pickupAddress: (() {
+      pickupAddress: _unescapeNullable((() {
         final direct = (pickup is Map ? pickup['address'] : null)?.toString()
             ?? json['pickup_address']?.toString()
             ?? json['pickupAddress']?.toString()
@@ -340,8 +370,8 @@ class Task {
         final rawAddr = locAddr?.toString() ?? json['address']?.toString() ?? json['location_address']?.toString() ?? '';
         final m = RegExp(r'Pickup:\s*(.+?)(?:\n|$)', caseSensitive: false).firstMatch(rawAddr);
         return m?.group(1)?.trim();
-      })(),
-      dropAddress: (() {
+      })()),
+      dropAddress: _unescapeNullable((() {
         final direct = (dropLoc is Map ? dropLoc['address'] : null)?.toString()
             ?? (destination is Map ? destination['address'] : null)?.toString()
             ?? json['drop_location_address']?.toString()
@@ -355,7 +385,7 @@ class Task {
         final rawAddr = locAddr?.toString() ?? json['address']?.toString() ?? json['location_address']?.toString() ?? '';
         final m = RegExp(r'Drop:\s*(.+?)(?:\n|$)', caseSensitive: false).firstMatch(rawAddr);
         return m?.group(1)?.trim();
-      })(),
+      })()),
       dropLatitude: (() {
         // Primary: drop_location nested object (browse/user-tasks API)
         if (dropLoc is Map && dropLoc['lat'] != null) {

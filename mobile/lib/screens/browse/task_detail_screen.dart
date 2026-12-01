@@ -647,7 +647,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                               ),
                               if (activeTask != null)
                                 Text(
-                                  activeTask.title,
+                                  Task.unescapeHtml(activeTask.title),
                                   style: const TextStyle(
                                       color: Colors.white70,
                                       fontSize: 12),
@@ -686,7 +686,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
               const SizedBox(height: 12),
 
               // Title
-              Text(task.title,
+              Text(Task.unescapeHtml(task.title),
                   style: const TextStyle(
                       fontSize: 22, fontWeight: FontWeight.w800, color: AppColors.dark)),
               const SizedBox(height: 10),
@@ -701,7 +701,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                       color: AppColors.primary.withValues(alpha: 0.1),
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Text(task.category,
+                    child: Text(Task.unescapeHtml(task.category),
                         style: const TextStyle(
                             color: AppColors.primary,
                             fontSize: 12,
@@ -742,7 +742,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                _DescriptionCard(text: task.description),
+                _DescriptionCard(text: Task.unescapeHtml(task.description)),
               ],
 
               Builder(builder: (context) {

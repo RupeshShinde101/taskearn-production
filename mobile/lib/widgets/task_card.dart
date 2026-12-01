@@ -47,7 +47,7 @@ class TaskCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      task.title,
+                      Task.unescapeHtml(task.title),
                       style: const TextStyle(
                         fontWeight: FontWeight.w700,
                         fontSize: 15,
@@ -58,7 +58,7 @@ class TaskCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      task.category,
+                      Task.unescapeHtml(task.category),
                       style: const TextStyle(
                         color: AppColors.gray,
                         fontSize: 12.5,

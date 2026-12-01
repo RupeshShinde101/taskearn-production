@@ -64,8 +64,8 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
   void initState() {
     super.initState();
     final t = widget.task;
-    _titleCtrl = TextEditingController(text: t.title);
-    _selectedCategory = t.category;
+    _titleCtrl = TextEditingController(text: Task.unescapeHtml(t.title));
+    _selectedCategory = Task.unescapeHtml(t.category);
 
     // Detect delivery vehicle from description or budget
     final desc = t.description.toLowerCase();

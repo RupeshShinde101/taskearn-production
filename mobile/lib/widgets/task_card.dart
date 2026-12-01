@@ -1,90 +1,193 @@
 import 'package:flutter/material.dart';
+import 'package:latlong2/latlong.dart';
 import '../models/task.dart';
+import '../services/location_service.dart';
 import '../theme/app_theme.dart';
 
 class TaskCard extends StatelessWidget {
   final Task task;
   final VoidCallback onTap;
   final Widget? trailing;
+  final double? userLat;
+  final double? userLng;
+  final Color cardColor;
+  final Color borderColor;
 
   const TaskCard({
     super.key,
     required this.task,
     required this.onTap,
     this.trailing,
+    this.userLat,
+    this.userLng,
+    this.cardColor = const Color(0xFFEEF2FF),
+    this.borderColor = const Color(0xFFC7D2FE),
   });
+
+  double? _resolveDistanceKm() {
+    final lat = userLat ?? LocationService.lastKnownLatLng?.latitude;
+    final lng = userLng ?? LocationService.lastKnownLatLng?.longitude;
+    if (lat != null &&
+        lng != null &&
+        (task.latitude != 0.0 || task.longitude != 0.0)) {
+      final meters = LocationService.distanceBetween(
+        LatLng(lat, lng),
+        LatLng(task.latitude, task.longitude),
+      );
+      return meters / 1000.0;
+    }
+    return task.distanceKm;
+  }
+
+  String? _formatDistanceOnly() {
+    final km = _resolveDistanceKm();
+    if (km != null) {
+      if (km < 1.0) {
+        final meters = (km * 1000).round().clamp(10, 999);
+        return '$meters m from you';
+      }
+      return '${km.toStringAsFixed(1)} km from you';
+    }
+    if (Task.isFreelancerCategory(task.category) &&
+        task.latitude == 0.0 &&
+        task.longitude == 0.0) {
+      return 'Remote / Online';
+    }
+    return null;
+  }
 
   @override
   Widget build(BuildContext context) {
+    final categoryLabel = TaskCategory.labelFor(task.category);
+    final cleanTitle = Task.unescapeHtml(task.title).trim();
+    final distanceText = _formatDistanceOnly();
+
     return Card(
+      color: cardColor,
+      elevation: 0,
+      margin: const EdgeInsets.only(bottom: 10),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: borderColor),
+      ),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(16),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-          child: Row(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Category icon badge
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Center(
-                  child: Text(
-                    TaskCategory.iconFor(task.category),
-                    style: const TextStyle(fontSize: 21),
+              // Top row: Icon + Category Name & Title + Task Value
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.92),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFDBEAFE)),
+                    ),
+                    child: Center(
+                      child: Text(
+                        TaskCategory.iconFor(task.category),
+                        style: const TextStyle(fontSize: 21),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          categoryLabel.toUpperCase(),
+                          style: const TextStyle(
+                            color: Color(0xFF2563EB),
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.35,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          cleanTitle,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14.5,
+                            color: AppColors.dark,
+                            height: 1.3,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      const Text(
+                        'TASK VALUE',
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF64748B),
+                          letterSpacing: 0.3,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        '₹${task.budget.toStringAsFixed(0)}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 18.5,
+                          color: Color(0xFF2563EB),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (trailing != null) ...[
+                    const SizedBox(width: 4),
+                    trailing!,
+                  ],
+                ],
+              ),
+
+              // Bottom pill: Distance only (no address/location text, zero cropping)
+              if (distanceText != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.92),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFCBD5E1)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.near_me_rounded,
+                        size: 14,
+                        color: Color(0xFF2563EB),
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          distanceText,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-              const SizedBox(width: 12),
-
-              // Task title & category only
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      Task.unescapeHtml(task.title),
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 15,
-                        color: AppColors.dark,
-                      ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      Task.unescapeHtml(task.category),
-                      style: const TextStyle(
-                        color: AppColors.gray,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w500,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 10),
-
-              // Price
-              Text(
-                '₹${task.budget.toStringAsFixed(0)}',
-                style: const TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 18,
-                  color: AppColors.primary,
-                ),
-              ),
-
-              if (trailing != null) ...[
-                const SizedBox(width: 4),
-                trailing!,
               ],
             ],
           ),

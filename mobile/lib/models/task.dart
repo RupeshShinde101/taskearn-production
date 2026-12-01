@@ -415,7 +415,7 @@ class Task {
       dailyReleasesUsed: int.tryParse(
           (json['daily_releases_used'] ?? json['dailyReleasesUsed'] ?? json['dailyReleaseCount'] ?? 0).toString()
       ) ?? 0,
-      groceryItems: Task.isGroceryCategory((json['category'] ?? '').toString())
+      groceryItems: Task.isGroceryOrShoppingCategory((json['category'] ?? '').toString())
           ? GroceryCatalog.parseGroceryItems(
               json['grocery_items'] ?? json['groceryItems'],
               json['description']?.toString(),
@@ -2348,10 +2348,28 @@ class TaskCategory {
 
   /// Returns the icon emoji for [category], falling back to '📋' if not found.
   static String iconFor(String category) {
+    final norm = category.trim().toLowerCase();
     return all.firstWhere(
-      (c) => c.id == category,
+      (c) => c.id == norm,
       orElse: () => const TaskCategory(id: '', label: '', icon: '📋'),
     ).icon;
+  }
+
+  /// Returns the human-readable category name for [category].
+  static String labelFor(String category) {
+    final clean = Task.unescapeHtml(category.trim());
+    if (clean.isEmpty) return 'General';
+    final norm = clean.toLowerCase();
+    for (final c in all) {
+      if (c.id == norm || c.label.toLowerCase() == norm) {
+        return c.label;
+      }
+    }
+    return clean
+        .split(RegExp(r'[_\s]+'))
+        .where((w) => w.isNotEmpty)
+        .map((w) => w[0].toUpperCase() + w.substring(1).toLowerCase())
+        .join(' ');
   }
 }
 

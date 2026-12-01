@@ -1176,12 +1176,20 @@ class _TaskList extends StatelessWidget {
     return RefreshIndicator(
       onRefresh: () => context.read<TaskProvider>().fetchMyTasks(),
       child: ListView.builder(
-        padding: EdgeInsets.only(
-            bottom: MediaQuery.of(context).viewPadding.bottom + 80),
+        padding: EdgeInsets.fromLTRB(
+            16, 10, 16, MediaQuery.of(context).viewPadding.bottom + 80),
         itemCount: tasks.length,
         itemBuilder: (_, i) {
           final t = tasks[i];
-          return TaskCard(task: t, onTap: () => onTap(t));
+          final isEven = i.isEven;
+          return TaskCard(
+            task: t,
+            cardColor:
+                isEven ? const Color(0xFFEEF2FF) : const Color(0xFFFEF7EE),
+            borderColor:
+                isEven ? const Color(0xFFC7D2FE) : const Color(0xFFFDE2C4),
+            onTap: () => onTap(t),
+          );
         },
       ),
     );

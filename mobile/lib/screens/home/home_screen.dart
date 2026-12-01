@@ -329,7 +329,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final avatarProvider = avatarImage(auth.user?.avatar);
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF4F8FF),
+      backgroundColor: const Color(0xFFF8FAFC),
       body: RefreshIndicator(
         color: const Color(0xFF2563EB),
         onRefresh: _refreshHome,
@@ -2360,9 +2360,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        task.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        Task.unescapeHtml(task.title),
                         style: const TextStyle(
                           fontSize: 14.5,
                           fontWeight: FontWeight.w700,

@@ -40,7 +40,7 @@ class AppTheme {
           error: AppColors.danger,
           surface: AppColors.white,
         ),
-        scaffoldBackgroundColor: AppColors.white,
+        scaffoldBackgroundColor: const Color(0xFFF8FAFC),
         appBarTheme: const AppBarTheme(
           backgroundColor: AppColors.white,
           foregroundColor: AppColors.dark,

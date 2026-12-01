@@ -730,8 +730,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
 
               const Divider(height: 28),
 
-              // Description (hidden for grocery tasks — grocery tasks show only clean item cards)
-              if (!Task.isGroceryCategory(task.category)) ...[
+              // Description (hidden for grocery/shopping tasks — they show only necessary item cards)
+              if (!Task.isGroceryOrShoppingCategory(task.category)) ...[
                 const Text(
                   'Description',
                   style: TextStyle(
@@ -746,12 +746,15 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
               ],
 
               Builder(builder: (context) {
-                final isGrocery = Task.isGroceryCategory(task.category);
-                if (!isGrocery) return const SizedBox.shrink();
+                final isGroceryOrShopping =
+                    Task.isGroceryOrShoppingCategory(task.category);
+                if (!isGroceryOrShopping) return const SizedBox.shrink();
                 final groceryItems = (task.groceryItems != null && task.groceryItems!.isNotEmpty)
                     ? task.groceryItems!
                     : GroceryCatalog.parseGroceryItems(null, task.description);
                 if (groceryItems.isEmpty) return const SizedBox.shrink();
+                final isShopping =
+                    Task.normalizeCategoryKey(task.category) == 'shopping';
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -764,14 +767,18 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                             color: const Color(0xFFDCFCE7),
                             borderRadius: BorderRadius.circular(10),
                           ),
-                          child: const Icon(Icons.shopping_basket_rounded,
-                              size: 19, color: Color(0xFF15803D)),
+                          child: Icon(
+                              isShopping
+                                  ? Icons.shopping_bag_rounded
+                                  : Icons.shopping_basket_rounded,
+                              size: 19,
+                              color: const Color(0xFF15803D)),
                         ),
                         const SizedBox(width: 10),
-                        const Expanded(
+                        Expanded(
                           child: Text(
-                            'Grocery Items',
-                            style: TextStyle(
+                            isShopping ? 'Shopping Items' : 'Grocery Items',
+                            style: const TextStyle(
                               fontWeight: FontWeight.w800,
                               fontSize: 19,
                               color: Color(0xFF102A56),
@@ -937,21 +944,25 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                 ),
               ],
 
-              // Timeline info
-              const Divider(height: 28),
-              const Text(
-                'Timeline',
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 19,
-                  color: Color(0xFF102A56),
-                  letterSpacing: -0.2,
+              // Timeline info (omit redundant posted timestamp on open grocery/shopping tasks)
+              if (!Task.isGroceryOrShoppingCategory(task.category) ||
+                  task.acceptedAt != null ||
+                  task.completedAt != null) ...[
+                const Divider(height: 28),
+                const Text(
+                  'Timeline',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 19,
+                    color: Color(0xFF102A56),
+                    letterSpacing: -0.2,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              _TimelineRow('Posted', task.createdAt),
-              if (task.acceptedAt != null) _TimelineRow('Accepted', task.acceptedAt!),
-              if (task.completedAt != null) _TimelineRow('Completed', task.completedAt!),
+                const SizedBox(height: 8),
+                _TimelineRow('Posted', task.createdAt),
+                if (task.acceptedAt != null) _TimelineRow('Accepted', task.acceptedAt!),
+                if (task.completedAt != null) _TimelineRow('Completed', task.completedAt!),
+              ],
 
               const SizedBox(height: 100),
             ],
@@ -1059,21 +1070,7 @@ class _GroceryItemsCard extends StatelessWidget {
                         color: Color(0xFF102A56),
                         height: 1.25,
                       ),
-                      maxLines: 2,
-                      softWrap: true,
-                      overflow: TextOverflow.ellipsis,
                     ),
-                    if (item.category.trim().isNotEmpty) ...[
-                      const SizedBox(height: 3),
-                      Text(
-                        item.category.trim(),
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          color: Color(0xFF64748B),
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
                     if (tags.isNotEmpty) ...[
                       const SizedBox(height: 8),
                       Wrap(

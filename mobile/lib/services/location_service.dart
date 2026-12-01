@@ -4,6 +4,8 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 
 class LocationService {
+  static LatLng? lastKnownLatLng;
+
   static Future<LatLng?> getCurrentLocation() async {
     try {
       // 1. Check if location services are enabled on the device
@@ -24,7 +26,8 @@ class LocationService {
         if (last != null) {
           final age = DateTime.now().difference(last.timestamp);
           if (age.inMinutes < 5) {
-            return LatLng(last.latitude, last.longitude);
+            lastKnownLatLng = LatLng(last.latitude, last.longitude);
+            return lastKnownLatLng;
           }
         }
       } catch (_) {}
@@ -35,7 +38,8 @@ class LocationService {
           desiredAccuracy: LocationAccuracy.high,
           timeLimit: const Duration(seconds: 15),
         );
-        return LatLng(pos.latitude, pos.longitude);
+        lastKnownLatLng = LatLng(pos.latitude, pos.longitude);
+        return lastKnownLatLng;
       } catch (_) {}
 
       // 5. Medium accuracy (network + GPS) — 8s
@@ -44,7 +48,8 @@ class LocationService {
           desiredAccuracy: LocationAccuracy.medium,
           timeLimit: const Duration(seconds: 8),
         );
-        return LatLng(pos.latitude, pos.longitude);
+        lastKnownLatLng = LatLng(pos.latitude, pos.longitude);
+        return lastKnownLatLng;
       } catch (_) {}
 
       // 6. Low accuracy (network only) — 5s
@@ -53,7 +58,8 @@ class LocationService {
           desiredAccuracy: LocationAccuracy.low,
           timeLimit: const Duration(seconds: 5),
         );
-        return LatLng(pos.latitude, pos.longitude);
+        lastKnownLatLng = LatLng(pos.latitude, pos.longitude);
+        return lastKnownLatLng;
       } catch (_) {}
 
       return null;

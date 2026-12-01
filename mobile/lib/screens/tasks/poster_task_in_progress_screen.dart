@@ -1288,7 +1288,7 @@ class _PosterTaskInProgressScreenState
   Widget build(BuildContext context) {
     if (_loading) {
       return const Scaffold(
-        backgroundColor: Color(0xFFF4F6FA),
+        backgroundColor: Color(0xFFF8FAFC),
         body: Center(child: CircularProgressIndicator()),
       );
     }
@@ -1315,7 +1315,7 @@ class _PosterTaskInProgressScreenState
     final helperRating = _resolvedHelperRating;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF4F6FA),
+      backgroundColor: const Color(0xFFF8FAFC),
       body: RefreshIndicator(
         onRefresh: _loadAll,
         child: SingleChildScrollView(

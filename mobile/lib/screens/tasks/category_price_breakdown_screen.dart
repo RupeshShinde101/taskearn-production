@@ -159,7 +159,7 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
   }
 
   double get _platformFee {
-    return (_currentOffer * 0.20).roundToDouble();
+    return Task.posterPlatformFeeFlat;
   }
 
   double get _totalToPay {
@@ -840,13 +840,31 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
           ),
           const SizedBox(height: 9),
 
-          // Line 2: Platform Fee & GST (20%)
+          // Line 2: Platform Fee & GST (Flat ₹12)
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
-                'Platform Fee & GST (20%)',
-                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Platform Fee & GST',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+                  ),
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEFF6FF),
+                      borderRadius: BorderRadius.circular(5),
+                      border: Border.all(color: const Color(0xFFBFDBFE)),
+                    ),
+                    child: const Text(
+                      'Flat ₹12',
+                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF2563EB)),
+                    ),
+                  ),
+                ],
               ),
               Text(
                 '₹${fee.toInt()}',

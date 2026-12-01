@@ -43,8 +43,14 @@ class _GroceryItemPickerScreenState extends State<GroceryItemPickerScreen> {
     super.dispose();
   }
 
+  List<String> get _catalogCategories =>
+      widget.isShopping ? ShoppingCatalog.categories : GroceryCatalog.categories;
+
+  List<GroceryCatalogItem> get _catalogItems =>
+      widget.isShopping ? ShoppingCatalog.allItems : GroceryCatalog.allItems;
+
   List<GroceryCatalogItem> get _filteredItems {
-    return GroceryCatalog.allItems.where((item) {
+    return _catalogItems.where((item) {
       if (_selectedCategory != 'All' && item.category != _selectedCategory) {
         return false;
       }
@@ -1104,7 +1110,7 @@ class _GroceryItemPickerScreenState extends State<GroceryItemPickerScreen> {
                         style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                         decoration: InputDecoration(
                           hintText: widget.isShopping
-                              ? 'Search or add any item...'
+                              ? 'Search shopping items (e.g. T-Shirt, Charger, Notebook...)'
                               : 'Search items (e.g. Methi, Palak, Milk, Atta...)',
                           hintStyle: const TextStyle(fontSize: 13, color: Color(0xFF94A3B8)),
                           prefixIcon: const Icon(Icons.search_rounded, color: Color(0xFF2563EB)),
@@ -1158,7 +1164,7 @@ class _GroceryItemPickerScreenState extends State<GroceryItemPickerScreen> {
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Row(
-                    children: GroceryCatalog.categories.map((cat) {
+                    children: _catalogCategories.map((cat) {
                       final isSel = cat == _selectedCategory;
                       return Padding(
                         padding: const EdgeInsets.only(right: 8),
@@ -1202,7 +1208,9 @@ class _GroceryItemPickerScreenState extends State<GroceryItemPickerScreen> {
                         const Icon(Icons.search_off_rounded, size: 48, color: Color(0xFF94A3B8)),
                         const SizedBox(height: 10),
                         Text(
-                          'No grocery items found for "$_searchQuery"',
+                          widget.isShopping
+                              ? 'No shopping items found for "$_searchQuery"'
+                              : 'No grocery items found for "$_searchQuery"',
                           style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
                         ),
                       ],
@@ -1215,25 +1223,25 @@ class _GroceryItemPickerScreenState extends State<GroceryItemPickerScreen> {
                       final item = items[index];
                       final isSelected = _selectedMap.containsKey(item.id);
                       final selectedInfo = _selectedMap[item.id];
+                      final isEven = index.isEven;
 
                       return Container(
                         margin: const EdgeInsets.only(bottom: 10),
                         decoration: BoxDecoration(
-                          color: Colors.white,
+                          color: isSelected
+                              ? Colors.white
+                              : (isEven
+                                  ? const Color(0xFFEEF2FF)
+                                  : const Color(0xFFFEF7EE)),
                           borderRadius: BorderRadius.circular(16),
                           border: Border.all(
-                            color: isSelected ? const Color(0xFF2563EB) : const Color(0xFFE5EDF7),
-                            width: isSelected ? 1.5 : 1.1,
+                            color: isSelected
+                                ? const Color(0xFF2563EB)
+                                : (isEven
+                                    ? const Color(0xFFC7D2FE)
+                                    : const Color(0xFFFDE2C4)),
+                            width: isSelected ? 1.5 : 1.0,
                           ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: isSelected
-                                  ? const Color(0xFF2563EB).withValues(alpha: 0.08)
-                                  : const Color(0xFF102A56).withValues(alpha: 0.03),
-                              blurRadius: 8,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
                         ),
                         child: InkWell(
                           borderRadius: BorderRadius.circular(16),
@@ -1243,12 +1251,12 @@ class _GroceryItemPickerScreenState extends State<GroceryItemPickerScreen> {
                             child: Row(
                               crossAxisAlignment: CrossAxisAlignment.center,
                               children: [
-                                // Item Image with background
+                                // Crisp Item Product Image with emoji fallback
                                 Container(
-                                  width: 60,
-                                  height: 60,
+                                  width: 68,
+                                  height: 68,
                                   decoration: BoxDecoration(
-                                    color: item.bgColor,
+                                    color: Colors.white,
                                     borderRadius: BorderRadius.circular(14),
                                     border: Border.all(color: const Color(0xFFE2E8F0)),
                                   ),
@@ -1256,18 +1264,32 @@ class _GroceryItemPickerScreenState extends State<GroceryItemPickerScreen> {
                                     borderRadius: BorderRadius.circular(13),
                                     child: Image.network(
                                       item.imageUrl,
-                                      width: 60,
-                                      height: 60,
+                                      width: 68,
+                                      height: 68,
                                       fit: BoxFit.cover,
-                                      errorBuilder: (_, __, ___) => Center(
-                                        child: Text(item.emoji, style: const TextStyle(fontSize: 28)),
+                                      loadingBuilder: (_, child, prog) {
+                                        if (prog == null) return child;
+                                        return Container(
+                                          color: item.bgColor,
+                                          child: Center(
+                                            child: Text(item.emoji,
+                                                style: const TextStyle(fontSize: 28)),
+                                          ),
+                                        );
+                                      },
+                                      errorBuilder: (_, __, ___) => Container(
+                                        color: item.bgColor,
+                                        child: Center(
+                                          child: Text(item.emoji,
+                                              style: const TextStyle(fontSize: 28)),
+                                        ),
                                       ),
                                     ),
                                   ),
                                 ),
                                 const SizedBox(width: 12),
 
-                                // Item details
+                                // Item details (no cropped text)
                                 Expanded(
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1279,22 +1301,30 @@ class _GroceryItemPickerScreenState extends State<GroceryItemPickerScreen> {
                                           fontSize: 15,
                                           color: Color(0xFF102A56),
                                           letterSpacing: -0.2,
+                                          height: 1.25,
                                         ),
-                                        maxLines: 2,
-                                        softWrap: true,
-                                        overflow: TextOverflow.ellipsis,
                                       ),
-                                      const SizedBox(height: 3),
-                                      Text(
-                                        item.category,
-                                        style: const TextStyle(
-                                          fontSize: 11.5,
-                                          color: Color(0xFF64748B),
-                                          fontWeight: FontWeight.w500,
+                                      const SizedBox(height: 4),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: Colors.white.withValues(alpha: 0.9),
+                                          borderRadius: BorderRadius.circular(6),
+                                          border: Border.all(
+                                              color: const Color(0xFFCBD5E1)),
+                                        ),
+                                        child: Text(
+                                          item.category,
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: Color(0xFF475569),
+                                            fontWeight: FontWeight.w700,
+                                          ),
                                         ),
                                       ),
                                       if (isSelected && selectedInfo != null) ...[
-                                        const SizedBox(height: 5),
+                                        const SizedBox(height: 6),
                                         Container(
                                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                           decoration: BoxDecoration(
@@ -1305,26 +1335,21 @@ class _GroceryItemPickerScreenState extends State<GroceryItemPickerScreen> {
                                           child: Text(
                                             selectedInfo.requirementSummary,
                                             style: const TextStyle(
-                                              fontSize: 11,
+                                              fontSize: 11.5,
                                               fontWeight: FontWeight.w700,
                                               color: Color(0xFF15803D),
                                             ),
-                                            maxLines: 2,
-                                            softWrap: true,
-                                            overflow: TextOverflow.ellipsis,
                                           ),
                                         ),
                                       ] else if (item.popularBrands.isNotEmpty) ...[
-                                        const SizedBox(height: 4),
+                                        const SizedBox(height: 5),
                                         Text(
                                           'Brands: ${item.popularBrands.join(', ')}',
                                           style: const TextStyle(
-                                            fontSize: 10.5,
-                                            color: Color(0xFF94A3B8),
+                                            fontSize: 11,
+                                            color: Color(0xFF64748B),
+                                            fontWeight: FontWeight.w500,
                                           ),
-                                          maxLines: 2,
-                                          softWrap: true,
-                                          overflow: TextOverflow.ellipsis,
                                         ),
                                       ],
                                     ],

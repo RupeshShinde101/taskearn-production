@@ -1891,6 +1891,979 @@ class LocationSearchService {
     },
   ];
 
+  /// Checks whether a store belongs strictly to non-grocery retail shopping
+  /// (Clothing, Footwear, Electronics/Mobile, Books/Stationery, Pharmacy,
+  /// Beauty, Home/Hardware, Gifts/Florist, Sports/Toys/Pets, Auto Accessories).
+  /// Explicitly EXCLUDES kirana, supermarkets, vegetable/fruit shops & dairy.
+  static bool isNonGroceryShoppingStore(
+      String name, String shopType, String amenity) {
+    final lowerName = name.toLowerCase().trim();
+    final lowerType = shopType.toLowerCase().trim();
+    final lowerAmenity = amenity.toLowerCase().trim();
+
+    if (_isGroceryExcludedForShopping(lowerName, lowerType, lowerAmenity)) {
+      return false;
+    }
+
+    const allowedShopTypes = {
+      'clothes',
+      'clothing_store',
+      'fashion',
+      'apparel',
+      'tailor',
+      'shoes',
+      'shoe_store',
+      'footwear',
+      'bag',
+      'bags',
+      'luggage',
+      'leather',
+      'electronics',
+      'electronics_store',
+      'mobile_phone',
+      'cell_phone_store',
+      'telecommunication',
+      'computer',
+      'hifi',
+      'books',
+      'book_store',
+      'stationery',
+      'chemist',
+      'pharmacy',
+      'drugstore',
+      'cosmetics',
+      'beauty',
+      'beauty_salon',
+      'perfumery',
+      'gift',
+      'gift_shop',
+      'florist',
+      'hardware',
+      'hardware_store',
+      'doityourself',
+      'electrical',
+      'houseware',
+      'kitchenware',
+      'interior_decoration',
+      'furniture',
+      'furniture_store',
+      'homeware',
+      'home_goods_store',
+      'sports',
+      'sporting_goods_store',
+      'outdoor',
+      'toys',
+      'toy_store',
+      'pet',
+      'pet_store',
+      'bicycle',
+      'bicycle_store',
+      'motorcycle',
+      'car_parts',
+      'watches',
+      'jewelry',
+      'jewelry_store',
+      'optician',
+      'mall',
+      'shopping_mall',
+      'department_store',
+      'variety_store',
+    };
+
+    if (allowedShopTypes.contains(lowerType) ||
+        lowerAmenity == 'pharmacy') {
+      return true;
+    }
+
+    const retailKeywords = [
+      'fashion',
+      'garment',
+      'apparel',
+      'boutique',
+      'textile',
+      'cloth',
+      'saree',
+      'menswear',
+      'mens wear',
+      'womens',
+      'kids wear',
+      'tailor',
+      'footwear',
+      'shoe',
+      'bata',
+      'metro',
+      'bag',
+      'luggage',
+      'mobile',
+      'telecom',
+      'electronic',
+      'appliance',
+      'croma',
+      'reliance digital',
+      'vijay sales',
+      'laptop',
+      'computer',
+      'book',
+      'stationery',
+      'xerox',
+      'medical',
+      'pharmacy',
+      'chemist',
+      'apollo',
+      'medplus',
+      'wellness',
+      'cosmetic',
+      'beauty',
+      'nykaa',
+      'perfume',
+      'gift',
+      'florist',
+      'flower',
+      'toy',
+      'hamleys',
+      'sport',
+      'decathlon',
+      'hardware',
+      'electrical',
+      'lighting',
+      'kitchen',
+      'utensil',
+      'handloom',
+      'bedsheet',
+      'pet shop',
+      'aquarium',
+      'helmet',
+      'auto',
+      'accessories',
+      'mall',
+      'plaza',
+      'collection',
+      'emporium',
+      'watch',
+      'optical',
+    ];
+    return retailKeywords.any(lowerName.contains);
+  }
+
+  static bool _isGroceryExcludedForShopping(
+      String lowerName, String lowerType, String lowerAmenity) {
+    const excludedShopTypes = {
+      'supermarket',
+      'grocery',
+      'greengrocer',
+      'convenience',
+      'general',
+      'farm',
+      'farm_produce',
+      'vegetables',
+      'vegetable',
+      'dairy',
+      'milk',
+      'butcher',
+      'seafood',
+      'bakery',
+      'pastry',
+      'beverages',
+      'alcohol',
+      'wine',
+      'wholesale',
+      'food',
+      'kiosk',
+      'organic',
+    };
+    if (excludedShopTypes.contains(lowerType) ||
+        lowerAmenity == 'marketplace') {
+      return true;
+    }
+
+    const excludedKeywords = [
+      'kirana',
+      'किराणा',
+      'किराना',
+      'supermarket',
+      'super market',
+      'hypermarket',
+      'grocery',
+      'grocer',
+      'greengrocer',
+      'vegetable',
+      'vegetables',
+      'vegitable',
+      'veggie',
+      'sabzi',
+      'sabji',
+      'subzi',
+      'bhaji',
+      'भाजी',
+      'mandi',
+      'मंडई',
+      'tarkari',
+      'fruit',
+      'dairy',
+      'milk',
+      'paneer',
+      'provision',
+      'provisions',
+      'ration',
+      'dmart',
+      'd-mart',
+      'd mart',
+      'reliance smart',
+      'reliance fresh',
+      'more supermarket',
+      'star bazaar',
+      'spencer',
+      'big bazaar',
+      'nature\'s basket',
+      'general store',
+      'mini mart',
+      'minimart',
+      'mart',
+      'chicken',
+      'mutton',
+      'fish',
+      'meat',
+      'wine',
+      'liquor',
+      'beer',
+      'tea stall',
+      'pan shop',
+      'paan',
+    ];
+    return excludedKeywords.any(lowerName.contains);
+  }
+
+  static Map<String, dynamic> _buildShoppingStoreMap({
+    required String rawName,
+    required String shopType,
+    required String amenity,
+    required String address,
+    required double lat,
+    required double lng,
+    required double straightKm,
+    required double radiusKm,
+    double importance = 0.0,
+    Map<String, dynamic>? extraTags,
+  }) {
+    final roadEstKm = double.parse(
+      (straightKm * 1.25).clamp(0.1, radiusKm).toStringAsFixed(1),
+    );
+    final lowerName = rawName.toLowerCase();
+    final lowerType = shopType.toLowerCase();
+    final lowerAmenity = amenity.toLowerCase();
+
+    String categoryLabel = 'Shopping Store';
+    IconData icon = Icons.shopping_bag_rounded;
+    Color color = const Color(0xFF2563EB);
+
+    if (lowerType == 'clothes' ||
+        lowerType == 'clothing_store' ||
+        lowerType == 'fashion' ||
+        lowerType == 'apparel' ||
+        lowerName.contains('fashion') ||
+        lowerName.contains('garment') ||
+        lowerName.contains('cloth') ||
+        lowerName.contains('wear') ||
+        lowerName.contains('boutique') ||
+        lowerName.contains('saree')) {
+      categoryLabel = 'Clothing & Fashion';
+      icon = Icons.checkroom_rounded;
+      color = const Color(0xFF4F46E5);
+    } else if (lowerType == 'shoes' ||
+        lowerType == 'shoe_store' ||
+        lowerType == 'footwear' ||
+        lowerType == 'bag' ||
+        lowerType == 'luggage' ||
+        lowerName.contains('shoe') ||
+        lowerName.contains('footwear') ||
+        lowerName.contains('bag') ||
+        lowerName.contains('luggage')) {
+      categoryLabel = 'Footwear & Bags';
+      icon = Icons.work_outline_rounded;
+      color = const Color(0xFF0284C7);
+    } else if (lowerType == 'electronics' ||
+        lowerType == 'electronics_store' ||
+        lowerType == 'mobile_phone' ||
+        lowerType == 'cell_phone_store' ||
+        lowerType == 'computer' ||
+        lowerName.contains('mobile') ||
+        lowerName.contains('electronic') ||
+        lowerName.contains('digital') ||
+        lowerName.contains('computer') ||
+        lowerName.contains('croma')) {
+      categoryLabel = 'Mobile & Electronics';
+      icon = Icons.devices_rounded;
+      color = const Color(0xFF2563EB);
+    } else if (lowerType == 'books' ||
+        lowerType == 'book_store' ||
+        lowerType == 'stationery' ||
+        lowerName.contains('book') ||
+        lowerName.contains('stationery')) {
+      categoryLabel = 'Books & Stationery';
+      icon = Icons.menu_book_rounded;
+      color = const Color(0xFFD97706);
+    } else if (lowerType == 'pharmacy' ||
+        lowerType == 'chemist' ||
+        lowerType == 'drugstore' ||
+        lowerAmenity == 'pharmacy' ||
+        lowerName.contains('medical') ||
+        lowerName.contains('pharmacy') ||
+        lowerName.contains('chemist') ||
+        lowerName.contains('apollo') ||
+        lowerName.contains('medplus')) {
+      categoryLabel = 'Pharmacy & Wellness';
+      icon = Icons.local_pharmacy_rounded;
+      color = const Color(0xFF16A34A);
+    } else if (lowerType == 'cosmetics' ||
+        lowerType == 'beauty' ||
+        lowerType == 'beauty_salon' ||
+        lowerName.contains('beauty') ||
+        lowerName.contains('cosmetic') ||
+        lowerName.contains('nykaa')) {
+      categoryLabel = 'Beauty & Grooming';
+      icon = Icons.auto_awesome_rounded;
+      color = const Color(0xFFDB2777);
+    } else if (lowerType == 'gift' ||
+        lowerType == 'gift_shop' ||
+        lowerType == 'florist' ||
+        lowerName.contains('gift') ||
+        lowerName.contains('florist') ||
+        lowerName.contains('flower')) {
+      categoryLabel = 'Gifts & Florist';
+      icon = Icons.card_giftcard_rounded;
+      color = const Color(0xFFE11D48);
+    } else if (lowerType == 'hardware' ||
+        lowerType == 'hardware_store' ||
+        lowerType == 'doityourself' ||
+        lowerType == 'electrical' ||
+        lowerType == 'houseware' ||
+        lowerType == 'home_goods_store' ||
+        lowerName.contains('hardware') ||
+        lowerName.contains('kitchen') ||
+        lowerName.contains('electrical')) {
+      categoryLabel = 'Home & Hardware';
+      icon = Icons.home_repair_service_rounded;
+      color = const Color(0xFF0F766E);
+    } else if (lowerType == 'sports' ||
+        lowerType == 'sporting_goods_store' ||
+        lowerType == 'toys' ||
+        lowerType == 'toy_store' ||
+        lowerType == 'pet' ||
+        lowerType == 'pet_store' ||
+        lowerName.contains('sport') ||
+        lowerName.contains('toy') ||
+        lowerName.contains('pet')) {
+      categoryLabel = 'Sports, Toys & Pets';
+      icon = Icons.sports_cricket_rounded;
+      color = const Color(0xFF7C3AED);
+    } else if (lowerType == 'shopping_mall' ||
+        lowerType == 'mall' ||
+        lowerName.contains('mall')) {
+      categoryLabel = 'Shopping Mall & Retail';
+      icon = Icons.local_mall_rounded;
+      color = const Color(0xFF2563EB);
+    }
+
+    double ratingScore = (importance.clamp(0.0, 1.0) * 50.0) + 15.0;
+    if (address.isNotEmpty && address != 'Local Store') ratingScore += 10.0;
+    if (extraTags != null &&
+        (extraTags['opening_hours'] ?? '').toString().isNotEmpty) {
+      ratingScore += 6.0;
+    }
+    final effectiveRadius = radiusKm > 0 ? radiusKm : 10.0;
+    ratingScore +=
+        ((effectiveRadius - straightKm.clamp(0.0, effectiveRadius)) /
+                effectiveRadius) *
+            15.0;
+
+    return {
+      'name': rawName,
+      'shopType': shopType,
+      'amenity': amenity,
+      'tag': categoryLabel,
+      'distanceKm': roadEstKm,
+      'straightKm': straightKm,
+      'address': address,
+      'icon': icon,
+      'color': color,
+      'lat': lat,
+      'lng': lng,
+      'fromMap': true,
+      'hasAllItems': false,
+      'ratingScore': ratingScore,
+    };
+  }
+
+  static Future<List<Map<String, dynamic>>> _fetchGooglePlacesShoppingStores(
+    LatLng center, {
+    required double radiusKm,
+  }) async {
+    final apiKey =
+        (googlePlacesApiKey.isNotEmpty ? googlePlacesApiKey : await getApiKey())
+            .trim();
+    if (apiKey.isEmpty) return [];
+
+    final radiusMeters = (radiusKm * 1000).toInt().clamp(1000, 10000);
+    try {
+      final newUri =
+          Uri.parse('https://places.googleapis.com/v1/places:searchNearby');
+      final newBody = jsonEncode({
+        'includedTypes': [
+          'clothing_store',
+          'shoe_store',
+          'electronics_store',
+          'book_store',
+          'pharmacy',
+          'gift_shop',
+          'sporting_goods_store',
+          'hardware_store',
+          'home_goods_store',
+          'shopping_mall',
+        ],
+        'locationRestriction': {
+          'circle': {
+            'center': {
+              'latitude': center.latitude,
+              'longitude': center.longitude,
+            },
+            'radius': radiusMeters.toDouble(),
+          }
+        },
+        'maxResultCount': 20,
+      });
+      final newResp = await http
+          .post(
+            newUri,
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Goog-Api-Key': apiKey,
+              'X-Goog-FieldMask':
+                  'places.displayName,places.formattedAddress,places.shortFormattedAddress,places.location,places.rating,places.types',
+            },
+            body: newBody,
+          )
+          .timeout(const Duration(seconds: 6));
+
+      if (newResp.statusCode == 200) {
+        final data = jsonDecode(newResp.body) as Map<String, dynamic>;
+        final places = data['places'] as List<dynamic>? ?? [];
+        final list = <Map<String, dynamic>>[];
+        for (final p in places) {
+          if (p is! Map<String, dynamic>) continue;
+          final dispObj = p['displayName'] as Map<String, dynamic>? ?? {};
+          final name = (dispObj['text'] as String?)?.trim() ?? '';
+          if (name.isEmpty) continue;
+          final types = (p['types'] as List<dynamic>? ?? [])
+              .map((t) => t.toString().toLowerCase())
+              .toList();
+          if (types.any((t) =>
+              t.contains('grocery') ||
+              t.contains('supermarket') ||
+              t.contains('vegetable') ||
+              t.contains('convenience'))) {
+            continue;
+          }
+          final loc = p['location'] as Map<String, dynamic>? ?? {};
+          final lat = (loc['latitude'] as num?)?.toDouble();
+          final lng = (loc['longitude'] as num?)?.toDouble();
+          if (lat == null || lng == null) continue;
+          final straightKm =
+              _haversineKm(center.latitude, center.longitude, lat, lng);
+          if (straightKm > radiusKm) continue;
+          final primaryType = types.firstWhere(
+            (t) =>
+                t != 'point_of_interest' &&
+                t != 'establishment' &&
+                t != 'store',
+            orElse: () => types.isNotEmpty ? types.first : '',
+          );
+          if (!isNonGroceryShoppingStore(name, primaryType, '')) continue;
+          final address =
+              (p['shortFormattedAddress'] ?? p['formattedAddress'] as String?) ??
+                  'Local Shop';
+          final rating = (p['rating'] as num?)?.toDouble() ?? 0.0;
+          final store = _buildShoppingStoreMap(
+            rawName: name,
+            shopType: primaryType,
+            amenity: '',
+            address: address,
+            lat: lat,
+            lng: lng,
+            straightKm: straightKm,
+            radiusKm: radiusKm,
+            importance: (rating / 5.0).clamp(0.5, 1.0),
+          );
+          store['fromGoogleMaps'] = true;
+          list.add(store);
+        }
+        if (list.isNotEmpty) return list;
+      }
+    } catch (_) {}
+
+    // Fallback to Legacy Google Places Nearby Search for retail shops
+    try {
+      final uri = Uri.parse(
+        'https://maps.googleapis.com/maps/api/place/nearbysearch/json'
+        '?location=${center.latitude},${center.longitude}'
+        '&radius=$radiusMeters'
+        '&keyword=${Uri.encodeComponent('clothing electronics mobile pharmacy stationery footwear gift')}'
+        '&key=$apiKey',
+      );
+      final resp = await http.get(uri).timeout(const Duration(seconds: 5));
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        final results = data['results'] as List<dynamic>? ?? [];
+        final list = <Map<String, dynamic>>[];
+        for (final r in results) {
+          if (r is! Map<String, dynamic>) continue;
+          final name = (r['name'] as String?)?.trim() ?? '';
+          if (name.isEmpty) continue;
+          final types = (r['types'] as List<dynamic>? ?? [])
+              .map((t) => t.toString().toLowerCase())
+              .toList();
+          if (types.any((t) =>
+              t.contains('grocery') ||
+              t.contains('supermarket') ||
+              t.contains('vegetable') ||
+              t.contains('convenience'))) {
+            continue;
+          }
+          final geom = r['geometry'] as Map<String, dynamic>? ?? {};
+          final loc = geom['location'] as Map<String, dynamic>? ?? {};
+          final lat = (loc['lat'] as num?)?.toDouble();
+          final lng = (loc['lng'] as num?)?.toDouble();
+          if (lat == null || lng == null) continue;
+          final straightKm =
+              _haversineKm(center.latitude, center.longitude, lat, lng);
+          if (straightKm > radiusKm) continue;
+          final primaryType = types.firstWhere(
+            (t) =>
+                t != 'point_of_interest' &&
+                t != 'establishment' &&
+                t != 'store',
+            orElse: () => types.isNotEmpty ? types.first : '',
+          );
+          if (!isNonGroceryShoppingStore(name, primaryType, '')) continue;
+          final vicinity = (r['vicinity'] as String?) ?? 'Local Shop';
+          final rating = (r['rating'] as num?)?.toDouble() ?? 0.0;
+          final store = _buildShoppingStoreMap(
+            rawName: name,
+            shopType: primaryType,
+            amenity: '',
+            address: vicinity,
+            lat: lat,
+            lng: lng,
+            straightKm: straightKm,
+            radiusKm: radiusKm,
+            importance: (rating / 5.0).clamp(0.5, 1.0),
+          );
+          store['fromGoogleMaps'] = true;
+          list.add(store);
+        }
+        return list;
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  static Future<List<Map<String, dynamic>>> _fetchOverpassNearbyShoppingStores(
+    LatLng center, {
+    required double radiusKm,
+  }) async {
+    final queryRadiusMeters = (radiusKm.clamp(1.0, 3.5) * 1000).round();
+    final query = '[out:json][timeout:5];'
+        '('
+        'nwr["shop"~"^(clothes|fashion|apparel|shoes|bag|luggage|electronics|mobile_phone|computer|books|stationery|chemist|cosmetics|beauty|gift|florist|hardware|houseware|sports|toys|pet|bicycle|watches|mall|department_store)\$"](around:$queryRadiusMeters,${center.latitude},${center.longitude});'
+        'nwr["amenity"="pharmacy"](around:$queryRadiusMeters,${center.latitude},${center.longitude});'
+        ');'
+        'out center 80;';
+
+    final endpoints = [
+      'https://overpass-api.de/api/interpreter',
+      'https://overpass.kumi.systems/api/interpreter',
+    ];
+
+    for (final ep in endpoints) {
+      try {
+        final resp = await http
+            .post(
+              Uri.parse(ep),
+              headers: {
+                'User-Agent': 'Workmate4u/1.0 (com.workmate4u.workmate4u)',
+                'Content-Type': 'application/x-www-form-urlencoded',
+              },
+              body: {'data': query},
+            )
+            .timeout(const Duration(seconds: 4));
+        if (resp.statusCode != 200) continue;
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        final elements = data['elements'] as List<dynamic>? ?? [];
+        if (elements.isEmpty) return [];
+
+        final stores = <Map<String, dynamic>>[];
+        for (final el in elements) {
+          if (el is! Map<String, dynamic>) continue;
+          final tags = el['tags'] as Map<String, dynamic>? ?? {};
+          final rawName = (tags['name'] ?? tags['name:en'] ?? tags['brand'] ?? '')
+              .toString()
+              .trim();
+          if (rawName.isEmpty || rawName.length < 2) continue;
+
+          final shopType = (tags['shop'] ?? '').toString().toLowerCase();
+          final amenity = (tags['amenity'] ?? '').toString().toLowerCase();
+          if (!isNonGroceryShoppingStore(rawName, shopType, amenity)) continue;
+
+          double? lat;
+          double? lng;
+          if (el['lat'] != null && el['lon'] != null) {
+            lat = (el['lat'] as num).toDouble();
+            lng = (el['lon'] as num).toDouble();
+          } else if (el['center'] is Map) {
+            final c = el['center'] as Map;
+            lat = (c['lat'] as num?)?.toDouble();
+            lng = (c['lon'] as num?)?.toDouble();
+          }
+          if (lat == null || lng == null) continue;
+
+          final straightKm =
+              _haversineKm(center.latitude, center.longitude, lat, lng);
+          if (straightKm > radiusKm) continue;
+
+          final addrParts = <String>[
+            if ((tags['addr:housenumber'] ?? '').toString().trim().isNotEmpty)
+              tags['addr:housenumber'].toString().trim(),
+            if ((tags['addr:street'] ?? '').toString().trim().isNotEmpty)
+              tags['addr:street'].toString().trim(),
+            if ((tags['addr:suburb'] ?? tags['addr:neighbourhood'] ?? '')
+                .toString()
+                .trim()
+                .isNotEmpty)
+              (tags['addr:suburb'] ?? tags['addr:neighbourhood'])
+                  .toString()
+                  .trim(),
+            if ((tags['addr:city'] ?? '').toString().trim().isNotEmpty)
+              tags['addr:city'].toString().trim(),
+          ];
+          final addr = addrParts.isNotEmpty
+              ? addrParts.join(', ')
+              : (tags['addr:city'] ?? 'Local Shop').toString();
+
+          stores.add(_buildShoppingStoreMap(
+            rawName: rawName,
+            shopType: shopType,
+            amenity: amenity,
+            address: addr,
+            lat: lat,
+            lng: lng,
+            straightKm: straightKm,
+            radiusKm: radiusKm,
+            extraTags: tags,
+          ));
+        }
+        return stores;
+      } catch (_) {
+        continue;
+      }
+    }
+    return [];
+  }
+
+  /// Verified real non-grocery Shopping stores & retail hubs registry
+  /// (Electronics, Fashion, Footwear, Books, Sports, Pharmacy, Malls).
+  /// Strictly excludes supermarkets, kirana & vegetable shops.
+  static const List<Map<String, dynamic>> _verifiedShoppingStoresRegistry = [
+    {
+      'name': 'Abhiruchi Mall & Multiplex',
+      'shopType': 'shopping_mall',
+      'amenity': '',
+      'address': 'Sinhagad Road, Vadgaon Budruk, Pune 411041',
+      'lat': 18.4638,
+      'lng': 73.8169,
+      'importance': 0.96,
+    },
+    {
+      'name': 'Croma Electronics — Sinhagad Road',
+      'shopType': 'electronics_store',
+      'amenity': '',
+      'address': 'Abhiruchi Mall, Sinhagad Rd, Vadgaon Bk, Pune',
+      'lat': 18.4640,
+      'lng': 73.8171,
+      'importance': 0.95,
+    },
+    {
+      'name': 'Reliance Digital — Kothrud',
+      'shopType': 'electronics_store',
+      'amenity': '',
+      'address': 'Karve Road, Near Kothrud Stand, Pune 411038',
+      'lat': 18.5042,
+      'lng': 73.8136,
+      'importance': 0.95,
+    },
+    {
+      'name': 'Zudio — Sinhagad Road',
+      'shopType': 'clothing_store',
+      'amenity': '',
+      'address': 'Manik Baug, Sinhagad Road, Pune 411051',
+      'lat': 18.4744,
+      'lng': 73.8226,
+      'importance': 0.94,
+    },
+    {
+      'name': 'Apollo Pharmacy — Ambegaon Bk',
+      'shopType': 'pharmacy',
+      'amenity': 'pharmacy',
+      'address': 'Katraj-Dehu Bypass, Ambegaon Budruk, Pune 411046',
+      'lat': 18.4569,
+      'lng': 73.8419,
+      'importance': 0.93,
+    },
+    {
+      'name': 'Bata Footwear — Katraj',
+      'shopType': 'shoe_store',
+      'amenity': '',
+      'address': 'Satara Road, Near Bharti Vidyapeeth, Katraj, Pune',
+      'lat': 18.4578,
+      'lng': 73.8548,
+      'importance': 0.92,
+    },
+    {
+      'name': 'Vijay Sales — Karve Road',
+      'shopType': 'electronics_store',
+      'amenity': '',
+      'address': 'Karve Road, Erandwane, Pune 411004',
+      'lat': 18.5105,
+      'lng': 73.8342,
+      'importance': 0.95,
+    },
+    {
+      'name': 'City Pride Retail & Fashion Plaza',
+      'shopType': 'clothing_store',
+      'amenity': '',
+      'address': 'Satara Road, Bibwewadi, Pune 411037',
+      'lat': 18.4812,
+      'lng': 73.8588,
+      'importance': 0.92,
+    },
+    {
+      'name': 'Crossword Book & Stationery Store',
+      'shopType': 'book_store',
+      'amenity': '',
+      'address': 'Senapati Bapat Road, Shivajinagar, Pune 411016',
+      'lat': 18.5326,
+      'lng': 73.8294,
+      'importance': 0.96,
+    },
+    {
+      'name': 'Kumar Pacific Mall',
+      'shopType': 'shopping_mall',
+      'amenity': '',
+      'address': 'Shankar Sheth Road, Swargate, Pune 411042',
+      'lat': 18.5015,
+      'lng': 73.8712,
+      'importance': 0.96,
+    },
+    {
+      'name': 'Westside — Pavillion Mall',
+      'shopType': 'clothing_store',
+      'amenity': '',
+      'address': 'Senapati Bapat Road, Pune 411016',
+      'lat': 18.5331,
+      'lng': 73.8299,
+      'importance': 0.96,
+    },
+    {
+      'name': 'Decathlon Sports — Wakad',
+      'shopType': 'sporting_goods_store',
+      'amenity': '',
+      'address': 'Mumbai-Bangalore Highway, Wakad, Pune 411057',
+      'lat': 18.5988,
+      'lng': 73.7618,
+      'importance': 0.97,
+    },
+    {
+      'name': 'Phoenix Marketcity Mall',
+      'shopType': 'shopping_mall',
+      'amenity': '',
+      'address': 'Nagar Road, Viman Nagar, Pune 411014',
+      'lat': 18.5621,
+      'lng': 73.9167,
+      'importance': 0.98,
+    },
+    {
+      'name': 'Seasons Mall — Magarpatta',
+      'shopType': 'shopping_mall',
+      'amenity': '',
+      'address': 'Magarpatta City, Hadapsar, Pune 411028',
+      'lat': 18.5196,
+      'lng': 73.9316,
+      'importance': 0.97,
+    },
+  ];
+
+  /// Fetches REAL nearby non-grocery Shopping stores (clothing, electronics,
+  /// mobile, stationery, books, pharmacy, gifts, footwear, hardware, sports)
+  /// within [radiusKm], strictly excluding kirana, vegetable shops & supermarkets.
+  static Future<List<Map<String, dynamic>>> searchNearbyShoppingStores(
+    LatLng center, {
+    double radiusKm = 10.0,
+    String areaFallback = 'Nearby Area',
+  }) async {
+    final all = <Map<String, dynamic>>[];
+
+    for (final reg in _verifiedShoppingStoresRegistry) {
+      final sLat = (reg['lat'] as num).toDouble();
+      final sLng = (reg['lng'] as num).toDouble();
+      final stKm = _haversineKm(center.latitude, center.longitude, sLat, sLng);
+      if (stKm <= radiusKm) {
+        final storeMap = _buildShoppingStoreMap(
+          rawName: reg['name'] as String,
+          shopType: reg['shopType'] as String,
+          amenity: reg['amenity'] as String,
+          address: reg['address'] as String,
+          lat: sLat,
+          lng: sLng,
+          straightKm: stKm,
+          radiusKm: radiusKm,
+          importance: (reg['importance'] as num).toDouble(),
+        );
+        storeMap['fromVerifiedRegistry'] = true;
+        all.add(storeMap);
+      }
+    }
+
+    final futures = <Future<List<Map<String, dynamic>>>>[
+      _fetchGooglePlacesShoppingStores(center, radiusKm: radiusKm)
+          .timeout(const Duration(seconds: 4), onTimeout: () => []),
+      _fetchOverpassNearbyShoppingStores(center, radiusKm: radiusKm)
+          .timeout(const Duration(seconds: 4), onTimeout: () => []),
+    ];
+
+    for (final q in [
+      'electronics',
+      'clothing',
+      'mobile',
+      'pharmacy',
+      'stationery',
+      'footwear',
+      'gift',
+      'hardware',
+      'mall',
+    ]) {
+      futures.add(_fetchPhotonShoppingStores(
+        center,
+        q,
+        radiusKm: radiusKm,
+        limit: 12,
+      ).timeout(const Duration(seconds: 4), onTimeout: () => []));
+    }
+
+    try {
+      final batches = await Future.wait(futures);
+      for (final list in batches) {
+        for (final s in list) {
+          if (isNonGroceryShoppingStore(
+            s['name'] as String? ?? '',
+            s['shopType'] as String? ?? '',
+            s['amenity'] as String? ?? '',
+          )) {
+            all.add(s);
+          }
+        }
+      }
+    } catch (_) {}
+
+    final deduped = _mergeAndDedupeStores(all, maxResults: 50)
+        .where((s) {
+          final dist = ((s['distanceKm'] ?? 0.0) as num).toDouble();
+          final straight = ((s['straightKm'] ?? 0.0) as num).toDouble();
+          return dist <= radiusKm &&
+              straight <= radiusKm &&
+              isNonGroceryShoppingStore(
+                s['name'] as String? ?? '',
+                s['shopType'] as String? ?? '',
+                s['amenity'] as String? ?? '',
+              );
+        })
+        .toList();
+    deduped.sort((a, b) =>
+        ((b['ratingScore'] ?? 0.0) as num).compareTo((a['ratingScore'] ?? 0.0) as num));
+    return deduped;
+  }
+
+  static Future<List<Map<String, dynamic>>> _fetchPhotonShoppingStores(
+    LatLng center,
+    String query, {
+    required double radiusKm,
+    int limit = 12,
+  }) async {
+    final results = <Map<String, dynamic>>[];
+    try {
+      final bbox = _buildBoundingBoxPhoton(center, radiusKm);
+      final uri = Uri.parse(
+        'https://photon.komoot.io/api/?q=${Uri.encodeComponent(query)}'
+        '&lat=${center.latitude}&lon=${center.longitude}'
+        '&bbox=$bbox&limit=$limit',
+      );
+      final resp = await http.get(uri, headers: {
+        'User-Agent': 'Workmate4u/1.0 (com.workmate4u.workmate4u)',
+        'Accept': 'application/json',
+      }).timeout(const Duration(seconds: 5));
+
+      if (resp.statusCode != 200) return results;
+      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+      final features = data['features'] as List<dynamic>? ?? [];
+      for (final f in features) {
+        if (f is! Map<String, dynamic>) continue;
+        final props = f['properties'] as Map<String, dynamic>? ?? {};
+        final geom = f['geometry'] as Map<String, dynamic>? ?? {};
+        final coords = geom['coordinates'] as List<dynamic>?;
+        if (coords == null || coords.length < 2) continue;
+        final lng = (coords[0] as num).toDouble();
+        final lat = (coords[1] as num).toDouble();
+        final straightKm =
+            _haversineKm(center.latitude, center.longitude, lat, lng);
+        if (straightKm > radiusKm) continue;
+
+        final rawName = (props['name'] as String?)?.trim() ?? '';
+        if (rawName.isEmpty || rawName.length < 2) continue;
+
+        final osmVal = (props['osm_value'] as String?)?.toLowerCase() ?? '';
+        final osmKey = (props['osm_key'] as String?)?.toLowerCase() ?? '';
+        final shopType = osmKey == 'shop' ? osmVal : '';
+        final amenity = osmKey == 'amenity' ? osmVal : '';
+        if (!isNonGroceryShoppingStore(rawName, shopType, amenity)) continue;
+
+        final addrParts = <String>[
+          if ((props['street'] as String?)?.trim().isNotEmpty == true)
+            (props['street'] as String).trim(),
+          if (((props['suburb'] ?? props['district']) as String?)
+                  ?.trim()
+                  .isNotEmpty ==
+              true)
+            ((props['suburb'] ?? props['district']) as String).trim(),
+          if ((props['city'] as String?)?.trim().isNotEmpty == true)
+            (props['city'] as String).trim(),
+        ];
+        final addr =
+            addrParts.isNotEmpty ? addrParts.join(', ') : 'Local Shop';
+        final importance = (props['importance'] as num?)?.toDouble() ?? 0.0;
+
+        results.add(_buildShoppingStoreMap(
+          rawName: rawName,
+          shopType: shopType,
+          amenity: amenity,
+          address: addr,
+          lat: lat,
+          lng: lng,
+          straightKm: straightKm,
+          radiusKm: radiusKm,
+          importance: importance,
+        ));
+      }
+    } catch (_) {}
+    return results;
+  }
+
   /// Fetches 100% REAL, verified nearby Grocery, Kirana, Supermarket & Vegetable stores
   /// strictly within [radiusKm] (default 10 km) of [center].
   /// Uses live OpenStreetMap, Photon, and Nominatim geodata.
@@ -1989,6 +2962,7 @@ class LocationSearchService {
     LatLng center, {
     double radiusKm = 10.0,
     String areaFallback = 'Nearby Area',
+    bool isShopping = false,
   }) async {
     final q = query.trim();
     if (q.isEmpty) return [];
@@ -2007,39 +2981,73 @@ class LocationSearchService {
 
     // 1. Instant check against verified local stores registry
     final qLower = q.toLowerCase();
-    for (final reg in _verifiedLocalStoresRegistry) {
-      final sLat = (reg['lat'] as num).toDouble();
-      final sLng = (reg['lng'] as num).toDouble();
-      final stKm = _haversineKm(center.latitude, center.longitude, sLat, sLng);
-      if (stKm <= radiusKm) {
-        final nameLower = (reg['name'] as String).toLowerCase();
-        final addrLower = (reg['address'] as String).toLowerCase();
-        final cats = (reg['categories'] as List<dynamic>? ?? []).map((e) => e.toString().toLowerCase());
-        if (nameLower.contains(qLower) || addrLower.contains(qLower) || cats.any((c) => c.contains(qLower))) {
-          final storeMap = _buildStoreMap(
-            rawName: reg['name'] as String,
-            shopType: reg['shopType'] as String,
-            amenity: reg['amenity'] as String,
-            address: reg['address'] as String,
-            lat: sLat,
-            lng: sLng,
-            straightKm: stKm,
-            radiusKm: radiusKm,
-            importance: (reg['importance'] as num).toDouble(),
-          );
-          storeMap['categories'] = reg['categories'];
-          storeMap['fromVerifiedRegistry'] = true;
-          all.add(storeMap);
+    if (isShopping) {
+      for (final reg in _verifiedShoppingStoresRegistry) {
+        final sLat = (reg['lat'] as num).toDouble();
+        final sLng = (reg['lng'] as num).toDouble();
+        final stKm = _haversineKm(center.latitude, center.longitude, sLat, sLng);
+        if (stKm <= radiusKm) {
+          final nameLower = (reg['name'] as String).toLowerCase();
+          final addrLower = (reg['address'] as String).toLowerCase();
+          final typeLower = (reg['shopType'] as String).toLowerCase();
+          if (nameLower.contains(qLower) ||
+              addrLower.contains(qLower) ||
+              typeLower.contains(qLower)) {
+            final storeMap = _buildShoppingStoreMap(
+              rawName: reg['name'] as String,
+              shopType: reg['shopType'] as String,
+              amenity: reg['amenity'] as String,
+              address: reg['address'] as String,
+              lat: sLat,
+              lng: sLng,
+              straightKm: stKm,
+              radiusKm: radiusKm,
+              importance: (reg['importance'] as num).toDouble(),
+            );
+            storeMap['fromVerifiedRegistry'] = true;
+            all.add(storeMap);
+          }
+        }
+      }
+    } else {
+      for (final reg in _verifiedLocalStoresRegistry) {
+        final sLat = (reg['lat'] as num).toDouble();
+        final sLng = (reg['lng'] as num).toDouble();
+        final stKm = _haversineKm(center.latitude, center.longitude, sLat, sLng);
+        if (stKm <= radiusKm) {
+          final nameLower = (reg['name'] as String).toLowerCase();
+          final addrLower = (reg['address'] as String).toLowerCase();
+          final cats = (reg['categories'] as List<dynamic>? ?? [])
+              .map((e) => e.toString().toLowerCase());
+          if (nameLower.contains(qLower) ||
+              addrLower.contains(qLower) ||
+              cats.any((c) => c.contains(qLower))) {
+            final storeMap = _buildStoreMap(
+              rawName: reg['name'] as String,
+              shopType: reg['shopType'] as String,
+              amenity: reg['amenity'] as String,
+              address: reg['address'] as String,
+              lat: sLat,
+              lng: sLng,
+              straightKm: stKm,
+              radiusKm: radiusKm,
+              importance: (reg['importance'] as num).toDouble(),
+            );
+            storeMap['categories'] = reg['categories'];
+            storeMap['fromVerifiedRegistry'] = true;
+            all.add(storeMap);
+          }
         }
       }
     }
 
-    // 2. Query Google Places and Photon
+    // 2. Query Google Places, Photon and Nominatim
     final apiKey = (googlePlacesApiKey.isNotEmpty ? googlePlacesApiKey : await getApiKey()).trim();
     try {
       final batches = await Future.wait<List<Map<String, dynamic>>>([
         if (apiKey.isNotEmpty)
-          _fetchGooglePlacesTextSearch(center, q, radiusKm: radiusKm),
+          _fetchGooglePlacesTextSearch(center, q, radiusKm: radiusKm)
+              .timeout(const Duration(seconds: 4), onTimeout: () => []),
         _fetchPhotonGroceryStores(
           center,
           q,
@@ -2048,7 +3056,7 @@ class LocationSearchService {
           restrictToShopTag: false,
           strictGroceryFilter: false,
           limit: 20,
-        ),
+        ).timeout(const Duration(seconds: 4), onTimeout: () => []),
         _fetchNominatimGroceryStores(
           center,
           q,
@@ -2056,11 +3064,36 @@ class LocationSearchService {
           areaFallback: areaFallback,
           strictGroceryFilter: false,
           limit: 15,
-        ),
-      ]).timeout(const Duration(seconds: 4), onTimeout: () => []);
+        ).timeout(const Duration(seconds: 4), onTimeout: () => []),
+      ]);
 
       for (final list in batches) {
-        all.addAll(list);
+        for (final s in list) {
+          if (isShopping) {
+            final sName = (s['name'] as String? ?? '').toLowerCase();
+            final fromGoogle = s['fromGoogleMaps'] == true;
+            final sType = fromGoogle
+                ? ''
+                : (s['shopType'] as String? ?? '').toLowerCase();
+            final sAmen = fromGoogle
+                ? ''
+                : (s['amenity'] as String? ?? '').toLowerCase();
+            if (_isGroceryExcludedForShopping(sName, sType, sAmen)) continue;
+            final updated = _buildShoppingStoreMap(
+              rawName: s['name'] as String? ?? '',
+              shopType: sType,
+              amenity: sAmen,
+              address: s['address'] as String? ?? 'Local Shop',
+              lat: (s['lat'] as num).toDouble(),
+              lng: (s['lng'] as num).toDouble(),
+              straightKm: (s['straightKm'] as num? ?? 1.0).toDouble(),
+              radiusKm: radiusKm,
+            );
+            all.add(updated);
+          } else {
+            all.add(s);
+          }
+        }
       }
     } catch (_) {}
 
@@ -2071,7 +3104,6 @@ class LocationSearchService {
           return dist <= radiusKm && straight <= radiusKm;
         })
         .toList();
-    // Sort strictly from top rated/prominent to lowest rated (without mentioning rate)
     deduped.sort((a, b) =>
         ((b['ratingScore'] ?? 0.0) as num).compareTo((a['ratingScore'] ?? 0.0) as num));
     return deduped;

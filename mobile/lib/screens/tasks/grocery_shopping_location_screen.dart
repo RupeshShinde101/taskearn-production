@@ -176,17 +176,15 @@ class _GroceryShoppingLocationScreenState
   }
 
   void _onDropFocusChanged() async {
-    if (!_dropFocus.hasFocus &&
-        _dropLocation == null &&
-        _dropAddrCtrl.text.trim().isNotEmpty) {
+    final typed = _dropAddrCtrl.text.trim();
+    if (!_dropFocus.hasFocus && typed.length >= 3 && _dropLocation == null) {
       try {
-        final loc =
-            await LocationSearchService.geocodeAddress(_dropAddrCtrl.text.trim());
+        final loc = await LocationSearchService.geocodeAddress(typed);
         if (loc != null && mounted) {
           _dropLocation = loc;
           _userPickedStoreManually = false;
           _moveMapTo(loc);
-          _updateSuggestedStoresForDrop(_dropAddrCtrl.text, _dropLocation);
+          _updateSuggestedStoresForDrop(typed, _dropLocation);
           _recalcDistance();
           setState(() {});
         }
@@ -775,11 +773,19 @@ class _GroceryShoppingLocationScreenState
       });
     }
 
-    LocationSearchService.searchNearbyGroceryStores(
-      dropLoc,
-      radiusKm: 10.0,
-      areaFallback: area,
-    ).then((realStores) {
+    final storeFuture = _isShopping
+        ? LocationSearchService.searchNearbyShoppingStores(
+            dropLoc,
+            radiusKm: 10.0,
+            areaFallback: area,
+          )
+        : LocationSearchService.searchNearbyGroceryStores(
+            dropLoc,
+            radiusKm: 10.0,
+            areaFallback: area,
+          );
+
+    storeFuture.then((realStores) {
       if (!mounted || seq != _storeFetchSeq) return;
       setState(() {
         _loadingNearbyStores = false;
@@ -788,7 +794,13 @@ class _GroceryShoppingLocationScreenState
               ((s['distanceKm'] ?? s['straightKm'] ?? 0.0) as num).toDouble();
           final st = ((s['straightKm'] ?? 0.0) as num).toDouble();
           if (d > 10.0 || st > 10.0) return false;
-          if (_isShopping) return true;
+          if (_isShopping) {
+            return LocationSearchService.isNonGroceryShoppingStore(
+              s['name'] as String? ?? '',
+              s['shopType'] as String? ?? '',
+              s['amenity'] as String? ?? '',
+            );
+          }
           return s['hasAllItems'] == true ||
               LocationSearchService.isAllItemsStore(
                 s['name'] as String? ?? '',
@@ -869,6 +881,7 @@ class _GroceryShoppingLocationScreenState
         center,
         radiusKm: 10.0,
         areaFallback: area,
+        isShopping: _isShopping,
       );
       if (!mounted) return;
       if (_storeSearchCtrl.text.trim() != q) return;
@@ -2295,20 +2308,27 @@ class _GroceryShoppingLocationScreenState
                                                         if ((store['address']
                                                                     as String? ??
                                                                 '')
-                                                            .isNotEmpty)
+                                                            .isNotEmpty ||
+                                                            (_isShopping &&
+                                                                (store['tag']
+                                                                            as String? ??
+                                                                        '')
+                                                                    .isNotEmpty))
                                                           Text(
-                                                            store['address']
-                                                                as String,
+                                                            _isShopping &&
+                                                                    (store['tag']
+                                                                                as String? ??
+                                                                            '')
+                                                                        .isNotEmpty
+                                                                ? '${store['tag']}${(store['address'] as String? ?? '').isNotEmpty ? ' • ${store['address']}' : ''}'
+                                                                : (store['address']
+                                                                    as String),
                                                             style:
                                                                 const TextStyle(
                                                               fontSize: 10.5,
                                                               color: Color(
                                                                   0xFF64748B),
                                                             ),
-                                                            maxLines: 1,
-                                                            overflow:
-                                                                TextOverflow
-                                                                    .ellipsis,
                                                           ),
                                                       ],
                                                     ),

@@ -8688,6 +8688,172 @@ def get_contact_messages():
 
 
 # ========================================
+# SUPPORT CHAT & TICKETS API (Synced with WorkmateAdmin)
+# ========================================
+_BACKEND_SUPPORT_TICKETS = []
+
+@app.route('/api/support/ticket/create', methods=['POST'])
+def backend_support_ticket_create():
+    """Create or connect to an active live support ticket (syncs with WorkmateAdmin)."""
+    data = request.get_json(silent=True) or request.form.to_dict() or {}
+    user_id = str(data.get('user_id', '')).strip()
+    customer_name = str(data.get('customer_name', '')).strip() or 'App User'
+    customer_email = str(data.get('customer_email', '')).strip() or 'user@workmate4u.com'
+    customer_phone = str(data.get('customer_phone', '')).strip()
+    category = str(data.get('category', 'General Support')).strip()
+    subject = str(data.get('subject', '')).strip()
+    message = str(data.get('message', '')).strip() or 'Initiated support chat.'
+
+    # 1. Forward to local WorkmateAdmin panel if running
+    try:
+        import requests
+        resp = requests.post('http://localhost:5001/api/support/ticket/create', json=data, timeout=1.5)
+        if resp.status_code in (200, 201):
+            return jsonify(resp.json()), resp.status_code
+    except Exception:
+        pass
+
+    # 2. In-memory / datastore fallback
+    if not subject:
+        subject = f"{category} Request from {customer_name}"
+
+    for t in _BACKEND_SUPPORT_TICKETS:
+        if user_id and str(t.get('user_id', '')) == user_id and t.get('status') in ('unassigned', 'assigned', 'in_progress', 'awaiting_confirmation'):
+            if message and message != 'Initiated support chat.':
+                now_time = datetime.datetime.now().strftime('%I:%M %p').lstrip('0')
+                t['messages'].append({
+                    'id': f"msg-{len(t['messages']) + 1}",
+                    'sender': customer_name,
+                    'sender_type': 'customer',
+                    'text': message,
+                    'time': now_time,
+                    'avatar': '👤'
+                })
+            return jsonify({
+                'success': True,
+                'is_existing': True,
+                'ticket_id': t['id'],
+                'ticket': t
+            }), 200
+
+    import random
+    new_id = f"TK-{random.randint(1100, 9999)}"
+    now_str = datetime.datetime.now().strftime('%d %b %Y, %I:%M %p')
+    now_time = datetime.datetime.now().strftime('%I:%M %p').lstrip('0')
+
+    new_ticket = {
+        'id': new_id,
+        'user_id': user_id,
+        'created_at': now_str,
+        'customer_name': customer_name,
+        'customer_email': customer_email,
+        'phone': customer_phone,
+        'category': category,
+        'priority': 'Medium',
+        'subject': subject,
+        'description': message,
+        'channel': 'Chat',
+        'status': 'in_progress',
+        'assigned_to': 'Support Member',
+        'sla_expires_in': '2 hrs',
+        'attachments': [],
+        'messages': [
+            {
+                'id': 'msg-1',
+                'sender': customer_name,
+                'sender_type': 'customer',
+                'text': message,
+                'time': now_time,
+                'avatar': '👤'
+            }
+        ]
+    }
+    _BACKEND_SUPPORT_TICKETS.insert(0, new_ticket)
+    return jsonify({
+        'success': True,
+        'is_existing': False,
+        'ticket_id': new_id,
+        'ticket': new_ticket
+    }), 201
+
+
+@app.route('/api/support/ticket/<ticket_id>/messages', methods=['GET'])
+def backend_support_ticket_messages(ticket_id):
+    """Fetch live message thread for ticket."""
+    try:
+        import requests
+        resp = requests.get(f'http://localhost:5001/api/support/ticket/{ticket_id}/messages', timeout=1.5)
+        if resp.status_code == 200:
+            return jsonify(resp.json()), 200
+    except Exception:
+        pass
+
+    for t in _BACKEND_SUPPORT_TICKETS:
+        if t['id'] == ticket_id:
+            return jsonify({
+                'success': True,
+                'ticket_id': t['id'],
+                'status': t.get('status', 'in_progress'),
+                'assigned_to': t.get('assigned_to', 'Support Member'),
+                'category': t.get('category', 'General Support'),
+                'subject': t.get('subject', ''),
+                'messages': t.get('messages', [])
+            }), 200
+
+    return jsonify({'success': False, 'error': 'Ticket not found'}), 404
+
+
+@app.route('/api/support/ticket/<ticket_id>/send', methods=['POST'])
+def backend_support_ticket_send(ticket_id):
+    """Customer sends message to ticket."""
+    data = request.get_json(silent=True) or request.form.to_dict() or {}
+    try:
+        import requests
+        resp = requests.post(f'http://localhost:5001/api/support/ticket/{ticket_id}/send', json=data, timeout=1.5)
+        if resp.status_code == 200:
+            return jsonify(resp.json()), 200
+    except Exception:
+        pass
+
+    for t in _BACKEND_SUPPORT_TICKETS:
+        if t['id'] == ticket_id:
+            text = (data.get('message') or data.get('text') or '').strip()
+            if not text:
+                return jsonify({'success': False, 'error': 'Message required'}), 400
+            now_time = datetime.datetime.now().strftime('%I:%M %p').lstrip('0')
+            msg = {
+                'id': f"msg-{len(t['messages']) + 1}",
+                'sender': data.get('sender_name') or t.get('customer_name') or 'Customer',
+                'sender_type': 'customer',
+                'text': text,
+                'time': now_time,
+                'avatar': '👤'
+            }
+            t['messages'].append(msg)
+            return jsonify({'success': True, 'message': msg, 'messages': t['messages']}), 200
+
+    return jsonify({'success': False, 'error': 'Ticket not found'}), 404
+
+
+@app.route('/api/support/user/<user_id>/active-ticket', methods=['GET'])
+def backend_support_user_active_ticket(user_id):
+    """Get active support ticket for user."""
+    try:
+        import requests
+        resp = requests.get(f'http://localhost:5001/api/support/user/{user_id}/active-ticket', timeout=1.5)
+        if resp.status_code == 200:
+            return jsonify(resp.json()), 200
+    except Exception:
+        pass
+
+    for t in _BACKEND_SUPPORT_TICKETS:
+        if str(t.get('user_id', '')) == str(user_id) and t.get('status') in ('unassigned', 'assigned', 'in_progress', 'awaiting_confirmation'):
+            return jsonify({'success': True, 'has_active_ticket': True, 'ticket': t}), 200
+
+    return jsonify({'success': True, 'has_active_ticket': False, 'ticket': None}), 200
+
+
+# ========================================
 # FEEDBACK / REVIEWS API (public form on /feedback.html)
 # ========================================
 

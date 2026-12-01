@@ -77,12 +77,10 @@ class BrowseCategoryConfig {
     ),
     BrowseCategoryConfig(
       label: 'Grocery & Shopping',
-      subtitle: 'Purchase, pickup, daily errands',
+      subtitle: 'Groceries & shopping delivery',
       categoryIds: [
         'shopping',
         'groceries',
-        'errands',
-        'queue_standing',
       ],
       imageAsset: 'assets/images/cat_3d_shopping.png',
       // Subtle, soft lavender purple

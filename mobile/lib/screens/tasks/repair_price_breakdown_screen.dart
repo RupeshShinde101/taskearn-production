@@ -104,8 +104,8 @@ class _RepairPriceBreakdownScreenState
       builder: (ctx) => Dialog(
         backgroundColor: Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        insetPadding: const EdgeInsets.symmetric(horizontal: 22),
-        child: Padding(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -140,16 +140,20 @@ class _RepairPriceBreakdownScreenState
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          '${widget.category.label} Visit',
-                          style: const TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF0F172A),
+                        Expanded(
+                          child: Text(
+                            '${widget.category.label} Visit',
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF0F172A),
+                            ),
                           ),
                         ),
+                        const SizedBox(width: 8),
                         Text(
                           '₹${totalCost.toInt()}',
                           style: const TextStyle(
@@ -164,14 +168,15 @@ class _RepairPriceBreakdownScreenState
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Icon(Icons.location_on_outlined,
-                            size: 15, color: Color(0xFF64748B)),
+                        const Padding(
+                          padding: EdgeInsets.only(top: 1),
+                          child: Icon(Icons.location_on_outlined,
+                              size: 15, color: Color(0xFF64748B)),
+                        ),
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
                             widget.fullAddress,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontSize: 12,
                               color: Color(0xFF475569),
@@ -201,7 +206,9 @@ class _RepairPriceBreakdownScreenState
                       style: OutlinedButton.styleFrom(
                         foregroundColor: const Color(0xFF334155),
                         side: const BorderSide(color: Color(0xFFCBD5E1)),
-                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        minimumSize: const Size(0, 48),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 12),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(10),
                         ),
@@ -217,14 +224,15 @@ class _RepairPriceBreakdownScreenState
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    flex: 2,
                     child: ElevatedButton(
                       onPressed: () => Navigator.of(ctx).pop('confirm'),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF2563EB),
                         foregroundColor: Colors.white,
                         elevation: 0,
-                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        minimumSize: const Size(0, 48),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 12),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(10),
                         ),

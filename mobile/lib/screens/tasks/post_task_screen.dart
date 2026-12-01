@@ -23,6 +23,7 @@ import '../../widgets/task_posted_success_dialog.dart';
 import '../../widgets/vehicle_task_posting_dialog.dart';
 import '../../utils/task_validation.dart';
 import 'delivery_location_sheet.dart';
+import 'grocery_shopping_location_screen.dart';
 import 'repair_location_screen.dart';
 
 class PostTaskScreen extends StatefulWidget {
@@ -372,7 +373,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     'photography': ['Type of shoot?', 'Duration?', 'Location?', 'Deliverables?'],
     'data_entry':  ['Type of data?', 'Volume/pages?', 'Format needed?', 'Deadline?'],
     'gardening':   ['Type of work?', 'Garden size?', 'Tools needed?'],
-    'errands':     ['What errand?', 'Location?', 'Time constraint?'],
     'event_help':  ['Event type?', 'No. of guests?', 'Duration?', 'What help needed?'],
     'tech_support':['Device type?', 'What issue?', 'OS/software?'],
     'other':       ['Describe the task clearly?', 'Skills needed?', 'Expected duration?'],
@@ -781,13 +781,12 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
           footerNote: 'Trusted home helpers • Flexible time slots',
         );
       case 'Grocery & Shopping':
-      case 'Shopping & Errands':
         return (
           bgAsset: 'assets/images/cat_shopping.jpg',
           badgeAsset: 'assets/images/cat_3d_shopping.png',
           c1: const Color(0xFF4338CA),
           c2: const Color(0xFF6366F1),
-          footerNote: 'Fast local errands & deliveries around you',
+          footerNote: 'Fast local grocery & shopping deliveries around you',
         );
       case 'Professional':
         return (
@@ -1331,15 +1330,40 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         if (mounted) {
           await _openRepairFlow(selectedCat);
         }
-      } else if (Task.isGroceryCategory(selectedCat.id)) {
-        // Wait for showGeneralDialog exit transition (230ms) to completely finish
-        // so its ModalBarrier overlay is cleanly unmounted and destroyed before pushing the picker.
-        await Future.delayed(const Duration(milliseconds: 320));
-        if (mounted && _selectedGroceryItems.isEmpty) {
-          await _openGroceryItemPicker();
+      } else if (Task.isGroceryOrShoppingCategory(selectedCat.id)) {
+        await Future.delayed(const Duration(milliseconds: 280));
+        if (mounted) {
+          await _openGroceryShoppingFlow(selectedCat);
         }
       }
     }
+  }
+
+  Future<void> _openGroceryShoppingFlow(TaskCategory category) async {
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        settings: const RouteSettings(
+          name: GroceryShoppingLocationScreen.routeName,
+        ),
+        builder: (_) => GroceryShoppingLocationScreen(
+          category: category,
+          initialTitle:
+              _titleCtrl.text.trim().isNotEmpty ? _titleCtrl.text.trim() : null,
+          initialDropAddress: _dropAddrCtrl.text.trim().isNotEmpty
+              ? _dropAddrCtrl.text.trim()
+              : null,
+          initialDropLocation: _dropLocation,
+          initialStoreName: _selectedGroceryStoreName,
+          initialPickupAddress: _pickupAddrCtrl.text.trim().isNotEmpty
+              ? _pickupAddrCtrl.text.trim()
+              : null,
+          initialPickupLocation: _pickupLocation,
+          initialDistanceKm: _calculatedDistanceKm,
+          initialItems: _selectedGroceryItems,
+        ),
+      ),
+    );
   }
 
   Future<void> _openRepairFlow(TaskCategory category) async {
@@ -1432,13 +1456,21 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
           await _openRepairFlow(cat);
         }
       } else if (widget.initialCategory != null &&
-          Task.isGroceryCategory(widget.initialCategory!) &&
+          Task.isGroceryOrShoppingCategory(widget.initialCategory!) &&
           _selectedGroceryItems.isEmpty &&
           (widget.initialGroceryItems == null || widget.initialGroceryItems!.isEmpty) &&
           mounted) {
-        await Future.delayed(const Duration(milliseconds: 350));
-        if (mounted && _selectedGroceryItems.isEmpty) {
-          await _openGroceryItemPicker();
+        await Future.delayed(const Duration(milliseconds: 280));
+        if (mounted) {
+          final cat = TaskCategory.all.firstWhere(
+            (c) => c.id == widget.initialCategory!,
+            orElse: () => TaskCategory(
+              id: widget.initialCategory!,
+              label: widget.initialCategory!,
+              icon: '🛒',
+            ),
+          );
+          await _openGroceryShoppingFlow(cat);
         }
       } else if (_selectedGroceryItems.isNotEmpty) {
         _safeScrollTo(320.0);
@@ -4338,8 +4370,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
   Widget _buildDescriptionFormSection() {
     if (_selectedCategory == 'delivery' ||
         _selectedCategory == 'moving' ||
-        _selectedCategory == 'groceries' ||
-        _selectedCategory == 'grocery' ||
+        Task.isGroceryOrShoppingCategory(_selectedCategory) ||
         Task.isRepairCategory(_selectedCategory)) {
       return const SizedBox.shrink();
     }
@@ -8827,19 +8858,29 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
             onPressed: _loading
                 ? null
                 : () {
-                    if (Task.isRepairCategory(_selectedCategory)) {
-                      final cat = TaskCategory.all.firstWhere(
-                        (c) => c.id == _selectedCategory,
-                        orElse: () => TaskCategory(
-                          id: _selectedCategory,
-                          label: _selectedCategory,
-                          icon: '🔧',
-                        ),
-                      );
-                      _openRepairFlow(cat);
-                    } else {
-                      _submit();
-                    }
+                  if (Task.isRepairCategory(_selectedCategory)) {
+                    final cat = TaskCategory.all.firstWhere(
+                      (c) => c.id == _selectedCategory,
+                      orElse: () => TaskCategory(
+                        id: _selectedCategory,
+                        label: _selectedCategory,
+                        icon: '🔧',
+                      ),
+                    );
+                    _openRepairFlow(cat);
+                  } else if (Task.isGroceryOrShoppingCategory(_selectedCategory)) {
+                    final cat = TaskCategory.all.firstWhere(
+                      (c) => c.id == _selectedCategory,
+                      orElse: () => TaskCategory(
+                        id: _selectedCategory,
+                        label: _selectedCategory,
+                        icon: '🛒',
+                      ),
+                    );
+                    _openGroceryShoppingFlow(cat);
+                  } else {
+                    _submit();
+                  }
                   },
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.transparent,
@@ -8907,13 +8948,8 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                         const SizedBox(height: 12),
                         _buildVehicleCapacityBanner(),
 
-                      ] else if (Task.isGroceryCategory(_selectedCategory)) ...[
-                        const SizedBox(height: 16),
-                        _buildGroceryItemsBanner(),
-                        const SizedBox(height: 12),
-                        _buildVehicleCapacityBanner(),
-                        const SizedBox(height: 16),
-                        _buildGroceryItemsSelectionSection(),
+                      ] else if (Task.isGroceryOrShoppingCategory(_selectedCategory)) ...[
+                        // Handled via dedicated 4-step Grocery & Shopping flow
                       ] else if (_isDelivery) ...[
                         const SizedBox(height: 16),
                         _buildDistanceCategoryRateBanner(),
@@ -8923,7 +8959,8 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                       ],
                       const SizedBox(height: 16),
                       _buildDescriptionFormSection(),
-                      if (Task.isRepairCategory(_selectedCategory)) ...[
+                      if (Task.isRepairCategory(_selectedCategory) ||
+                          Task.isGroceryOrShoppingCategory(_selectedCategory)) ...[
                         const SizedBox(height: 16),
                         Container(
                           width: double.infinity,
@@ -8940,7 +8977,9 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
-                                  'Tap Continue to set your ${TaskCategory.all.firstWhere((c) => c.id == _selectedCategory, orElse: () => TaskCategory(id: _selectedCategory, label: _selectedCategory, icon: '🔧')).label} service location & review pricing.',
+                                  Task.isGroceryOrShoppingCategory(_selectedCategory)
+                                      ? 'Tap Continue to set your ${TaskCategory.all.firstWhere((c) => c.id == _selectedCategory, orElse: () => TaskCategory(id: _selectedCategory, label: _selectedCategory, icon: '🛒')).label} location, select items & review pricing.'
+                                      : 'Tap Continue to set your ${TaskCategory.all.firstWhere((c) => c.id == _selectedCategory, orElse: () => TaskCategory(id: _selectedCategory, label: _selectedCategory, icon: '🔧')).label} service location & review pricing.',
                                   style: const TextStyle(
                                     fontSize: 12.5,
                                     fontWeight: FontWeight.w600,

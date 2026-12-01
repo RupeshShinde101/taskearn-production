@@ -4,10 +4,19 @@ import 'post_task_screen.dart';
 
 class GroceryItemPickerScreen extends StatefulWidget {
   final List<SelectedGroceryItem> initialSelected;
+  final bool isShopping;
+  final String? stepLabel;
+  final Future<List<SelectedGroceryItem>?> Function(
+    BuildContext pickerContext,
+    List<SelectedGroceryItem> selected,
+  )? onSaveAndContinue;
 
   const GroceryItemPickerScreen({
     super.key,
     this.initialSelected = const [],
+    this.isShopping = false,
+    this.stepLabel,
+    this.onSaveAndContinue,
   });
 
   @override
@@ -680,7 +689,185 @@ class _GroceryItemPickerScreenState extends State<GroceryItemPickerScreen> {
 
   bool _isSavingAndRedirecting = false;
 
-  void _saveAndRedirectToPostTask() {
+  void _openAddCustomItemSheet() {
+    final nameCtrl = TextEditingController();
+    final qtyCtrl = TextEditingController(text: '1');
+    final specCtrl = TextEditingController();
+    final brandCtrl = TextEditingController();
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (modalCtx, setModalState) => Container(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(modalCtx).viewInsets.bottom + 18,
+            left: 18,
+            right: 18,
+            top: 14,
+          ),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFCBD5E1),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  widget.isShopping
+                      ? 'Add Shopping Item'
+                      : 'Add Custom Grocery Item',
+                  style: const TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: nameCtrl,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: InputDecoration(
+                    labelText: 'Item Name *',
+                    hintText: widget.isShopping
+                        ? 'e.g. USB-C Cable, Notebook, Shirt'
+                        : 'e.g. Organic Honey, Millet',
+                    isDense: true,
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10)),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: qtyCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: InputDecoration(
+                          labelText: 'Qty',
+                          hintText: '1',
+                          isDense: true,
+                          border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: TextField(
+                        controller: specCtrl,
+                        decoration: InputDecoration(
+                          labelText: 'Size / Weight / Pack',
+                          hintText: 'e.g. 500g, 1 Pack, Medium',
+                          isDense: true,
+                          border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10)),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: brandCtrl,
+                  decoration: InputDecoration(
+                    labelText: 'Brand / Color / Notes (optional)',
+                    hintText: 'e.g. Black, Amul, Medium size',
+                    isDense: true,
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10)),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: ElevatedButton(
+                    onPressed: () {
+                      final name = nameCtrl.text.trim();
+                      if (name.isEmpty) {
+                        ScaffoldMessenger.of(modalCtx).showSnackBar(
+                          const SnackBar(
+                              content: Text('Please enter an item name')),
+                        );
+                        return;
+                      }
+                      final qtyVal = qtyCtrl.text.trim().isNotEmpty
+                          ? qtyCtrl.text.trim()
+                          : '1';
+                      final spec = specCtrl.text.trim();
+                      final pkgText = spec.isNotEmpty
+                          ? (int.tryParse(qtyVal) != null &&
+                                  int.parse(qtyVal) > 1
+                              ? '$qtyVal × $spec'
+                              : spec)
+                          : '$qtyVal Qty';
+                      final customId =
+                          'custom_${DateTime.now().millisecondsSinceEpoch}';
+                      final item = SelectedGroceryItem(
+                        id: customId,
+                        name: name,
+                        category:
+                            widget.isShopping ? 'Shopping' : 'Custom Item',
+                        imageUrl: '',
+                        emoji: widget.isShopping ? '🛍️' : '🛒',
+                        package: pkgText,
+                        qty: qtyVal,
+                        brand: brandCtrl.text.trim(),
+                      );
+                      final currentW = GroceryCatalog.calculateTotalWeightKg(
+                          _selectedMap.values);
+                      if (currentW + item.estimatedWeightKg >
+                          GroceryCatalog.maxTwoWheelerWeightKg) {
+                        _showWeightLimitExceededDialog(
+                          currentWeight: currentW,
+                          attemptedWeight: currentW + item.estimatedWeightKg,
+                          itemWeight: item.estimatedWeightKg,
+                        );
+                        return;
+                      }
+                      setState(() => _selectedMap[customId] = item);
+                      Navigator.pop(modalCtx);
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF2563EB),
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12)),
+                    ),
+                    child: const Text(
+                      'Add to List',
+                      style:
+                          TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _saveAndRedirectToPostTask() async {
     if (_isSavingAndRedirecting || !mounted) return;
     _isSavingAndRedirecting = true;
 
@@ -694,14 +881,41 @@ class _GroceryItemPickerScreenState extends State<GroceryItemPickerScreen> {
       _isSavingAndRedirecting = false;
       return;
     }
+
     final selectedList = _selectedMap.values.toList();
+    if (widget.onSaveAndContinue != null) {
+      if (selectedList.isEmpty) {
+        _isSavingAndRedirecting = false;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please add at least 1 item to continue.'),
+          ),
+        );
+        return;
+      }
+      try {
+        final updated =
+            await widget.onSaveAndContinue!(context, selectedList);
+        if (updated != null && mounted) {
+          setState(() {
+            _selectedMap
+              ..clear()
+              ..addEntries(updated.map((e) => MapEntry(e.id, e)));
+          });
+        }
+      } finally {
+        _isSavingAndRedirecting = false;
+      }
+      return;
+    }
+
     if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop(selectedList);
     } else {
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
           builder: (_) => PostTaskScreen(
-            initialCategory: 'groceries',
+            initialCategory: widget.isShopping ? 'shopping' : 'groceries',
             initialGroceryItems: selectedList,
           ),
         ),
@@ -719,7 +933,7 @@ class _GroceryItemPickerScreenState extends State<GroceryItemPickerScreen> {
     final isOverLimit = totalWeight > GroceryCatalog.maxTwoWheelerWeightKg;
 
     return PopScope(
-      canPop: false,
+      canPop: widget.onSaveAndContinue != null,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         _saveAndRedirectToPostTask();
@@ -732,12 +946,14 @@ class _GroceryItemPickerScreenState extends State<GroceryItemPickerScreen> {
           scrolledUnderElevation: 1,
           titleSpacing: 0,
           centerTitle: false,
-          title: const FittedBox(
+          title: FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
             child: Text(
-              'Select Grocery Items',
-              style: TextStyle(
+              widget.isShopping
+                  ? 'Select Shopping Items'
+                  : 'Select Grocery Items',
+              style: const TextStyle(
                 fontWeight: FontWeight.w800,
                 fontSize: 17.5,
                 color: Color(0xFF102A56),
@@ -746,10 +962,26 @@ class _GroceryItemPickerScreenState extends State<GroceryItemPickerScreen> {
           ),
           leading: IconButton(
             icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF102A56)),
-            onPressed: _isSavingAndRedirecting ? null : _saveAndRedirectToPostTask,
+            onPressed: widget.onSaveAndContinue != null
+                ? () => Navigator.of(context).pop()
+                : (_isSavingAndRedirecting ? null : _saveAndRedirectToPostTask),
           ),
         actions: [
-          if (totalAdded > 0)
+          if (widget.stepLabel != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: Center(
+                child: Text(
+                  widget.stepLabel!,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey.shade600,
+                  ),
+                ),
+              ),
+            )
+          else if (totalAdded > 0)
             Padding(
               padding: const EdgeInsets.only(right: 12),
               child: Center(
@@ -862,33 +1094,63 @@ class _GroceryItemPickerScreenState extends State<GroceryItemPickerScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Search field
-                TextField(
-                  controller: _searchCtrl,
-                  onChanged: (v) => setState(() => _searchQuery = v.trim()),
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                  decoration: InputDecoration(
-                    hintText: 'Search items (e.g. Methi, Palak, Milk, Atta, Maggi...)',
-                    hintStyle: const TextStyle(fontSize: 13, color: Color(0xFF94A3B8)),
-                    prefixIcon: const Icon(Icons.search_rounded, color: Color(0xFF2563EB)),
-                    suffixIcon: _searchQuery.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear_rounded, size: 18),
-                            onPressed: () {
-                              _searchCtrl.clear();
-                              setState(() => _searchQuery = '');
-                            },
-                          )
-                        : null,
-                    filled: true,
-                    fillColor: const Color(0xFFF1F5F9),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    isDense: true,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide.none,
+                // Search field + Custom Item button
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _searchCtrl,
+                        onChanged: (v) => setState(() => _searchQuery = v.trim()),
+                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                        decoration: InputDecoration(
+                          hintText: widget.isShopping
+                              ? 'Search or add any item...'
+                              : 'Search items (e.g. Methi, Palak, Milk, Atta...)',
+                          hintStyle: const TextStyle(fontSize: 13, color: Color(0xFF94A3B8)),
+                          prefixIcon: const Icon(Icons.search_rounded, color: Color(0xFF2563EB)),
+                          suffixIcon: _searchQuery.isNotEmpty
+                              ? IconButton(
+                                  icon: const Icon(Icons.clear_rounded, size: 18),
+                                  onPressed: () {
+                                    _searchCtrl.clear();
+                                    setState(() => _searchQuery = '');
+                                  },
+                                )
+                              : null,
+                          filled: true,
+                          fillColor: const Color(0xFFF1F5F9),
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          isDense: true,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide.none,
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      height: 42,
+                      child: OutlinedButton.icon(
+                        onPressed: _openAddCustomItemSheet,
+                        icon: const Icon(Icons.add_rounded, size: 17),
+                        label: const Text(
+                          'Custom',
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF2563EB),
+                          side: const BorderSide(color: Color(0xFFBFDBFE)),
+                          backgroundColor: const Color(0xFFEFF6FF),
+                          minimumSize: const Size(0, 42),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 10),
 
@@ -1112,50 +1374,30 @@ class _GroceryItemPickerScreenState extends State<GroceryItemPickerScreen> {
       ),
 
       // Bottom Bar with "Save & Continue" button
-      bottomSheet: Container(
+      bottomNavigationBar: Container(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-        decoration: BoxDecoration(
+        decoration: const BoxDecoration(
           color: Colors.white,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.06),
-              blurRadius: 10,
-              offset: const Offset(0, -3),
-            ),
-          ],
+          border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
         ),
         child: SafeArea(
           top: false,
           child: SizedBox(
             width: double.infinity,
             height: 50,
-            child: Container(
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF2563EB), Color(0xFF1D4ED8)],
-                ),
-                borderRadius: BorderRadius.circular(14),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFF2563EB).withValues(alpha: 0.35),
-                    blurRadius: 10,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
+            child: ElevatedButton.icon(
+              onPressed: _isSavingAndRedirecting ? null : _saveAndRedirectToPostTask,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF2563EB),
+                foregroundColor: Colors.white,
+                elevation: 0,
+                minimumSize: const Size(double.infinity, 50),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
               ),
-              child: ElevatedButton.icon(
-                onPressed: _isSavingAndRedirecting ? null : _saveAndRedirectToPostTask,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.transparent,
-                  foregroundColor: Colors.white,
-                  shadowColor: Colors.transparent,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                ),
-                icon: const Icon(Icons.check_circle_outline_rounded, size: 20),
-                label: Text(
-                  totalAdded > 0 ? 'Save & Continue ($totalAdded Items · ${totalWeight.toStringAsFixed(1)} kg)' : 'Save & Continue',
-                  style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
-                ),
+              icon: const Icon(Icons.check_circle_outline_rounded, size: 20),
+              label: Text(
+                totalAdded > 0 ? 'Save & Continue ($totalAdded Items · ${totalWeight.toStringAsFixed(1)} kg)' : 'Save & Continue',
+                style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
               ),
             ),
           ),

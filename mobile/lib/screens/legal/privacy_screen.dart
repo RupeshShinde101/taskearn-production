@@ -69,7 +69,8 @@ class PrivacyScreen extends StatelessWidget {
                 '3.3 Tasks, Completion Proof, Wallet & Bank Withdrawal Details',
                 null,
                 bullets: [
-                  'Task Details: Task titles, descriptions, category/vehicle selections, Freelancer package/hourly options, pickup/drop/task addresses, saved locations, budgets, and platform fee ledgers;',
+                  'Task Details & Structured Service Metadata: Task titles, structured overview fields (replacing raw free-text forms where category workflows apply), Home service configurations (selected package/BHK size, hourly rate, hours, scheduled time slot stored via [HOME_BOOKING] tags), Repair inspection category scope, Grocery & Shopping item manifests ([GROCERY_ITEMS]), vehicle selection, optional Task Value Boost amounts (+₹10–₹50), pickup/drop/service addresses, saved locations, budgets, and platform fee ledgers;',
+                  'Automated 59-Second Match Status Checks: After posting an eligible Delivery, Transport, or Moving task, the app schedules a single status check at 59 seconds to query whether a Helper has accepted the task and, if still open, prompts the Poster with an optional price-boost bottom sheet;',
                   'Completion Proof Photos & Reviews: Live in-app camera-captured proof photos (gallery uploads are disabled for proof to ensure authentic task completion), ratings, reviews, rank badges, and task release/abandonment counts;',
                   'Wallet Top-Ups: Processed by Razorpay Software Pvt. Ltd. We receive payment confirmation status, transaction reference IDs, and masked instrument summaries — we do NOT store card numbers, CVV, or UPI PINs;',
                   'Bank Withdrawal Details: Bank Name, Account Holder Name, 9–18 digit Bank Account Number, and 11-character IFSC Code collected over HTTPS to execute KYC-verified NEFT/IMPS/Razorpay payouts. If you opt to "Save payment details", those details are stored locally inside device app storage (SharedPreferences) solely for your convenience.',
@@ -123,7 +124,7 @@ class PrivacyScreen extends StatelessWidget {
             _section('5. How Information Is Shared', null, subsections: [
               const _SubSection(
                 '5.1 With Other Verified Users',
-                'Before task acceptance, Task Poster identity and exact pickup, store, or delivery addresses are hidden on public Browse cards and pre-acceptance Task Details to safeguard user privacy. Once a Helper accepts a task, necessary task address details, in-app encrypted chat, call coordination, and (for non-Professional physical/delivery tasks only) the assigned Helper\'s live GPS location and ETA are shared strictly between the Poster and assigned Helper until task completion.',
+                'Before task acceptance, Task Poster identity and exact pickup, store, or delivery addresses are hidden on public Browse cards and pre-acceptance Task Details (which present structured Task Overview cards and item manifests rather than unformatted dumps) to safeguard user privacy. Once a Helper accepts a task, necessary task address details, in-app encrypted chat, call coordination, and (for non-Professional physical/delivery tasks only) the assigned Helper\'s live GPS location and ETA are shared strictly between the Poster and assigned Helper until task completion.',
               ),
               const _SubSection('5.2 With Service Providers & Infrastructure Partners', null, bullets: [
                 'Razorpay Software Pvt. Ltd. — wallet top-ups, bank payouts, and payment fraud screening;',

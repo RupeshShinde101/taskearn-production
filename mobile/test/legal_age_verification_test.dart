@@ -76,7 +76,7 @@ void main() {
 
       expect(find.textContaining('18+'), findsWidgets);
       expect(find.textContaining('Child and Adolescent Labour'), findsWidgets);
-      expect(find.textContaining('November 12, 2026'), findsWidgets);
+      expect(find.textContaining(kLegalEffectiveDate), findsWidgets);
       expect(find.textContaining('Verify & Pay Now'), findsWidgets);
       expect(find.textContaining('Flat ₹12'), findsWidgets);
       expect(find.textContaining('12%'), findsWidgets);
@@ -98,7 +98,7 @@ void main() {
       expect(find.textContaining('18+'), findsWidgets);
       expect(find.textContaining('Aadhaar'), findsWidgets);
       expect(find.textContaining('IFSC'), findsWidgets);
-      expect(find.textContaining('November 12, 2026'), findsWidgets);
+      expect(find.textContaining(kLegalEffectiveDate), findsWidgets);
 
       expect(find.textContaining('under 16'), findsNothing);
       expect(find.textContaining('16+ age'), findsNothing);

@@ -438,19 +438,19 @@ class Task {
     return repairCats.contains(_normalizeCategoryKey(categoryId));
   }
 
-  /// Current market visiting charge (fixed inspection & diagnosis fee) for repair child categories.
+  /// Current market visiting charge (fixed inspection & diagnosis fee, min ₹120) for repair child categories.
   static double fixedVisitPriceForRepairCategory(String category) {
     switch (_normalizeCategoryKey(category)) {
       case 'electrician':
       case 'plumbing':
       case 'painting':
-        return 199.0;
+        return 120.0;
       case 'carpentry':
-        return 249.0;
+        return 149.0;
       case 'vehicle':
-        return 299.0;
+        return 179.0;
       default:
-        return 199.0;
+        return 120.0;
     }
   }
 
@@ -474,6 +474,45 @@ class Task {
 
   /// Whether this task is in the repair category hierarchy.
   bool get isRepairCategoryType => isRepairCategory(category);
+
+  /// True for categories under Home (Cleaning, Cooking, Laundry, Gardening, Beauty).
+  static bool isHomeServiceCategory(String categoryId) {
+    const homeCats = {'cleaning', 'cooking', 'laundry', 'gardening', 'beauty'};
+    return homeCats.contains(_normalizeCategoryKey(categoryId));
+  }
+
+  /// Standard fixed price for Home parent child categories.
+  static double fixedPriceForHomeCategory(String category) {
+    switch (_normalizeCategoryKey(category)) {
+      case 'laundry':
+        return 100.0;
+      case 'cooking':
+      case 'gardening':
+      case 'beauty':
+        return 250.0;
+      case 'cleaning':
+      default:
+        return 450.0;
+    }
+  }
+
+  /// Display title for Home child category booking.
+  static String homeServiceTitle(String category) {
+    switch (_normalizeCategoryKey(category)) {
+      case 'cleaning':
+        return 'Home Cleaning Service';
+      case 'cooking':
+        return 'Home Cooking Service';
+      case 'laundry':
+        return 'Laundry & Ironing Service';
+      case 'gardening':
+        return 'Gardening & Lawn Care';
+      case 'beauty':
+        return 'Beauty & Salon at Home';
+      default:
+        return 'Home Service';
+    }
+  }
 
   static bool isGroceryCategory(String categoryId) {
     final c = _normalizeCategoryKey(categoryId);
@@ -596,11 +635,10 @@ class Task {
       case 'tech_support':
         return 250.0;
 
-      // 2. Home & Household
+      // 2. Home Services
       case 'laundry':
       case 'waste':
         return 100.0;
-      case 'household':
       case 'tailoring':
         return 150.0;
       case 'cooking':
@@ -1968,10 +2006,6 @@ class Task {
         baseSuggested = 150.0;
         baseMax = 350.0;
         break;
-      case 'household':
-        baseSuggested = 200.0;
-        baseMax = 400.0;
-        break;
       case 'tailoring':
         baseSuggested = 250.0;
         baseMax = 600.0;
@@ -2277,7 +2311,6 @@ class TaskCategory {
     TaskCategory(id: 'cooking', label: 'Cooking', icon: '🍳'),
     TaskCategory(id: 'cleaning', label: 'Cleaning', icon: '🧹'),
     TaskCategory(id: 'laundry', label: 'Laundry', icon: '👕'),
-    TaskCategory(id: 'household', label: 'Household', icon: '🏡'),
     TaskCategory(id: 'shopping', label: 'Shopping', icon: '🛍️'),
     TaskCategory(id: 'electrician', label: 'Electrician', icon: '⚡'),
     TaskCategory(id: 'plumbing', label: 'Plumbing', icon: '🔧'),
@@ -2322,7 +2355,6 @@ class TaskCategory {
     'gardening',
     'graphic_design',
     'groceries',
-    'household',
     'laundry',
     'moving',
     'other',
@@ -2546,7 +2578,7 @@ class TaskCategoryGroup {
     TaskCategoryGroup(
       label: 'Home',
       icon: '🏠',
-      categoryIds: ['cleaning', 'household', 'cooking', 'laundry', 'gardening', 'beauty'],
+      categoryIds: ['cleaning', 'cooking', 'laundry', 'gardening', 'beauty'],
     ),
     TaskCategoryGroup(
       label: 'Delivery and Transport',

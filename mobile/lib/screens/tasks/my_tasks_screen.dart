@@ -161,7 +161,19 @@ class _PostedTaskList extends StatelessWidget {
           final canEdit = !hasHelper &&
               (t.status == 'posted' || t.status == 'open' || t.status == 'active');
 
+          final isEven = i.isEven;
+          final cardBg =
+              isEven ? const Color(0xFFEEF2FF) : const Color(0xFFFEF7EE);
+          final cardBorder =
+              isEven ? const Color(0xFFC7D2FE) : const Color(0xFFFDE2C4);
+
           return Card(
+            color: cardBg,
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(color: cardBorder, width: 1.2),
+            ),
             margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
             child: InkWell(
               onTap: () => hasHelper

@@ -17,6 +17,7 @@ import '../../services/notification_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/task_released_dialog.dart';
+import '../../widgets/task_structured_info_card.dart';
 
 class TaskInProgressScreen extends StatefulWidget {
   final String taskId;
@@ -1502,33 +1503,28 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                   );
                 })
               else
-                // ── Task Details (non-grocery tasks) ─────────────────────
-                _SectionCard(
-                  title: 'Task Details',
-                  icon: Icons.description_outlined,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _DetailRow('Category', task.category),
-                      const Divider(height: 14),
-                      _DetailRow(
-                          'Earning', '₹${task.budget.toStringAsFixed(0)}'),
-                      const Divider(height: 14),
-                      _DetailRow('Status', task.statusLabel),
-                      const Divider(height: 14),
-                      const Text('Description',
-                          style: TextStyle(
-                              color: AppColors.gray, fontSize: 12)),
-                      const SizedBox(height: 4),
-                      Text(
-                        task.description,
-                        style: const TextStyle(
-                            color: AppColors.dark,
-                            fontSize: 13,
-                            height: 1.5),
+                // ── Task Overview (non-grocery tasks) ────────────────────
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _SectionCard(
+                      title: 'Task Summary',
+                      icon: Icons.fact_check_outlined,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _DetailRow('Category', TaskCategory.labelFor(task.category)),
+                          const Divider(height: 14),
+                          _DetailRow(
+                              'Earning', '₹${task.budget.toStringAsFixed(0)}'),
+                          const Divider(height: 14),
+                          _DetailRow('Status', task.statusLabel),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(height: 12),
+                    TaskStructuredInfoCard(task: task),
+                  ],
                 ),
 
               const SizedBox(height: 14),

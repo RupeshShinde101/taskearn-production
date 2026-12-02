@@ -6,6 +6,7 @@ import 'theme/app_theme.dart';
 import 'providers/auth_provider.dart';
 import 'providers/notification_provider.dart';
 import 'providers/task_provider.dart';
+import 'services/delivery_acceptance_monitor.dart';
 import 'services/notification_service.dart';
 import 'screens/splash/splash_screen.dart';
 import 'screens/auth/login_screen.dart';
@@ -225,6 +226,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
       ],
     );
     _backButtonDispatcher = AppBackButtonDispatcher(_router);
+    DeliveryAcceptanceMonitor.instance.attachRouter(_router);
   }
 
   @override
@@ -261,6 +263,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
     _taskCancelledSub ??= NotificationService.onTaskCancelled.stream.listen((data) {
       final taskId = data['task_id']?.toString() ?? '';
       if (taskId.isNotEmpty) {
+        DeliveryAcceptanceMonitor.instance.cancelTask(taskId);
         try {
           taskProvider.clearTaskFromCache(taskId);
         } catch (_) {}
@@ -271,6 +274,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
     _taskAcceptedSub ??= NotificationService.onTaskAccepted.stream.listen((data) {
       final taskId = data['task_id']?.toString() ?? '';
       if (taskId.isEmpty) return;
+      DeliveryAcceptanceMonitor.instance.cancelTask(taskId);
       if (_authProvider?.status == AuthStatus.authenticated) {
         _router.push('/poster-task-in-progress/$taskId');
       }

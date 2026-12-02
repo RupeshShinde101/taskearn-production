@@ -59,10 +59,9 @@ class BrowseCategoryConfig {
     ),
     BrowseCategoryConfig(
       label: 'Home',
-      subtitle: 'Painting, cleaning, home help',
+      subtitle: 'Cleaning, cooking, laundry & care',
       categoryIds: [
         'cleaning',
-        'household',
         'cooking',
         'laundry',
         'gardening',

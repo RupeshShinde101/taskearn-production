@@ -10,6 +10,7 @@ import '../../models/task.dart';
 import '../../models/grocery_item.dart';
 import 'grocery_item_picker_screen.dart';
 import 'package:geolocator/geolocator.dart';
+import '../../services/delivery_acceptance_monitor.dart';
 import '../../services/location_service.dart';
 import '../../services/storage_service.dart';
 import '../../theme/app_theme.dart';
@@ -1323,7 +1324,8 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       if (_budgetCtrl.text.trim().isNotEmpty) {
         _budgetFieldKey.currentState?.validate();
       }
-      if (Task.isRepairCategory(selectedCat.id)) {
+      if (Task.isRepairCategory(selectedCat.id) ||
+          Task.isHomeServiceCategory(selectedCat.id)) {
         // Wait for showGeneralDialog exit transition (230ms) to completely finish
         // before pushing the dedicated Service Location page.
         await Future.delayed(const Duration(milliseconds: 280));
@@ -1441,7 +1443,8 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         }
       }
       if (widget.initialCategory != null &&
-          Task.isRepairCategory(widget.initialCategory!) &&
+          (Task.isRepairCategory(widget.initialCategory!) ||
+              Task.isHomeServiceCategory(widget.initialCategory!)) &&
           mounted) {
         await Future.delayed(const Duration(milliseconds: 280));
         if (mounted) {
@@ -3097,15 +3100,10 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         firstInvalidFocus ??= _titleFocus;
       }
       if (!Task.isRepairCategory(_selectedCategory) && _descCtrl.text.trim().length < 10) {
-        missing.add('Task Details (min 10 characters)');
-        final prompts = _prompts[_selectedCategory] ?? _prompts['other']!;
-        for (final p in prompts) {
-          final ctrl = _descFormControllers[p];
-          if (ctrl == null || ctrl.text.trim().isEmpty) {
-            firstInvalidFocus ??= _getDescQuestionFocus(p);
-            break;
-          }
-        }
+        final fallbackTitle = _titleCtrl.text.trim().isNotEmpty
+            ? _titleCtrl.text.trim()
+            : TaskCategory.labelFor(_selectedCategory);
+        _descCtrl.text = '$fallbackTitle (${TaskCategory.labelFor(_selectedCategory)} task)';
       }
       final budget = double.tryParse(_budgetCtrl.text);
       if (budget == null || budget <= 0) {
@@ -3593,6 +3591,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         vehicleType = _deliveryVehicle.isNotEmpty ? _deliveryVehicle : 'bike';
       }
 
+      final taskProvider = context.read<TaskProvider>();
       final postedOk = await VehicleTaskPostingDialog.show(
         context: context,
         category: _selectedCategory,
@@ -3600,7 +3599,17 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         budget: postedBudget,
         distanceKm: _calculatedDistanceKm,
         customTitle: _titleCtrl.text.trim(),
-        onPostTask: () => context.read<TaskProvider>().postTask(taskData),
+        onPostTask: () async {
+          final ok = await taskProvider.postTask(taskData);
+          if (ok) {
+            DeliveryAcceptanceMonitor.instance.trackPostedTask(
+              taskId: taskProvider.lastCreatedTaskId,
+              category: _selectedCategory,
+              currentBudget: postedBudget,
+            );
+          }
+          return ok;
+        },
         onTrackInMyTasks: () {
           if (mounted) context.go('/my-tasks');
         },
@@ -4368,12 +4377,11 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
   }
 
   Widget _buildDescriptionFormSection() {
-    if (_selectedCategory == 'delivery' ||
-        _selectedCategory == 'moving' ||
-        Task.isGroceryOrShoppingCategory(_selectedCategory) ||
-        Task.isRepairCategory(_selectedCategory)) {
-      return const SizedBox.shrink();
-    }
+    // Guided Task Detail Form content removed per streamlined flow.
+    return const SizedBox.shrink();
+  }
+
+  Widget _unusedLegacyDescriptionFormSection() {
 
     final prompts = _prompts[_selectedCategory] ?? _prompts['other']!;
     final categoryLabel = TaskCategory.all
@@ -8858,16 +8866,31 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
             onPressed: _loading
                 ? null
                 : () {
-                  if (Task.isRepairCategory(_selectedCategory)) {
+                  if (Task.isRepairCategory(_selectedCategory) ||
+                      Task.isHomeServiceCategory(_selectedCategory)) {
                     final cat = TaskCategory.all.firstWhere(
                       (c) => c.id == _selectedCategory,
                       orElse: () => TaskCategory(
                         id: _selectedCategory,
                         label: _selectedCategory,
-                        icon: '🔧',
+                        icon: Task.isHomeServiceCategory(_selectedCategory) ? '🏠' : '🔧',
                       ),
                     );
                     _openRepairFlow(cat);
+                  } else if (_selectedCategory == 'delivery' ||
+                      _selectedCategory == 'moving') {
+                    DeliveryLocationSheet.show(
+                      context,
+                      initialPickupAddress: _pickupAddrCtrl.text.isNotEmpty
+                          ? _pickupAddrCtrl.text
+                          : null,
+                      initialPickupLocation: _pickupLocation,
+                      initialDropAddress:
+                          _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
+                      initialDropLocation: _dropLocation,
+                      initialTitle:
+                          _titleCtrl.text.isNotEmpty ? _titleCtrl.text : null,
+                    );
                   } else if (Task.isGroceryOrShoppingCategory(_selectedCategory)) {
                     final cat = TaskCategory.all.firstWhere(
                       (c) => c.id == _selectedCategory,
@@ -8937,19 +8960,13 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                       _buildTaskTitleInput(),
                       const SizedBox(height: 18),
                       _buildCategorySection(),
-                      if (_selectedCategory == 'delivery') ...[
-                        const SizedBox(height: 16),
-                        _buildDeliveryVehicleSelector(),
-                        const SizedBox(height: 12),
-                        _buildVehicleCapacityBanner(),
-                      ] else if (_selectedCategory == 'moving') ...[
-                        const SizedBox(height: 16),
-                        _buildMovingVehicleSelector(),
-                        const SizedBox(height: 12),
-                        _buildVehicleCapacityBanner(),
-
-                      ] else if (Task.isGroceryOrShoppingCategory(_selectedCategory)) ...[
-                        // Handled via dedicated 4-step Grocery & Shopping flow
+                      if (_selectedCategory == 'delivery' ||
+                          _selectedCategory == 'moving') ...[
+                        // Handled via dedicated Delivery Location -> Vehicle -> Price Breakdown flow
+                      ] else if (Task.isGroceryOrShoppingCategory(_selectedCategory) ||
+                          Task.isRepairCategory(_selectedCategory) ||
+                          Task.isHomeServiceCategory(_selectedCategory)) ...[
+                        // Handled via dedicated multi-step screens
                       ] else if (_isDelivery) ...[
                         const SizedBox(height: 16),
                         _buildDistanceCategoryRateBanner(),
@@ -8960,6 +8977,9 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                       const SizedBox(height: 16),
                       _buildDescriptionFormSection(),
                       if (Task.isRepairCategory(_selectedCategory) ||
+                          Task.isHomeServiceCategory(_selectedCategory) ||
+                          _selectedCategory == 'delivery' ||
+                          _selectedCategory == 'moving' ||
                           Task.isGroceryOrShoppingCategory(_selectedCategory)) ...[
                         const SizedBox(height: 16),
                         Container(
@@ -8977,9 +8997,12 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
-                                  Task.isGroceryOrShoppingCategory(_selectedCategory)
-                                      ? 'Tap Continue to set your ${TaskCategory.all.firstWhere((c) => c.id == _selectedCategory, orElse: () => TaskCategory(id: _selectedCategory, label: _selectedCategory, icon: '🛒')).label} location, select items & review pricing.'
-                                      : 'Tap Continue to set your ${TaskCategory.all.firstWhere((c) => c.id == _selectedCategory, orElse: () => TaskCategory(id: _selectedCategory, label: _selectedCategory, icon: '🔧')).label} service location & review pricing.',
+                                  (_selectedCategory == 'delivery' ||
+                                          _selectedCategory == 'moving')
+                                      ? 'Tap Continue to set pickup & drop locations, choose a vehicle & review pricing.'
+                                      : Task.isGroceryOrShoppingCategory(_selectedCategory)
+                                          ? 'Tap Continue to set your ${TaskCategory.all.firstWhere((c) => c.id == _selectedCategory, orElse: () => TaskCategory(id: _selectedCategory, label: _selectedCategory, icon: '🛒')).label} location, select items & review pricing.'
+                                          : 'Tap Continue to set your ${TaskCategory.all.firstWhere((c) => c.id == _selectedCategory, orElse: () => TaskCategory(id: _selectedCategory, label: _selectedCategory, icon: '🔧')).label} service location & review pricing.',
                                   style: const TextStyle(
                                     fontSize: 12.5,
                                     fontWeight: FontWeight.w600,

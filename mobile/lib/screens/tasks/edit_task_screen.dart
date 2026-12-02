@@ -5,14 +5,17 @@ import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
+import '../../models/home_service_option.dart';
 import '../../models/task.dart';
 import '../../providers/task_provider.dart';
 import '../../services/location_search_service.dart';
 import '../../services/location_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/gradient_button.dart';
+import '../../widgets/home_service_configurator.dart';
 import '../../widgets/location_suggestions_dropdown.dart';
 import '../../widgets/map_location_picker.dart';
+import '../../widgets/price_boost_slider_card.dart';
 import '../../widgets/task_price_breakdown_card.dart';
 
 class EditTaskScreen extends StatefulWidget {
@@ -42,6 +45,10 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
   LatLng? _dropLocation;
   double? _calculatedDistanceKm;
   String _deliveryVehicle = 'bike'; // 'bike' (₹12/km) or 'rikshaw' (₹18/km)
+  double _priceBoost = 0.0;
+  HomeServicePackage? _selectedHomePackage;
+  int _homeHours = 2;
+  String _homeStartTime = HomeServiceCatalog.slotsForHours(2)[1];
   int _distCalcSeq = 0;
   bool _gettingPickupGps = false;
   bool _gettingDropGps = false;
@@ -59,6 +66,8 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
 
   static const _deliveryCats = {'delivery', 'pickup', 'transport', 'moving'};
   bool get _isDelivery => _deliveryCats.contains(_selectedCategory);
+  bool get _isHomeService => Task.isHomeServiceCategory(_selectedCategory);
+  bool get _isRepairService => Task.isRepairCategory(_selectedCategory);
 
   @override
   void initState() {
@@ -66,6 +75,32 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
     final t = widget.task;
     _titleCtrl = TextEditingController(text: Task.unescapeHtml(t.title));
     _selectedCategory = Task.unescapeHtml(t.category);
+
+    if (_isHomeService) {
+      final parsed = HomeBookingDetails.tryParse(t.description, _selectedCategory);
+      final packages = HomeServiceCatalog.packagesForCategory(_selectedCategory);
+      if (parsed != null) {
+        _selectedHomePackage = HomeServiceCatalog.findById(
+              _selectedCategory,
+              parsed.packageId,
+            ) ??
+            (packages.isNotEmpty ? packages.first : null);
+        _homeHours = parsed.hours;
+        _homeStartTime =
+            HomeServiceCatalog.matchSlotForStart(parsed.startTime, _homeHours);
+        if (parsed.boostAmount >= 0 && parsed.boostAmount <= 50) {
+          _priceBoost = parsed.boostAmount;
+        }
+      } else if (packages.isNotEmpty) {
+        _selectedHomePackage = packages.first;
+      }
+    } else if (_isRepairService) {
+      final fixed = Task.fixedVisitPriceForRepairCategory(_selectedCategory);
+      final diff = t.budget - fixed;
+      if (diff >= 10 && diff <= 50) {
+        _priceBoost = ((diff / 10).round() * 10).toDouble().clamp(0.0, 50.0);
+      }
+    }
 
     // Detect delivery vehicle from description or budget
     final desc = t.description.toLowerCase();
@@ -134,8 +169,17 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
     super.dispose();
   }
 
-  double _computeEffectiveBudget() {
+  double _computeBaseBudget() {
     final cat = Task.normalizeCategoryKey(_selectedCategory);
+    if (_isHomeService) {
+      if (_selectedHomePackage != null) {
+        return _selectedHomePackage!.hourlyRate * _homeHours;
+      }
+      return Task.fixedPriceForHomeCategory(_selectedCategory);
+    }
+    if (_isRepairService) {
+      return Task.fixedVisitPriceForRepairCategory(_selectedCategory);
+    }
     if (_isDelivery || cat == 'moving') {
       if (_calculatedDistanceKm != null && _calculatedDistanceKm! > 0) {
         return Task.calculateDistancePrice(
@@ -150,11 +194,20 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
       }
       return Task.minBudgetForCategory(_selectedCategory);
     }
-    // For non-delivery tasks, always preserve the task budget from when it was posted
+    // For non-delivery tasks, preserve existing task budget or respect higher boosted base
     if (widget.task.budget > 0) {
       return widget.task.budget;
     }
     return Task.minBudgetForCategory(_selectedCategory);
+  }
+
+  double _computeEffectiveBudget() {
+    final base = _computeBaseBudget();
+    if (_isHomeService || _isRepairService) {
+      return base + _priceBoost;
+    }
+    final existing = widget.task.budget > base ? widget.task.budget : base;
+    return existing + _priceBoost;
   }
 
   Future<void> _recalcDistance({bool force = false}) async {
@@ -468,9 +521,29 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
           : _locationLabel;
     }
 
+    String updatedDescription = widget.task.description;
+    if (_isHomeService && _selectedHomePackage != null) {
+      final slotRange =
+          HomeServiceCatalog.computeTimeRange(_homeStartTime, _homeHours);
+      updatedDescription = HomeBookingDetails(
+        categoryId: Task.normalizeCategoryKey(_selectedCategory),
+        packageId: _selectedHomePackage!.id,
+        packageLabel: _selectedHomePackage!.label,
+        hourlyRate: _selectedHomePackage!.hourlyRate,
+        hours: _homeHours,
+        startTime: _homeStartTime,
+        timeRange: slotRange,
+        boostAmount: _priceBoost,
+      ).encodeDescription(address: combinedAddress ?? '');
+    } else if (_isRepairService) {
+      final visitTitle = Task.repairVisitTitle(_selectedCategory);
+      updatedDescription =
+          '• Service: $visitTitle\n• Location: ${combinedAddress ?? ''}\n• Materials/Parts: Paid separately by task poster on actual bill';
+    }
+
     final data = {
       'title': _titleCtrl.text.trim(),
-      'description': widget.task.description,
+      'description': updatedDescription,
       'category': _selectedCategory,
       'price': budget,
       'budget': budget,
@@ -937,6 +1010,80 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
 
               const SizedBox(height: 14),
 
+              // ── Home Service Options / Hours / Time Slot OR Repair Summary ──
+              if (_isHomeService) ...[
+                HomeServiceConfigurator(
+                  categoryId: _selectedCategory,
+                  selectedPackage: _selectedHomePackage,
+                  hours: _homeHours,
+                  startTime: _homeStartTime,
+                  onPackageSelected: (pkg) {
+                    setState(() => _selectedHomePackage = pkg);
+                    _effectiveBudgetNotifier.value = _computeEffectiveBudget();
+                  },
+                  onHoursChanged: (h) {
+                    setState(() => _homeHours = h);
+                    _effectiveBudgetNotifier.value = _computeEffectiveBudget();
+                  },
+                  onStartTimeChanged: (slot) {
+                    setState(() => _homeStartTime = slot);
+                  },
+                ),
+                const SizedBox(height: 14),
+              ] else if (_isRepairService) ...[
+                _buildCardSection(
+                  icon: Icons.build_circle_outlined,
+                  iconColor: const Color(0xFF2563EB),
+                  iconBg: const Color(0xFFEFF6FF),
+                  title: Task.repairVisitTitle(_selectedCategory),
+                  subtitle: 'Fixed on-site inspection & diagnosis charge',
+                  trailing: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEFF6FF),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFBFDBFE)),
+                    ),
+                    child: Text(
+                      '₹${Task.fixedVisitPriceForRepairCategory(_selectedCategory).toInt()}',
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF1D4ED8),
+                      ),
+                    ),
+                  ),
+                  child: const Text(
+                    'Materials & spare parts required for repair are billed separately on actuals. You can optionally boost your offer below to attract faster technician response.',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: Color(0xFF475569),
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+              ],
+
+              // ── Increase Task Value (+₹10 to ₹50) ───────────────────────
+              PriceBoostSliderCard(
+                baseBudget: (_isHomeService || _isRepairService)
+                    ? _computeBaseBudget()
+                    : (widget.task.budget > _computeBaseBudget()
+                        ? widget.task.budget
+                        : _computeBaseBudget()),
+                boostAmount: _priceBoost,
+                minBoost: 0.0,
+                maxBoost: 50.0,
+                onBoostChanged: (val) {
+                  setState(() => _priceBoost = val);
+                  _effectiveBudgetNotifier.value = _computeEffectiveBudget();
+                },
+              ),
+
+              const SizedBox(height: 14),
+
               // ── 3. Price Breakdown Card Layout ───────────────────────────
               ValueListenableBuilder<double>(
                 valueListenable: _effectiveBudgetNotifier,
@@ -956,6 +1103,28 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
                     distanceKm: _calculatedDistanceKm,
                     category: _selectedCategory,
                     vehicle: _deliveryVehicle,
+                    customItems: (_isHomeService && _selectedHomePackage != null)
+                        ? [
+                            PriceBreakdownItem(
+                              label:
+                                  '${_selectedHomePackage!.label} (₹${_selectedHomePackage!.hourlyRate.toInt()}/hr × $_homeHours ${_homeHours == 1 ? 'hr' : 'hrs'})',
+                              value:
+                                  '₹${(_selectedHomePackage!.hourlyRate * _homeHours).toInt()}',
+                            ),
+                            PriceBreakdownItem(
+                              label:
+                                  'Time Slot (${HomeServiceCatalog.computeTimeRange(_homeStartTime, _homeHours)})',
+                              value:
+                                  '$_homeHours ${_homeHours == 1 ? 'hr' : 'hrs'}',
+                              isMuted: true,
+                            ),
+                            if (_priceBoost > 0)
+                              PriceBreakdownItem(
+                                label: 'Value Boost',
+                                value: '+₹${_priceBoost.toInt()}',
+                              ),
+                          ]
+                        : null,
                   );
                 },
               ),

@@ -952,7 +952,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ('🛒', 'Groceries', Color(0xFFFDF0F6)),
       ('🍳', 'Cooking', Color(0xFFFFF8E1)),
       ('👕', 'Laundry', Color(0xFFEAF2FF)),
-      ('🏠', 'Household', Color(0xFFFFF2ED)),
+      ('🌱', 'Gardening', Color(0xFFEAF8EF)),
       ('🛍️', 'Shopping', Color(0xFFEAF8EF)),
       ('⚡', 'Electrician', Color(0xFFFEFCE8)),
     ];

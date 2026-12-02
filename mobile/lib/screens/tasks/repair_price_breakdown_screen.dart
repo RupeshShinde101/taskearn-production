@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
+import '../../models/home_service_option.dart';
 import '../../models/task.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/task_validation.dart';
+import '../../widgets/home_service_configurator.dart';
 import '../../widgets/profile_mode_switch_dialog.dart';
 import '../../widgets/task_posted_success_dialog.dart';
 
@@ -41,6 +43,47 @@ class RepairPriceBreakdownScreen extends StatefulWidget {
 class _RepairPriceBreakdownScreenState
     extends State<RepairPriceBreakdownScreen> {
   bool _submitting = false;
+  HomeServicePackage? _selectedHomePackage;
+  int _homeHours = 2;
+  String _homeStartTime = HomeServiceCatalog.slotsForHours(2)[1];
+
+  @override
+  void initState() {
+    super.initState();
+    if (Task.isHomeServiceCategory(widget.category.id)) {
+      final packages = HomeServiceCatalog.packagesForCategory(widget.category.id);
+      if (packages.isNotEmpty) {
+        if (Task.normalizeCategoryKey(widget.category.id) == 'cleaning') {
+          _selectedHomePackage =
+              HomeServiceCatalog.findById('cleaning', '2bhk') ?? packages.first;
+        } else {
+          _selectedHomePackage = packages.first;
+        }
+      }
+    }
+  }
+
+  bool get _isHomeService => Task.isHomeServiceCategory(widget.category.id);
+
+  double _servicePrice() {
+    if (_isHomeService) {
+      if (_selectedHomePackage != null) {
+        return _selectedHomePackage!.hourlyRate * _homeHours;
+      }
+      return Task.fixedPriceForHomeCategory(widget.category.id);
+    }
+    return Task.fixedVisitPriceForRepairCategory(widget.category.id);
+  }
+
+  String _serviceVisitTitle() {
+    if (_isHomeService) {
+      if (_selectedHomePackage != null) {
+        return '${_selectedHomePackage!.label} • ${widget.category.label}';
+      }
+      return Task.homeServiceTitle(widget.category.id);
+    }
+    return Task.repairVisitTitle(widget.category.id);
+  }
 
   static const Map<String, List<String>> _includedPointsByCategory = {
     'electrician': [
@@ -73,6 +116,36 @@ class _RepairPriceBreakdownScreenState
       'Basic battery & starting check included in visit',
       'Spare parts & major repair billed separately',
     ],
+    'cleaning': [
+      'Thorough room, kitchen & floor cleaning service',
+      'Verified home helper arriving at your doorstep',
+      'Standard cleaning & sanitization support included',
+      'Extra deep-clean chemicals billed separately if needed',
+    ],
+    'cooking': [
+      'Home-style meal preparation in your kitchen',
+      'Fresh hygienic cooking using your ingredients',
+      'Kitchen counter cleanup after cooking included',
+      'Groceries & extra utensils arranged by poster',
+    ],
+    'laundry': [
+      'Washing, drying & neat folding of daily clothes',
+      'Optional pressing/ironing support on site',
+      'Careful sorting by fabric and color',
+      'Special detergents/softeners billed separately',
+    ],
+    'gardening': [
+      'Lawn trimming, plant pruning & bed weeding',
+      'Watering & basic soil care for pots and garden',
+      'Garden waste bagging and neat cleanup',
+      'New soil, fertilizer & saplings billed separately',
+    ],
+    'beauty': [
+      'Doorstep grooming & salon care by verified helper',
+      'Hygienic single-use kits & comfort at home',
+      'Consultation before starting the session',
+      'Premium consumables billed separately if chosen',
+    ],
   };
 
   List<String> get _includedPoints =>
@@ -88,12 +161,27 @@ class _RepairPriceBreakdownScreenState
     if (typed.isNotEmpty && TaskValidation.validateTaskTitle(typed) == null) {
       return typed;
     }
+    if (_isHomeService) {
+      if (_selectedHomePackage != null) {
+        return '${_selectedHomePackage!.label} ${widget.category.label} ($_homeHours ${_homeHours == 1 ? 'hr' : 'hrs'})';
+      }
+      return _serviceVisitTitle();
+    }
     return '${widget.category.label} Inspection & Repair';
   }
 
   Future<void> _onPostTaskPressed() async {
-    final visitPrice =
-        Task.fixedVisitPriceForRepairCategory(widget.category.id);
+    if (_isHomeService && _selectedHomePackage == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please choose a service type above to continue'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    final visitPrice = _servicePrice();
     const posterFee = Task.posterPlatformFeeFlat;
     final totalCost = visitPrice + posterFee;
 
@@ -145,7 +233,9 @@ class _RepairPriceBreakdownScreenState
                       children: [
                         Expanded(
                           child: Text(
-                            '${widget.category.label} Visit',
+                            _isHomeService
+                                ? _serviceVisitTitle()
+                                : '${widget.category.label} Visit',
                             style: const TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w700,
@@ -164,6 +254,26 @@ class _RepairPriceBreakdownScreenState
                         ),
                       ],
                     ),
+                    if (_isHomeService && _selectedHomePackage != null) ...[
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          const Icon(Icons.schedule_rounded,
+                              size: 15, color: Color(0xFF2563EB)),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              '${HomeServiceCatalog.computeTimeRange(_homeStartTime, _homeHours)} • $_homeHours ${_homeHours == 1 ? 'hr' : 'hrs'} (₹${_selectedHomePackage!.hourlyRate.toInt()}/hr)',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF1E3A8A),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 8),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -267,9 +377,27 @@ class _RepairPriceBreakdownScreenState
 
   Future<void> _submitTask() async {
     final title = _effectiveTitle();
-    final visitTitle = Task.repairVisitTitle(widget.category.id);
-    final description =
-        '• Service: $visitTitle\n• Location: ${widget.fullAddress}\n• Materials/Parts: Paid separately by task poster on actual bill';
+    final visitTitle = _serviceVisitTitle();
+    final String description;
+    if (_isHomeService && _selectedHomePackage != null) {
+      final slotRange =
+          HomeServiceCatalog.computeTimeRange(_homeStartTime, _homeHours);
+      description = HomeBookingDetails(
+        categoryId: Task.normalizeCategoryKey(widget.category.id),
+        packageId: _selectedHomePackage!.id,
+        packageLabel: _selectedHomePackage!.label,
+        hourlyRate: _selectedHomePackage!.hourlyRate,
+        hours: _homeHours,
+        startTime: _homeStartTime,
+        timeRange: slotRange,
+      ).encodeDescription(address: widget.fullAddress);
+    } else if (_isHomeService) {
+      description =
+          '• Service: $visitTitle\n• Location: ${widget.fullAddress}\n• Verified home helper booking';
+    } else {
+      description =
+          '• Service: $visitTitle\n• Location: ${widget.fullAddress}\n• Materials/Parts: Paid separately by task poster on actual bill';
+    }
 
     final banned = TaskValidation.checkBannedContent(title, description);
     if (banned != null) {
@@ -326,8 +454,7 @@ class _RepairPriceBreakdownScreenState
       return;
     }
 
-    final visitPrice =
-        Task.fixedVisitPriceForRepairCategory(widget.category.id);
+    final visitPrice = _servicePrice();
     final taskData = <String, dynamic>{
       'title': title,
       'description': description,
@@ -341,12 +468,76 @@ class _RepairPriceBreakdownScreenState
         'lng': widget.location.longitude,
         'address': widget.fullAddress,
       },
-      'separate_costs':
-          'Materials & spare parts required for service (paid separately by poster)',
+      if (!_isHomeService)
+        'separate_costs':
+            'Materials & spare parts required for service (paid separately by poster)',
     };
 
     setState(() => _submitting = true);
-    final ok = await context.read<TaskProvider>().postTask(taskData);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: Colors.black.withValues(alpha: 0.48),
+      builder: (_) => PopScope(
+        canPop: false,
+        child: Dialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          insetPadding: const EdgeInsets.symmetric(horizontal: 40),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 52,
+                  height: 52,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFEFF6FF),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Padding(
+                    padding: EdgeInsets.all(13),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 3,
+                      color: Color(0xFF2563EB),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Task is posting...',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Connecting with nearby ${widget.category.label.toLowerCase()} helpers',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: Color(0xFF64748B),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    bool ok = false;
+    try {
+      ok = await context.read<TaskProvider>().postTask(taskData);
+    } finally {
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+    }
     if (!mounted) return;
     setState(() => _submitting = false);
 
@@ -436,9 +627,11 @@ class _RepairPriceBreakdownScreenState
                       ),
                     ),
                     const SizedBox(height: 2),
-                    const Text(
-                      'On-site inspection & diagnosis',
-                      style: TextStyle(
+                    Text(
+                      _isHomeService
+                          ? 'Doorstep home service'
+                          : 'On-site inspection & diagnosis',
+                      style: const TextStyle(
                         fontSize: 12,
                         color: Color(0xFF64748B),
                       ),
@@ -589,14 +782,21 @@ class _RepairPriceBreakdownScreenState
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
-                'Technician Visiting Fee',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: Color(0xFF64748B),
-                  fontWeight: FontWeight.w500,
+              Expanded(
+                child: Text(
+                  _isHomeService && _selectedHomePackage != null
+                      ? '${_selectedHomePackage!.label} (₹${_selectedHomePackage!.hourlyRate.toInt()}/hr × $_homeHours ${_homeHours == 1 ? 'hr' : 'hrs'})'
+                      : (_isHomeService
+                          ? 'Service Charge'
+                          : 'Technician Visiting Fee'),
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: Color(0xFF64748B),
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               Text(
                 '₹$visitPrice',
                 style: const TextStyle(
@@ -607,6 +807,35 @@ class _RepairPriceBreakdownScreenState
               ),
             ],
           ),
+          if (_isHomeService && _selectedHomePackage != null) ...[
+            const SizedBox(height: 10),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Selected Time Slot',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: Color(0xFF64748B),
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    HomeServiceCatalog.computeTimeRange(
+                        _homeStartTime, _homeHours),
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF1D4ED8),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 10),
 
           Row(
@@ -660,9 +889,9 @@ class _RepairPriceBreakdownScreenState
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
+              color: const Color(0xFFECFDF5),
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
+              border: Border.all(color: const Color(0xFFA7F3D0)),
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -674,8 +903,8 @@ class _RepairPriceBreakdownScreenState
                       'Total Amount to Pay',
                       style: TextStyle(
                         fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF0F172A),
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF065F46),
                       ),
                     ),
                     SizedBox(height: 2),
@@ -683,7 +912,7 @@ class _RepairPriceBreakdownScreenState
                       'Pay only after work completion',
                       style: TextStyle(
                         fontSize: 11.5,
-                        color: Color(0xFF64748B),
+                        color: Color(0xFF047857),
                       ),
                     ),
                   ],
@@ -725,9 +954,8 @@ class _RepairPriceBreakdownScreenState
 
   @override
   Widget build(BuildContext context) {
-    final visitPrice =
-        Task.fixedVisitPriceForRepairCategory(widget.category.id);
-    final visitTitle = Task.repairVisitTitle(widget.category.id);
+    final visitPrice = _servicePrice();
+    final visitTitle = _serviceVisitTitle();
     const posterFee = Task.posterPlatformFeeFlat;
     final totalCost = visitPrice + posterFee;
 
@@ -773,17 +1001,114 @@ class _RepairPriceBreakdownScreenState
         children: [
           Expanded(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _buildPricingAndIncludedCard(visitPrice.toInt(), visitTitle),
-                  const SizedBox(height: 14),
-                  _buildPriceBreakdownCard(
-                    visitPrice: visitPrice.toInt(),
-                    posterFee: posterFee.toInt(),
-                    totalCost: totalCost.toInt(),
-                  ),
+                  if (_isHomeService) ...[
+                    // Top Hero Header Card (Soft Pale Sky #EEF2FF)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEEF2FF),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: const Color(0xFFC7D2FE)),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(11),
+                              border:
+                                  Border.all(color: const Color(0xFFC7D2FE)),
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              widget.category.icon,
+                              style: const TextStyle(fontSize: 20),
+                            ),
+                          ),
+                          const SizedBox(width: 11),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  Task.homeServiceTitle(widget.category.id),
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF0F172A),
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                const Text(
+                                  'Pay after task completion',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF4338CA),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 11, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(10),
+                              border:
+                                  Border.all(color: const Color(0xFFBFDBFE)),
+                            ),
+                            child: Text(
+                              '₹${totalCost.toInt()}',
+                              style: const TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w900,
+                                color: Color(0xFF2563EB),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    HomeServiceConfigurator(
+                      categoryId: widget.category.id,
+                      selectedPackage: _selectedHomePackage,
+                      hours: _homeHours,
+                      startTime: _homeStartTime,
+                      onPackageSelected: (pkg) =>
+                          setState(() => _selectedHomePackage = pkg),
+                      onHoursChanged: (h) => setState(() => _homeHours = h),
+                      onStartTimeChanged: (slot) =>
+                          setState(() => _homeStartTime = slot),
+                    ),
+                    if (_selectedHomePackage != null) ...[
+                      const SizedBox(height: 10),
+                      _buildPriceBreakdownCard(
+                        visitPrice: visitPrice.toInt(),
+                        posterFee: posterFee.toInt(),
+                        totalCost: totalCost.toInt(),
+                      ),
+                    ],
+                  ] else ...[
+                    _buildPricingAndIncludedCard(visitPrice.toInt(), visitTitle),
+                    const SizedBox(height: 14),
+                    _buildPriceBreakdownCard(
+                      visitPrice: visitPrice.toInt(),
+                      posterFee: posterFee.toInt(),
+                      totalCost: totalCost.toInt(),
+                    ),
+                  ],
                 ],
               ),
             ),

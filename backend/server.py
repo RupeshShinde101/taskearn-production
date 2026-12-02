@@ -3015,6 +3015,15 @@ def create_task():
         except (ValueError, TypeError):
             return jsonify({'success': False, 'message': 'Invalid price'}), 400
 
+        if poster_balance < price:
+            return jsonify({
+                'success': False,
+                'message': f'Minimum wallet balance of ₹{price:.0f} (your task value) is required to post this task. Current balance: ₹{poster_balance:.0f}. Please top up your wallet.',
+                'insufficientBalance': True,
+                'requiredBalance': price,
+                'currentBalance': poster_balance
+            }), 402
+
         # Spam / fraud content screening
         allowed, reason = screen_task_content(data.get('title', ''), data.get('description', ''), data.get('category', ''))
         if not allowed:
@@ -3410,6 +3419,53 @@ def accept_task(task_id):
                 data={'type': 'task_assigned', 'task_id': str(task_id)},
                 channel='workmate4u_main',
             )
+        except Exception:
+            pass
+
+        # Broadcast task_taken so helpers watching the 10s offer popup see "You missed it"
+        try:
+            socketio.emit('task_taken', {
+                'task_id': str(task_id),
+                'taskId': str(task_id),
+                'accepted_by': str(request.user_id),
+                'title': str(task.get('title') or ''),
+            })
+
+            def _notify_helpers_task_taken(_tid, _acc_uid, _poster_uid):
+                try:
+                    with get_db() as (_tc, _):
+                        _tc.execute(f'''
+                            SELECT DISTINCT user_id FROM notifications
+                            WHERE task_id = {PH}
+                              AND notification_type IN ('skill_matched', 'nearby_task')
+                              AND user_id != {PH}
+                              AND user_id != {PH}
+                        ''', (_tid, _acc_uid, _poster_uid))
+                        _other_uids = [r[0] for r in _tc.fetchall()]
+                    for _ouid in _other_uids:
+                        try:
+                            send_fcm_to_user(
+                                _ouid,
+                                'Task Taken',
+                                'You missed this task — someone already accepted it.',
+                                data={
+                                    'type': 'task_taken',
+                                    'task_id': str(_tid),
+                                    'accepted_by': str(_acc_uid),
+                                },
+                                channel='workmate4u_main',
+                            )
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+
+            import threading as _taken_thread
+            _taken_thread.Thread(
+                target=_notify_helpers_task_taken,
+                args=(task_id, request.user_id, poster_id),
+                daemon=True,
+            ).start()
         except Exception:
             pass
 
@@ -3825,7 +3881,7 @@ def update_task(task_id):
     """Update a task (only poster can edit, only while active)"""
     try:
         with get_db() as (cursor, conn):
-            cursor.execute(f'SELECT posted_by, status FROM tasks WHERE id = {PH}', (task_id,))
+            cursor.execute(f'SELECT * FROM tasks WHERE id = {PH}', (task_id,))
             task = cursor.fetchone()
 
             if not task:
@@ -3839,21 +3895,32 @@ def update_task(task_id):
             if task['status'] != 'active':
                 return jsonify({'success': False, 'message': 'Only active tasks can be edited'}), 400
 
-            data = request.get_json()
+            data = request.get_json() or {}
 
-            required = ['title', 'description', 'category', 'price']
-            for field in required:
-                if field not in data or data[field] is None or (isinstance(data[field], str) and not data[field].strip()):
-                    return jsonify({'success': False, 'message': f'{field} is required'}), 400
+            raw_title = data.get('title')
+            title = str(raw_title).strip() if raw_title is not None else str(task.get('title') or '').strip()
+            raw_desc = data.get('description')
+            description = str(raw_desc).strip() if raw_desc is not None else str(task.get('description') or '').strip()
+            raw_cat = data.get('category')
+            category = str(raw_cat).strip().lower() if raw_cat is not None else str(task.get('category') or '').strip().lower()
+            raw_price = data.get('price', data.get('budget', task.get('price')))
 
-            if not isinstance(data.get('title'), str) or len(data['title']) > 200:
+            if not title:
+                return jsonify({'success': False, 'message': 'title is required'}), 400
+            if not description:
+                return jsonify({'success': False, 'message': 'description is required'}), 400
+            if not category:
+                return jsonify({'success': False, 'message': 'category is required'}), 400
+            if raw_price is None:
+                return jsonify({'success': False, 'message': 'price is required'}), 400
+
+            if len(title) > 200:
                 return jsonify({'success': False, 'message': 'Title max 200 characters'}), 400
-            if not isinstance(data.get('description'), str) or len(data['description']) > 5000:
+            if len(description) > 5000:
                 return jsonify({'success': False, 'message': 'Description max 5000 characters'}), 400
 
             try:
-                price = float(data['price'])
-                category = str(data.get('category', task.get('category', 'other'))).lower()
+                price = float(raw_price)
                 min_allowed = get_min_price_for_category(category)
                 if category in REPAIR_FIXED_PRICES:
                     if price < min_allowed:
@@ -3865,22 +3932,30 @@ def update_task(task_id):
             except (ValueError, TypeError):
                 return jsonify({'success': False, 'message': 'Invalid price'}), 400
 
-            allowed, reason = screen_task_content(data.get('title', ''), data.get('description', ''), data.get('category', ''))
+            allowed, reason = screen_task_content(title, description, category)
             if not allowed:
                 return jsonify({'success': False, 'message': 'This task violates our content policy. ' + reason, 'policyViolation': True}), 422
 
-            location = data.get('location', {})
-            # Also accept flat latitude/longitude/address keys that the
-            # Flutter edit screen may send instead of the nested object.
-            location_lat = location.get('lat') or data.get('latitude') or data.get('location_lat')
-            location_lng = location.get('lng') or data.get('longitude') or data.get('location_lng')
+            location = data.get('location') or {}
+            if not isinstance(location, dict):
+                location = {}
+            location_lat = location.get('lat') if location.get('lat') is not None else (
+                data.get('latitude') if data.get('latitude') is not None else (
+                    data.get('location_lat') if data.get('location_lat') is not None else task.get('location_lat')
+                )
+            )
+            location_lng = location.get('lng') if location.get('lng') is not None else (
+                data.get('longitude') if data.get('longitude') is not None else (
+                    data.get('location_lng') if data.get('location_lng') is not None else task.get('location_lng')
+                )
+            )
             pickup_addr_val = (
                 data.get('pickup_address') or
                 data.get('pickupAddress') or
                 data.get('pickup_addr') or
                 data.get('from_address')
             )
-            location_address = pickup_addr_val or location.get('address') or data.get('address') or data.get('location_address') or ''
+            location_address = pickup_addr_val or location.get('address') or data.get('address') or data.get('location_address') or task.get('location_address') or ''
 
             drop_location = data.get('dropLocation') or data.get('drop_location') or {}
             if not isinstance(drop_location, dict):
@@ -3914,11 +3989,25 @@ def update_task(task_id):
                     drop_location_lat = {PH}, drop_location_lng = {PH}, drop_location_address = {PH},
                     price = {PH}, service_charge = {PH}
                 WHERE id = {PH}
-            ''', (data['title'], data['description'], data['category'],
+            ''', (title, description, category,
                   location_lat, location_lng, location_address,
                   drop_lat, drop_lng, drop_addr_val,
                   price, new_service_charge, task_id))
             conn.commit()
+
+        try:
+            old_price = float(task.get('price') or 0)
+            socketio.emit('task_updated', {
+                'task_id': task_id,
+                'title': title,
+                'category': category,
+                'price': price,
+                'previous_price': old_price,
+            })
+            if '_notify_task_updated_async' in globals():
+                _notify_task_updated_async(task_id, price, old_price)
+        except Exception as notify_err:
+            print(f"⚠️ task_updated notify error for {task_id}: {notify_err}")
 
         print(f"✅ Task {task_id} updated by user {request.user_id}")
         return jsonify({'success': True, 'message': 'Task updated successfully'})
@@ -10318,11 +10407,106 @@ import threading
 _notified_task_events = set()  # set of (int(task_id), str(user_id), notif_type)
 _notified_events_lock = threading.Lock()
 
+def _offer_radius_km_for_category(category):
+    """Return offer broadcast radius in km: 30km for Delivery/Transport/Moving, 10km otherwise."""
+    cat = str(category or '').lower().strip()
+    if cat in ('delivery', 'moving', 'transport', 'pickup'):
+        return 30.0
+    return 10.0
+
+
+def _extract_time_slot(description):
+    import re as _re_ts
+    if not description:
+        return ''
+    m = _re_ts.search(r'(?:•\s*)?Time Slot:\s*([^\n]+)', str(description), _re_ts.IGNORECASE)
+    return m.group(1).strip() if m else ''
+
+
+def _notify_task_updated_async(task_id, new_price, old_price):
+    """Send background task_updated FCM pushes to accepted helper & matched nearby candidates."""
+    import threading as _tu_thread
+
+    def _run():
+        try:
+            with get_db() as (_c, _):
+                _c.execute(
+                    f'SELECT id, posted_by, accepted_by, title, category, price, location_lat, location_lng '
+                    f'FROM tasks WHERE id = {PH}', (task_id,))
+                row = _c.fetchone()
+                t = dict_from_row(row) if row else None
+            if not t:
+                return
+            t_title = t.get('title') or 'Task'
+            cat_disp = t.get('category') or ''
+            radius_km = _offer_radius_km_for_category(cat_disp)
+            t_lat = t.get('location_lat')
+            t_lng = t.get('location_lng')
+            poster_id = t.get('posted_by')
+            accepted_id = t.get('accepted_by')
+
+            target_uids = set()
+            if accepted_id and str(accepted_id) != str(poster_id):
+                target_uids.add(str(accepted_id))
+
+            with get_db() as (_c, _):
+                _c.execute(f'''
+                    SELECT DISTINCT user_id FROM notifications
+                    WHERE task_id = {PH} AND notification_type IN ('skill_matched', 'nearby_task')
+                      AND user_id != {PH}
+                ''', (task_id, poster_id))
+                for r in _c.fetchall():
+                    target_uids.add(str(r[0]))
+
+                if t_lat is not None and t_lng is not None and len(target_uids) < 25:
+                    _c.execute(f'''
+                        SELECT id, last_lat, last_lng FROM users
+                        WHERE fcm_token IS NOT NULL
+                          AND kyc_status IN ('approved', 'verified')
+                          AND id != {PH}
+                          AND last_lat IS NOT NULL AND last_lng IS NOT NULL
+                    ''', (poster_id,))
+                    for u in _c.fetchall():
+                        ud = dict_from_row(u)
+                        try:
+                            if _haversine_km(float(t_lat), float(t_lng), float(ud['last_lat']), float(ud['last_lng'])) <= radius_km:
+                                target_uids.add(str(ud['id']))
+                        except Exception:
+                            pass
+
+            if float(new_price or 0) > float(old_price or 0):
+                n_title = 'Task Offer Increased! 📈'
+                n_body = f'"{t_title}" offer increased to ₹{int(float(new_price))}'
+            else:
+                n_title = 'Task Updated 🔔'
+                n_body = f'"{t_title}" details/offer updated (₹{int(float(new_price))})'
+
+            for uid in target_uids:
+                try:
+                    send_fcm_to_user(
+                        uid,
+                        n_title,
+                        n_body,
+                        data={
+                            'type': 'task_updated',
+                            'task_id': str(task_id),
+                            'title': str(t_title),
+                            'category': str(cat_disp),
+                            'price': str(new_price),
+                        },
+                        channel='workmate4u_main',
+                    )
+                except Exception:
+                    pass
+        except Exception as err:
+            print(f'[FCM] task_updated async error: {err}')
+
+    _tu_thread.Thread(target=_run, daemon=True).start()
+
+
 def _do_notify_skill_matched(task_id, poster_user_id):
-    """Send FCM skill_matched notifications for task_id to all users with matching
-    skills.  Runs in a daemon thread after task creation so notifications fire
-    regardless of client app version. Deduplicates against already-sent notifications
-    so users never receive duplicate FCM notifications. Returns count of users notified."""
+    """Send FCM + Socket.IO skill_matched notifications for task_id to verified helpers
+    whose skills match and who are within radius (10km general/repair/home/grocery, 30km delivery)."""
     import json as _nsj, datetime as _nsdt
 
     def _norm(v):
@@ -10391,7 +10575,8 @@ def _do_notify_skill_matched(task_id, poster_user_id):
     try:
         with get_db() as (cursor, _):
             cursor.execute(
-                f'SELECT id, posted_by, title, category, description, price '
+                f'SELECT id, posted_by, title, category, description, price, '
+                f'location_lat, location_lng, location_address '
                 f'FROM tasks WHERE id = {PH}', (task_id,))
             row = cursor.fetchone()
             task = dict_from_row(row) if row else None
@@ -10403,20 +10588,27 @@ def _do_notify_skill_matched(task_id, poster_user_id):
         cat_disp  = task.get('category', 'General')
         price     = task.get('price', 0)
         title_raw = task.get('title', '')
+        desc_raw  = task.get('description') or ''
+        t_lat     = task.get('location_lat')
+        t_lng     = task.get('location_lng')
+        t_addr    = task.get('location_address') or ''
+        radius_km = _offer_radius_km_for_category(cat)
+        time_slot = _extract_time_slot(desc_raw)
         search_text = ' '.join(filter(None, [
             _norm(cat), _norm(title_raw),
-            _norm(task.get('description') or ''),
+            _norm(desc_raw),
             _norm(cat_disp),
             ' '.join(sorted(_terms(cat))),
         ]))
 
         _ensure_bio_skills_columns()
+        _ensure_user_location_columns()
         _ensure_fcm_token_column()
         with get_db() as (cursor, _):
             cursor.execute(f'''
-                SELECT id, fcm_token, skills FROM users
-                WHERE fcm_token IS NOT NULL
-                  AND id != {PH}
+                SELECT id, fcm_token, skills, kyc_status, last_lat, last_lng FROM users
+                WHERE id != {PH}
+                  AND kyc_status IN ('approved', 'verified')
                   AND skills IS NOT NULL
                   AND skills NOT IN ({PH}, {PH}, {PH})
             ''', (poster_user_id, '[]', '', 'null'))
@@ -10433,15 +10625,36 @@ def _do_notify_skill_matched(task_id, poster_user_id):
         except Exception:
             _already_skill_notified = set()
 
-        print(f'[FCM] notify-skills task={task_id} cat={cat!r} '
+        print(f'[FCM] notify-skills task={task_id} cat={cat!r} radius={radius_km}km '
               f'search={search_text[:80]!r} candidates={len(candidates)}')
 
         notified = 0
+        matched_user_ids = []
         for user in candidates:
             try:
                 u_id_str = str(user['id'])
                 if u_id_str in _already_skill_notified:
                     continue
+
+                raw = user.get('skills', '[]')
+                user_skills = [s.lower() for s in (
+                    _nsj.loads(raw) if isinstance(raw, str) else (raw or []))]
+                matched = any(
+                    any(t and t in search_text for t in _terms(sk))
+                    for sk in user_skills
+                )
+                if not matched:
+                    continue
+
+                dist_km = None
+                if t_lat is not None and t_lng is not None:
+                    u_lat = user.get('last_lat')
+                    u_lng = user.get('last_lng')
+                    if u_lat is None or u_lng is None:
+                        continue
+                    dist_km = _haversine_km(float(t_lat), float(t_lng), float(u_lat), float(u_lng))
+                    if dist_km > radius_km:
+                        continue
 
                 # Thread-safe in-memory deduplication across concurrent threads/requests
                 evt_key = (int(task_id), u_id_str, 'skill_matched')
@@ -10452,18 +10665,8 @@ def _do_notify_skill_matched(task_id, poster_user_id):
                     if len(_notified_task_events) > 20000:
                         _notified_task_events.clear()
 
-                raw = user.get('skills', '[]')
-                user_skills = [s.lower() for s in (
-                    _nsj.loads(raw) if isinstance(raw, str) else (raw or []))]
-                matched = any(
-                    any(t and t in search_text for t in _terms(sk))
-                    for sk in user_skills
-                )
-                print(f'[FCM]   user={user["id"]} skills={user_skills} matched={matched}')
-                if not matched:
-                    continue
-
                 _already_skill_notified.add(u_id_str)
+                matched_user_ids.append(u_id_str)
                 n_title = '\U0001f4bc Task Matching Your Skills!'
                 n_body  = f'"{title_raw}" \u2014 \u20b9{price} \u2014 {cat_disp}'
                 _now = _nsdt.datetime.now(_nsdt.timezone.utc).isoformat()
@@ -10483,11 +10686,48 @@ def _do_notify_skill_matched(task_id, poster_user_id):
                 except Exception:
                     pass
                 if user.get('fcm_token'):
-                    send_fcm_to_user(user['id'], n_title, n_body,
-                                     data={'type': 'skill_matched',
-                                           'task_id': str(task_id)},
-                                     channel='workmate4u_matched')
+                    send_fcm_to_user(
+                        user['id'],
+                        n_title,
+                        n_body,
+                        data={
+                            'type': 'skill_matched',
+                            'task_id': str(task_id),
+                            'title': str(title_raw),
+                            'category': str(cat_disp),
+                            'description': str(desc_raw),
+                            'price': str(price),
+                            'address': str(t_addr),
+                            'lat': '' if t_lat is None else str(t_lat),
+                            'lng': '' if t_lng is None else str(t_lng),
+                            'time_slot': str(time_slot),
+                            'radius_km': str(radius_km),
+                            'posted_by': str(poster_user_id),
+                            'distance_km': '' if dist_km is None else f'{dist_km:.1f}',
+                        },
+                        channel='workmate4u_matched',
+                    )
                 notified += 1
+            except Exception:
+                pass
+
+        if matched_user_ids:
+            try:
+                socketio.emit('new_task_offer', {
+                    'task_id': str(task_id),
+                    'posted_by': str(poster_user_id),
+                    'title': str(title_raw),
+                    'category': str(cat_disp),
+                    'description': str(desc_raw),
+                    'price': float(price or 0),
+                    'address': str(t_addr),
+                    'lat': float(t_lat) if t_lat is not None else None,
+                    'lng': float(t_lng) if t_lng is not None else None,
+                    'time_slot': time_slot,
+                    'radius_km': radius_km,
+                    'target_user_ids': matched_user_ids,
+                    'require_verified_skill': True,
+                })
             except Exception:
                 pass
         print(f'[FCM] notify-skills task={task_id}: notified {notified} user(s)')
@@ -10498,15 +10738,15 @@ def _do_notify_skill_matched(task_id, poster_user_id):
 
 
 def _do_notify_nearby(task_id, poster_user_id):
-    """Send FCM nearby_task notifications for task_id to users within 2 km.
-    Skips users who already received a skill_matched or nearby_task push for the same task.
-    Returns count of users notified."""
+    """Send FCM nearby_task notifications for task_id to verified helpers within
+    radius (10km general/repair/home/grocery, 30km delivery).
+    Skips users who already received a skill_matched or nearby_task push for the same task."""
     import json as _nj, datetime as _dt
     try:
         with get_db() as (cursor, _):
             cursor.execute(
-                f'SELECT id, posted_by, title, category, price, '
-                f'location_lat, location_lng FROM tasks WHERE id = {PH}', (task_id,))
+                f'SELECT id, posted_by, title, category, description, price, '
+                f'location_lat, location_lng, location_address FROM tasks WHERE id = {PH}', (task_id,))
             row = cursor.fetchone()
             task = dict_from_row(row) if row else None
         if not task:
@@ -10522,15 +10762,19 @@ def _do_notify_nearby(task_id, poster_user_id):
 
         title_raw = task.get('title', '')
         cat_disp  = task.get('category', 'General')
+        desc_raw  = task.get('description') or ''
+        t_addr    = task.get('location_address') or ''
         price     = task.get('price', 0)
+        radius_km = _offer_radius_km_for_category(cat_disp)
+        time_slot = _extract_time_slot(desc_raw)
 
         _ensure_user_location_columns()
         _ensure_fcm_token_column()
         with get_db() as (cursor, _):
             cursor.execute(f'''
                 SELECT id, fcm_token, last_lat, last_lng FROM users
-                WHERE fcm_token IS NOT NULL
-                  AND id != {PH}
+                WHERE id != {PH}
+                  AND kyc_status IN ('approved', 'verified')
                   AND last_lat IS NOT NULL
                   AND last_lng IS NOT NULL
             ''', (poster_user_id,))
@@ -10547,6 +10791,7 @@ def _do_notify_nearby(task_id, poster_user_id):
             _already = set()
 
         notified = 0
+        nearby_uids = []
         for user in candidates:
             try:
                 u_id_str = str(user['id'])
@@ -10557,8 +10802,8 @@ def _do_notify_nearby(task_id, poster_user_id):
                 u_lng = user.get('last_lng')
                 if u_lat is None or u_lng is None:
                     continue
-                # Set 2 km radius for task near you notifications
-                if _haversine_km(t_lat, t_lng, float(u_lat), float(u_lng)) > 2.0:
+                dist_km = _haversine_km(t_lat, t_lng, float(u_lat), float(u_lng))
+                if dist_km > radius_km:
                     continue
 
                 # Thread-safe in-memory deduplication across concurrent threads/requests
@@ -10571,6 +10816,7 @@ def _do_notify_nearby(task_id, poster_user_id):
                         _notified_task_events.clear()
 
                 _already.add(u_id_str)
+                nearby_uids.append(u_id_str)
                 n_title = '\U0001f4cd New Task Near You!'
                 n_body  = f'"{title_raw}" \u2014 \u20b9{price} \u2014 {cat_disp}'
                 _now = _dt.datetime.now(_dt.timezone.utc).isoformat()
@@ -10589,10 +10835,48 @@ def _do_notify_nearby(task_id, poster_user_id):
                         _nconn.commit()
                 except Exception:
                     pass
-                send_fcm_to_user(user['id'], n_title, n_body,
-                                 data={'type': 'nearby_task', 'task_id': str(task_id)},
-                                 channel='workmate4u_matched')
+                if user.get('fcm_token'):
+                    send_fcm_to_user(
+                        user['id'],
+                        n_title,
+                        n_body,
+                        data={
+                            'type': 'nearby_task',
+                            'task_id': str(task_id),
+                            'title': str(title_raw),
+                            'category': str(cat_disp),
+                            'description': str(desc_raw),
+                            'price': str(price),
+                            'address': str(t_addr),
+                            'lat': str(t_lat),
+                            'lng': str(t_lng),
+                            'time_slot': str(time_slot),
+                            'radius_km': str(radius_km),
+                            'posted_by': str(poster_user_id),
+                            'distance_km': f'{dist_km:.1f}',
+                        },
+                        channel='workmate4u_matched',
+                    )
                 notified += 1
+            except Exception:
+                pass
+        if nearby_uids and str(cat_disp).lower() in ('delivery', 'moving', 'transport', 'pickup'):
+            try:
+                socketio.emit('new_task_offer', {
+                    'task_id': str(task_id),
+                    'posted_by': str(poster_user_id),
+                    'title': str(title_raw),
+                    'category': str(cat_disp),
+                    'description': str(desc_raw),
+                    'price': float(price or 0),
+                    'address': str(t_addr),
+                    'lat': float(t_lat),
+                    'lng': float(t_lng),
+                    'time_slot': time_slot,
+                    'radius_km': radius_km,
+                    'target_user_ids': nearby_uids,
+                    'require_verified_skill': False,
+                })
             except Exception:
                 pass
         print(f'[FCM] notify-nearby task={task_id}: notified {notified} user(s)')

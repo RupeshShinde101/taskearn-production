@@ -8,6 +8,10 @@ import 'providers/notification_provider.dart';
 import 'providers/task_provider.dart';
 import 'services/delivery_acceptance_monitor.dart';
 import 'services/notification_service.dart';
+import 'services/storage_service.dart';
+import 'services/task_offer_queue_service.dart';
+import 'services/time_slot_reminder_service.dart';
+import 'widgets/task_offer_overlay.dart';
 import 'screens/splash/splash_screen.dart';
 import 'screens/auth/login_screen.dart';
 import 'screens/auth/register_screen.dart';
@@ -26,6 +30,7 @@ import 'screens/wallet/wallet_screen.dart';
 import 'screens/profile/profile_screen.dart';
 import 'screens/profile/kyc_screen.dart';
 import 'screens/profile/physical_onboarding_screen.dart';
+import 'screens/profile/vehicle_verification_screen.dart';
 import 'screens/notifications/notifications_screen.dart';
 import 'screens/referral/referral_screen.dart';
 import 'screens/shell/main_shell.dart';
@@ -46,10 +51,12 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
   late final GoRouter _router;
   late final AppBackButtonDispatcher _backButtonDispatcher;
   AuthProvider? _authProvider;
+  TaskProvider? _taskProvider;
   StreamSubscription<Map<String, dynamic>>? _notifSub;
   StreamSubscription<Map<String, dynamic>>? _taskCompletedSub;
   StreamSubscription<Map<String, dynamic>>? _taskAcceptedSub;
   StreamSubscription<Map<String, dynamic>>? _taskCancelledSub;
+  StreamSubscription<Map<String, dynamic>>? _taskUpdatedSub;
   /// Navigation path deferred until the user is authenticated.
   /// Set when a notification tap arrives before auth is established.
   String? _pendingNavPath;
@@ -223,6 +230,24 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
             );
           },
         ),
+        GoRoute(
+          path: '/vehicle-verification',
+          builder: (_, state) {
+            final extra = state.extra as Map<String, dynamic>?;
+            return VehicleVerificationScreen(
+              initialSkills: (extra?['skills'] as List?)?.map((e) => e.toString()).toList(),
+            );
+          },
+        ),
+        GoRoute(
+          path: '/vehicle-registration',
+          builder: (_, state) {
+            final extra = state.extra as Map<String, dynamic>?;
+            return VehicleVerificationScreen(
+              initialSkills: (extra?['skills'] as List?)?.map((e) => e.toString()).toList(),
+            );
+          },
+        ),
       ],
     );
     _backButtonDispatcher = AppBackButtonDispatcher(_router);
@@ -260,6 +285,28 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
 
     // Listen to task cancellation events so task cache is immediately purged.
     final taskProvider = context.read<TaskProvider>();
+    if (_taskProvider != taskProvider) {
+      _taskProvider?.removeListener(_onTasksChanged);
+      _taskProvider = taskProvider;
+      _taskProvider!.addListener(_onTasksChanged);
+    }
+
+    _syncServicesWithAuth();
+
+    TimeSlotReminderService.instance.attach(
+      router: _router,
+      acceptedTasks: taskProvider.myAcceptedTasks,
+    );
+
+    _taskUpdatedSub ??= NotificationService.onTaskUpdated.stream.listen((data) {
+      final tid = data['task_id']?.toString() ?? '';
+      if (tid.isNotEmpty) {
+        unawaited(taskProvider.getTaskDetail(tid));
+      }
+      unawaited(taskProvider.fetchBrowseTasks(refresh: true));
+      unawaited(taskProvider.fetchMyTasks());
+    });
+
     _taskCancelledSub ??= NotificationService.onTaskCancelled.stream.listen((data) {
       final taskId = data['task_id']?.toString() ?? '';
       if (taskId.isNotEmpty) {
@@ -361,9 +408,16 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
       'task_verify_sent',
       'payment_released',
       'payment_received',
+      'time_slot_reminder',
     };
     // Notification types that map to the browse / detail view.
-    const matchedTypes = {'task_matched', 'matched_task', 'skill_matched', 'nearby_task'};
+    const matchedTypes = {
+      'task_matched',
+      'matched_task',
+      'skill_matched',
+      'nearby_task',
+      'task_updated',
+    };
     // Wallet-specific notification types that should open the wallet screen.
     const walletTypes = {
       'wallet_topup', 'wallet_credited',
@@ -458,8 +512,32 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
     }
   }
 
+  void _syncServicesWithAuth() {
+    final auth = _authProvider;
+    final tp = _taskProvider;
+    if (auth == null || tp == null) return;
+    TaskOfferQueueService.instance.attach(
+      user: auth.status == AuthStatus.authenticated ? auth.user : null,
+      isHelperMode: auth.isHelperMode,
+      authToken: StorageService.getToken(),
+      fetchTaskDetail: tp.getTaskDetail,
+      acceptTask: tp.acceptTask,
+      syncLocation: auth.updateUserLocation,
+      onAcceptedNavigate: (taskId) {
+        if (mounted) _router.push('/task-in-progress/$taskId');
+      },
+    );
+  }
+
+  void _onTasksChanged() {
+    final tp = _taskProvider;
+    if (tp == null) return;
+    TimeSlotReminderService.instance.updateAcceptedTasks(tp.myAcceptedTasks);
+  }
+
   void _onAuthChanged() {
     _router.refresh();
+    _syncServicesWithAuth();
     // Navigate to a deferred notification destination now that auth is ready.
     if (_authProvider?.status == AuthStatus.authenticated &&
         _pendingNavPath != null) {
@@ -474,10 +552,12 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
   @override
   void dispose() {
     _authProvider?.removeListener(_onAuthChanged);
+    _taskProvider?.removeListener(_onTasksChanged);
     _notifSub?.cancel();
     _taskCompletedSub?.cancel();
     _taskAcceptedSub?.cancel();
     _taskCancelledSub?.cancel();
+    _taskUpdatedSub?.cancel();
     super.dispose();
   }
 
@@ -492,6 +572,19 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
       routeInformationParser: _router.routeInformationParser,
       routerDelegate: _router.routerDelegate,
       backButtonDispatcher: _backButtonDispatcher,
+      builder: (context, child) {
+        return Stack(
+          children: [
+            if (child != null) child,
+            const Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: TaskOfferOverlay(),
+            ),
+          ],
+        );
+      },
     );
   }
 }

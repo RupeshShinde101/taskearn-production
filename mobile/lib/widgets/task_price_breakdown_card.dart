@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'wallet_balance_guard.dart';
 
 /// Represents a single itemized row inside the task price breakdown.
 class PriceBreakdownItem {
@@ -304,6 +305,16 @@ class TaskPriceBreakdownCard extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            kPlatformFeeExclusionNote,
+            style: TextStyle(
+              fontSize: 10.5,
+              color: Color(0xFF64748B),
+              fontWeight: FontWeight.w500,
+              height: 1.35,
             ),
           ),
           const SizedBox(height: 10),

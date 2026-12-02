@@ -9,6 +9,7 @@ import '../../widgets/price_boost_slider_card.dart';
 import '../../widgets/profile_mode_switch_dialog.dart';
 import '../../widgets/task_price_breakdown_card.dart';
 import '../../widgets/vehicle_task_posting_dialog.dart';
+import '../../widgets/wallet_balance_guard.dart';
 import 'vehicle_selection_screen.dart';
 
 /// Screen 3: Price Breakdown and Final Task Confirmation.
@@ -74,6 +75,10 @@ class _DeliveryPriceBreakdownScreenState extends State<DeliveryPriceBreakdownScr
 
     final estimatedFare = widget.selectedVehicle.calculatePrice(widget.distanceKm);
     final totalBudget = estimatedFare + _priceBoost;
+    if (!await ensureSufficientWalletBalance(context, taskValue: totalBudget)) {
+      return;
+    }
+    if (!mounted) return;
     final title = _autoTitle();
     final description = _autoDescription();
 

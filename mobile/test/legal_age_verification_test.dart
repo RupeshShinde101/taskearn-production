@@ -114,7 +114,10 @@ void main() {
           child: const MaterialApp(home: LoginScreen()),
         ),
       );
-      expect(find.textContaining('18+ Adults Only'), findsOneWidget);
+      expect(
+        find.textContaining(RegExp(r'18\+ Adults Only', caseSensitive: false)),
+        findsOneWidget,
+      );
       expect(find.text('Terms & Conditions'), findsOneWidget);
       expect(find.text('Privacy Policy'), findsOneWidget);
 
@@ -124,7 +127,10 @@ void main() {
           child: const MaterialApp(home: RegisterScreen()),
         ),
       );
-      expect(find.textContaining('18+ Adults Only'), findsOneWidget);
+      expect(
+        find.textContaining(RegExp(r'18\+ Adults Only', caseSensitive: false)),
+        findsOneWidget,
+      );
 
       // Expand email form to verify 18+ DOB label and checkboxes
       await tester.tap(find.text('Register with email instead'));

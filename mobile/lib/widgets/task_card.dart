@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
+import '../models/home_service_option.dart';
 import '../models/task.dart';
 import '../services/location_service.dart';
 import '../theme/app_theme.dart';
@@ -56,11 +57,25 @@ class TaskCard extends StatelessWidget {
     return null;
   }
 
+  String? _resolveTimeSlot() {
+    final home = HomeBookingDetails.tryParse(task.description, task.category);
+    if (home != null && !home.isWeightBased && home.timeRange.trim().isNotEmpty) {
+      return home.timeRange.trim();
+    }
+    final m = RegExp(
+      r'(?:•\s*)?Time Slot:\s*([^\n]+)',
+      caseSensitive: false,
+    ).firstMatch(task.description);
+    final raw = m?.group(1)?.trim() ?? '';
+    return raw.isNotEmpty ? raw : null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final categoryLabel = TaskCategory.labelFor(task.category);
     final cleanTitle = Task.unescapeHtml(task.title).trim();
     final distanceText = _formatDistanceOnly();
+    final timeSlot = _resolveTimeSlot();
 
     return Card(
       color: cardColor,
@@ -155,38 +170,72 @@ class TaskCard extends StatelessWidget {
                 ],
               ),
 
-              // Bottom pill: Distance only (no address/location text, zero cropping)
-              if (distanceText != null) ...[
+              // Bottom pills: Distance + Time Slot (when scheduled)
+              if (distanceText != null || timeSlot != null) ...[
                 const SizedBox(height: 10),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.92),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFFCBD5E1)),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.near_me_rounded,
-                        size: 14,
-                        color: Color(0xFF2563EB),
-                      ),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          distanceText,
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF0F172A),
-                          ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    if (distanceText != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.92),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFCBD5E1)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.near_me_rounded,
+                              size: 14,
+                              color: Color(0xFF2563EB),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              distanceText,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
-                  ),
+                    if (timeSlot != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF7EE),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFFED7AA)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.schedule_rounded,
+                              size: 14,
+                              color: Color(0xFFEA580C),
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              timeSlot,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF9A3412),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
                 ),
               ],
             ],

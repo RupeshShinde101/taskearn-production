@@ -89,9 +89,47 @@ class DeliveryAcceptanceMonitor {
       context: liveCtx,
       taskId: taskId,
       taskTitle: latestTask.title,
+      taskDescription: latestTask.description,
+      taskCategory: latestTask.category,
+      taskAddress: latestTask.address,
+      taskLat: latestTask.latitude,
+      taskLng: latestTask.longitude,
       currentBudget: baseBudget,
       serviceCharge: latestTask.serviceCharge ?? 0.0,
     );
+  }
+
+  /// Builds the task-update payload sent when the poster boosts an unaccepted
+  /// delivery task so backends requiring title/description/category succeed.
+  static Map<String, dynamic> buildBoostUpdatePayload({
+    required double newBudget,
+    String? taskTitle,
+    String? taskDescription,
+    String? taskCategory,
+    String? taskAddress,
+    double? taskLat,
+    double? taskLng,
+    double serviceCharge = 0.0,
+  }) {
+    final title = (taskTitle ?? '').trim();
+    final desc = (taskDescription ?? '').trim();
+    final cat = (taskCategory ?? '').trim();
+    final addr = (taskAddress ?? '').trim();
+    return {
+      if (title.isNotEmpty) 'title': title,
+      if (desc.isNotEmpty) 'description': desc,
+      if (cat.isNotEmpty) 'category': cat,
+      'price': newBudget,
+      'budget': newBudget,
+      if (addr.isNotEmpty) 'address': addr,
+      if (taskLat != null && taskLng != null)
+        'location': {
+          'lat': taskLat,
+          'lng': taskLng,
+          if (addr.isNotEmpty) 'address': addr,
+        },
+      if (serviceCharge > 0) 'service_charge': serviceCharge,
+    };
   }
 
   static Future<void> showIncreasePriceBottomSheet({
@@ -99,6 +137,11 @@ class DeliveryAcceptanceMonitor {
     required String taskId,
     required String taskTitle,
     required double currentBudget,
+    String? taskDescription,
+    String? taskCategory,
+    String? taskAddress,
+    double? taskLat,
+    double? taskLng,
     double serviceCharge = 0.0,
   }) async {
     double selectedBoost = 20.0;
@@ -168,22 +211,26 @@ class DeliveryAcceptanceMonitor {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 const Text(
-                                  'No one is accepting your task yet',
+                                  'No helper accepted yet',
                                   style: TextStyle(
                                     fontSize: 15.5,
                                     fontWeight: FontWeight.w800,
                                     color: Color(0xFF0F172A),
                                   ),
                                 ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  '59s elapsed for "$taskTitle". Increase task value by ₹10–₹50 to attract delivery partners faster.',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: Color(0xFF7C2D12),
-                                    height: 1.35,
+                                if (taskTitle.trim().isNotEmpty) ...[
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    taskTitle.trim(),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF7C2D12),
+                                    ),
                                   ),
-                                ),
+                                ],
                               ],
                             ),
                           ),
@@ -197,7 +244,7 @@ class DeliveryAcceptanceMonitor {
                       minBoost: 10.0,
                       maxBoost: 50.0,
                       title: 'Increase Task Price',
-                      subtitle: 'Slide from +₹10 up to +₹50',
+                      subtitle: '',
                       onBoostChanged: (val) {
                         setSheetState(() => selectedBoost = val);
                       },
@@ -236,12 +283,41 @@ class DeliveryAcceptanceMonitor {
                                 : () async {
                                     setSheetState(() => saving = true);
                                     final tp = context.read<TaskProvider>();
-                                    final ok = await tp.updateTask(taskId, {
-                                      'price': newBudget,
-                                      'budget': newBudget,
-                                      if (serviceCharge > 0)
-                                        'service_charge': serviceCharge,
-                                    });
+                                    var resolvedTitle = taskTitle;
+                                    var resolvedDesc = taskDescription;
+                                    var resolvedCat = taskCategory;
+                                    var resolvedAddr = taskAddress;
+                                    var resolvedLat = taskLat;
+                                    var resolvedLng = taskLng;
+                                    if ((resolvedDesc == null ||
+                                            resolvedDesc.trim().isEmpty) ||
+                                        (resolvedCat == null ||
+                                            resolvedCat.trim().isEmpty)) {
+                                      final fetched =
+                                          await tp.getTaskDetail(taskId);
+                                      if (fetched != null) {
+                                        if (resolvedTitle.trim().isEmpty) {
+                                          resolvedTitle = fetched.title;
+                                        }
+                                        resolvedDesc ??= fetched.description;
+                                        resolvedCat ??= fetched.category;
+                                        resolvedAddr ??= fetched.address;
+                                        resolvedLat ??= fetched.latitude;
+                                        resolvedLng ??= fetched.longitude;
+                                      }
+                                    }
+                                    final payload = buildBoostUpdatePayload(
+                                      newBudget: newBudget,
+                                      taskTitle: resolvedTitle,
+                                      taskDescription: resolvedDesc,
+                                      taskCategory: resolvedCat,
+                                      taskAddress: resolvedAddr,
+                                      taskLat: resolvedLat,
+                                      taskLng: resolvedLng,
+                                      serviceCharge: serviceCharge,
+                                    );
+                                    final ok =
+                                        await tp.updateTask(taskId, payload);
                                     if (!sheetCtx.mounted) return;
                                     Navigator.of(sheetCtx).pop();
                                     if (context.mounted) {

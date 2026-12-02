@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart';
+import '../../services/storage_service.dart';
 import '../../utils/legal_constants.dart';
 import '../../widgets/gradient_button.dart';
 
@@ -23,6 +24,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _obscure = true;
   bool _agreeTerms = false;
   bool _agreePrivacy = false;
+  bool _agreeLocationConsent = false;
   DateTime? _dob;
   bool _showEmailForm = false; // email form hidden until user taps "Register with email"
 
@@ -76,6 +78,18 @@ class _RegisterScreenState extends State<RegisterScreen> {
       );
       return;
     }
+    if (!_agreeLocationConsent) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Please consent to location tracking for nearby task matching (10 km / 30 km) & active tasks'),
+        ),
+      );
+      return;
+    }
+
+    await StorageService.setBool('location_tracking_consent', true);
+    if (!mounted) return;
 
     final auth = context.read<AuthProvider>();
     final ok = await auth.register(
@@ -599,6 +613,48 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                             color: Color(0xFF475569)),
                                       ),
                                     ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          // ── Location Tracking Consent ─────────────────
+                          GestureDetector(
+                            onTap: () => setState(() =>
+                                _agreeLocationConsent = !_agreeLocationConsent),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  width: 20,
+                                  height: 20,
+                                  decoration: BoxDecoration(
+                                    color: _agreeLocationConsent
+                                        ? const Color(0xFF6366F1)
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(4),
+                                    border: Border.all(
+                                      color: _agreeLocationConsent
+                                          ? const Color(0xFF6366F1)
+                                          : const Color(0xFFCBD5E1),
+                                      width: 1.5,
+                                    ),
+                                  ),
+                                  child: _agreeLocationConsent
+                                      ? const Icon(
+                                          Icons.check_rounded,
+                                          color: Colors.white,
+                                          size: 13)
+                                      : null,
+                                ),
+                                const SizedBox(width: 10),
+                                const Expanded(
+                                  child: Text(
+                                    'I consent to GPS location tracing to match Helpers within 10 km (30 km for Delivery) of posted tasks and enable live active-task tracking.',
+                                    style: TextStyle(
+                                        fontSize: 12.5,
+                                        color: Color(0xFF475569)),
                                   ),
                                 ),
                               ],

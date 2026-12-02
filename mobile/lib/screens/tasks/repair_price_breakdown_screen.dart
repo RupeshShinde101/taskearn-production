@@ -11,6 +11,7 @@ import '../../utils/task_validation.dart';
 import '../../widgets/home_service_configurator.dart';
 import '../../widgets/profile_mode_switch_dialog.dart';
 import '../../widgets/task_posted_success_dialog.dart';
+import '../../widgets/wallet_balance_guard.dart';
 
 /// Step 2 of 2 for all Repair child categories:
 /// Simple Pricing screen showing service pricing, short included points,
@@ -465,6 +466,10 @@ class _RepairPriceBreakdownScreenState
     }
 
     final visitPrice = _servicePrice();
+    if (!await ensureSufficientWalletBalance(context, taskValue: visitPrice)) {
+      return;
+    }
+    if (!mounted) return;
     final taskData = <String, dynamic>{
       'title': title,
       'description': description,
@@ -936,6 +941,16 @@ class _RepairPriceBreakdownScreenState
                   ),
                 ),
               ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            kPlatformFeeExclusionNote,
+            style: TextStyle(
+              fontSize: 10.5,
+              color: Color(0xFF64748B),
+              fontWeight: FontWeight.w500,
+              height: 1.35,
             ),
           ),
           const SizedBox(height: 12),

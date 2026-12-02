@@ -28,7 +28,6 @@ class EditTaskScreen extends StatefulWidget {
 
 class _EditTaskScreenState extends State<EditTaskScreen> {
   final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _titleCtrl;
   late final TextEditingController _addressCtrl;
   late final TextEditingController _pickupAddrCtrl;
   late final TextEditingController _dropAddrCtrl;
@@ -73,7 +72,6 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
   void initState() {
     super.initState();
     final t = widget.task;
-    _titleCtrl = TextEditingController(text: Task.unescapeHtml(t.title));
     _selectedCategory = Task.unescapeHtml(t.category);
 
     if (_isHomeService) {
@@ -161,7 +159,6 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
     _pickupDebounce?.cancel();
     _dropDebounce?.cancel();
     _addressDebounce?.cancel();
-    _titleCtrl.dispose();
     _addressCtrl.dispose();
     _pickupAddrCtrl.dispose();
     _dropAddrCtrl.dispose();
@@ -542,7 +539,9 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
     }
 
     final data = {
-      'title': _titleCtrl.text.trim(),
+      'title': Task.unescapeHtml(widget.task.title).trim().isNotEmpty
+          ? Task.unescapeHtml(widget.task.title).trim()
+          : TaskCategory.labelFor(_selectedCategory),
       'description': updatedDescription,
       'category': _selectedCategory,
       'price': budget,
@@ -790,59 +789,7 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // ── 1. Task Title (Unified Card) ──────────────────────────
-              _buildCardSection(
-                icon: Icons.edit_note_rounded,
-                iconColor: const Color(0xFF2563EB),
-                iconBg: const Color(0xFFEFF6FF),
-                title: 'Task Title',
-                subtitle: 'Give your task a clear, descriptive title',
-                child: TextFormField(
-                  controller: _titleCtrl,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF0F172A),
-                  ),
-                  decoration: InputDecoration(
-                    hintText: 'e.g. Deliver cookies to office',
-                    hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 14),
-                    prefixIcon: const Icon(Icons.title_rounded, color: Color(0xFF2563EB), size: 20),
-                    suffixIcon: _titleCtrl.text.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear_rounded, size: 18, color: Color(0xFF94A3B8)),
-                            onPressed: () {
-                              _titleCtrl.clear();
-                              setState(() {});
-                            },
-                          )
-                        : null,
-                    filled: true,
-                    fillColor: const Color(0xFFF8FAFC),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: Color(0xFF2563EB), width: 1.5),
-                    ),
-                  ),
-                  validator: (v) => (v == null || v.trim().length < 5)
-                      ? 'Title must be at least 5 characters'
-                      : null,
-                  onChanged: (_) => setState(() {}),
-                ),
-              ),
-
-              const SizedBox(height: 14),
-
-              // ── 2. Pickup and Drop Location with Distance ───────────────
+              // ── 1. Pickup and Drop Location with Distance ───────────────
               if (_isDelivery) ...[
                 _buildCardSection(
                   icon: Icons.route_rounded,

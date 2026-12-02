@@ -11,6 +11,7 @@ import '../../theme/app_theme.dart';
 import '../../utils/task_validation.dart';
 import '../../widgets/profile_mode_switch_dialog.dart';
 import '../../widgets/task_posted_success_dialog.dart';
+import '../../widgets/wallet_balance_guard.dart';
 import 'grocery_shopping_location_screen.dart';
 
 /// Step 4 of 4 for Grocery & Shopping child categories:
@@ -363,6 +364,10 @@ class _GroceryShoppingPriceBreakdownScreenState
     }
 
     final budget = _taskBudget;
+    if (!await ensureSufficientWalletBalance(context, taskValue: budget)) {
+      return;
+    }
+    if (!mounted) return;
     final taskData = <String, dynamic>{
       'title': title,
       'description': description,
@@ -767,6 +772,16 @@ class _GroceryShoppingPriceBreakdownScreenState
                   ),
                 ),
               ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            kPlatformFeeExclusionNote,
+            style: TextStyle(
+              fontSize: 10.5,
+              color: Color(0xFF64748B),
+              fontWeight: FontWeight.w500,
+              height: 1.35,
             ),
           ),
           const SizedBox(height: 12),

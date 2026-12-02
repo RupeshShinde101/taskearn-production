@@ -22,6 +22,7 @@ import '../../widgets/profile_mode_switch_dialog.dart';
 import '../../widgets/task_price_breakdown_card.dart';
 import '../../widgets/task_posted_success_dialog.dart';
 import '../../widgets/vehicle_task_posting_dialog.dart';
+import '../../widgets/wallet_balance_guard.dart';
 import '../../utils/task_validation.dart';
 import 'delivery_location_sheet.dart';
 import 'grocery_shopping_location_screen.dart';
@@ -43,19 +44,43 @@ class PostTaskScreen extends StatefulWidget {
 
 class _PostTaskScreenState extends State<PostTaskScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _titleCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
   final _budgetCtrl = TextEditingController();
   final _budgetFieldKey = GlobalKey<FormFieldState<String>>();
 
   // FocusNodes so we can jump cursor to the first invalid field
-  final _titleFocus   = FocusNode();
   final _descFocus    = FocusNode();
   final _budgetFocus  = FocusNode();
   final _pickupFocus  = FocusNode();
   final _dropFocus    = FocusNode();
   final _addressFocus = FocusNode();
   final _addressCtrl = TextEditingController();
+
+  String _buildAutoTaskTitle() {
+    final label = TaskCategory.labelFor(_selectedCategory);
+    if (Task.isRepairCategory(_selectedCategory)) {
+      return Task.repairVisitTitle(_selectedCategory);
+    }
+    if ((_selectedCategory == 'groceries' || _selectedCategory == 'grocery') &&
+        (_selectedGroceryStoreName ?? '').trim().isNotEmpty) {
+      return '$label from ${_selectedGroceryStoreName!.trim()}';
+    }
+    if (_isDelivery) {
+      final drop = _dropAreaCtrl.text.trim().isNotEmpty
+          ? _dropAreaCtrl.text.trim()
+          : _dropAddrCtrl.text.trim();
+      if (drop.isNotEmpty) {
+        final shortDrop = drop.split(',').first.trim();
+        if (shortDrop.isNotEmpty) return '$label to $shortDrop';
+      }
+      return '$label Task';
+    }
+    final area = _areaCtrl.text.trim();
+    if (area.isNotEmpty) {
+      return '$label in $area';
+    }
+    return '$label Service';
+  }
 
   // Search autocomplete state
   Timer? _pickupDebounce;
@@ -145,7 +170,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     if (!mounted || !_isFreelancer) return;
     final det = Task.suggestFreelancerFromDetails(
       _selectedCategory,
-      title: _titleCtrl.text,
+      title: _buildAutoTaskTitle(),
       description: _descCtrl.text,
     );
     final wasAutoOrEmpty = _budgetCtrl.text.trim().isEmpty ||
@@ -302,7 +327,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       _freelancerManualScope = false;
       final det = Task.suggestFreelancerFromDetails(
         categoryId,
-        title: _titleCtrl.text,
+        title: _buildAutoTaskTitle(),
         description: _descCtrl.text,
       );
       _freelancerPricingMode = det.mode;
@@ -1350,8 +1375,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         ),
         builder: (_) => GroceryShoppingLocationScreen(
           category: category,
-          initialTitle:
-              _titleCtrl.text.trim().isNotEmpty ? _titleCtrl.text.trim() : null,
+          initialTitle: null,
           initialDropAddress: _dropAddrCtrl.text.trim().isNotEmpty
               ? _dropAddrCtrl.text.trim()
               : null,
@@ -1374,8 +1398,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       MaterialPageRoute(
         builder: (_) => RepairLocationScreen(
           category: category,
-          initialTitle:
-              _titleCtrl.text.trim().isNotEmpty ? _titleCtrl.text.trim() : null,
+          initialTitle: null,
           initialAddress: _addressCtrl.text.trim().isNotEmpty
               ? _addressCtrl.text.trim()
               : null,
@@ -1401,7 +1424,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
   void initState() {
     super.initState();
     _savedLocations = StorageService.getSavedLocations();
-    _titleCtrl.addListener(_onFreelancerDetailsChanged);
     _additionalNotesCtrl.addListener(_compileDescriptionFromForm);
     _additionalNotesCtrl.addListener(_onFreelancerDetailsChanged);
     _areaCtrl.addListener(_onLocationAreaChanged);
@@ -1483,7 +1505,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
 
   @override
   void dispose() {
-    _titleCtrl.removeListener(_onFreelancerDetailsChanged);
     _additionalNotesCtrl.removeListener(_compileDescriptionFromForm);
     _additionalNotesCtrl.removeListener(_onFreelancerDetailsChanged);
     _areaCtrl.removeListener(_onLocationAreaChanged);
@@ -1500,10 +1521,8 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     }
     _additionalNotesCtrl.dispose();
     _additionalNotesFocus.dispose();
-    _titleCtrl.dispose();
     _descCtrl.dispose();
     _budgetCtrl.dispose();
-    _titleFocus.dispose();
     _descFocus.dispose();
     _budgetFocus.dispose();
     _pickupDebounce?.cancel();
@@ -3049,10 +3068,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
   }
 
   /// Returns a rejection reason string if content is flagged, or null if OK.
-  // ─── Task title validation: ban gibberish + bad/illegal words ──────────────
-  static String? _validateTaskTitle(String? value) =>
-      TaskValidation.validateTaskTitle(value);
-
   static String? _checkBannedContent(String title, String description) =>
       TaskValidation.checkBannedContent(title, description);
 
@@ -3063,31 +3078,13 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       _syncAutoBudget(autoGroceryBudget);
     }
     _compileDescriptionFromForm();
+    final autoTitle = _buildAutoTaskTitle();
     if (Task.isRepairCategory(_selectedCategory)) {
       _syncAutoBudget(Task.fixedVisitPriceForRepairCategory(_selectedCategory));
       if (_descCtrl.text.trim().isEmpty || _descCtrl.text.trim().length < 10) {
         final visitTitle = Task.repairVisitTitle(_selectedCategory);
-        final titleText = _titleCtrl.text.trim().isNotEmpty
-            ? _titleCtrl.text.trim()
-            : '$visitTitle service requested';
-        _descCtrl.text = '• Service: $visitTitle\n• Details: $titleText\n• Materials/Parts: Paid separately by task poster on actual bill';
+        _descCtrl.text = '• Service: $visitTitle\n• Details: $visitTitle service requested\n• Materials/Parts: Paid separately by task poster on actual bill';
       }
-    }
-
-    // Always re-check title on every submit click (not relying on form cache)
-    final titleErr = _validateTaskTitle(_titleCtrl.text);
-    if (titleErr != null) {
-      _safeScrollToTop();
-      WidgetsBinding.instance
-          .addPostFrameCallback((_) => _titleFocus.requestFocus());
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(titleErr),
-        backgroundColor: AppColors.danger,
-        duration: const Duration(seconds: 3),
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ));
-      return;
     }
 
     if (!_formKey.currentState!.validate()) {
@@ -3095,15 +3092,8 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       _safeScrollToTop();
       final missing = <String>[];
       FocusNode? firstInvalidFocus;
-      if (_titleCtrl.text.trim().length < 5) {
-        missing.add('Task Title');
-        firstInvalidFocus ??= _titleFocus;
-      }
       if (!Task.isRepairCategory(_selectedCategory) && _descCtrl.text.trim().length < 10) {
-        final fallbackTitle = _titleCtrl.text.trim().isNotEmpty
-            ? _titleCtrl.text.trim()
-            : TaskCategory.labelFor(_selectedCategory);
-        _descCtrl.text = '$fallbackTitle (${TaskCategory.labelFor(_selectedCategory)} task)';
+        _descCtrl.text = '$autoTitle (${TaskCategory.labelFor(_selectedCategory)} task)';
       }
       final budget = double.tryParse(_budgetCtrl.text);
       if (budget == null || budget <= 0) {
@@ -3153,7 +3143,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     }
 
     // ── Client-side banned keyword check ────────────────────────────────────
-    final bannedResult = _checkBannedContent(_titleCtrl.text, _descCtrl.text);
+    final bannedResult = _checkBannedContent(autoTitle, _descCtrl.text);
     if (bannedResult != null) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -3483,6 +3473,15 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     );
     if (confirm != true || !mounted) return;
 
+    final taskBudgetForWalletCheck = double.tryParse(_budgetCtrl.text) ?? 0.0;
+    if (!await ensureSufficientWalletBalance(
+      context,
+      taskValue: taskBudgetForWalletCheck,
+    )) {
+      return;
+    }
+    if (!mounted) return;
+
     setState(() => _loading = true);
 
     // Build the address field: for freelancer tasks remote/online; for delivery combine pickup + drop.
@@ -3508,7 +3507,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     }
 
     final taskData = {
-      'title': _titleCtrl.text.trim(),
+      'title': autoTitle,
       'description': _descCtrl.text.trim(),
       'category': _selectedCategory,
       'price': double.tryParse(_budgetCtrl.text) ?? 0,
@@ -3598,7 +3597,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         vehicleType: vehicleType,
         budget: postedBudget,
         distanceKm: _calculatedDistanceKm,
-        customTitle: _titleCtrl.text.trim(),
+        customTitle: autoTitle,
         onPostTask: () async {
           final ok = await taskProvider.postTask(taskData);
           if (ok) {
@@ -3645,9 +3644,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     if (ok) {
       final provider = context.read<TaskProvider>();
       final createdTaskId = provider.lastCreatedTaskId;
-      final postedTitle = _titleCtrl.text.trim().isNotEmpty
-          ? _titleCtrl.text.trim()
-          : 'New Task';
+      final postedTitle = autoTitle;
       final postedBudget = double.tryParse(_budgetCtrl.text) ?? 0.0;
 
       await TaskPostedSuccessDialog.show(
@@ -3755,9 +3752,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     if (Task.isRepairCategory(_selectedCategory)) {
       final visitTitle = Task.repairVisitTitle(_selectedCategory);
       lines.add('• Service: $visitTitle');
-      if (_titleCtrl.text.trim().isNotEmpty) {
-        lines.add('• Details: ${_titleCtrl.text.trim()}');
-      }
       lines.add('• Materials/Parts: Paid separately by task poster on actual bill');
     }
     if (_selectedCategory == 'groceries' || _selectedCategory == 'grocery') {
@@ -4883,7 +4877,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       units: _freelancerUnits,
       hourlyRate: _freelancerHourlyRate,
       hours: _freelancerHours,
-      title: _titleCtrl.text,
+      title: _buildAutoTaskTitle(),
       description: _descCtrl.text,
     );
     final headerText = _isFreelancer
@@ -5104,129 +5098,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     );
   }
 
-  Widget _buildTaskTitleInput() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: const Color(0xFFEAF2FF),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Icon(Icons.edit_note_rounded, color: Color(0xFF2563EB), size: 19),
-            ),
-            const SizedBox(width: 8),
-            const Expanded(
-              child: Text(
-                'Task Title',
-                style: TextStyle(
-                  fontSize: 18.5,
-                  fontWeight: FontWeight.w800,
-                  color: Color(0xFF102A56),
-                  letterSpacing: -0.2,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        AnimatedBuilder(
-          animation: _titleFocus,
-          builder: (context, child) {
-            final hasFocus = _titleFocus.hasFocus;
-            return AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: hasFocus
-                      ? const Color(0xFF2563EB)
-                      : const Color(0xFFE5EDF7),
-                  width: hasFocus ? 1.5 : 1.2,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: hasFocus
-                        ? const Color(0xFF2563EB).withValues(alpha: 0.08)
-                        : const Color(0xFF102A56).withValues(alpha: 0.04),
-                    blurRadius: hasFocus ? 14 : 10,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              child: child,
-            );
-          },
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFDCEBFF),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                alignment: Alignment.center,
-                child: const Text(
-                  'T',
-                  style: TextStyle(
-                    color: Color(0xFF2563EB),
-                    fontWeight: FontWeight.w800,
-                    fontSize: 17,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: TextFormField(
-                  controller: _titleCtrl,
-                  focusNode: _titleFocus,
-                  textCapitalization: TextCapitalization.sentences,
-                  textInputAction: TextInputAction.next,
-                  style: const TextStyle(
-                    color: Color(0xFF102A56),
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  decoration: const InputDecoration(
-                    filled: false,
-                    isDense: true,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    errorBorder: InputBorder.none,
-                    focusedErrorBorder: InputBorder.none,
-                    disabledBorder: InputBorder.none,
-                    hintText: 'Task Title',
-                    hintStyle: TextStyle(
-                      color: Color(0xFF94A3B8),
-                      fontSize: 15,
-                      fontWeight: FontWeight.w500,
-                    ),
-                    errorStyle: TextStyle(
-                      color: AppColors.danger,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                    ),
-                    contentPadding: EdgeInsets.symmetric(vertical: 12),
-                  ),
-                  validator: _validateTaskTitle,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
   Widget _buildCategoryCard({
     required String label,
     required String groupName,
@@ -5251,7 +5122,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
             initialPickupLocation: _pickupLocation,
             initialDropAddress: _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
             initialDropLocation: _dropLocation,
-            initialTitle: _titleCtrl.text.isNotEmpty ? _titleCtrl.text : null,
+            initialTitle: null,
           );
           return;
         }
@@ -8882,8 +8753,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                       initialDropAddress:
                           _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
                       initialDropLocation: _dropLocation,
-                      initialTitle:
-                          _titleCtrl.text.isNotEmpty ? _titleCtrl.text : null,
+                      initialTitle: null,
                     );
                   } else if (Task.isGroceryOrShoppingCategory(_selectedCategory)) {
                     final cat = TaskCategory.all.firstWhere(
@@ -8951,8 +8821,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _buildTaskTitleInput(),
-                      const SizedBox(height: 18),
                       _buildCategorySection(),
                       if (_selectedCategory == 'delivery' ||
                           _selectedCategory == 'moving') ...[

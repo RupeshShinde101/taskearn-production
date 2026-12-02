@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/legal_constants.dart';
+import '../../widgets/document_camera_screen.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/verification_cooldown_banner.dart';
 
@@ -30,18 +31,90 @@ class _KycScreenState extends State<KycScreen> {
     super.dispose();
   }
 
+  String _docLabel({required bool isFront}) {
+    final docName = _docType == 'aadhaar'
+        ? 'Aadhaar Card'
+        : _docType == 'voter_id'
+            ? 'Voter ID'
+            : 'PAN Card';
+    return '${isFront ? 'Front' : 'Back'} of $docName';
+  }
+
   Future<void> _pickImage({required bool isFront}) async {
-    final picker = ImagePicker();
-    final file = await picker.pickImage(
-      source: ImageSource.gallery,
-      imageQuality: 80,
+    final label = _docLabel(isFront: isFront);
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (modalCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Capture $label',
+                style:
+                    const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Standard ID Card Frame (1.59:1)',
+                style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0xFFEFF6FF),
+                  child: Icon(Icons.camera_alt_outlined,
+                      color: AppColors.primary),
+                ),
+                title: const Text('Take Photo with ID Frame Camera'),
+                subtitle:
+                    const Text('Locked Aadhaar / PAN / ID card aspect ratio'),
+                onTap: () => Navigator.pop(modalCtx, ImageSource.camera),
+              ),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0xFFEFF6FF),
+                  child: Icon(Icons.photo_library_outlined,
+                      color: AppColors.primary),
+                ),
+                title: const Text('Choose from Gallery'),
+                subtitle: const Text('Auto-fitted to ID card frame'),
+                onTap: () => Navigator.pop(modalCtx, ImageSource.gallery),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
-    if (file != null && mounted) {
+    if (source == null || !mounted) return;
+
+    String? selectedPath;
+    if (source == ImageSource.camera) {
+      selectedPath = await DocumentCameraScreen.capture(
+        context,
+        documentTitle: label,
+      );
+    } else {
+      final picker = ImagePicker();
+      final file = await picker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 85,
+      );
+      if (file != null) {
+        selectedPath = await cropDocumentToCardRatio(file.path);
+      }
+    }
+
+    if (selectedPath != null && mounted) {
       setState(() {
         if (isFront) {
-          _frontImagePath = file.path;
+          _frontImagePath = selectedPath;
         } else {
-          _backImagePath = file.path;
+          _backImagePath = selectedPath;
         }
       });
     }

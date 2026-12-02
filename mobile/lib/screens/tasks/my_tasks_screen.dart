@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
 import '../../providers/wallet_provider.dart';
+import '../../models/home_service_option.dart';
 import '../../models/task.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/task_card.dart';
@@ -216,17 +217,52 @@ class _PostedTaskList extends StatelessWidget {
                             ],
                           ),
                         ),
-                        Text('₹${t.budget.toStringAsFixed(0)}',
-                            style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 16,
-                                color: AppColors.success)),
                       ],
                     ),
 
-                    // ── Status badge ────────────────────────────────────
+                    // ── Status badge + Time Slot badge ───────────────────
                     const SizedBox(height: 8),
-                    _StatusBadge(status: t.status, needsVerify: needsVerify),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        _StatusBadge(status: t.status, needsVerify: needsVerify),
+                        if (HomeBookingDetails.tryParse(t.description, t.category)
+                                case final booking?
+                            when !booking.isWeightBased &&
+                                booking.timeRange.trim().isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 9, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEF7EE),
+                              borderRadius: BorderRadius.circular(8),
+                              border:
+                                  Border.all(color: const Color(0xFFFED7AA)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.schedule_rounded,
+                                  size: 13,
+                                  color: Color(0xFFEA580C),
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  booking.timeRange.trim(),
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF9A3412),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
 
                     // ── Helper info (shown when task is accepted) ───────
                     if (hasHelper) ...[

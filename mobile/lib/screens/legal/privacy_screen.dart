@@ -61,7 +61,7 @@ class PrivacyScreen extends StatelessWidget {
                 '3.2 KYC Verification & Physical Onboarding Data (Sensitive Data)',
                 'Collected when you verify identity or register for Sensitive Skills:',
                 bullets: [
-                  'Identity KYC: Selected document type (Aadhaar 12-digit, PAN 10-character, or Voter ID), document number, and uploaded front/back document photos — used strictly for identity authentication, anti-fraud, task eligibility, and payout compliance;',
+                  'Identity KYC: Selected document type (Aadhaar 12-digit, PAN 10-character, or Voter ID), document number, and uploaded front/back document photos captured in our standard ID card ratio (1.59:1) frame; Vehicle Verification (Driving License & RC Book) for vehicle tasks — used strictly for identity authentication, anti-fraud, task eligibility, and payout compliance;',
                   'Physical Onboarding (Sensitive Skills: Cleaning, Delivery, Driving, Cooking, Plumbing, Electrical, Carpentry, Moving & Packing, Pet Care, Babysitting, Elder Care): Full legal name, complete residential address, primary and alternative emergency phone numbers, optional experience/driving-licence notes, and admin physical visit verification status.',
                 ],
               ),
@@ -85,21 +85,21 @@ class PrivacyScreen extends StatelessWidget {
                 ],
               ),
               const _SubSection(
-                '3.5 Location, Notifications, Device & Technical Logs',
+                '3.5 Location Tracing Consent, Radius Dispatch & Technical Logs',
                 null,
                 bullets: [
-                  'GPS Location (Coarse & Fine where permitted): Used with your permission to find nearby tasks (~10 km matching), place map pins, estimate route distance, and power live active-task tracking for physical/on-site/delivery categories;',
-                  'Push Notifications: Firebase Cloud Messaging (FCM) device token and notification status for task alerts, chats, completions, and wallet updates;',
+                  'Account Creation Location Consent & Proximity Matching (10 km / 30 km): During account registration or Google profile completion, you provide explicit consent for GPS location tracing in Helper Mode so Workmate4u can dispatch skill-matched real-time task offers exclusively within 10 km of Repair, Home, and Grocery & Shopping tasks (and within 30 km for Delivery, Moving & Transport tasks), place map pins, and estimate route distance;',
+                  'Push Notifications & Real-Time Offer Signals: Firebase Cloud Messaging (FCM) device token and Socket.IO alerts for matched 10-second task offers, task_updated offer boosts, task_taken status cancellations, time_slot_reminder alerts, chats, completions, and wallet updates;',
                   'Device & Security Telemetry: Device model, OS version, app version, IP address, API error logs, and rate-limiting logs to prevent spam, fraud, and DNS/network failures;',
-                  'Local Storage (SharedPreferences): Caches your JWT authentication token, active session timestamp, profile cache, Poster/Helper mode, saved task addresses, and optional saved bank payout fields on your device.',
+                  'Local Storage (SharedPreferences): Caches your JWT authentication token, location-consent flag, adaptive popup ignore/acceptance counters, active session timestamp, profile cache, Poster/Helper mode, saved task addresses, and optional saved bank payout fields on your device.',
                 ],
               ),
               const _SubSection(
                 '3.6 Live Helper Location Tracking & Consent (Physical & Delivery Tasks Only)',
                 'In compliance with Section 6 (Informed Consent) of India\'s DPDP Act, 2023 and Google Play Location Policies:',
                 bullets: [
-                  'Affirmative Consent on Acceptance: Before accepting any physical, on-site, grocery, delivery, moving, or errand task, Helpers are shown an explicit consent notice confirming that accepting the task shares live GPS coordinates with the Task Poster while the task is active;',
-                  'Strict Active-Task Window & Zero Off-Duty Tracking: Live tracking begins ONLY when a Helper accepts an eligible task and stops automatically as soon as completion proof is submitted, the task is completed, released, or cancelled. Workmate4u never tracks Helpers when they have no active task;',
+                  'Affirmative Consent at Registration & Task Acceptance: Users consent to proximity tracing (10 km / 30 km offer radius) during account setup, and before accepting any physical, on-site, grocery, delivery, moving, or errand task, Helpers confirm that accepting the task shares live GPS coordinates with the Task Poster while the task is active;',
+                  'Active-Task Live Sharing & Helper Radius Discovery: Live task tracking for a Poster starts ONLY when a Helper accepts an active physical task and stops on completion, release, or cancellation; lightweight Helper proximity pings run only while signed in in Helper Mode with location consent enabled to keep 10 km / 30 km dispatch accurate;',
                   'Professional / Freelancer Category Exemption: Remote / online Professional (Freelancer) tasks are completely exempt from live GPS tracking — no live location is collected, requested, or shown to the Task Poster for Professional category tasks;',
                   'Strictly Scoped Visibility: Live GPS coordinates, distance, and ETA are visible exclusively to the authenticated Task Poster of that specific active task on the in-app tracking mini-map — never publicly or to other users;',
                   'Initial Location Fallback: Until the first live GPS fix arrives upon task acceptance, the platform may briefly display the Helper\'s most recently recorded approximate app location solely to initiate tracking for that active physical task;',

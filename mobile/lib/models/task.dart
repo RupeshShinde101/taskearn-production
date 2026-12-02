@@ -288,15 +288,17 @@ class Task {
     // API uses 'active' for open/browse tasks; normalise to 'posted'
     final rawStatus = (json['status'] ?? 'active').toString();
     final status = rawStatus == 'active' ? 'posted' : rawStatus;
+    final parsedCategory = unescapeHtml((json['category'] ?? '').toString());
+    final rawBudget = double.tryParse(
+        (json['budget'] ?? json['price'] ?? json['amount'] ?? 0).toString(),
+    ) ?? 0.0;
 
     return Task(
       id: json['id']?.toString() ?? json['_id']?.toString() ?? '',
       title: unescapeHtml((json['title'] ?? '').toString()),
       description: unescapeHtml((json['description'] ?? '').toString()),
-      category: unescapeHtml((json['category'] ?? '').toString()),
-      budget: double.tryParse(
-          (json['budget'] ?? json['price'] ?? json['amount'] ?? 0).toString()
-      ) ?? 0.0,
+      category: parsedCategory,
+      budget: normalizeRepairBudget(parsedCategory, rawBudget),
       serviceCharge: json['service_charge'] != null
           ? double.tryParse(json['service_charge'].toString()) ?? 0.0
           : null,
@@ -452,6 +454,26 @@ class Task {
       default:
         return 120.0;
     }
+  }
+
+  /// Normalizes legacy fixed visit prices (₹199/₹249/₹299 or ₹150/₹200) returned
+  /// by existing records to the current market visit price for display/checkout.
+  static double normalizeRepairBudget(String category, double rawBudget) {
+    final cat = _normalizeCategoryKey(category);
+    if (!isRepairCategory(cat)) return rawBudget;
+    const legacyByCategory = <String, List<double>>{
+      'electrician': [199.0, 150.0],
+      'plumbing': [199.0, 150.0],
+      'painting': [199.0, 150.0],
+      'carpentry': [249.0, 200.0],
+      'vehicle': [299.0, 200.0],
+    };
+    final legacy = legacyByCategory[cat];
+    if (legacy != null &&
+        legacy.any((old) => (rawBudget - old).abs() < 0.01)) {
+      return fixedVisitPriceForRepairCategory(cat);
+    }
+    return rawBudget;
   }
 
   /// Display title for the repair visiting fee.

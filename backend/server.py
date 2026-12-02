@@ -1182,13 +1182,13 @@ def get_service_charge(category):
 
 CATEGORY_MIN_PRICES = {
     # Engineering & Skilled Trades
-    'electrician': 150.0,
-    'plumbing': 150.0,
-    'carpentry': 200.0,
+    'electrician': 120.0,
+    'plumbing': 120.0,
+    'carpentry': 149.0,
     'tech_support': 250.0,
     'tech-support': 250.0,
-    'painting': 150.0,
-    'vehicle': 200.0,
+    'painting': 120.0,
+    'vehicle': 179.0,
 
     # Home & Household
     'laundry': 100.0,
@@ -1253,12 +1253,35 @@ CATEGORY_MIN_PRICES = {
 
 
 REPAIR_FIXED_PRICES = {
-    'electrician': 199.0,
-    'plumbing': 199.0,
-    'painting': 199.0,
-    'carpentry': 249.0,
-    'vehicle': 299.0,
+    'electrician': 120.0,
+    'plumbing': 120.0,
+    'painting': 120.0,
+    'carpentry': 149.0,
+    'vehicle': 179.0,
 }
+
+
+_LEGACY_REPAIR_PRICES = {
+    'electrician': {199.0, 150.0},
+    'plumbing': {199.0, 150.0},
+    'painting': {199.0, 150.0},
+    'carpentry': {249.0, 200.0},
+    'vehicle': {299.0, 200.0},
+}
+
+
+def normalize_repair_visit_price(category, price):
+    """Map legacy active repair fixed visit prices to current market rates."""
+    try:
+        cat_lower = str(category or '').lower().strip()
+        p = float(price)
+        if cat_lower in REPAIR_FIXED_PRICES:
+            legacy_vals = _LEGACY_REPAIR_PRICES.get(cat_lower, set())
+            if any(abs(p - old) < 0.01 for old in legacy_vals):
+                return REPAIR_FIXED_PRICES[cat_lower]
+        return p
+    except (ValueError, TypeError):
+        return price
 
 
 def get_min_price_for_category(category):
@@ -2879,7 +2902,7 @@ def get_tasks():
                     } if (task.get('drop_location_lat') or task.get('drop_location_address')) else None,
                     'drop_address': task.get('drop_location_address') or '',
                     'drop_location_address': task.get('drop_location_address') or '',
-                    'price': float(task['price']),
+                    'price': normalize_repair_visit_price(task.get('category'), task['price']),
                     'service_charge': float(task.get('service_charge') or 0),
                     'postedBy': {
                         'id': task.get('posted_by'),
@@ -3845,7 +3868,7 @@ def get_task(task_id):
                 'pickup_address': task.get('location_address') or '',
                 'drop_address': task.get('drop_location_address') or '',
                 'drop_location_address': task.get('drop_location_address') or '',
-                'price': float(task.get('price') or 0),
+                'price': normalize_repair_visit_price(task.get('category'), task.get('price') or 0),
                 'service_charge': float(task.get('service_charge') or 0),
                 'postedBy': {
                     'id': task.get('posted_by'),
@@ -4149,8 +4172,8 @@ def get_task_details(task_id):
                 'title': task['title'],
                 'description': task['description'],
                 'category': task['category'],
-                'amount': float(task['price']),
-                'price': float(task['price']),
+                'amount': normalize_repair_visit_price(task['category'], task['price']),
+                'price': normalize_repair_visit_price(task['category'], task['price']),
                 'service_charge': float(task.get('service_charge', 0)),
                 'location': {
                     'lat': task['location_lat'],
@@ -5371,7 +5394,7 @@ def get_user_active_task():
                     'task': {
                         'id': task['id'],
                         'title': task['title'],
-                        'price': float(task['price']),
+                        'price': normalize_repair_visit_price(task['category'], task['price']),
                         'category': task['category'],
                         'acceptedAt': task['accepted_at']
                     }
@@ -11312,7 +11335,7 @@ def get_recommended_tasks():
                         'lng': float(t['location_lng']) if t['location_lng'] else None,
                         'address': t['location_address'],
                     },
-                    'price': float(t['price']),
+                    'price': normalize_repair_visit_price(t['category'], t['price']),
                     'serviceCharge': float(t['service_charge'] or 0),
                     'postedAt': str(t['posted_at']),
                     'expiresAt': str(t['expires_at']),
@@ -11408,7 +11431,7 @@ def search_tasks():
                         'lng': task['location_lng'],
                         'address': task['location_address']
                     },
-                    'price': float(task['price']),
+                    'price': normalize_repair_visit_price(task['category'], task['price']),
                     'service_charge': float(task.get('service_charge', 0)),
                     'postedBy': {
                         'id': task.get('posted_by'),

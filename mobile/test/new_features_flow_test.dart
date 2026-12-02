@@ -346,6 +346,37 @@ void main() {
       expect(hasSufficientBalanceForTask(199, 200), isFalse);
       expect(hasSufficientBalanceForTask(200, 200), isTrue);
       expect(hasSufficientBalanceForTask(500, 200), isTrue);
+
+      final legacyElec = Task.fromJson({
+        'id': 'rep_1',
+        'title': 'Electrician Visiting Fee',
+        'description': 'Inspection',
+        'category': 'electrician',
+        'price': 199,
+        'status': 'active',
+        'created_at': '2026-12-03T00:00:00Z',
+      });
+      final legacyCarp = Task.fromJson({
+        'id': 'rep_2',
+        'title': 'Carpenter Visiting Fee',
+        'description': 'Inspection',
+        'category': 'carpentry',
+        'price': 249,
+        'status': 'active',
+        'created_at': '2026-12-03T00:00:00Z',
+      });
+      final legacyVeh = Task.fromJson({
+        'id': 'rep_3',
+        'title': 'Mechanic Visiting Fee',
+        'description': 'Inspection',
+        'category': 'vehicle',
+        'price': 299,
+        'status': 'active',
+        'created_at': '2026-12-03T00:00:00Z',
+      });
+      expect(legacyElec.budget, 120.0);
+      expect(legacyCarp.budget, 149.0);
+      expect(legacyVeh.budget, 179.0);
     });
   });
 }

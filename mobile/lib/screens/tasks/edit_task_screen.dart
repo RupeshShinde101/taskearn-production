@@ -941,7 +941,7 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
                                             borderRadius: BorderRadius.circular(6),
                                           ),
                                           child: Text(
-                                            _deliveryVehicle == 'bike' ? 'Bike @ ₹12/km' : 'Rikshaw @ ₹18/km',
+                                            _deliveryVehicle == 'bike' ? '2 Wheeler Bike' : 'Auto-Rikshaw',
                                             style: const TextStyle(
                                               fontSize: 10.5,
                                               fontWeight: FontWeight.w700,
@@ -953,7 +953,7 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
                                     ),
                                     const SizedBox(height: 2),
                                     Text(
-                                      'Calculated fare: ₹${Task.calculateDistancePrice(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle).toInt()} (${Task.distancePriceDescription(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle)})',
+                                      'Estimated fare: ₹${Task.calculateDistancePrice(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle).toInt()}',
                                       style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
                                     ),
                                   ],
@@ -1106,18 +1106,20 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
                     customItems: (_isHomeService && _selectedHomePackage != null)
                         ? [
                             PriceBreakdownItem(
-                              label:
-                                  '${_selectedHomePackage!.label} (₹${_selectedHomePackage!.hourlyRate.toInt()}/hr × $_homeHours ${_homeHours == 1 ? 'hr' : 'hrs'})',
+                              label: Task.normalizeCategoryKey(_selectedCategory) == 'laundry'
+                                  ? '${_selectedHomePackage!.label} ($_homeHours kg)'
+                                  : '${_selectedHomePackage!.label} ($_homeHours ${_homeHours == 1 ? 'hr' : 'hrs'})',
                               value:
                                   '₹${(_selectedHomePackage!.hourlyRate * _homeHours).toInt()}',
                             ),
-                            PriceBreakdownItem(
-                              label:
-                                  'Time Slot (${HomeServiceCatalog.computeTimeRange(_homeStartTime, _homeHours)})',
-                              value:
-                                  '$_homeHours ${_homeHours == 1 ? 'hr' : 'hrs'}',
-                              isMuted: true,
-                            ),
+                            if (Task.normalizeCategoryKey(_selectedCategory) != 'laundry')
+                              PriceBreakdownItem(
+                                label:
+                                    'Time Slot (${HomeServiceCatalog.computeTimeRange(_homeStartTime, _homeHours)})',
+                                value:
+                                    '$_homeHours ${_homeHours == 1 ? 'hr' : 'hrs'}',
+                                isMuted: true,
+                              ),
                             if (_priceBoost > 0)
                               PriceBreakdownItem(
                                 label: 'Value Boost',

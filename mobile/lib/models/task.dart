@@ -485,14 +485,15 @@ class Task {
   static double fixedPriceForHomeCategory(String category) {
     switch (_normalizeCategoryKey(category)) {
       case 'laundry':
-        return 100.0;
+        return 60.0;
       case 'cooking':
       case 'gardening':
-      case 'beauty':
         return 250.0;
+      case 'beauty':
+        return 350.0;
       case 'cleaning':
       default:
-        return 450.0;
+        return 129.0;
     }
   }
 
@@ -690,11 +691,11 @@ class Task {
 
       // Delivery & Moving - distance-based pricing with vehicle/category base minimums
       case 'delivery':
-        return vehicle.toLowerCase() == 'rikshaw' ? 30.0 : 24.0; // Vehicle base min
+        return vehicle.toLowerCase() == 'rikshaw' ? 60.0 : 40.0; // Grocery-aligned base min
       case 'pickup':
-        return 30.0; // Auto pick & drop base min
+        return 60.0; // Auto pick & drop base min
       case 'transport':
-        return 50.0; // Vehicle transport base min
+        return 60.0; // Vehicle transport base min
       case 'moving':
         return vehicle.toLowerCase() == 'truck' ? 950.0 : 400.0; // Moving truck ₹950 vs tempo ₹400 base min
 
@@ -737,22 +738,22 @@ class Task {
     switch (cat) {
       case 'delivery':
         if (vehicle.toLowerCase() == 'rikshaw') {
-          // Rikshaw delivery: ₹18/km, base min ₹30
-          final raw = distanceKm * 18.0;
-          return (raw < 30.0 ? 30.0 : raw).roundToDouble();
+          // Matches grocery model scaled for Rikshaw: <=1km flat ₹60, >1km ₹45 base + ₹18/km
+          return distanceKm > 1.0
+              ? (45.0 + (distanceKm * 18.0).roundToDouble())
+              : 60.0;
         } else {
-          // Bike delivery: ₹12/km, base min ₹24
-          final raw = distanceKm * 12.0;
-          return (raw < 24.0 ? 24.0 : raw).roundToDouble();
+          // Matches grocery model for 2 Wheeler: <=1km flat ₹40, >1km ₹30 base + ₹12/km
+          return distanceKm > 1.0
+              ? (30.0 + (distanceKm * 12.0).roundToDouble())
+              : 40.0;
         }
       case 'pickup':
-        // Auto pick & drop: ₹18/km, base min ₹30
-        final raw = distanceKm * 18.0;
-        return (raw < 30.0 ? 30.0 : raw).roundToDouble();
       case 'transport':
-        // Cab/Vehicle transport: ₹18/km, base min ₹50
-        final raw = distanceKm * 18.0;
-        return (raw < 50.0 ? 50.0 : raw).roundToDouble();
+        // Rikshaw / Transport uses scaled grocery distance model
+        return distanceKm > 1.0
+            ? (45.0 + (distanceKm * 18.0).roundToDouble())
+            : 60.0;
       case 'moving':
         final isTruck = vehicle.toLowerCase() == 'truck';
         final base = isTruck ? 950.0 : 400.0;
@@ -772,49 +773,37 @@ class Task {
     final cat = _normalizeCategoryKey(category);
     if (cat == 'moving') {
       final isTruck = vehicle.toLowerCase() == 'truck';
-      final baseFare = isTruck ? 950 : 400;
-      final rate = isTruck ? 55 : 35;
-      final distPart = (distanceKm * rate).round();
       final vehName = isTruck ? 'Truck' : 'Tempo';
-      return 'Min fare: ₹$total (₹$baseFare base + ₹$distPart for ${distanceKm.toStringAsFixed(1)} km @ ₹$rate/km · $vehName)';
+      return 'Estimated fare: ₹$total (${distanceKm.toStringAsFixed(1)} km · $vehName)';
     }
     if (cat == 'groceries' || cat == 'grocery') {
-      final distPart = (distanceKm * 12.0).round();
-      return 'Min fare: ₹$total (₹50 base + ₹$distPart for ${distanceKm.toStringAsFixed(1)} km @ ₹12/km · Bike/Scooty)';
+      return 'Estimated fare: ₹$total (${distanceKm.toStringAsFixed(1)} km · Bike/Scooty)';
     }
-    final rate = ratePerKmForCategory(cat, vehicle: vehicle).toInt();
-    final baseMin = minBudgetForCategory(cat, vehicle: vehicle).toInt();
-    final raw = distanceKm * rate;
     final vehSuffix = cat == 'delivery'
         ? (vehicle.toLowerCase() == 'rikshaw' ? ' (Rikshaw)' : ' (Bike)')
         : (cat == 'pickup' ? ' (Rikshaw)' : '');
-    if (raw < baseMin) {
-      return 'Min fare: ₹$total (${distanceKm.toStringAsFixed(1)} km @ ₹$rate/km — ₹$baseMin min$vehSuffix)';
-    }
-    return 'Min fare: ₹$total (${distanceKm.toStringAsFixed(1)} km @ ₹$rate/km$vehSuffix)';
+    return 'Estimated fare: ₹$total (${distanceKm.toStringAsFixed(1)} km$vehSuffix)';
   }
 
-  /// Returns user-facing rate and pricing description.
+  /// Returns user-facing vehicle/service fare label without formulas.
   static String distancePriceDescription(double distanceKm, String category, {String vehicle = 'bike'}) {
     final cat = _normalizeCategoryKey(category);
     switch (cat) {
       case 'delivery':
         return vehicle.toLowerCase() == 'rikshaw'
-            ? '₹18 per km (Rikshaw)'
-            : '₹12 per km (Bike)';
+            ? 'Rikshaw Delivery'
+            : '2 Wheeler Bike';
       case 'pickup':
-        return '₹18 per km (Rikshaw)';
+        return 'Rikshaw Pickup';
       case 'transport':
-        return '₹18 per km';
+        return 'Vehicle Transport';
       case 'moving':
-        return vehicle.toLowerCase() == 'truck'
-            ? '₹950 base + ₹55 per km (Truck)'
-            : '₹400 base + ₹35 per km (Tempo)';
+        return vehicle.toLowerCase() == 'truck' ? 'Mini Truck' : 'Tempo';
       case 'groceries':
       case 'grocery':
-        return '₹12 per km (Bike / Scooty · Min ₹100)';
+        return 'Bike / Scooty Delivery';
       default:
-        return '₹12 per km';
+        return 'Distance Delivery';
     }
   }
 
@@ -1243,7 +1232,7 @@ class Task {
       final hrsLabel = effHours == 1 ? '1 hr' : '$effHours hrs';
       return FreelancerPriceQuote(
         pricingMode: 'hourly',
-        scopeSummary: 'Hourly (₹${effRate.toInt()}/hr × $hrsLabel)',
+        scopeSummary: 'Hourly ($hrsLabel)',
         minBudget: minB,
         suggestedBudget: sugB,
         maxBudget: maxB,

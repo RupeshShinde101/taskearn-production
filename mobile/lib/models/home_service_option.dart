@@ -40,6 +40,7 @@ class HomeBookingDetails {
     this.boostAmount = 0.0,
   });
 
+  bool get isWeightBased => categoryId == 'laundry';
   double get baseTotal => hourlyRate * hours;
   double get totalServiceBudget => baseTotal + boostAmount;
 
@@ -50,12 +51,19 @@ class HomeBookingDetails {
       'packageLabel': packageLabel,
       'hourlyRate': hourlyRate,
       'hours': hours,
+      if (isWeightBased) 'kg': hours,
       'startTime': startTime,
       'timeRange': timeRange,
       'boost': boostAmount,
     });
+    if (isWeightBased) {
+      return '• Service Option: $packageLabel\n'
+          '• Weight: $hours kg\n'
+          '• Location: $address\n'
+          '[HOME_BOOKING]$payload[/HOME_BOOKING]';
+    }
     return '• Service Option: $packageLabel\n'
-        '• Rate: ₹${hourlyRate.toInt()}/hr × $hours ${hours == 1 ? 'hr' : 'hrs'} = ₹${baseTotal.toInt()}\n'
+        '• Duration: $hours ${hours == 1 ? 'hr' : 'hrs'}\n'
         '• Time Slot: $timeRange\n'
         '• Location: $address\n'
         '[HOME_BOOKING]$payload[/HOME_BOOKING]';
@@ -82,7 +90,8 @@ class HomeBookingDetails {
         final pkg = HomeServiceCatalog.findById(normCat, pkgId) ??
             HomeServiceCatalog.packagesForCategory(normCat).first;
         final rate = (raw['hourlyRate'] as num?)?.toDouble() ?? pkg.hourlyRate;
-        final hrs = ((raw['hours'] as num?)?.toInt() ?? 1).clamp(1, 12);
+        final maxUnits = normCat == 'laundry' ? 20 : 12;
+        final hrs = ((raw['kg'] ?? raw['hours']) as num?)?.toInt().clamp(1, maxUnits) ?? 1;
         final start = (raw['startTime'] ?? '9:00 AM').toString();
         final range = (raw['timeRange'] ?? '').toString().isNotEmpty
             ? raw['timeRange'].toString()
@@ -218,44 +227,44 @@ class HomeServiceCatalog {
       HomeServicePackage(
         id: 'kitchen_cleaning',
         label: 'Kitchen Cleaning',
-        subtitle: 'Counters, stove, sink & degreasing',
-        hourlyRate: 500,
+        subtitle: 'Counters, stove, sink & tiles',
+        hourlyRate: 149,
       ),
       HomeServicePackage(
         id: '1rk',
         label: '1RK',
-        subtitle: 'Studio room & bath (1K–2.5K/job scale)',
-        hourlyRate: 450,
+        subtitle: 'Studio room & bath',
+        hourlyRate: 99,
       ),
       HomeServicePackage(
         id: '1bhk',
         label: '1BHK',
         subtitle: '1 bedroom, hall & kitchen',
-        hourlyRate: 600,
+        hourlyRate: 129,
       ),
       HomeServicePackage(
         id: '2bhk',
         label: '2BHK',
         subtitle: '2 bedrooms, hall & kitchen',
-        hourlyRate: 800,
+        hourlyRate: 169,
       ),
       HomeServicePackage(
         id: '3bhk',
         label: '3BHK',
         subtitle: '3 bedrooms, hall & kitchen',
-        hourlyRate: 1100,
+        hourlyRate: 219,
       ),
       HomeServicePackage(
         id: '4bhk',
         label: '4BHK',
         subtitle: '4 bedrooms, hall & kitchen',
-        hourlyRate: 1500,
+        hourlyRate: 269,
       ),
       HomeServicePackage(
         id: 'deep_cleaning',
         label: 'Deep Cleaning',
         subtitle: 'Full intensive scrub & sanitizing',
-        hourlyRate: 950,
+        hourlyRate: 299,
       ),
     ],
     'cooking': [
@@ -279,8 +288,8 @@ class HomeServiceCatalog {
       ),
       HomeServicePackage(
         id: 'family_cooking',
-        label: 'Family Meal (4+ People)',
-        subtitle: 'Larger family portions',
+        label: 'Family Meal (4 People)',
+        subtitle: 'Complete 4-member meal',
         hourlyRate: 300,
       ),
       HomeServicePackage(
@@ -293,27 +302,27 @@ class HomeServiceCatalog {
     'laundry': [
       HomeServicePackage(
         id: 'ironing_only',
-        label: 'Ironing Only',
+        label: 'Steam Ironing',
         subtitle: 'Crisp steam/dry pressing',
-        hourlyRate: 100,
+        hourlyRate: 40,
       ),
       HomeServicePackage(
         id: 'wash_fold',
         label: 'Wash & Fold',
         subtitle: 'Washing, drying & neat fold',
-        hourlyRate: 120,
+        hourlyRate: 60,
       ),
       HomeServicePackage(
         id: 'wash_iron',
         label: 'Wash & Iron',
         subtitle: 'Complete wash + press',
-        hourlyRate: 160,
+        hourlyRate: 80,
       ),
       HomeServicePackage(
         id: 'delicates_heavy',
         label: 'Curtains & Heavy Wash',
         subtitle: 'Blankets, bedsheets, drapes',
-        hourlyRate: 220,
+        hourlyRate: 110,
       ),
     ],
     'gardening': [
@@ -346,32 +355,32 @@ class HomeServiceCatalog {
       HomeServicePackage(
         id: 'waxing_threading',
         label: 'Waxing & Threading',
-        subtitle: 'Clean salon grooming',
-        hourlyRate: 220,
+        subtitle: 'Full salon grooming care',
+        hourlyRate: 350,
       ),
       HomeServicePackage(
         id: 'haircut_styling',
         label: 'Haircut & Styling',
-        subtitle: 'Trim, blow-dry & set',
-        hourlyRate: 250,
+        subtitle: 'Trim, layer & blow-dry',
+        hourlyRate: 450,
       ),
       HomeServicePackage(
         id: 'manicure_pedicure',
         label: 'Manicure & Pedicure',
-        subtitle: 'Hand & foot spa care',
-        hourlyRate: 300,
+        subtitle: 'Classic hand & foot spa',
+        hourlyRate: 550,
       ),
       HomeServicePackage(
         id: 'facial_cleanup',
         label: 'Facial & Cleanup',
-        subtitle: 'Glow cleanup & massage',
-        hourlyRate: 350,
+        subtitle: 'Glow cleanup & facial massage',
+        hourlyRate: 650,
       ),
       HomeServicePackage(
         id: 'party_makeup',
         label: 'Party / Bridal Makeup',
-        subtitle: 'Occasion makeup & drape',
-        hourlyRate: 500,
+        subtitle: 'Occasion makeup & styling',
+        hourlyRate: 1250,
       ),
     ],
   };

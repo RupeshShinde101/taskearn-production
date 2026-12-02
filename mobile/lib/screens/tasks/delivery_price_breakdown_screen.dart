@@ -507,29 +507,15 @@ class _DeliveryPriceBreakdownScreenState extends State<DeliveryPriceBreakdownScr
             ),
           ),
 
-          // Right: Rate
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                '₹${totalFare.toInt()}',
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w900,
-                  color: Color(0xFF0B63F6),
-                  letterSpacing: -0.3,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                vehicle.rateFormula,
-                style: const TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFF64748B),
-                ),
-              ),
-            ],
+          // Right: Fare Amount
+          Text(
+            '₹${totalFare.toInt()}',
+            style: const TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w900,
+              color: Color(0xFF0B63F6),
+              letterSpacing: -0.3,
+            ),
           ),
         ],
       ),

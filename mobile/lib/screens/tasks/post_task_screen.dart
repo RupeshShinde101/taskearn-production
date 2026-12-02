@@ -191,7 +191,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         _selectedCategory,
         vehicle: _deliveryVehicle,
       );
-      return 'Minimum ₹${distMin.toInt()} for ${_calculatedDistanceKm!.toStringAsFixed(1)} km (${Task.distancePriceDescription(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle)})';
+      return 'Minimum ₹${distMin.toInt()} for ${_calculatedDistanceKm!.toStringAsFixed(1)} km';
     }
     if (_isFreelancer) {
       final q = _freelancerQuote!;
@@ -5680,21 +5680,15 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
             labelText: 'Budget (₹)',
             hintText: _isDelivery
                 ? (_calculatedDistanceKm != null
-                    ? 'Min ₹${Task.calculateDistancePrice(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle).toInt()} (${_calculatedDistanceKm!.toStringAsFixed(1)} km · ${Task.distancePriceDescription(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle)})'
-                    : (_selectedCategory == 'delivery'
-                        ? 'Minimum ₹${Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle).toInt()} (${_deliveryVehicle == 'bike' ? '₹12/km Bike' : '₹18/km Rikshaw'})'
-                        : 'Set locations to calculate (Min ₹${Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle).toInt()})'))
+                    ? 'Min ₹${Task.calculateDistancePrice(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle).toInt()} (${_calculatedDistanceKm!.toStringAsFixed(1)} km)'
+                    : 'Minimum ₹${Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle).toInt()}')
                 : (_isFreelancer && _freelancerQuote != null
                     ? 'Minimum ₹${_freelancerQuote!.minBudget.toInt()} (${_freelancerQuote!.scopeSummary})'
                     : 'Minimum ₹${Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle).toInt()}'),
             helperText: _isDelivery
-                ? (_selectedCategory == 'delivery'
-                    ? (_calculatedDistanceKm != null
-                        ? 'Rate: ${_deliveryVehicle == 'bike' ? '₹12/km (Bike)' : '₹18/km (Rikshaw)'} · Fare: ₹${Task.calculateDistancePrice(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle).toInt()} (${_calculatedDistanceKm!.toStringAsFixed(1)} km)'
-                        : 'Rate: ${_deliveryVehicle == 'bike' ? '₹12/km (Bike · Min ₹24)' : '₹18/km (Rikshaw · Min ₹30)'}')
-                    : (_calculatedDistanceKm != null
-                        ? 'Rate: ${Task.distancePriceDescription(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle)} · Fare: ₹${Task.calculateDistancePrice(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle).toInt()} (${_calculatedDistanceKm!.toStringAsFixed(1)} km)'
-                        : 'Rate: ${Task.distancePriceDescription(1.0, _selectedCategory, vehicle: _deliveryVehicle)}'))
+                ? (_calculatedDistanceKm != null
+                    ? 'Estimated fare: ₹${Task.calculateDistancePrice(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle).toInt()} (${_calculatedDistanceKm!.toStringAsFixed(1)} km)'
+                    : 'Minimum ₹${Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle).toInt()}')
                 : (_isFreelancer && _freelancerQuote != null
                     ? 'Min ₹${_freelancerQuote!.minBudget.toInt()} · ${_freelancerQuote!.scopeSummary} (${_freelancerQuote!.separateCostsTitle})'
                     : 'Market minimum for ${_selectedCategory.replaceAll('_', ' ')} is ₹${Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle).toInt()}'),
@@ -5722,7 +5716,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
               if (_calculatedDistanceKm != null) {
                 final distMin = Task.calculateDistancePrice(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle);
                 if (n < distMin) {
-                  return 'Minimum ₹${distMin.toInt()} for ${_calculatedDistanceKm!.toStringAsFixed(1)} km (${Task.distancePriceDescription(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle)})';
+                  return 'Minimum ₹${distMin.toInt()} for ${_calculatedDistanceKm!.toStringAsFixed(1)} km';
                 }
               } else {
                 final catMin = Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle);
@@ -8760,7 +8754,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                 ? Icons.electric_rickshaw_rounded
                 : Icons.directions_car_rounded));
     final subtitle = isGrocery
-        ? 'Store to drop distance fare (₹50 base + ₹12/km · Bike/Scooty up to 20kg)'
+        ? 'Store to drop delivery fare (Bike/Scooty up to 20kg)'
         : 'Distance fare is included in your budget (₹0 extra service charge)';
 
     return Container(

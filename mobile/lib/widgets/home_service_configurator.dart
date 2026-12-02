@@ -28,6 +28,8 @@ class HomeServiceConfigurator extends StatelessWidget {
 
   bool get _isCleaning =>
       Task.normalizeCategoryKey(categoryId) == 'cleaning';
+  bool get _isLaundry =>
+      Task.normalizeCategoryKey(categoryId) == 'laundry';
 
   @override
   Widget build(BuildContext context) {
@@ -100,15 +102,62 @@ class HomeServiceConfigurator extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 7),
                 child: _RadioOptionRow(
                   label: pkg.label,
-                  rateText: '₹${pkg.hourlyRate.toInt()}/hr',
+                  rateText: _isLaundry
+                      ? '₹${pkg.hourlyRate.toInt()}/kg'
+                      : '₹${pkg.hourlyRate.toInt()}/hr',
                   selected: selected,
                   onTap: () => onPackageSelected(pkg),
                 ),
               );
             }),
 
-          // Color-coded side-by-side Hours (Warm Sand) & Time Slot Dropdown (Pale Sky)
-          if (selectedPackage != null) ...[
+          // Color-coded Weight (KG, max 20kg) for Laundry OR Hours + Slot for other Home categories
+          if (selectedPackage != null && _isLaundry) ...[
+            const SizedBox(height: 6),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF7EE),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFFDE2C4)),
+              ),
+              child: Row(
+                children: [
+                  const Text(
+                    'Weight (Max 20 kg)',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF9A3412),
+                    ),
+                  ),
+                  const Spacer(),
+                  _CompactStepBtn(
+                    icon: Icons.remove_rounded,
+                    enabled: hours > 1,
+                    onTap: () => onHoursChanged(hours - 1),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Text(
+                      '$hours kg',
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                  ),
+                  _CompactStepBtn(
+                    icon: Icons.add_rounded,
+                    enabled: hours < 20,
+                    onTap: () => onHoursChanged(hours + 1),
+                  ),
+                ],
+              ),
+            ),
+          ] else if (selectedPackage != null) ...[
             const SizedBox(height: 6),
             IntrinsicHeight(
               child: Row(
@@ -346,7 +395,7 @@ class HomeServiceConfigurator extends StatelessWidget {
                           return DropdownMenuItem<String>(
                             value: pkg.id,
                             child: Text(
-                              '${pkg.label} (₹${pkg.hourlyRate.toInt()}/hr)',
+                              pkg.label,
                               style: const TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w700,

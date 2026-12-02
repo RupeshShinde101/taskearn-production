@@ -115,23 +115,30 @@ class TaskStructuredInfoCard extends StatelessWidget {
           const SizedBox(height: 10),
           _InfoTileRow(
             icon: Icons.payments_outlined,
-            label: 'Hourly Rate',
-            value: '₹${details.hourlyRate.toInt()} / hr',
+            label: details.isWeightBased ? 'Rate' : 'Hourly Rate',
+            value: details.isWeightBased
+                ? '₹${details.hourlyRate.toInt()} / kg'
+                : '₹${details.hourlyRate.toInt()} / hr',
           ),
           const SizedBox(height: 10),
           _InfoTileRow(
-            icon: Icons.hourglass_bottom_rounded,
-            label: 'Duration',
-            value:
-                '${details.hours} ${details.hours == 1 ? 'Hour' : 'Hours'}',
+            icon: details.isWeightBased
+                ? Icons.scale_rounded
+                : Icons.hourglass_bottom_rounded,
+            label: details.isWeightBased ? 'Weight' : 'Duration',
+            value: details.isWeightBased
+                ? '${details.hours} kg'
+                : '${details.hours} ${details.hours == 1 ? 'Hour' : 'Hours'}',
           ),
-          const SizedBox(height: 10),
-          _InfoTileRow(
-            icon: Icons.schedule_rounded,
-            label: 'Time Slot',
-            value: details.timeRange,
-            highlightValue: true,
-          ),
+          if (!details.isWeightBased) ...[
+            const SizedBox(height: 10),
+            _InfoTileRow(
+              icon: Icons.schedule_rounded,
+              label: 'Time Slot',
+              value: details.timeRange,
+              highlightValue: true,
+            ),
+          ],
           if (boost > 0) ...[
             const SizedBox(height: 10),
             _InfoTileRow(
@@ -140,43 +147,6 @@ class TaskStructuredInfoCard extends StatelessWidget {
               value: '+₹${boost.toInt()}',
             ),
           ],
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 12),
-            child: Divider(height: 1, color: Color(0xFFE2E8F0)),
-          ),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: const Color(0xFFFEF7EE),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: const Color(0xFFFED7AA)),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Text(
-                    'Service Calc (₹${details.hourlyRate.toInt()}/hr × ${details.hours} ${details.hours == 1 ? 'hr' : 'hrs'})',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF9A3412),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  '₹${details.baseTotal.toInt()}',
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w900,
-                    color: Color(0xFF0F172A),
-                  ),
-                ),
-              ],
-            ),
-          ),
         ],
       ),
     );

@@ -64,6 +64,7 @@ class _RepairPriceBreakdownScreenState
   }
 
   bool get _isHomeService => Task.isHomeServiceCategory(widget.category.id);
+  bool get _isLaundry => Task.normalizeCategoryKey(widget.category.id) == 'laundry';
 
   double _servicePrice() {
     if (_isHomeService) {
@@ -163,7 +164,10 @@ class _RepairPriceBreakdownScreenState
     }
     if (_isHomeService) {
       if (_selectedHomePackage != null) {
-        return '${_selectedHomePackage!.label} ${widget.category.label} ($_homeHours ${_homeHours == 1 ? 'hr' : 'hrs'})';
+        final unit = _isLaundry
+            ? '$_homeHours kg'
+            : '$_homeHours ${_homeHours == 1 ? 'hr' : 'hrs'}';
+        return '${_selectedHomePackage!.label} ${widget.category.label} ($unit)';
       }
       return _serviceVisitTitle();
     }
@@ -258,12 +262,18 @@ class _RepairPriceBreakdownScreenState
                       const SizedBox(height: 6),
                       Row(
                         children: [
-                          const Icon(Icons.schedule_rounded,
-                              size: 15, color: Color(0xFF2563EB)),
+                          Icon(
+                              _isLaundry
+                                  ? Icons.scale_rounded
+                                  : Icons.schedule_rounded,
+                              size: 15,
+                              color: const Color(0xFF2563EB)),
                           const SizedBox(width: 6),
                           Expanded(
                             child: Text(
-                              '${HomeServiceCatalog.computeTimeRange(_homeStartTime, _homeHours)} • $_homeHours ${_homeHours == 1 ? 'hr' : 'hrs'} (₹${_selectedHomePackage!.hourlyRate.toInt()}/hr)',
+                              _isLaundry
+                                  ? 'Weight: $_homeHours kg'
+                                  : '${HomeServiceCatalog.computeTimeRange(_homeStartTime, _homeHours)} • $_homeHours ${_homeHours == 1 ? 'hr' : 'hrs'}',
                               style: const TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
@@ -785,7 +795,7 @@ class _RepairPriceBreakdownScreenState
               Expanded(
                 child: Text(
                   _isHomeService && _selectedHomePackage != null
-                      ? '${_selectedHomePackage!.label} (₹${_selectedHomePackage!.hourlyRate.toInt()}/hr × $_homeHours ${_homeHours == 1 ? 'hr' : 'hrs'})'
+                      ? '${_selectedHomePackage!.label} (${_isLaundry ? '$_homeHours kg' : '$_homeHours ${_homeHours == 1 ? 'hr' : 'hrs'}'})'
                       : (_isHomeService
                           ? 'Service Charge'
                           : 'Technician Visiting Fee'),
@@ -807,7 +817,7 @@ class _RepairPriceBreakdownScreenState
               ),
             ],
           ),
-          if (_isHomeService && _selectedHomePackage != null) ...[
+          if (_isHomeService && _selectedHomePackage != null && !_isLaundry) ...[
             const SizedBox(height: 10),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,

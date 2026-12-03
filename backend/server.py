@@ -345,7 +345,10 @@ def _ensure_table_columns(cursor, conn, table_name, col_defs):
             "SELECT column_name FROM information_schema.columns WHERE table_name = %s",
             (table_name,)
         )
-        existing = {row[0] for row in cursor.fetchall()}
+        existing = {
+            (row['column_name'] if isinstance(row, dict) or hasattr(row, 'keys') else row[0])
+            for row in cursor.fetchall()
+        }
         missing = [(col, pg_type) for col, pg_type in col_defs if col not in existing]
         if not missing:
             return
@@ -12375,8 +12378,9 @@ def _ensure_physical_onboarding_table():
         with get_db() as (cursor, conn):
             needs_create = True
             if PH == '%s':
-                cursor.execute("SELECT to_regclass('physical_onboarding_requests')")
-                needs_create = (cursor.fetchone()[0] is None)
+                cursor.execute("SELECT to_regclass('physical_onboarding_requests') AS tbl")
+                _reg_row = cursor.fetchone()
+                needs_create = ((dict_from_row(_reg_row).get('tbl') if (isinstance(_reg_row, dict) or hasattr(_reg_row, 'keys')) else _reg_row[0]) is None) if _reg_row else True
             if needs_create:
                 if PH == '%s':
                     cursor.execute('SELECT pg_advisory_xact_lock(8429101)')
@@ -12507,7 +12511,7 @@ def request_helper_physical_verification():
                 RETURNING id
             ''', (uid, name, address, primary_phone, alternative_phone, skills_str, govt_id_type, govt_id_number, preferred_slot, notes, now))
             row = cursor.fetchone()
-            req_id = row[0] if row else None
+            req_id = (dict_from_row(row).get('id') if (isinstance(row, dict) or hasattr(row, 'keys')) else row[0]) if row else None
 
             # Update user profile verification status
             cursor.execute(f'''
@@ -12815,8 +12819,9 @@ def _ensure_vehicle_verification_table():
         with get_db() as (cursor, conn):
             needs_create = True
             if PH == '%s':
-                cursor.execute("SELECT to_regclass('vehicle_verification_requests')")
-                needs_create = (cursor.fetchone()[0] is None)
+                cursor.execute("SELECT to_regclass('vehicle_verification_requests') AS tbl")
+                _reg_row = cursor.fetchone()
+                needs_create = ((dict_from_row(_reg_row).get('tbl') if (isinstance(_reg_row, dict) or hasattr(_reg_row, 'keys')) else _reg_row[0]) is None) if _reg_row else True
             if needs_create:
                 if PH == '%s':
                     cursor.execute('SELECT pg_advisory_xact_lock(8429102)')
@@ -13000,7 +13005,7 @@ def request_helper_vehicle_verification():
                 RETURNING id
             ''', (uid, name, address, primary_phone, alternative_phone, skills_str, dl_number, dl_data_uri, rc_number, rc_data_uri, vehicle_type, notes, now))
             row = cursor.fetchone()
-            req_id = row[0] if row else None
+            req_id = (dict_from_row(row).get('id') if (isinstance(row, dict) or hasattr(row, 'keys')) else row[0]) if row else None
 
             cursor.execute(f'''
                 UPDATE users SET vehicle_verification_status = 'pending' WHERE id = {PH}

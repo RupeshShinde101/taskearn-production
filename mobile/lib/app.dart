@@ -601,10 +601,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
                 return Overlay(
                   initialEntries: [
                     OverlayEntry(
-                      builder: (_) => const Align(
-                        alignment: Alignment.topCenter,
-                        child: TaskOfferOverlay(),
-                      ),
+                      builder: (_) => const TaskOfferOverlay(),
                     ),
                   ],
                 );

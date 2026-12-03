@@ -647,7 +647,9 @@ class AuthProvider extends ChangeNotifier {
         if (_user != null) {
           _user = _user!.copyWith(physicalVerificationStatus: 'pending');
         }
-        await refreshUser();
+        try {
+          await refreshUser();
+        } catch (_) {}
         _loading = false;
         notifyListeners();
         return true;
@@ -742,7 +744,9 @@ class AuthProvider extends ChangeNotifier {
         if (_user != null) {
           _user = _user!.copyWith(vehicleVerificationStatus: 'pending');
         }
-        await refreshUser();
+        try {
+          await refreshUser();
+        } catch (_) {}
         _loading = false;
         notifyListeners();
         return true;
@@ -752,6 +756,11 @@ class AuthProvider extends ChangeNotifier {
         notifyListeners();
         return false;
       }
+    } on ApiException catch (e) {
+      _error = e.message;
+      _loading = false;
+      notifyListeners();
+      return false;
     } catch (e) {
       _error = 'Error submitting vehicle verification: $e';
       _loading = false;

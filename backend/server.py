@@ -327,6 +327,44 @@ except Exception as _fcm_init_err:
 
 _fcm_columns_ensured = False
 _bio_skills_columns_ensured = False
+def _run_async_bg(fn, *args, **kwargs):
+    """Fire-and-forget helper so push/email I/O does not block HTTP responses."""
+    def _runner():
+        try:
+            fn(*args, **kwargs)
+        except Exception as _bg_err:
+            print(f'[AsyncBG] non-fatal error: {_bg_err}')
+    t = threading.Thread(target=_runner, daemon=True)
+    t.start()
+
+
+def _ensure_table_columns(cursor, conn, table_name, col_defs):
+    """Add missing columns safely without taking AccessExclusiveLock if they already exist."""
+    if PH == '%s':
+        cursor.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = %s",
+            (table_name,)
+        )
+        existing = {row[0] for row in cursor.fetchall()}
+        missing = [(col, pg_type) for col, pg_type in col_defs if col not in existing]
+        if not missing:
+            return
+        cursor.execute('SELECT pg_advisory_xact_lock(8429100)')
+        for col, pg_type in missing:
+            cursor.execute(f'ALTER TABLE {table_name} ADD COLUMN IF NOT EXISTS {col} {pg_type}')
+        conn.commit()
+    else:
+        cursor.execute(f'PRAGMA table_info({table_name})')
+        existing = {row[1] for row in cursor.fetchall()}
+        changed = False
+        for col, sqlite_type in col_defs:
+            if col not in existing:
+                cursor.execute(f'ALTER TABLE {table_name} ADD COLUMN {col} {sqlite_type}')
+                changed = True
+        if changed:
+            conn.commit()
+
+
 _user_location_columns_ensured = False
 _google_auth_schema_ensured = False
 _gender_column_ensured = False
@@ -338,17 +376,10 @@ def _ensure_user_location_columns():
         return
     try:
         with get_db() as (cursor, conn):
-            if PH == '%s':  # PostgreSQL
-                cursor.execute('ALTER TABLE users ADD COLUMN IF NOT EXISTS last_lat FLOAT')
-                cursor.execute('ALTER TABLE users ADD COLUMN IF NOT EXISTS last_lng FLOAT')
-            else:           # SQLite
-                cursor.execute('PRAGMA table_info(users)')
-                cols = [row[1] for row in cursor.fetchall()]
-                if 'last_lat' not in cols:
-                    cursor.execute('ALTER TABLE users ADD COLUMN last_lat FLOAT')
-                if 'last_lng' not in cols:
-                    cursor.execute('ALTER TABLE users ADD COLUMN last_lng FLOAT')
-            conn.commit()
+            _ensure_table_columns(cursor, conn, 'users', [
+                ('last_lat', 'FLOAT'),
+                ('last_lng', 'FLOAT'),
+            ])
         _user_location_columns_ensured = True
     except Exception as e:
         print(f'\u26a0\ufe0f _ensure_user_location_columns error: {e}')
@@ -361,17 +392,10 @@ def _ensure_terms_columns():
         return
     try:
         with get_db() as (cursor, conn):
-            if PH == '%s':   # PostgreSQL
-                cursor.execute('ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMPTZ')
-                cursor.execute('ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_version TEXT')
-            else:             # SQLite
-                cursor.execute('PRAGMA table_info(users)')
-                cols = [row[1] for row in cursor.fetchall()]
-                if 'terms_accepted_at' not in cols:
-                    cursor.execute('ALTER TABLE users ADD COLUMN terms_accepted_at TEXT')
-                if 'terms_version' not in cols:
-                    cursor.execute('ALTER TABLE users ADD COLUMN terms_version TEXT')
-            conn.commit()
+            _ensure_table_columns(cursor, conn, 'users', [
+                ('terms_accepted_at', 'TIMESTAMPTZ' if PH == '%s' else 'TEXT'),
+                ('terms_version', 'TEXT'),
+            ])
         _terms_columns_ensured = True
     except Exception as e:
         print(f'Warning: _ensure_terms_columns error: {e}')
@@ -383,14 +407,7 @@ def _ensure_gender_column():
         return
     try:
         with get_db() as (cursor, conn):
-            if PH == '%s':
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS gender VARCHAR(10)")
-            else:
-                cursor.execute("PRAGMA table_info(users)")
-                cols = [row[1] for row in cursor.fetchall()]
-                if 'gender' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN gender VARCHAR(10)")
-            conn.commit()
+            _ensure_table_columns(cursor, conn, 'users', [('gender', 'VARCHAR(10)')])
         _gender_column_ensured = True
     except Exception as e:
         print(f'⚠️ _ensure_gender_column error: {e}')
@@ -402,17 +419,7 @@ def _ensure_bio_skills_columns():
         return
     try:
         with get_db() as (cursor, conn):
-            if PH == '%s':
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS bio TEXT")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS skills TEXT")
-            else:
-                cursor.execute("PRAGMA table_info(users)")
-                cols = [row[1] for row in cursor.fetchall()]
-                if 'bio' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN bio TEXT")
-                if 'skills' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN skills TEXT")
-            conn.commit()
+            _ensure_table_columns(cursor, conn, 'users', [('bio', 'TEXT'), ('skills', 'TEXT')])
         _bio_skills_columns_ensured = True
     except Exception as e:
         print(f'⚠️ _ensure_bio_skills_columns error: {e}')
@@ -424,14 +431,7 @@ def _ensure_fcm_token_column():
         return
     try:
         with get_db() as (cursor, conn):
-            if PH == '%s':
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS fcm_token TEXT")
-            else:
-                cursor.execute("PRAGMA table_info(users)")
-                cols = [row[1] for row in cursor.fetchall()]
-                if 'fcm_token' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN fcm_token TEXT")
-            conn.commit()
+            _ensure_table_columns(cursor, conn, 'users', [('fcm_token', 'TEXT')])
         _fcm_columns_ensured = True
     except Exception as e:
         print(f'⚠️ _ensure_fcm_token_column error: {e}')
@@ -550,6 +550,27 @@ def _safe_delete_tasks(cursor, task_ids):
     in_clause = f"({','.join(ids)})"
     history_types = "('task_posted','task_expired','task_cancelled_confirmation')"
 
+    if PH == '%s':
+        pg_statements = [
+            f"UPDATE notifications SET task_id = NULL WHERE task_id IN {in_clause} AND notification_type IN {history_types}",
+            f"DELETE FROM notifications WHERE task_id IN {in_clause}",
+            f"UPDATE wallet_transactions SET task_id = NULL WHERE task_id IN {in_clause}",
+            f"DELETE FROM task_releases WHERE task_id IN {in_clause}",
+            f"DELETE FROM reviews WHERE task_id IN {in_clause}",
+            f"DELETE FROM helper_ratings WHERE task_id IN {in_clause}",
+            f"DELETE FROM task_proofs WHERE task_id IN {in_clause}",
+            f"DELETE FROM chat_messages WHERE task_id IN {in_clause}",
+            f"DELETE FROM location_tracking WHERE task_id IN {in_clause}",
+            f"DELETE FROM sos_alerts WHERE task_id IN {in_clause}",
+            f"DELETE FROM payments WHERE task_id IN {in_clause}",
+        ]
+        blocks = "\n".join(
+            f"BEGIN {stmt}; EXCEPTION WHEN undefined_table OR undefined_column THEN NULL; END;"
+            for stmt in pg_statements
+        )
+        cursor.execute(f"DO $$ BEGIN\n{blocks}\nEND $$;")
+        return
+
     steps = [
         # Preserve history notifications — NULL the FK ref instead of deleting
         f'UPDATE notifications SET task_id = NULL WHERE task_id IN {in_clause} AND notification_type IN {history_types}',
@@ -595,28 +616,17 @@ def _ensure_suspension_columns():
         return
     try:
         with get_db() as (cursor, conn):
-            if PH == '%s':
-                # PostgreSQL
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_suspended BOOLEAN DEFAULT FALSE")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS suspension_reason VARCHAR(255)")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMP")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_until TIMESTAMP")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS daily_releases INTEGER DEFAULT 0")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS daily_release_date VARCHAR(20)")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned BOOLEAN DEFAULT FALSE")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_reason VARCHAR(255)")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_at TIMESTAMP")
-            else:
-                # SQLite
-                cursor.execute("PRAGMA table_info(users)")
-                cols = [row[1] for row in cursor.fetchall()]
-                for col, typ in [('is_suspended', 'BOOLEAN DEFAULT 0'), ('suspension_reason', 'TEXT'),
-                                 ('suspended_at', 'TEXT'), ('suspended_until', 'TEXT'),
-                                 ('daily_releases', 'INTEGER DEFAULT 0'), ('daily_release_date', 'TEXT'),
-                                 ('is_banned', 'BOOLEAN DEFAULT 0'), ('banned_reason', 'TEXT'),
-                                 ('banned_at', 'TEXT')]:
-                    if col not in cols:
-                        cursor.execute(f'ALTER TABLE users ADD COLUMN {col} {typ}')
+            _ensure_table_columns(cursor, conn, 'users', [
+                ('is_suspended', 'BOOLEAN DEFAULT FALSE' if PH == '%s' else 'BOOLEAN DEFAULT 0'),
+                ('suspension_reason', 'VARCHAR(255)' if PH == '%s' else 'TEXT'),
+                ('suspended_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
+                ('suspended_until', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
+                ('daily_releases', 'INTEGER DEFAULT 0'),
+                ('daily_release_date', 'VARCHAR(20)' if PH == '%s' else 'TEXT'),
+                ('is_banned', 'BOOLEAN DEFAULT FALSE' if PH == '%s' else 'BOOLEAN DEFAULT 0'),
+                ('banned_reason', 'VARCHAR(255)' if PH == '%s' else 'TEXT'),
+                ('banned_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
+            ])
         _suspension_columns_ensured = True
         print("✅ Suspension columns verified")
     except Exception as e:
@@ -634,22 +644,12 @@ def _ensure_verify_columns():
         return
     try:
         with get_db() as (cursor, conn):
-            if PH == '%s':
-                # PostgreSQL — DDL needs explicit commit
-                cursor.execute("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS verified_at TIMESTAMP")
-                cursor.execute("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS payment_released_at TIMESTAMP")
-                cursor.execute("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS helper_final_completed_at TIMESTAMP")
-                cursor.execute("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS is_hidden BOOLEAN DEFAULT FALSE")
-                conn.commit()
-            else:
-                # SQLite
-                cursor.execute("PRAGMA table_info(tasks)")
-                cols = [row[1] for row in cursor.fetchall()]
-                for col, typ in [('verified_at', 'TEXT'), ('payment_released_at', 'TEXT'),
-                                  ('helper_final_completed_at', 'TEXT'), ('is_hidden', 'INTEGER')]:
-                    if col not in cols:
-                        cursor.execute(f'ALTER TABLE tasks ADD COLUMN {col} {typ}')
-                conn.commit()
+            _ensure_table_columns(cursor, conn, 'tasks', [
+                ('verified_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
+                ('payment_released_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
+                ('helper_final_completed_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
+                ('is_hidden', 'BOOLEAN DEFAULT FALSE' if PH == '%s' else 'INTEGER'),
+            ])
         _verify_columns_ensured = True
         print("✅ Verify flow columns verified")
     except Exception as e:
@@ -667,17 +667,7 @@ def _ensure_helper_ratings_review():
     ]
     try:
         with get_db() as (cursor, conn):
-            if PH == '%s':
-                # PostgreSQL: ADD COLUMN IF NOT EXISTS is safe to run repeatedly
-                for col, typ in EXTRA_COLS:
-                    cursor.execute(f"ALTER TABLE helper_ratings ADD COLUMN IF NOT EXISTS {col} {typ}")
-            else:
-                # SQLite: check column list first
-                cursor.execute("PRAGMA table_info(helper_ratings)")
-                existing = {row[1] for row in cursor.fetchall()}
-                for col, typ in EXTRA_COLS:
-                    if col not in existing:
-                        cursor.execute(f"ALTER TABLE helper_ratings ADD COLUMN {col} {typ}")
+            _ensure_table_columns(cursor, conn, 'helper_ratings', EXTRA_COLS)
     except Exception as e:
         print(f"⚠️ _ensure_helper_ratings_review: {e}")
 
@@ -689,27 +679,13 @@ def _ensure_kyc_columns():
         return
     try:
         with get_db() as (cursor, conn):
-            if PH == '%s':
-                # PostgreSQL
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_document_image_back TEXT")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_document_image_hash TEXT")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_flag_reason TEXT")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_acknowledged_at TIMESTAMP")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_rejected_at TIMESTAMP")
-            else:
-                # SQLite
-                cursor.execute("PRAGMA table_info(users)")
-                cols = [row[1] for row in cursor.fetchall()]
-                if 'kyc_document_image_back' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN kyc_document_image_back TEXT")
-                if 'kyc_document_image_hash' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN kyc_document_image_hash TEXT")
-                if 'kyc_flag_reason' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN kyc_flag_reason TEXT")
-                if 'kyc_acknowledged_at' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN kyc_acknowledged_at TIMESTAMP")
-                if 'kyc_rejected_at' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN kyc_rejected_at TIMESTAMP")
+            _ensure_table_columns(cursor, conn, 'users', [
+                ('kyc_document_image_back', 'TEXT'),
+                ('kyc_document_image_hash', 'TEXT'),
+                ('kyc_flag_reason', 'TEXT'),
+                ('kyc_acknowledged_at', 'TIMESTAMP'),
+                ('kyc_rejected_at', 'TIMESTAMP'),
+            ])
         _kyc_columns_ensured = True
         print("✅ KYC columns verified")
     except Exception as e:
@@ -725,15 +701,7 @@ def _ensure_completion_proof_column():
         return
     try:
         with get_db() as (cursor, conn):
-            if PH == '%s':
-                # PostgreSQL
-                cursor.execute("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completion_proof TEXT")
-            else:
-                # SQLite
-                cursor.execute("PRAGMA table_info(tasks)")
-                cols = [row[1] for row in cursor.fetchall()]
-                if 'completion_proof' not in cols:
-                    cursor.execute("ALTER TABLE tasks ADD COLUMN completion_proof TEXT")
+            _ensure_table_columns(cursor, conn, 'tasks', [('completion_proof', 'TEXT')])
         _completion_proof_column_ensured = True
         print("✅ completion_proof column verified")
     except Exception as e:
@@ -2788,159 +2756,164 @@ def get_tasks():
     except Exception:
         pass
     
-    try:
-        with get_db() as (cursor, conn):
-            # Build WHERE clause with optional filters
-            base_where = f"WHERE t.status = 'active' AND t.expires_at > {PH}"
-            base_params = [now]
+    for _dl_attempt in range(2):
+        try:
+            with get_db() as (cursor, conn):
+                # Build WHERE clause with optional filters
+                base_where = f"WHERE t.status = 'active' AND t.expires_at > {PH}"
+                base_params = [now]
 
-            if exclude_poster_id:
-                base_where += f" AND t.posted_by != {PH}"
-                base_params.append(exclude_poster_id)
+                if exclude_poster_id:
+                    base_where += f" AND t.posted_by != {PH}"
+                    base_params.append(exclude_poster_id)
 
-            if expiring_soon:
-                # Only tasks expiring within the next 5 hours
-                import datetime as _dt2
-                cutoff = (_dt2.datetime.now(_dt2.timezone.utc)
-                          + _dt2.timedelta(hours=5)).isoformat()
-                base_where += f" AND t.expires_at <= {PH}"
-                base_params.append(cutoff)
+                if expiring_soon:
+                    # Only tasks expiring within the next 5 hours
+                    import datetime as _dt2
+                    cutoff = (_dt2.datetime.now(_dt2.timezone.utc)
+                              + _dt2.timedelta(hours=5)).isoformat()
+                    base_where += f" AND t.expires_at <= {PH}"
+                    base_params.append(cutoff)
 
-            if category_filter and category_filter != 'all':
-                base_where += f" AND t.category = {PH}"
-                base_params.append(category_filter)
-            if max_budget is not None:
-                base_where += f" AND t.price <= {PH}"
-                base_params.append(max_budget)
-            if min_budget is not None:
-                base_where += f" AND t.price >= {PH}"
-                base_params.append(min_budget)
-            if lat is not None and lng is not None and radius_km is not None:
-                # Haversine formula — filter physical tasks within radius_km of user's location,
-                # while keeping remote freelancer tasks (which do not require a physical location).
-                base_where += f"""
-                    AND (
-                        (
-                            t.location_lat IS NOT NULL AND t.location_lng IS NOT NULL
-                            AND (6371 * acos(LEAST(1.0,
-                                cos(radians({PH})) * cos(radians(t.location_lat)) *
-                                cos(radians(t.location_lng) - radians({PH})) +
-                                sin(radians({PH})) * sin(radians(t.location_lat))
-                            ))) <= {PH}
-                        )
-                        OR (
-                            (t.location_lat IS NULL OR t.location_lng IS NULL)
-                            AND LOWER(COALESCE(t.category, '')) IN (
-                                'freelancer', 'freelance',
-                                'graphic_design', 'graphic-design',
-                                'web_app_tech', 'web-app-tech',
-                                'video_audio_editing', 'video-audio-editing',
-                                'digital_marketing', 'digital-marketing',
-                                'business_admin', 'business-admin'
+                if category_filter and category_filter != 'all':
+                    base_where += f" AND t.category = {PH}"
+                    base_params.append(category_filter)
+                if max_budget is not None:
+                    base_where += f" AND t.price <= {PH}"
+                    base_params.append(max_budget)
+                if min_budget is not None:
+                    base_where += f" AND t.price >= {PH}"
+                    base_params.append(min_budget)
+                if lat is not None and lng is not None and radius_km is not None:
+                    # Haversine formula — filter physical tasks within radius_km of user's location,
+                    # while keeping remote freelancer tasks (which do not require a physical location).
+                    base_where += f"""
+                        AND (
+                            (
+                                t.location_lat IS NOT NULL AND t.location_lng IS NOT NULL
+                                AND (6371 * acos(LEAST(1.0,
+                                    cos(radians({PH})) * cos(radians(t.location_lat)) *
+                                    cos(radians(t.location_lng) - radians({PH})) +
+                                    sin(radians({PH})) * sin(radians(t.location_lat))
+                                ))) <= {PH}
                             )
-                        )
-                    )"""
-                base_params.extend([lat, lng, lat, radius_km])
-            
-            if page is not None:
-                # Paginated mode
-                cursor.execute(f'SELECT COUNT(*) as total FROM tasks t {base_where}', tuple(base_params))
-                total = dict_from_row(cursor.fetchone())['total']
-                
-                offset = (page - 1) * limit
-                cursor.execute(f'''
-                    SELECT t.id, t.title, t.description, t.category,
-                           t.location_lat, t.location_lng, t.location_address,
-                           t.drop_location_lat, t.drop_location_lng, t.drop_location_address,
-                           t.price, t.service_charge, t.posted_by, t.posted_at, t.expires_at, t.status,
-                           COALESCE(u.name, 'Anonymous') AS poster_name,
-                           COALESCE(u.rating, 5.0)       AS poster_rating,
-                           COALESCE(u.tasks_posted, 0)   AS poster_tasks
-                    FROM tasks t
-                    LEFT JOIN users u ON u.id = t.posted_by
-                    {base_where}
-                    ORDER BY {'t.expires_at ASC' if sort_param == 'expiry' else 't.posted_at DESC'}
-                    LIMIT {PH} OFFSET {PH}
-                ''', tuple(base_params) + (limit, offset))
-            else:
-                # Legacy: return all active (with safety limit), single JOIN
-                total = None
-                cursor.execute(f'''
-                    SELECT t.id, t.title, t.description, t.category,
-                           t.location_lat, t.location_lng, t.location_address,
-                           t.drop_location_lat, t.drop_location_lng, t.drop_location_address,
-                           t.price, t.service_charge, t.posted_by, t.posted_at, t.expires_at, t.status,
-                           COALESCE(u.name, 'Anonymous') AS poster_name,
-                           COALESCE(u.rating, 5.0)       AS poster_rating,
-                           COALESCE(u.tasks_posted, 0)   AS poster_tasks
-                    FROM tasks t
-                    LEFT JOIN users u ON u.id = t.posted_by
-                    {base_where}
-                    ORDER BY {'t.expires_at ASC' if sort_param == 'expiry' else 't.posted_at DESC'}
-                    LIMIT 200
-                ''', tuple(base_params))
-            
-            rows = cursor.fetchall()
-            
-            task_list = []
-            for row in rows:
-                task = dict_from_row(row)
-                task_list.append({
-                    'id': task['id'],
-                    'title': task['title'],
-                    'description': task['description'],
-                    'category': task['category'],
-                    'location': {
-                        'lat': task['location_lat'],
-                        'lng': task['location_lng'],
-                        'address': task['location_address']
-                    },
-                    'drop_location': {
-                        'lat': task['drop_location_lat'],
-                        'lng': task['drop_location_lng'],
-                        'address': task.get('drop_location_address') or ''
-                    } if (task.get('drop_location_lat') or task.get('drop_location_address')) else None,
-                    'drop_address': task.get('drop_location_address') or '',
-                    'drop_location_address': task.get('drop_location_address') or '',
-                    'price': normalize_repair_visit_price(task.get('category'), task['price']),
-                    'service_charge': float(task.get('service_charge') or 0),
-                    'postedBy': {
-                        'id': task.get('posted_by'),
-                        'name': task['poster_name'],
-                        'rating': float(task['poster_rating']),
-                        'tasksPosted': int(task['poster_tasks'])
-                    },
-                    'postedAt': task['posted_at'],
-                    'expiresAt': task['expires_at'],
-                    'status': task['status']
-                })
-        
-        response = {'success': True, 'tasks': task_list}
-        if total is not None:
-            response['pagination'] = {
-                'page': page,
-                'limit': limit,
-                'total': total,
-                'totalPages': (total + limit - 1) // limit if limit else 1
-            }
-        return jsonify(response)
-        
-    except Exception as e:
-        print(f"[GET /api/tasks] Error: {e}")
-        import traceback
-        traceback.print_exc()
-        err = str(e).lower()
-        if any(k in err for k in ['could not connect', 'connection', 'timeout', 'server closed', 'operationalerror', 'database']):
+                            OR (
+                                (t.location_lat IS NULL OR t.location_lng IS NULL)
+                                AND LOWER(COALESCE(t.category, '')) IN (
+                                    'freelancer', 'freelance',
+                                    'graphic_design', 'graphic-design',
+                                    'web_app_tech', 'web-app-tech',
+                                    'video_audio_editing', 'video-audio-editing',
+                                    'digital_marketing', 'digital-marketing',
+                                    'business_admin', 'business-admin'
+                                )
+                            )
+                        )"""
+                    base_params.extend([lat, lng, lat, radius_km])
+
+                if page is not None:
+                    # Paginated mode
+                    cursor.execute(f'SELECT COUNT(*) as total FROM tasks t {base_where}', tuple(base_params))
+                    total = dict_from_row(cursor.fetchone())['total']
+
+                    offset = (page - 1) * limit
+                    cursor.execute(f'''
+                        SELECT t.id, t.title, t.description, t.category,
+                               t.location_lat, t.location_lng, t.location_address,
+                               t.drop_location_lat, t.drop_location_lng, t.drop_location_address,
+                               t.price, t.service_charge, t.posted_by, t.posted_at, t.expires_at, t.status,
+                               COALESCE(u.name, 'Anonymous') AS poster_name,
+                               COALESCE(u.rating, 5.0)       AS poster_rating,
+                               COALESCE(u.tasks_posted, 0)   AS poster_tasks
+                        FROM tasks t
+                        LEFT JOIN users u ON u.id = t.posted_by
+                        {base_where}
+                        ORDER BY {'t.expires_at ASC' if sort_param == 'expiry' else 't.posted_at DESC'}
+                        LIMIT {PH} OFFSET {PH}
+                    ''', tuple(base_params) + (limit, offset))
+                else:
+                    # Legacy: return all active (with safety limit), single JOIN
+                    total = None
+                    cursor.execute(f'''
+                        SELECT t.id, t.title, t.description, t.category,
+                               t.location_lat, t.location_lng, t.location_address,
+                               t.drop_location_lat, t.drop_location_lng, t.drop_location_address,
+                               t.price, t.service_charge, t.posted_by, t.posted_at, t.expires_at, t.status,
+                               COALESCE(u.name, 'Anonymous') AS poster_name,
+                               COALESCE(u.rating, 5.0)       AS poster_rating,
+                               COALESCE(u.tasks_posted, 0)   AS poster_tasks
+                        FROM tasks t
+                        LEFT JOIN users u ON u.id = t.posted_by
+                        {base_where}
+                        ORDER BY {'t.expires_at ASC' if sort_param == 'expiry' else 't.posted_at DESC'}
+                        LIMIT 200
+                    ''', tuple(base_params))
+
+                rows = cursor.fetchall()
+
+                task_list = []
+                for row in rows:
+                    task = dict_from_row(row)
+                    task_list.append({
+                        'id': task['id'],
+                        'title': task['title'],
+                        'description': task['description'],
+                        'category': task['category'],
+                        'location': {
+                            'lat': task['location_lat'],
+                            'lng': task['location_lng'],
+                            'address': task['location_address']
+                        },
+                        'drop_location': {
+                            'lat': task['drop_location_lat'],
+                            'lng': task['drop_location_lng'],
+                            'address': task.get('drop_location_address') or ''
+                        } if (task.get('drop_location_lat') or task.get('drop_location_address')) else None,
+                        'drop_address': task.get('drop_location_address') or '',
+                        'drop_location_address': task.get('drop_location_address') or '',
+                        'price': normalize_repair_visit_price(task.get('category'), task['price']),
+                        'service_charge': float(task.get('service_charge') or 0),
+                        'postedBy': {
+                            'id': task.get('posted_by'),
+                            'name': task['poster_name'],
+                            'rating': float(task['poster_rating']),
+                            'tasksPosted': int(task['poster_tasks'])
+                        },
+                        'postedAt': task['posted_at'],
+                        'expiresAt': task['expires_at'],
+                        'status': task['status']
+                    })
+
+            response = {'success': True, 'tasks': task_list}
+            if total is not None:
+                response['pagination'] = {
+                    'page': page,
+                    'limit': limit,
+                    'total': total,
+                    'totalPages': (total + limit - 1) // limit if limit else 1
+                }
+            return jsonify(response)
+
+        except Exception as e:
+            err = str(e).lower()
+            if _dl_attempt == 0 and ('deadlock' in err or 'could not serialize' in err):
+                print(f"[GET /api/tasks] Transient lock retry after: {e}")
+                time.sleep(0.15)
+                continue
+            print(f"[GET /api/tasks] Error: {e}")
+            import traceback
+            traceback.print_exc()
+            if any(k in err for k in ['could not connect', 'connection', 'timeout', 'server closed', 'operationalerror', 'database']):
+                return jsonify({
+                    'success': True,
+                    'tasks': [],
+                    'stale': True,
+                    'message': 'Server is warming up. Showing empty task list temporarily.'
+                }), 200
             return jsonify({
-                'success': True,
-                'tasks': [],
-                'stale': True,
-                'message': 'Server is warming up. Showing empty task list temporarily.'
-            }), 200
-        return jsonify({
-            'success': False,
-            'message': 'Failed to load tasks. Please try again.'
-        }), 500
+                'success': False,
+                'message': 'Failed to load tasks. Please try again.'
+            }), 500
 
 
 @app.route('/api/tasks/category-counts', methods=['GET'])
@@ -3753,37 +3726,31 @@ def poster_cancel_accepted_task(task_id):
 
         print(f"✅ Poster {request.user_id} cancelled & deleted task {task_id} (helper {helper_id})")
 
-        # FCM push — tell helper their task was cancelled
+        # Async FCM pushes so cancel responds immediately
         if helper_id:
-            try:
-                _cancel_msg = f'The poster cancelled task "{task_title}".'
-                if reason:
-                    _cancel_msg += f' Reason: {reason}'
-                send_fcm_to_user(
-                    helper_id,
-                    'Task Cancelled ⚠️',
-                    _cancel_msg,
-                    data={'type': 'task_cancelled_by_poster', 'task_id': str(task_id)},
-                    channel='workmate4u_main',
-                )
-            except Exception as _fcm_h_err:
-                print(f'[FCM] ❌ Helper cancel notify failed: {_fcm_h_err}')
-
-        # FCM push — confirm to poster that the cancellation was processed
-        try:
-            _poster_cancel_msg = f'Your task "{task_title}" has been cancelled and removed.'
+            _cancel_msg = f'The poster cancelled task "{task_title}".'
             if reason:
-                _poster_cancel_msg += f' Reason: {reason}'
-            print(f'[FCM] Sending task_cancelled_confirmation to poster {request.user_id}')
-            send_fcm_to_user(
-                request.user_id,
-                'Task Cancelled ✅',
-                _poster_cancel_msg,
-                data={'type': 'task_cancelled_confirmation', 'task_id': str(task_id)},
+                _cancel_msg += f' Reason: {reason}'
+            _run_async_bg(
+                send_fcm_to_user,
+                helper_id,
+                'Task Cancelled ⚠️',
+                _cancel_msg,
+                data={'type': 'task_cancelled_by_poster', 'task_id': str(task_id)},
                 channel='workmate4u_main',
             )
-        except Exception as _fcm_p_err:
-            print(f'[FCM] ❌ Poster cancel notify failed: {_fcm_p_err}')
+
+        _poster_cancel_msg = f'Your task "{task_title}" has been cancelled and removed.'
+        if reason:
+            _poster_cancel_msg += f' Reason: {reason}'
+        _run_async_bg(
+            send_fcm_to_user,
+            request.user_id,
+            'Task Cancelled ✅',
+            _poster_cancel_msg,
+            data={'type': 'task_cancelled_confirmation', 'task_id': str(task_id)},
+            channel='workmate4u_main',
+        )
 
         return jsonify({
             'success': True,
@@ -4083,30 +4050,25 @@ def delete_task(task_id):
 
         print(f"✅ Task {task_id} deleted by user {request.user_id}")
 
-        # FCM push to helper if assigned
+        # Async FCM pushes so task deletion responds immediately
         if helper_id:
-            try:
-                send_fcm_to_user(
-                    helper_id,
-                    'Task Cancelled ⚠️',
-                    f'The poster has cancelled task "{task_title}".',
-                    data={'type': 'task_cancelled_by_poster', 'task_id': str(task_id)},
-                    channel='workmate4u_main',
-                )
-            except Exception as _fcm_h_err:
-                print(f'[FCM] \u274c delete_task helper notify failed: {_fcm_h_err}')
-
-        # FCM push — confirm to poster (same pattern as task_posted)
-        try:
-            send_fcm_to_user(
-                request.user_id,
-                'Task Cancelled \u2705',
-                f'Your task "{task_title}" has been cancelled and removed.',
-                data={'type': 'task_cancelled_confirmation', 'task_id': str(task_id)},
+            _run_async_bg(
+                send_fcm_to_user,
+                helper_id,
+                'Task Cancelled ⚠️',
+                f'The poster has cancelled task "{task_title}".',
+                data={'type': 'task_cancelled_by_poster', 'task_id': str(task_id)},
                 channel='workmate4u_main',
             )
-        except Exception as _fcm_del_err:
-            print(f'[FCM] \u274c delete_task cancel notify failed: {_fcm_del_err}')
+
+        _run_async_bg(
+            send_fcm_to_user,
+            request.user_id,
+            'Task Cancelled \u2705',
+            f'Your task "{task_title}" has been cancelled and removed.',
+            data={'type': 'task_cancelled_confirmation', 'task_id': str(task_id)},
+            channel='workmate4u_main',
+        )
 
         return jsonify({'success': True, 'message': 'Task deleted successfully'})
     except Exception as e:
@@ -12391,43 +12353,42 @@ def _ensure_physical_onboarding_table():
         return
     try:
         with get_db() as (cursor, conn):
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS physical_onboarding_requests (
-                    id SERIAL PRIMARY KEY,
-                    user_id VARCHAR(50) NOT NULL,
-                    user_name VARCHAR(255) NOT NULL,
-                    address TEXT NOT NULL,
-                    primary_phone VARCHAR(20) NOT NULL,
-                    alternative_phone VARCHAR(20) NOT NULL,
-                    skills TEXT NOT NULL,
-                    govt_id_type VARCHAR(50),
-                    govt_id_number VARCHAR(100),
-                    preferred_slot VARCHAR(100),
-                    notes TEXT,
-                    status VARCHAR(50) NOT NULL DEFAULT 'pending',
-                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP
-                )
-            ''')
-            try:
-                cursor.execute('CREATE INDEX IF NOT EXISTS idx_phy_onboard_user_id ON physical_onboarding_requests(user_id)')
-                cursor.execute('CREATE INDEX IF NOT EXISTS idx_phy_onboard_status ON physical_onboarding_requests(status)')
-            except Exception:
-                pass
+            needs_create = True
             if PH == '%s':
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS physical_verification_status VARCHAR(50) DEFAULT 'none'")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS physical_verification_rejected_at TIMESTAMP")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS physical_verification_reject_reason TEXT")
-            else:
-                cursor.execute("PRAGMA table_info(users)")
-                cols = [row[1] for row in cursor.fetchall()]
-                if 'physical_verification_status' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN physical_verification_status VARCHAR(50) DEFAULT 'none'")
-                if 'physical_verification_rejected_at' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN physical_verification_rejected_at TIMESTAMP")
-                if 'physical_verification_reject_reason' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN physical_verification_reject_reason TEXT")
-            conn.commit()
+                cursor.execute("SELECT to_regclass('physical_onboarding_requests')")
+                needs_create = (cursor.fetchone()[0] is None)
+            if needs_create:
+                if PH == '%s':
+                    cursor.execute('SELECT pg_advisory_xact_lock(8429101)')
+                cursor.execute('''
+                    CREATE TABLE IF NOT EXISTS physical_onboarding_requests (
+                        id SERIAL PRIMARY KEY,
+                        user_id VARCHAR(50) NOT NULL,
+                        user_name VARCHAR(255) NOT NULL,
+                        address TEXT NOT NULL,
+                        primary_phone VARCHAR(20) NOT NULL,
+                        alternative_phone VARCHAR(20) NOT NULL,
+                        skills TEXT NOT NULL,
+                        govt_id_type VARCHAR(50),
+                        govt_id_number VARCHAR(100),
+                        preferred_slot VARCHAR(100),
+                        notes TEXT,
+                        status VARCHAR(50) NOT NULL DEFAULT 'pending',
+                        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP
+                    )
+                ''')
+                try:
+                    cursor.execute('CREATE INDEX IF NOT EXISTS idx_phy_onboard_user_id ON physical_onboarding_requests(user_id)')
+                    cursor.execute('CREATE INDEX IF NOT EXISTS idx_phy_onboard_status ON physical_onboarding_requests(status)')
+                except Exception:
+                    pass
+                conn.commit()
+            _ensure_table_columns(cursor, conn, 'users', [
+                ('physical_verification_status', "VARCHAR(50) DEFAULT 'none'"),
+                ('physical_verification_rejected_at', 'TIMESTAMP'),
+                ('physical_verification_reject_reason', 'TEXT'),
+            ])
         _physical_onboarding_ensured = True
         print("[Onboarding] ✅ physical_onboarding_requests table & columns verified")
     except Exception as e:
@@ -12493,12 +12454,12 @@ def request_helper_physical_verification():
                     rej_at = lr['updated_at']
                     if isinstance(rej_at, str):
                         try:
-                            rej_at = datetime.fromisoformat(rej_at.replace('Z', '+00:00'))
+                            rej_at = datetime.datetime.fromisoformat(rej_at.replace('Z', '+00:00'))
                         except Exception:
                             rej_at = None
                     if rej_at:
-                        now_val = datetime.now(rej_at.tzinfo) if rej_at.tzinfo else datetime.now()
-                        diff = (rej_at + timedelta(hours=24)) - now_val
+                        now_val = datetime.datetime.now(rej_at.tzinfo) if rej_at.tzinfo else datetime.datetime.now()
+                        diff = (rej_at + datetime.timedelta(hours=24)) - now_val
                         if diff.total_seconds() > 0:
                             rem_secs = int(diff.total_seconds())
                             hrs = rem_secs // 3600
@@ -12516,7 +12477,7 @@ def request_helper_physical_verification():
     except Exception as ce:
         print(f"[Physical Onboarding Cooldown Check Warning] {ce}")
 
-    now = datetime.now()
+    now = datetime.datetime.now()
     try:
         with get_db() as (cursor, conn):
             cursor.execute(f'''
@@ -12599,12 +12560,12 @@ def get_helper_physical_verification_status():
         if r.get('status') == 'rejected' and rej_at:
             if isinstance(rej_at, str):
                 try:
-                    rej_at = datetime.fromisoformat(rej_at.replace('Z', '+00:00'))
+                    rej_at = datetime.datetime.fromisoformat(rej_at.replace('Z', '+00:00'))
                 except Exception:
                     rej_at = None
             if rej_at:
-                now_val = datetime.now(rej_at.tzinfo) if rej_at.tzinfo else datetime.now()
-                diff = (rej_at + timedelta(hours=24)) - now_val
+                now_val = datetime.datetime.now(rej_at.tzinfo) if rej_at.tzinfo else datetime.datetime.now()
+                diff = (rej_at + datetime.timedelta(hours=24)) - now_val
                 if diff.total_seconds() > 0:
                     can_reapply = False
                     remaining_seconds = int(diff.total_seconds())
@@ -12687,7 +12648,7 @@ def admin_approve_physical_verification(request_id=None):
     if not req_id:
         return jsonify({'success': False, 'message': 'Request ID is required'}), 400
 
-    now = datetime.now()
+    now = datetime.datetime.now()
     import json as _json_pv
     try:
         with get_db() as (cursor, conn):
@@ -12781,7 +12742,7 @@ def admin_reject_physical_verification(request_id=None):
     if not req_id:
         return jsonify({'success': False, 'message': 'Request ID is required'}), 400
 
-    now = datetime.now()
+    now = datetime.datetime.now()
     try:
         with get_db() as (cursor, conn):
             cursor.execute(f'''
@@ -12846,45 +12807,44 @@ def _ensure_vehicle_verification_table():
         return
     try:
         with get_db() as (cursor, conn):
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS vehicle_verification_requests (
-                    id SERIAL PRIMARY KEY,
-                    user_id VARCHAR(50) NOT NULL,
-                    user_name VARCHAR(255) NOT NULL,
-                    address TEXT NOT NULL,
-                    primary_phone VARCHAR(20) NOT NULL,
-                    alternative_phone VARCHAR(20) NOT NULL,
-                    skills TEXT NOT NULL,
-                    dl_number VARCHAR(100) NOT NULL,
-                    dl_image TEXT,
-                    rc_number VARCHAR(100) NOT NULL,
-                    rc_image TEXT,
-                    vehicle_type VARCHAR(100),
-                    notes TEXT,
-                    status VARCHAR(50) NOT NULL DEFAULT 'pending',
-                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP
-                )
-            ''')
-            try:
-                cursor.execute('CREATE INDEX IF NOT EXISTS idx_veh_verif_user_id ON vehicle_verification_requests(user_id)')
-                cursor.execute('CREATE INDEX IF NOT EXISTS idx_veh_verif_status ON vehicle_verification_requests(status)')
-            except Exception:
-                pass
+            needs_create = True
             if PH == '%s':
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS vehicle_verification_status VARCHAR(50) DEFAULT 'none'")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS vehicle_verification_rejected_at TIMESTAMP")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS vehicle_verification_reject_reason TEXT")
-            else:
-                cursor.execute("PRAGMA table_info(users)")
-                cols = [row[1] for row in cursor.fetchall()]
-                if 'vehicle_verification_status' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN vehicle_verification_status VARCHAR(50) DEFAULT 'none'")
-                if 'vehicle_verification_rejected_at' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN vehicle_verification_rejected_at TIMESTAMP")
-                if 'vehicle_verification_reject_reason' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN vehicle_verification_reject_reason TEXT")
-            conn.commit()
+                cursor.execute("SELECT to_regclass('vehicle_verification_requests')")
+                needs_create = (cursor.fetchone()[0] is None)
+            if needs_create:
+                if PH == '%s':
+                    cursor.execute('SELECT pg_advisory_xact_lock(8429102)')
+                cursor.execute('''
+                    CREATE TABLE IF NOT EXISTS vehicle_verification_requests (
+                        id SERIAL PRIMARY KEY,
+                        user_id VARCHAR(50) NOT NULL,
+                        user_name VARCHAR(255) NOT NULL,
+                        address TEXT NOT NULL,
+                        primary_phone VARCHAR(20) NOT NULL,
+                        alternative_phone VARCHAR(20) NOT NULL,
+                        skills TEXT NOT NULL,
+                        dl_number VARCHAR(100) NOT NULL,
+                        dl_image TEXT,
+                        rc_number VARCHAR(100) NOT NULL,
+                        rc_image TEXT,
+                        vehicle_type VARCHAR(100),
+                        notes TEXT,
+                        status VARCHAR(50) NOT NULL DEFAULT 'pending',
+                        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP
+                    )
+                ''')
+                try:
+                    cursor.execute('CREATE INDEX IF NOT EXISTS idx_veh_verif_user_id ON vehicle_verification_requests(user_id)')
+                    cursor.execute('CREATE INDEX IF NOT EXISTS idx_veh_verif_status ON vehicle_verification_requests(status)')
+                except Exception:
+                    pass
+                conn.commit()
+            _ensure_table_columns(cursor, conn, 'users', [
+                ('vehicle_verification_status', "VARCHAR(50) DEFAULT 'none'"),
+                ('vehicle_verification_rejected_at', 'TIMESTAMP'),
+                ('vehicle_verification_reject_reason', 'TEXT'),
+            ])
         _vehicle_verification_ensured = True
         print("[Vehicle Verification] ✅ vehicle_verification_requests table & columns verified")
     except Exception as e:
@@ -12898,7 +12858,7 @@ def request_helper_vehicle_verification():
     _ensure_vehicle_verification_table()
     import base64 as _b64
     uid = str(request.user_id)
-    now = datetime.now()
+    now = datetime.datetime.now(datetime.timezone.utc)
 
     def _file_to_data_uri(field_name):
         f = request.files.get(field_name)
@@ -12906,7 +12866,10 @@ def request_helper_vehicle_verification():
             return None, None, 0
         raw = f.read()
         size = len(raw)
-        mime = (f.content_type or 'image/jpeg').split(';')[0].strip().lower()
+        mime = (f.content_type or '').split(';')[0].strip().lower()
+        if not mime or mime == 'application/octet-stream':
+            fname = (f.filename or '').lower()
+            mime = 'image/png' if fname.endswith('.png') else 'image/jpeg'
         return f'data:{mime};base64,{_b64.b64encode(raw).decode()}', mime, size
 
     content_type = request.content_type or ''
@@ -12999,12 +12962,12 @@ def request_helper_vehicle_verification():
                     rej_at = lr['updated_at']
                     if isinstance(rej_at, str):
                         try:
-                            rej_at = datetime.fromisoformat(rej_at.replace('Z', '+00:00'))
+                            rej_at = datetime.datetime.fromisoformat(rej_at.replace('Z', '+00:00'))
                         except Exception:
                             rej_at = None
                     if rej_at:
-                        now_val = datetime.now(rej_at.tzinfo) if rej_at.tzinfo else datetime.now()
-                        diff = (rej_at + timedelta(hours=24)) - now_val
+                        now_val = datetime.datetime.now(rej_at.tzinfo) if rej_at.tzinfo else datetime.datetime.now()
+                        diff = (rej_at + datetime.timedelta(hours=24)) - now_val
                         if diff.total_seconds() > 0:
                             rem_secs = int(diff.total_seconds())
                             hrs = rem_secs // 3600
@@ -13103,12 +13066,12 @@ def get_helper_vehicle_verification_status():
         if r.get('status') == 'rejected' and rej_at:
             if isinstance(rej_at, str):
                 try:
-                    rej_at = datetime.fromisoformat(rej_at.replace('Z', '+00:00'))
+                    rej_at = datetime.datetime.fromisoformat(rej_at.replace('Z', '+00:00'))
                 except Exception:
                     rej_at = None
             if rej_at:
-                now_val = datetime.now(rej_at.tzinfo) if rej_at.tzinfo else datetime.now()
-                diff = (rej_at + timedelta(hours=24)) - now_val
+                now_val = datetime.datetime.now(rej_at.tzinfo) if rej_at.tzinfo else datetime.datetime.now()
+                diff = (rej_at + datetime.timedelta(hours=24)) - now_val
                 if diff.total_seconds() > 0:
                     can_reapply = False
                     remaining_seconds = int(diff.total_seconds())
@@ -13152,7 +13115,7 @@ def admin_approve_vehicle_verification(request_id=None):
     if not req_id:
         return jsonify({'success': False, 'message': 'Request ID is required'}), 400
 
-    now = datetime.now()
+    now = datetime.datetime.now()
     import json as _json_vv
     try:
         with get_db() as (cursor, conn):
@@ -13236,7 +13199,7 @@ def admin_reject_vehicle_verification(request_id=None):
     if not req_id:
         return jsonify({'success': False, 'message': 'Request ID is required'}), 400
 
-    now = datetime.now()
+    now = datetime.datetime.now()
     try:
         with get_db() as (cursor, conn):
             cursor.execute(f'''

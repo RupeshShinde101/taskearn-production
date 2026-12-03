@@ -1,3 +1,4 @@
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import '../models/task.dart';
 import '../services/task_offer_queue_service.dart';
@@ -23,83 +24,124 @@ class TaskOfferOverlay extends StatelessWidget {
         final hasOlder = stack.length > 1;
         final queuedCount = queue.pendingQueue.length;
 
-        return SafeArea(
-          bottom: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-            child: Material(
-              color: Colors.transparent,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
+        return LayoutBuilder(
+          builder: (ctx, constraints) {
+            final mqSize = MediaQuery.sizeOf(ctx);
+            final boxW = constraints.hasBoundedWidth
+                ? constraints.maxWidth
+                : mqSize.width;
+            final boxH = constraints.hasBoundedHeight
+                ? constraints.maxHeight
+                : mqSize.height;
+            return SizedBox(
+              width: boxW,
+              height: boxH,
+              child: Stack(
+                fit: StackFit.expand,
                 children: [
-                  Stack(
-                    clipBehavior: Clip.none,
-                    alignment: Alignment.topCenter,
-                    children: [
-                      if (hasOlder) ...[
-                        Transform.translate(
-                          offset: const Offset(0, 12),
-                          child: FractionallySizedBox(
-                            widthFactor: 0.90,
-                            child: Container(
-                              height: 36,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF1F5F9),
-                                borderRadius: BorderRadius.circular(20),
-                                border: Border.all(
-                                  color: const Color(0xFFCBD5E1),
+                  Positioned.fill(
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 7, sigmaY: 7),
+                      child: Container(
+                        color: const Color(0xFF0F172A).withValues(alpha: 0.42),
+                      ),
+                    ),
+                  ),
+                  Center(
+                    child: SafeArea(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 20,
+                        ),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 420),
+                          child: Material(
+                            color: Colors.transparent,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Stack(
+                                  clipBehavior: Clip.none,
+                                  alignment: Alignment.topCenter,
+                                  children: [
+                                    if (hasOlder)
+                                      Transform.translate(
+                                        offset: const Offset(0, 12),
+                                        child: FractionallySizedBox(
+                                          widthFactor: 0.90,
+                                          child: Container(
+                                            height: 36,
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFF1F5F9),
+                                              borderRadius:
+                                                  BorderRadius.circular(20),
+                                              border: Border.all(
+                                                color: const Color(0xFFCBD5E1),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    Dismissible(
+                                      key: ValueKey('task_offer_${top.taskId}'),
+                                      direction: DismissDirection.horizontal,
+                                      onDismissed: (_) =>
+                                          queue.dismissOfferBySwipe(top.taskId),
+                                      child: _OfferPopupCard(
+                                        offer: top,
+                                        queuedCount: queuedCount,
+                                        onIgnore: () =>
+                                            queue.ignoreOffer(top.taskId),
+                                        onAccept: () =>
+                                            queue.acceptOffer(top.taskId),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ),
+                                if (hasOlder && !top.isMissed) ...[
+                                  const SizedBox(height: 16),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.94),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                          color: const Color(0xFFE2E8F0)),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.08),
+                                          blurRadius: 8,
+                                          offset: const Offset(0, 2),
+                                        ),
+                                      ],
+                                    ),
+                                    child: Text(
+                                      '${stack.length - 1} more • Swipe left/right',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF475569),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
                           ),
                         ),
-                      ],
-                      Dismissible(
-                        key: ValueKey('task_offer_${top.taskId}'),
-                        direction: DismissDirection.horizontal,
-                        onDismissed: (_) => queue.dismissOfferBySwipe(top.taskId),
-                        child: _OfferPopupCard(
-                          offer: top,
-                          queuedCount: queuedCount,
-                          onIgnore: () => queue.ignoreOffer(top.taskId),
-                          onAccept: () => queue.acceptOffer(top.taskId),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (hasOlder && !top.isMissed) ...[
-                    const SizedBox(height: 16),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.94),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.06),
-                            blurRadius: 6,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: Text(
-                        '${stack.length - 1} more • Swipe left/right',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF475569),
-                        ),
                       ),
                     ),
-                  ],
+                  ),
                 ],
               ),
-            ),
-          ),
+            );
+          },
         );
       },
     );

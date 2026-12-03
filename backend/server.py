@@ -12347,6 +12347,26 @@ def admin_verify_kyc(user_id):
 
 _physical_onboarding_ensured = False
 
+def _safe_insert_verification_notif(cursor, user_id, notif_type, title, message, now):
+    """Insert a helper verification notification inside a SAVEPOINT so FK/schema warnings never abort PostgreSQL tx."""
+    try:
+        if PH == '%s':
+            cursor.execute('SAVEPOINT sp_verif_notif')
+        cursor.execute(f'''
+            INSERT INTO notifications (user_id, notification_type, title, message, status, data, created_at)
+            VALUES ({PH}, {PH}, {PH}, {PH}, 'unread', {PH}, {PH})
+        ''', (user_id, notif_type, title, message, json.dumps({'type': notif_type}), now))
+        if PH == '%s':
+            cursor.execute('RELEASE SAVEPOINT sp_verif_notif')
+    except Exception as ne:
+        print(f"[Verification Notification Warning] {ne}")
+        if PH == '%s':
+            try:
+                cursor.execute('ROLLBACK TO SAVEPOINT sp_verif_notif')
+            except Exception:
+                pass
+
+
 def _ensure_physical_onboarding_table():
     global _physical_onboarding_ensured
     if _physical_onboarding_ensured:
@@ -12494,27 +12514,15 @@ def request_helper_physical_verification():
                 UPDATE users SET physical_verification_status = 'pending' WHERE id = {PH}
             ''', (uid,))
 
-            # Notification to admin
-            try:
-                cursor.execute(f'''
-                    INSERT INTO notifications (user_id, type, title, message, status, created_at)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, 'unread', {PH})
-                ''', ('admin', 'physical_onboarding_request', f'Physical Onboarding: {name}',
-                      f'Helper {name} (Primary: {primary_phone}, Alt: {alternative_phone}) requested physical verification for sensitive skills ({skills_str}). Address: {address}. Slot: {preferred_slot}',
-                      now))
-            except Exception as ne:
-                print(f"[Onboarding Notification Warning] {ne}")
-
-            # Confirmation notification to helper
-            try:
-                cursor.execute(f'''
-                    INSERT INTO notifications (user_id, type, title, message, status, created_at)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, 'unread', {PH})
-                ''', (uid, 'physical_onboarding_received', 'Physical Verification Request Received',
-                      f'Your physical onboarding request for skills ({skills_str}) has been received. Verification review completes within 24 hours.',
-                      now))
-            except Exception as ne:
-                print(f"[Onboarding User Notification Warning] {ne}")
+            # Confirmation notification to helper (savepoint-protected, valid FK)
+            _safe_insert_verification_notif(
+                cursor,
+                uid,
+                'physical_onboarding_received',
+                'Physical Verification Request Received',
+                f'Your physical onboarding request for skills ({skills_str}) has been received. Verification review completes within 24 hours.',
+                now,
+            )
 
             conn.commit()
 
@@ -12705,16 +12713,15 @@ def admin_approve_physical_verification(request_id=None):
                     WHERE id = {PH}
                 ''', (_json_pv.dumps(merged_skills), user_id))
 
-            # 3. Send notification to helper
-            try:
-                cursor.execute(f'''
-                    INSERT INTO notifications (user_id, type, title, message, status, created_at)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, 'unread', {PH})
-                ''', (user_id, 'physical_onboarding_approved', 'Skills Verification Approved! 🛡️',
-                      f'Congratulations {user_name}! Your onboarding verification has been approved by Admin. Your sensitive skills ({skills_str}) are now automatically activated on your profile.',
-                      now))
-            except Exception as ne:
-                print(f"[Onboarding Notification Warning] {ne}")
+            # 3. Send notification to helper (savepoint-protected)
+            _safe_insert_verification_notif(
+                cursor,
+                user_id,
+                'physical_onboarding_approved',
+                'Skills Verification Approved! 🛡️',
+                f'Congratulations {user_name}! Your onboarding verification has been approved by Admin. Your sensitive skills ({skills_str}) are now automatically activated on your profile.',
+                now,
+            )
 
             conn.commit()
 
@@ -12771,15 +12778,14 @@ def admin_reject_physical_verification(request_id=None):
                 WHERE id = {PH}
             ''', (now, reason, user_id))
 
-            try:
-                cursor.execute(f'''
-                    INSERT INTO notifications (user_id, type, title, message, status, created_at)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, 'unread', {PH})
-                ''', (user_id, 'physical_onboarding_rejected', 'Onboarding Verification Rejected 🛡️',
-                      f'Your onboarding request for sensitive skills was not approved: {reason}. You can reapply with updated details after 24 hours.',
-                      now))
-            except Exception as ne:
-                print(f"[Onboarding Notification Warning] {ne}")
+            _safe_insert_verification_notif(
+                cursor,
+                user_id,
+                'physical_onboarding_rejected',
+                'Onboarding Verification Rejected 🛡️',
+                f'Your onboarding request for sensitive skills was not approved: {reason}. You can reapply with updated details after 24 hours.',
+                now,
+            )
 
             conn.commit()
 
@@ -13000,37 +13006,27 @@ def request_helper_vehicle_verification():
                 UPDATE users SET vehicle_verification_status = 'pending' WHERE id = {PH}
             ''', (uid,))
 
-            # Notification to admin
-            try:
-                cursor.execute(f'''
-                    INSERT INTO notifications (user_id, type, title, message, status, created_at)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, 'unread', {PH})
-                ''', ('admin', 'vehicle_verification_request', f'Vehical Verification: {name}',
-                      f'Helper {name} (DL: {dl_number}, RC: {rc_number}) requested vehicle verification for skills ({skills_str}). Primary: {primary_phone}, Alt: {alternative_phone}.',
-                      now))
-            except Exception as ne:
-                print(f"[Vehicle Notification Warning] {ne}")
-
-            # Notification to helper
-            try:
-                cursor.execute(f'''
-                    INSERT INTO notifications (user_id, type, title, message, status, created_at)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, 'unread', {PH})
-                ''', (uid, 'vehicle_verification_received', 'Vehical Verification Request Received',
-                      f'Your vehicle verification request (DL: {dl_number}, RC: {rc_number}) for skills ({skills_str}) has been received. Verification review completes within 24 hours.',
-                      now))
-            except Exception as ne:
-                print(f"[Vehicle User Notification Warning] {ne}")
+            # Confirmation notification to helper (savepoint-protected, valid FK)
+            _safe_insert_verification_notif(
+                cursor,
+                uid,
+                'vehicle_verification_received',
+                'Vehicle Verification Request Received',
+                f'Your vehicle verification request (DL: {dl_number}, RC: {rc_number}) for skills ({skills_str}) has been received. Verification review completes within 24 hours.',
+                now,
+            )
 
             conn.commit()
 
         return jsonify({
             'success': True,
-            'message': 'Vehical verification request submitted! Verification review completes within 24 hours.',
+            'message': 'Vehicle verification request submitted! Verification review completes within 24 hours.',
             'requestId': req_id,
             'status': 'pending'
         })
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         print(f"[Helper Vehicle Verification Error] {e}")
         return jsonify({'success': False, 'message': 'Failed to submit vehicle verification request. Please try again.'}), 500
 
@@ -13169,15 +13165,14 @@ def admin_approve_vehicle_verification(request_id=None):
                     WHERE id = {PH}
                 ''', (_json_vv.dumps(merged_skills), user_id))
 
-            try:
-                cursor.execute(f'''
-                    INSERT INTO notifications (user_id, type, title, message, status, created_at)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, 'unread', {PH})
-                ''', (user_id, 'vehicle_verification_approved', 'Vehical Verification Approved! 🚗',
-                      f'Congratulations {user_name}! Your vehicle verification has been approved by Admin. Your vehicle skills ({skills_str}) are now active on your profile.',
-                      now))
-            except Exception as ne:
-                print(f"[Vehicle Notification Warning] {ne}")
+            _safe_insert_verification_notif(
+                cursor,
+                user_id,
+                'vehicle_verification_approved',
+                'Vehicle Verification Approved! 🚗',
+                f'Congratulations {user_name}! Your vehicle verification has been approved by Admin. Your vehicle skills ({skills_str}) are now active on your profile.',
+                now,
+            )
 
             conn.commit()
 
@@ -13228,15 +13223,14 @@ def admin_reject_vehicle_verification(request_id=None):
                 WHERE id = {PH}
             ''', (now, reason, user_id))
 
-            try:
-                cursor.execute(f'''
-                    INSERT INTO notifications (user_id, type, title, message, status, created_at)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, 'unread', {PH})
-                ''', (user_id, 'vehicle_verification_rejected', 'Vehical Verification Rejected 🚗',
-                      f'Your vehicle verification request was not approved: {reason}. You can reapply with valid DL & RC documents after 24 hours.',
-                      now))
-            except Exception as ne:
-                print(f"[Vehicle Notification Warning] {ne}")
+            _safe_insert_verification_notif(
+                cursor,
+                user_id,
+                'vehicle_verification_rejected',
+                'Vehicle Verification Rejected 🚗',
+                f'Your vehicle verification request was not approved: {reason}. You can reapply with valid DL & RC documents after 24 hours.',
+                now,
+            )
 
             conn.commit()
 

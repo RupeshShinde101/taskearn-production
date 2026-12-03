@@ -12,6 +12,7 @@ import '../../services/storage_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/location_suggestions_dropdown.dart';
 import '../../widgets/map_location_picker.dart';
+import '../../widgets/saved_locations_sheet.dart';
 import 'grocery_item_picker_screen.dart';
 import 'grocery_shopping_confirm_items_screen.dart';
 
@@ -623,113 +624,19 @@ class _GroceryShoppingLocationScreenState
   }
 
   void _showManageSavedLocationsSheet() {
-    showModalBottomSheet(
+    showRedesignedSavedLocationsSheet(
       context: context,
-      backgroundColor: Colors.white,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => SafeArea(
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFCBD5E1),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const Text(
-                  'Manage Saved Locations',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF0F172A),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                if (_savedLocations.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 20),
-                    child: Center(
-                      child: Text(
-                        'No saved locations yet.',
-                        style: TextStyle(color: Color(0xFF94A3B8)),
-                      ),
-                    ),
-                  )
-                else
-                  Flexible(
-                    child: ListView.separated(
-                      shrinkWrap: true,
-                      itemCount: _savedLocations.length,
-                      separatorBuilder: (_, __) => const Divider(height: 1),
-                      itemBuilder: (_, i) {
-                        final loc = _savedLocations[i];
-                        return ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF1F5F9),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Icon(
-                              _iconForLabel(loc['label'] as String? ?? ''),
-                              size: 18,
-                              color: const Color(0xFF2563EB),
-                            ),
-                          ),
-                          title: Text(
-                            loc['label'] as String? ?? 'Saved',
-                            style: const TextStyle(
-                                fontSize: 13.5, fontWeight: FontWeight.w700),
-                          ),
-                          subtitle: Text(
-                            loc['address'] as String? ?? '',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                fontSize: 11.5, color: Color(0xFF64748B)),
-                          ),
-                          trailing: IconButton(
-                            icon: const Icon(Icons.delete_outline_rounded,
-                                size: 18, color: Color(0xFFDC2626)),
-                            onPressed: () async {
-                              await StorageService.deleteSavedLocation(
-                                  loc['id'] as String);
-                              _loadSavedLocations();
-                              if (_selectedSavedLocId ==
-                                  loc['id']?.toString()) {
-                                _selectedSavedLocId = null;
-                              }
-                              setSheetState(() {});
-                              setState(() {});
-                            },
-                          ),
-                          onTap: () {
-                            Navigator.pop(ctx);
-                            _selectSavedLocation(loc);
-                          },
-                        );
-                      },
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
+      savedLocations: _savedLocations,
+      onSelectLocation: _selectSavedLocation,
+      onSaveCurrent: _saveDeliveryLocation,
+      onDeleteLocation: (id) async {
+        await StorageService.deleteSavedLocation(id);
+        _loadSavedLocations();
+        if (_selectedSavedLocId == id) {
+          _selectedSavedLocId = null;
+        }
+        if (mounted) setState(() {});
+      },
     );
   }
 

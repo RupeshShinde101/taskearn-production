@@ -255,6 +255,9 @@ class TaskOfferQueueService extends ChangeNotifier {
   Future<bool> Function(String taskId)? _acceptTaskCallback;
   Future<void> Function(double lat, double lng)? _syncLocationCallback;
   void Function(String taskId)? _onAcceptedNavigate;
+  bool Function()? _hasActiveAcceptedTask;
+  String? Function()? _getAcceptError;
+  void Function(String message)? _onBlockedMessage;
 
   int _memoryConsecutiveIgnores = 0;
   int _memoryThrottleCounter = 0;
@@ -344,6 +347,9 @@ class TaskOfferQueueService extends ChangeNotifier {
     Future<bool> Function(String taskId)? acceptTask,
     Future<void> Function(double lat, double lng)? syncLocation,
     void Function(String taskId)? onAcceptedNavigate,
+    bool Function()? hasActiveAcceptedTask,
+    String? Function()? getAcceptError,
+    void Function(String message)? onBlockedMessage,
   }) {
     _currentUser = user;
     _isHelperMode = isHelperMode;
@@ -351,6 +357,9 @@ class TaskOfferQueueService extends ChangeNotifier {
     _acceptTaskCallback = acceptTask;
     _syncLocationCallback = syncLocation;
     _onAcceptedNavigate = onAcceptedNavigate;
+    _hasActiveAcceptedTask = hasActiveAcceptedTask;
+    _getAcceptError = getAcceptError;
+    _onBlockedMessage = onBlockedMessage;
 
     if (!_streamsAttached) {
       _streamsAttached = true;
@@ -451,6 +460,7 @@ class TaskOfferQueueService extends ChangeNotifier {
   }) async {
     final user = _currentUser;
     if (user == null || !_isHelperMode) return false;
+    if (_hasActiveAcceptedTask?.call() == true) return false;
 
     final taskId =
         payload['task_id']?.toString() ?? payload['taskId']?.toString() ?? '';
@@ -677,6 +687,18 @@ class TaskOfferQueueService extends ChangeNotifier {
       return false;
     }
 
+    if (_hasActiveAcceptedTask?.call() == true) {
+      _countdownTimer?.cancel();
+      unawaited(AlarmSoundService.stopAlarm());
+      _visibleStack.removeWhere((o) => o.taskId == taskId);
+      _pendingQueue.clear();
+      notifyListeners();
+      _onBlockedMessage?.call(
+        'You already have an active task. Complete it before accepting another.',
+      );
+      return false;
+    }
+
     _countdownTimer?.cancel();
     unawaited(AlarmSoundService.stopAlarm());
     _visibleStack[idx] = _visibleStack[idx].copyWith(isAccepting: true);
@@ -698,8 +720,20 @@ class TaskOfferQueueService extends ChangeNotifier {
       _onAcceptedNavigate?.call(taskId);
       return true;
     } else {
-      // Task may have just been accepted by someone else.
-      handleTaskTaken(taskId);
+      final errMsg = (_getAcceptError?.call() ?? '').trim();
+      final lower = errMsg.toLowerCase();
+      if (lower.contains('active task') ||
+          lower.contains('already accepted a') ||
+          lower.contains('one task at a time') ||
+          lower.contains('kyc') ||
+          lower.contains('suspend')) {
+        _visibleStack.removeWhere((o) => o.taskId == taskId);
+        _dismissedOfferIds.add(taskId);
+        _afterTopCardRemoved(wasTop: true);
+        _onBlockedMessage?.call(errMsg);
+      } else {
+        handleTaskTaken(taskId);
+      }
       return false;
     }
   }

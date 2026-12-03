@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:workmate4u/models/grocery_item.dart';
 import 'package:workmate4u/models/task.dart';
 import 'package:workmate4u/models/user.dart';
 import 'package:workmate4u/providers/auth_provider.dart';
 import 'package:workmate4u/providers/task_provider.dart';
 import 'package:workmate4u/providers/wallet_provider.dart';
 import 'package:workmate4u/screens/auth/register_screen.dart';
+import 'package:workmate4u/screens/browse/task_detail_screen.dart';
 import 'package:workmate4u/screens/tasks/edit_task_screen.dart';
 import 'package:workmate4u/screens/tasks/post_task_screen.dart';
 import 'package:workmate4u/services/delivery_acceptance_monitor.dart';
@@ -15,6 +17,7 @@ import 'package:workmate4u/services/storage_service.dart';
 import 'package:workmate4u/services/task_offer_queue_service.dart';
 import 'package:workmate4u/services/time_slot_reminder_service.dart';
 import 'package:workmate4u/widgets/document_camera_screen.dart';
+import 'package:workmate4u/widgets/profile_mode_switch_dialog.dart';
 import 'package:workmate4u/widgets/task_card.dart';
 import 'package:workmate4u/widgets/task_offer_overlay.dart';
 import 'package:workmate4u/widgets/task_price_breakdown_card.dart';
@@ -378,5 +381,260 @@ void main() {
       expect(legacyCarp.budget, 149.0);
       expect(legacyVeh.budget, 179.0);
     });
+
+    test('Shopping category pricing matches Grocery category suggestions', () {
+      expect(Task.minBudgetForCategory('shopping'), 50.0);
+      expect(Task.minBudgetForCategory('groceries'), 50.0);
+      final shopSug = Task.getBudgetSuggestion('shopping', distanceKm: 3.0);
+      final groSug = Task.getBudgetSuggestion('groceries', distanceKm: 3.0);
+      expect(shopSug.suggestedBudget, groSug.suggestedBudget);
+      expect(shopSug.maxBudget, groSug.maxBudget);
+    });
   });
+
+  group('Grocery TaskDetailScreen & Active Task Switch Guard', () {
+    testWidgets('Grocery TaskDetailScreen renders cleanly without white screen', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await StorageService.init();
+
+      final groceryTask = Task(
+        id: 'gro_1',
+        title: 'Fresh Vegetables & Milk',
+        description: 'Deliver fresh groceries safely.',
+        category: 'groceries',
+        budget: 140,
+        status: 'active',
+        posterId: 'poster_99',
+        posterName: 'Anita',
+        latitude: 12.9716,
+        longitude: 77.5946,
+        pickupAddress: 'Reliance Fresh, Indiranagar',
+        dropAddress: '100 Feet Road, Indiranagar',
+        address: '100 Feet Road, Indiranagar',
+        groceryItems: [
+          SelectedGroceryItem(
+            id: 'milk_1',
+            name: 'Milk',
+            category: 'Dairy',
+            imageUrl: '',
+            emoji: '🥛',
+            qty: '2',
+            litr: '1',
+            rupee: '60',
+          ),
+        ],
+        createdAt: DateTime(2026, 12, 3),
+      );
+
+      final fakeTasks = _TestTaskProvider(detailResult: groceryTask, activeTask: null);
+      final fakeAuth = _TestAuthProvider(helperMode: true);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AuthProvider>.value(value: fakeAuth),
+            ChangeNotifierProvider<TaskProvider>.value(value: fakeTasks),
+            ChangeNotifierProvider<WalletProvider>(create: (_) => WalletProvider()),
+          ],
+          child: const MaterialApp(home: TaskDetailScreen(taskId: 'gro_1')),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('Reliance Fresh, Indiranagar'), findsOneWidget);
+      expect(find.textContaining('100 Feet Road, Indiranagar'), findsWidgets);
+      expect(find.textContaining('1 Item'), findsOneWidget);
+      expect(find.textContaining('Milk'), findsWidgets);
+    });
+
+    testWidgets('Grocery TaskDetailScreen with empty items falls back gracefully', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await StorageService.init();
+
+      final emptyGrocery = Task(
+        id: 'gro_empty',
+        title: 'Quick Grocery Run',
+        description: 'Please pick up household essentials from the store.',
+        category: 'groceries',
+        budget: 90,
+        status: 'active',
+        posterId: 'poster_99',
+        posterName: 'Anita',
+        latitude: 12.9141,
+        longitude: 77.6380,
+        address: 'HSR Layout Sector 2',
+        createdAt: DateTime(2026, 12, 3),
+      );
+
+      final fakeTasks = _TestTaskProvider(detailResult: emptyGrocery, activeTask: null);
+      final fakeAuth = _TestAuthProvider(helperMode: true);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AuthProvider>.value(value: fakeAuth),
+            ChangeNotifierProvider<TaskProvider>.value(value: fakeTasks),
+            ChangeNotifierProvider<WalletProvider>(create: (_) => WalletProvider()),
+          ],
+          child: const MaterialApp(home: TaskDetailScreen(taskId: 'gro_empty')),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('Please pick up household essentials'), findsOneWidget);
+    });
+
+    testWidgets('TaskOfferOverlay inside Overlay triggers zero No Overlay errors on close', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await StorageService.init();
+
+      final q = TaskOfferQueueService.testable()..disablePersistenceForTest();
+      q.attach(
+        user: User(
+          id: 'helper_overlay',
+          name: 'Vikram',
+          email: 'v@example.com',
+          skills: const ['Groceries', 'Shopping'],
+          isKycVerified: true,
+          kycStatus: 'approved',
+          profileMode: 'helper',
+          createdAt: DateTime(2026, 1, 1),
+        ),
+        isHelperMode: true,
+        authToken: 'tok',
+      );
+      await q.handleIncomingOfferMap(
+        {
+          'task_id': 'offer_overlay_1',
+          'posted_by': 'poster_1',
+          'category': 'groceries',
+          'title': 'Grocery Basket',
+          'description': 'Deliver milk and bread',
+          'price': 90,
+          'lat': 19.08,
+          'lng': 72.88,
+          'address': 'Andheri',
+        },
+        helperLatOverride: 19.0760,
+        helperLngOverride: 72.8777,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              children: [
+                const Center(child: Text('Home')),
+                Overlay(
+                  initialEntries: [
+                    OverlayEntry(
+                      builder: (_) => Align(
+                        alignment: Alignment.topCenter,
+                        child: TaskOfferOverlay(service: q),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(find.byIcon(Icons.close_rounded), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.close_rounded));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      q.dispose();
+    });
+
+    testWidgets('Helper with active accepted task cannot switch to Poster mode', (tester) async {
+      final activeTask = Task(
+        id: 'active_1',
+        title: 'Running Repair',
+        description: 'Fixing pipe',
+        category: 'plumbing',
+        budget: 250,
+        status: 'accepted',
+        posterId: 'poster_2',
+        posterName: 'Raj',
+        latitude: 19.0760,
+        longitude: 72.8777,
+        createdAt: DateTime(2026, 12, 3),
+      );
+      final fakeAuth = _TestAuthProvider(helperMode: true);
+      final fakeTasks = _TestTaskProvider(detailResult: activeTask, activeTask: activeTask);
+      bool? dialogResult;
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AuthProvider>.value(value: fakeAuth),
+            ChangeNotifierProvider<TaskProvider>.value(value: fakeTasks),
+          ],
+          child: MaterialApp(
+            home: Builder(
+              builder: (ctx) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () async {
+                    dialogResult = await showProfileModeSwitchDialog(
+                      ctx,
+                      targetMode: 'poster',
+                    );
+                  },
+                  child: const Text('Switch'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Switch'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Active Task in Progress'), findsOneWidget);
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(dialogResult, isFalse);
+    });
+  });
+}
+
+class _TestAuthProvider extends AuthProvider {
+  final bool helperMode;
+  _TestAuthProvider({required this.helperMode});
+
+  @override
+  bool get isHelperMode => helperMode;
+
+  @override
+  bool get isPosterMode => !helperMode;
+
+  @override
+  User? get user => User(
+        id: 'test_user_1',
+        name: 'Test Helper',
+        email: 'helper@example.com',
+        profileMode: helperMode ? 'helper' : 'poster',
+        createdAt: DateTime(2026, 1, 1),
+      );
+}
+
+class _TestTaskProvider extends TaskProvider {
+  final Task? detailResult;
+  final Task? activeTask;
+  _TestTaskProvider({this.detailResult, this.activeTask});
+
+  @override
+  Future<Task?> getTaskDetail(String id) async => detailResult;
+
+  @override
+  bool get hasActiveAcceptedTask => activeTask != null;
+
+  @override
+  Task? get activeAcceptedTask => activeTask;
 }

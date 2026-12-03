@@ -90,6 +90,11 @@ class _VehicleVerificationScreenState extends State<VehicleVerificationScreen> {
     _dlNumberCtrl = TextEditingController();
     _rcNumberCtrl = TextEditingController();
     _notesCtrl = TextEditingController();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        context.read<AuthProvider>().refreshUser();
+      }
+    });
   }
 
   @override

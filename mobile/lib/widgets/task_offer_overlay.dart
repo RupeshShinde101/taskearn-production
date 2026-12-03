@@ -173,10 +173,13 @@ class _OfferPopupCard extends StatelessWidget {
                 ],
               ),
             ),
-            IconButton(
-              onPressed: onIgnore,
-              icon: const Icon(Icons.close_rounded, color: Color(0xFF991B1B)),
-              tooltip: 'Dismiss',
+            InkWell(
+              onTap: onIgnore,
+              borderRadius: BorderRadius.circular(20),
+              child: const Padding(
+                padding: EdgeInsets.all(6),
+                child: Icon(Icons.close_rounded, color: Color(0xFF991B1B)),
+              ),
             ),
           ],
         ),

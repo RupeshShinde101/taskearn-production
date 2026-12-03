@@ -1200,7 +1200,7 @@ CATEGORY_MIN_PRICES = {
     # Shopping, Errands & On-Demand
     'groceries': 50.0,
     'grocery': 50.0,
-    'shopping': 150.0,
+    'shopping': 50.0,
     'errands': 200.0,
     'errand': 200.0,
     'queue_standing': 200.0,

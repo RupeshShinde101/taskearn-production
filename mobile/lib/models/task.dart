@@ -674,9 +674,8 @@ class Task {
       // 3. Grocery & Shopping
       case 'groceries':
       case 'grocery':
-        return 50.0;
       case 'shopping':
-        return 150.0;
+        return 50.0;
       case 'event_help':
         return 400.0;
       case 'catering':
@@ -2030,12 +2029,9 @@ class Task {
         baseMax = 900.0;
         break;
       case 'groceries':
+      case 'shopping':
         baseSuggested = 150.0;
         baseMax = 250.0;
-        break;
-      case 'shopping':
-        baseSuggested = 200.0;
-        baseMax = 400.0;
         break;
       case 'event_help':
         baseSuggested = 550.0;

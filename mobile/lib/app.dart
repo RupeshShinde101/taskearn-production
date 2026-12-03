@@ -50,6 +50,8 @@ class Workmate4uApp extends StatefulWidget {
 class _Workmate4uAppState extends State<Workmate4uApp> {
   late final GoRouter _router;
   late final AppBackButtonDispatcher _backButtonDispatcher;
+  final GlobalKey<ScaffoldMessengerState> _scaffoldMessengerKey =
+      GlobalKey<ScaffoldMessengerState>();
   AuthProvider? _authProvider;
   TaskProvider? _taskProvider;
   StreamSubscription<Map<String, dynamic>>? _notifSub;
@@ -523,6 +525,19 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
       fetchTaskDetail: tp.getTaskDetail,
       acceptTask: tp.acceptTask,
       syncLocation: auth.updateUserLocation,
+      hasActiveAcceptedTask: () => tp.hasActiveAcceptedTask,
+      getAcceptError: () => tp.error,
+      onBlockedMessage: (msg) {
+        _scaffoldMessengerKey.currentState
+          ?..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(msg),
+              backgroundColor: const Color(0xFFDC2626),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+      },
       onAcceptedNavigate: (taskId) {
         if (mounted) _router.push('/task-in-progress/$taskId');
       },
@@ -565,6 +580,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
   Widget build(BuildContext context) {
     return MaterialApp.router(
       title: 'Workmate4u',
+      scaffoldMessengerKey: _scaffoldMessengerKey,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
       themeMode: ThemeMode.light,
@@ -576,11 +592,23 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
         return Stack(
           children: [
             if (child != null) child,
-            const Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: TaskOfferOverlay(),
+            ListenableBuilder(
+              listenable: TaskOfferQueueService.instance,
+              builder: (context, _) {
+                if (TaskOfferQueueService.instance.visibleStack.isEmpty) {
+                  return const SizedBox.shrink();
+                }
+                return Overlay(
+                  initialEntries: [
+                    OverlayEntry(
+                      builder: (_) => const Align(
+                        alignment: Alignment.topCenter,
+                        child: TaskOfferOverlay(),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ],
         );

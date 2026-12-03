@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/legal_constants.dart';
+import '../../widgets/verification_cooldown_banner.dart';
 
 /// List of sensitive skills requiring admin physical verification
 const List<String> kSensitiveSkills = [
@@ -61,6 +62,11 @@ class _PhysicalOnboardingScreenState extends State<PhysicalOnboardingScreen> {
     _primaryPhoneCtrl = TextEditingController(text: user?.phone ?? '');
     _altPhoneCtrl = TextEditingController();
     _notesCtrl = TextEditingController();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        context.read<AuthProvider>().refreshUser();
+      }
+    });
   }
 
   @override
@@ -320,6 +326,16 @@ class _PhysicalOnboardingScreenState extends State<PhysicalOnboardingScreen> {
                     ),
                   ],
                 ),
+              ),
+
+              const SizedBox(height: 16),
+
+              // ── Cooldown & Review Status Banner ───────────────────────────
+              VerificationCooldownBanner(
+                verificationTitle: 'Physical Onboarding Verification',
+                status: user?.physicalVerificationStatus ?? 'none',
+                rejectionReason: user?.physicalVerificationRejectReason,
+                rejectedAt: user?.physicalVerificationRejectedAt,
               ),
 
               const SizedBox(height: 16),

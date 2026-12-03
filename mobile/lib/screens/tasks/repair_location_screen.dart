@@ -11,6 +11,7 @@ import '../../services/storage_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/location_suggestions_dropdown.dart';
 import '../../widgets/map_location_picker.dart';
+import '../../widgets/saved_locations_sheet.dart';
 import 'repair_price_breakdown_screen.dart';
 
 /// Step 1 of 2 for all Repair child categories (Concept B):
@@ -118,13 +119,6 @@ class _RepairLocationScreenState extends State<RepairLocationScreen> {
     } else {
       _savedLocations = list;
     }
-  }
-
-  IconData _iconForLabel(String label) {
-    final l = label.toLowerCase();
-    if (l.contains('home') || l.contains('house')) return Icons.home_outlined;
-    if (l.contains('work') || l.contains('office')) return Icons.work_outline;
-    return Icons.location_on_outlined;
   }
 
   Map<String, dynamic>? _findSavedByLabel(String type) {
@@ -663,145 +657,23 @@ class _RepairLocationScreenState extends State<RepairLocationScreen> {
   }
 
   void _showManageSavedLocationsSheet() {
-    showModalBottomSheet(
+    showRedesignedSavedLocationsSheet(
       context: context,
-      backgroundColor: Colors.white,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => SafeArea(
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFCBD5E1),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        'Saved Locations',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF0F172A),
-                        ),
-                      ),
-                    ),
-                    TextButton.icon(
-                      onPressed: () async {
-                        Navigator.pop(ctx);
-                        await _showSaveDialog();
-                      },
-                      icon: const Icon(Icons.add_rounded, size: 17),
-                      label: const Text('Save New'),
-                      style: TextButton.styleFrom(
-                        foregroundColor: const Color(0xFF2563EB),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                if (_savedLocations.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 20),
-                    child: Center(
-                      child: Text(
-                        'No saved locations yet.',
-                        style: TextStyle(color: Color(0xFF94A3B8)),
-                      ),
-                    ),
-                  )
-                else
-                  Flexible(
-                    child: ListView.separated(
-                      shrinkWrap: true,
-                      itemCount: _savedLocations.length,
-                      separatorBuilder: (_, __) => const Divider(height: 1),
-                      itemBuilder: (_, i) {
-                        final loc = _savedLocations[i];
-                        return ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF1F5F9),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Icon(
-                              _iconForLabel(loc['label'] as String? ?? ''),
-                              size: 18,
-                              color: const Color(0xFF2563EB),
-                            ),
-                          ),
-                          title: Text(
-                            loc['label'] as String? ?? 'Saved',
-                            style: const TextStyle(
-                                fontSize: 13.5, fontWeight: FontWeight.w700),
-                          ),
-                          subtitle: Text(
-                            loc['address'] as String? ?? '',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                fontSize: 11.5, color: Color(0xFF64748B)),
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                icon: const Icon(Icons.edit_outlined,
-                                    size: 18, color: Color(0xFF2563EB)),
-                                onPressed: () async {
-                                  await _editSavedLocation(loc);
-                                  setSheetState(() {});
-                                  setState(() {});
-                                },
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.delete_outline_rounded,
-                                    size: 18, color: Color(0xFFDC2626)),
-                                onPressed: () async {
-                                  await StorageService.deleteSavedLocation(
-                                      loc['id'] as String);
-                                  _loadSavedLocations();
-                                  if (_selectedSavedLocId ==
-                                      loc['id']?.toString()) {
-                                    _selectedSavedLocId = null;
-                                  }
-                                  setSheetState(() {});
-                                  setState(() {});
-                                },
-                              ),
-                            ],
-                          ),
-                          onTap: () {
-                            Navigator.pop(ctx);
-                            _selectSavedLocation(loc);
-                          },
-                        );
-                      },
-                    ),
-                  ),
-                const SizedBox(height: 8),
-              ],
-            ),
-          ),
-        ),
-      ),
+      savedLocations: _savedLocations,
+      onSelectLocation: _selectSavedLocation,
+      onSaveCurrent: _showSaveDialog,
+      onEditLocation: (loc) async {
+        await _editSavedLocation(loc);
+        if (mounted) setState(() {});
+      },
+      onDeleteLocation: (id) async {
+        await StorageService.deleteSavedLocation(id);
+        _loadSavedLocations();
+        if (_selectedSavedLocId == id) {
+          _selectedSavedLocId = null;
+        }
+        if (mounted) setState(() {});
+      },
     );
   }
 

@@ -53,30 +53,19 @@ class _GroceryShoppingPriceBreakdownScreenState
   bool get _isShopping =>
       Task.normalizeCategoryKey(widget.category.id) == 'shopping';
 
-  double get _deliveryFare {
-    if (_isShopping) {
-      final base = widget.distanceKm > 1.0
-          ? (30.0 + (widget.distanceKm * 12.0).roundToDouble())
-          : 40.0;
-      return (base + 40.0) < 150.0 ? 150.0 : (base + 40.0);
-    }
-    return widget.distanceKm > 1.0
-        ? (30.0 + (widget.distanceKm * 12.0).roundToDouble())
-        : 40.0;
-  }
-
-  double get _handlingCharge => _isShopping ? 0.0 : 40.0;
-
-  double get _taskBudget =>
-      _isShopping ? _deliveryFare : (Task.calculateDistancePrice(widget.distanceKm, 'groceries') + 40.0);
-
-  double get _displayTaskValue => widget.distanceKm > 1.0
+  double get _deliveryFare => widget.distanceKm > 1.0
       ? (30.0 + (widget.distanceKm * 12.0).roundToDouble())
       : 40.0;
 
-  double get _totalPay => _isShopping
-      ? (_deliveryFare + Task.posterPlatformFeeFlat)
-      : (_displayTaskValue + _handlingCharge + Task.posterPlatformFeeFlat);
+  double get _handlingCharge => 40.0;
+
+  double get _taskBudget =>
+      Task.calculateDistancePrice(widget.distanceKm, 'groceries') + _handlingCharge;
+
+  double get _displayTaskValue => _deliveryFare;
+
+  double get _totalPay =>
+      _displayTaskValue + _handlingCharge + Task.posterPlatformFeeFlat;
 
   String _effectiveTitle() {
     final typed = widget.initialTitle?.trim() ?? '';
@@ -640,9 +629,9 @@ class _GroceryShoppingPriceBreakdownScreenState
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                _isShopping ? 'Shopping & Delivery Fare' : 'Task Value',
-                style: const TextStyle(
+              const Text(
+                'Task Value',
+                style: TextStyle(
                   fontSize: 13,
                   color: Color(0xFF64748B),
                   fontWeight: FontWeight.w500,
@@ -658,30 +647,28 @@ class _GroceryShoppingPriceBreakdownScreenState
               ),
             ],
           ),
-          if (!_isShopping) ...[
-            const SizedBox(height: 10),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text(
-                  'Handling Charges',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: Color(0xFF64748B),
-                    fontWeight: FontWeight.w500,
-                  ),
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Handling Charges',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: Color(0xFF64748B),
+                  fontWeight: FontWeight.w500,
                 ),
-                Text(
-                  '₹${_handlingCharge.toInt()}',
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF0F172A),
-                  ),
+              ),
+              Text(
+                '₹${_handlingCharge.toInt()}',
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF0F172A),
                 ),
-              ],
-            ),
-          ],
+              ),
+            ],
+          ),
           const SizedBox(height: 10),
 
           Row(

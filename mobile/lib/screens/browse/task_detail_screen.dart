@@ -583,6 +583,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     }
 
     return Scaffold(
+      backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
         title: const Text('Task Details'),
         actions: [
@@ -743,60 +744,122 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                 final groceryItems = (task.groceryItems != null && task.groceryItems!.isNotEmpty)
                     ? task.groceryItems!
                     : GroceryCatalog.parseGroceryItems(null, task.description);
-                if (groceryItems.isEmpty) return const SizedBox.shrink();
                 final isShopping =
                     Task.normalizeCategoryKey(task.category) == 'shopping';
+                final pickupAddr = (task.pickupAddress ?? task.address ?? '').trim();
+                final dropAddr = (task.dropAddress ?? '').trim();
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 34,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFDCFCE7),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Icon(
-                              isShopping
-                                  ? Icons.shopping_bag_rounded
-                                  : Icons.shopping_basket_rounded,
-                              size: 19,
-                              color: const Color(0xFF15803D)),
+                    if (pickupAddr.isNotEmpty || dropAddr.isNotEmpty) ...[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            isShopping ? 'Shopping Items' : 'Grocery Items',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 19,
-                              color: Color(0xFF102A56),
-                              letterSpacing: -0.2,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (pickupAddr.isNotEmpty)
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Icon(Icons.storefront_rounded,
+                                      size: 17, color: Color(0xFF15803D)),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      pickupAddr,
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF0F172A),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            if (pickupAddr.isNotEmpty && dropAddr.isNotEmpty)
+                              const SizedBox(height: 8),
+                            if (dropAddr.isNotEmpty)
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Icon(Icons.location_on_rounded,
+                                      size: 17, color: Color(0xFF2563EB)),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      dropAddr,
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: Color(0xFF475569),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (groceryItems.isEmpty)
+                      TaskStructuredInfoCard(task: task)
+                    else ...[
+                      Row(
+                        children: [
+                          Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFDCFCE7),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Icon(
+                                isShopping
+                                    ? Icons.shopping_bag_rounded
+                                    : Icons.shopping_basket_rounded,
+                                size: 19,
+                                color: const Color(0xFF15803D)),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              isShopping ? 'Shopping Items' : 'Grocery Items',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 19,
+                                color: Color(0xFF102A56),
+                                letterSpacing: -0.2,
+                              ),
                             ),
                           ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFDCFCE7),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: const Color(0xFF86EFAC)),
-                          ),
-                          child: Text(
-                            '${groceryItems.length} ${groceryItems.length == 1 ? 'Item' : 'Items'}',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF166534),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFDCFCE7),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: const Color(0xFF86EFAC)),
+                            ),
+                            child: Text(
+                              '${groceryItems.length} ${groceryItems.length == 1 ? 'Item' : 'Items'}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF166534),
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    _GroceryItemsCard(items: groceryItems),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      _GroceryItemsCard(items: groceryItems),
+                    ],
                   ],
                 );
               }),
@@ -1031,7 +1094,8 @@ class _GroceryItemsCard extends StatelessWidget {
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(11),
-                  child: item.imageUrl.isNotEmpty
+                  child: (item.imageUrl.startsWith('http://') ||
+                          item.imageUrl.startsWith('https://'))
                       ? Image.network(
                           item.imageUrl,
                           width: 60,

@@ -432,7 +432,7 @@ class Task {
 
   /// Whether this task belongs to delivery / pickup / transport / moving categories.
   bool get isDeliveryCategory =>
-      const {'delivery', 'pickup', 'transport', 'moving', 'groceries', 'grocery'}.contains(category.toLowerCase());
+      const {'delivery', 'pickup', 'transport', 'moving', 'groceries', 'grocery', 'shopping', 'errands'}.contains(category.toLowerCase());
 
   /// True for categories under Repair (where service materials/parts are paid separately by the poster).
   static bool isRepairCategory(String categoryId) {

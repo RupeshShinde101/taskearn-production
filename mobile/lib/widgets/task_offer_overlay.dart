@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/task.dart';
 import '../services/task_offer_queue_service.dart';
-import '../theme/app_theme.dart';
 
 /// Top drop-down overlay displaying real-time helper task offers with a
 /// 10-second live timer, alarm indicator, swipe-to-older stack navigation
@@ -27,7 +26,7 @@ class TaskOfferOverlay extends StatelessWidget {
         return SafeArea(
           bottom: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
             child: Material(
               color: Colors.transparent,
               child: Column(
@@ -37,31 +36,24 @@ class TaskOfferOverlay extends StatelessWidget {
                     clipBehavior: Clip.none,
                     alignment: Alignment.topCenter,
                     children: [
-                      if (hasOlder)
+                      if (hasOlder) ...[
                         Transform.translate(
-                          offset: const Offset(0, 10),
+                          offset: const Offset(0, 12),
                           child: FractionallySizedBox(
-                            widthFactor: 0.94,
+                            widthFactor: 0.90,
                             child: Container(
                               height: 36,
                               decoration: BoxDecoration(
-                                color: const Color(0xFFE0E7FF),
-                                borderRadius: BorderRadius.circular(18),
-                                border: Border.all(color: const Color(0xFFC7D2FE)),
-                              ),
-                              alignment: Alignment.bottomCenter,
-                              padding: const EdgeInsets.only(bottom: 6),
-                              child: Text(
-                                '${stack.length - 1} older popup below • Swipe top card',
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFF3730A3),
+                                color: const Color(0xFFF1F5F9),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: const Color(0xFFCBD5E1),
                                 ),
                               ),
                             ),
                           ),
                         ),
+                      ],
                       Dismissible(
                         key: ValueKey('task_offer_${top.taskId}'),
                         direction: DismissDirection.horizontal,
@@ -69,13 +61,41 @@ class TaskOfferOverlay extends StatelessWidget {
                         child: _OfferPopupCard(
                           offer: top,
                           queuedCount: queuedCount,
-                          hasOlder: hasOlder,
                           onIgnore: () => queue.ignoreOffer(top.taskId),
                           onAccept: () => queue.acceptOffer(top.taskId),
                         ),
                       ),
                     ],
                   ),
+                  if (hasOlder && !top.isMissed) ...[
+                    const SizedBox(height: 16),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.94),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.06),
+                            blurRadius: 6,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: Text(
+                        '${stack.length - 1} more • Swipe left/right',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF475569),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -89,14 +109,12 @@ class TaskOfferOverlay extends StatelessWidget {
 class _OfferPopupCard extends StatelessWidget {
   final TaskOfferItem offer;
   final int queuedCount;
-  final bool hasOlder;
   final VoidCallback onIgnore;
   final VoidCallback onAccept;
 
   const _OfferPopupCard({
     required this.offer,
     required this.queuedCount,
-    required this.hasOlder,
     required this.onIgnore,
     required this.onAccept,
   });
@@ -121,15 +139,15 @@ class _OfferPopupCard extends StatelessWidget {
     if (offer.isMissed) {
       return Container(
         width: double.infinity,
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         decoration: BoxDecoration(
           color: const Color(0xFFFEF2F2),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0xFFFCA5A5), width: 1.5),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: const Color(0xFFFCA5A5), width: 1.4),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.14),
-              blurRadius: 16,
+              color: Colors.black.withValues(alpha: 0.12),
+              blurRadius: 18,
               offset: const Offset(0, 6),
             ),
           ],
@@ -137,15 +155,16 @@ class _OfferPopupCard extends StatelessWidget {
         child: Row(
           children: [
             Container(
-              width: 40,
-              height: 40,
+              width: 42,
+              height: 42,
               decoration: BoxDecoration(
                 color: const Color(0xFFFEE2E2),
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(13),
               ),
               child: const Icon(
                 Icons.running_with_errors_rounded,
                 color: Color(0xFFDC2626),
+                size: 22,
               ),
             ),
             const SizedBox(width: 12),
@@ -186,18 +205,19 @@ class _OfferPopupCard extends StatelessWidget {
       );
     }
 
+    // Option C • Floating Pill Offer Popup Design with refined spacing & margins
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
       decoration: BoxDecoration(
-        color: const Color(0xFFEEF2FF),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFF93C5FD), width: 1.5),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF0F172A).withValues(alpha: 0.16),
-            blurRadius: 18,
-            offset: const Offset(0, 8),
+            color: const Color(0xFF0F172A).withValues(alpha: 0.14),
+            blurRadius: 24,
+            offset: const Offset(0, 10),
           ),
         ],
       ),
@@ -205,48 +225,55 @@ class _OfferPopupCard extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Top strip: Task Available badge + Countdown + X Ignore
+          // Top Header Row: Floating Pill timer + Close X
           Row(
             children: [
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 5,
+                ),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF2563EB),
-                  borderRadius: BorderRadius.circular(8),
+                  color: const Color(0xFFF8FAFF),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: const Color(0xFF93C5FD),
+                    width: 1.2,
+                  ),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      offer.timerEnded
-                          ? Icons.notifications_paused_outlined
-                          : Icons.notifications_active_rounded,
-                      color: Colors.white,
-                      size: 13,
+                      Icons.circle,
+                      size: 7,
+                      color: offer.secondsRemaining <= 3
+                          ? const Color(0xFFEA580C)
+                          : const Color(0xFF2563EB),
                     ),
-                    const SizedBox(width: 4),
+                    const SizedBox(width: 6),
                     Text(
-                      offer.timerEnded
-                          ? 'TASK OFFER'
-                          : 'TASK AVAILABLE • ${offer.secondsRemaining}s',
+                      'TASK AVAILABLE • ${offer.secondsRemaining}s',
                       style: const TextStyle(
-                        color: Colors.white,
+                        color: Color(0xFF1E3A8A),
                         fontSize: 11,
                         fontWeight: FontWeight.w800,
+                        letterSpacing: 0.3,
                       ),
                     ),
                   ],
                 ),
               ),
               if (queuedCount > 0) ...[
-                const SizedBox(width: 6),
+                const SizedBox(width: 8),
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFFFEF7EE),
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(999),
                     border: Border.all(color: const Color(0xFFFED7AA)),
                   ),
                   child: Text(
@@ -262,180 +289,168 @@ class _OfferPopupCard extends StatelessWidget {
               const Spacer(),
               InkWell(
                 onTap: onIgnore,
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(999),
                 child: Container(
-                  padding: const EdgeInsets.all(5),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.9),
+                  padding: const EdgeInsets.all(6),
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFF1F5F9),
                     shape: BoxShape.circle,
-                    border: Border.all(color: const Color(0xFFCBD5E1)),
                   ),
                   child: const Icon(
                     Icons.close_rounded,
-                    size: 18,
+                    size: 17,
                     color: Color(0xFF475569),
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 11),
 
-          // Task-card style core info (Icon + Category/Title + Task Value)
+          // Thin rounded countdown track
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              value: progress,
+              minHeight: 4.5,
+              backgroundColor: const Color(0xFFE2E8F0),
+              valueColor: AlwaysStoppedAnimation<Color>(
+                offer.secondsRemaining <= 3
+                    ? const Color(0xFFEA580C)
+                    : const Color(0xFF2563EB),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // Core Task Info: Category Icon Box + Title/Category + Floating Price Pill
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Container(
-                width: 42,
-                height: 42,
+                width: 46,
+                height: 46,
                 decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFDBEAFE)),
+                  color: const Color(0xFFFEF7EE),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFFFED7AA)),
                 ),
                 alignment: Alignment.center,
                 child: Text(
                   TaskCategory.iconFor(offer.category),
-                  style: const TextStyle(fontSize: 20),
+                  style: const TextStyle(fontSize: 22),
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      catLabel.toUpperCase(),
-                      style: const TextStyle(
-                        color: Color(0xFF2563EB),
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.35,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
                       offer.title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14.5,
-                        color: AppColors.dark,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15.5,
+                        height: 1.25,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      catLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF64748B),
                       ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
-              Text(
-                '₹${offer.price.toStringAsFixed(0)}',
-                style: const TextStyle(
-                  fontWeight: FontWeight.w900,
-                  fontSize: 19,
-                  color: Color(0xFF2563EB),
+              const SizedBox(width: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEEF2FF),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFC7D2FE)),
+                ),
+                child: Text(
+                  '₹${offer.price.toStringAsFixed(0)}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 16.5,
+                    color: Color(0xFF1E3A8A),
+                  ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
 
-          // Clean chips: Distance + Time Slot (when available)
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              if (distText != null)
-                _InfoChip(
-                  icon: Icons.near_me_rounded,
-                  label: distText,
-                  fg: const Color(0xFF0F172A),
-                  bg: Colors.white,
-                  border: const Color(0xFFCBD5E1),
-                ),
-              if (offer.timeSlot.isNotEmpty)
-                _InfoChip(
-                  icon: Icons.schedule_rounded,
-                  label: offer.timeSlot,
-                  fg: const Color(0xFF9A3412),
-                  bg: const Color(0xFFFEF7EE),
-                  border: const Color(0xFFFED7AA),
-                ),
-            ],
-          ),
-          const SizedBox(height: 10),
-
-          if (!offer.timerEnded) ...[
-            ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: LinearProgressIndicator(
-                value: progress,
-                minHeight: 5,
-                backgroundColor: const Color(0xFFDBEAFE),
-                valueColor: AlwaysStoppedAnimation<Color>(
-                  offer.secondsRemaining <= 3
-                      ? const Color(0xFFEA580C)
-                      : const Color(0xFF2563EB),
-                ),
-              ),
+          if (distText != null || offer.timeSlot.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (distText != null)
+                  _InfoChip(
+                    icon: Icons.near_me_rounded,
+                    label: distText,
+                    fg: const Color(0xFF9A3412),
+                    bg: const Color(0xFFFEF7EE),
+                    border: const Color(0xFFFED7AA),
+                  ),
+                if (offer.timeSlot.isNotEmpty)
+                  _InfoChip(
+                    icon: Icons.schedule_rounded,
+                    label: offer.timeSlot,
+                    fg: const Color(0xFF3730A3),
+                    bg: const Color(0xFFEEF2FF),
+                    border: const Color(0xFFC7D2FE),
+                  ),
+              ],
             ),
-            const SizedBox(height: 10),
           ],
+          const SizedBox(height: 14),
 
-          // CTA Row: Accept Now (+ hint if swipe reveals older popup)
-          Row(
-            children: [
-              if (hasOlder)
-                const Padding(
-                  padding: EdgeInsets.only(right: 10),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.swipe_rounded,
-                          size: 15, color: Color(0xFF475569)),
-                      SizedBox(width: 4),
-                      Text(
-                        'Swipe',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF475569),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: offer.isAccepting ? null : onAccept,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF16A34A),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    elevation: 0,
-                  ),
-                  child: offer.isAccepting
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            color: Colors.white,
-                            strokeWidth: 2.2,
-                          ),
-                        )
-                      : const Text(
-                          'Accept Now',
-                          style: TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                ),
+          // Full-width Floating Pill Accept CTA
+          SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: ElevatedButton(
+              onPressed: offer.isAccepting ? null : onAccept,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF16A34A),
+                foregroundColor: Colors.white,
+                shape: const StadiumBorder(),
+                elevation: 0,
               ),
-            ],
+              child: offer.isAccepting
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2.2,
+                      ),
+                    )
+                  : const Text(
+                      'Accept Now',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.2,
+                      ),
+                    ),
+            ),
           ),
         ],
       ),
@@ -461,10 +476,10 @@ class _InfoChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(999),
         border: Border.all(color: border),
       ),
       child: Row(
@@ -475,7 +490,7 @@ class _InfoChip extends StatelessWidget {
           Text(
             label,
             style: TextStyle(
-              fontSize: 12,
+              fontSize: 11.5,
               fontWeight: FontWeight.w700,
               color: fg,
             ),

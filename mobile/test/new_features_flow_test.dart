@@ -601,6 +601,97 @@ void main() {
       await tester.pumpAndSettle();
       expect(dialogResult, isFalse);
     });
+
+    test('Shopping category enables Store Pickup & Delivery Address navigation route', () {
+      final shoppingTask = Task(
+        id: 'shop_nav_1',
+        title: 'Mall Shopping',
+        description: 'Pick up items',
+        category: 'shopping',
+        budget: 140,
+        status: 'accepted',
+        posterId: 'p1',
+        posterName: 'Neha',
+        latitude: 19.0760,
+        longitude: 72.8777,
+        pickupAddress: 'Phoenix Marketcity Store',
+        dropAddress: 'Powai Lake Apartment 402',
+        address: 'Powai Lake Apartment 402',
+        createdAt: DateTime(2026, 12, 3),
+      );
+      expect(shoppingTask.isDeliveryCategory, isTrue);
+      expect(Task.isGroceryOrShoppingCategory(shoppingTask.category), isTrue);
+      expect(shoppingTask.effectivePickupAddress, 'Phoenix Marketcity Store');
+      expect(shoppingTask.effectiveDropAddress, 'Powai Lake Apartment 402');
+    });
+
+    testWidgets('Offer popup Option C disappears automatically when 10s timer ends', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await StorageService.init();
+
+      final q = TaskOfferQueueService.testable()..disablePersistenceForTest();
+      q.attach(
+        user: User(
+          id: 'helper_timer',
+          name: 'Vikram',
+          email: 'v@example.com',
+          skills: const ['Groceries', 'Shopping'],
+          isKycVerified: true,
+          kycStatus: 'approved',
+          profileMode: 'helper',
+          createdAt: DateTime(2026, 1, 1),
+        ),
+        isHelperMode: true,
+        authToken: 'tok',
+      );
+      await q.handleIncomingOfferMap(
+        {
+          'task_id': 'offer_expire_1',
+          'posted_by': 'poster_1',
+          'category': 'shopping',
+          'title': 'Express Mall Pickup',
+          'description': 'Pick up order',
+          'price': 120,
+          'lat': 19.08,
+          'lng': 72.88,
+        },
+        helperLatOverride: 19.0760,
+        helperLngOverride: 72.8777,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              children: [
+                const Center(child: Text('Home')),
+                Overlay(
+                  initialEntries: [
+                    OverlayEntry(
+                      builder: (_) => Align(
+                        alignment: Alignment.topCenter,
+                        child: TaskOfferOverlay(service: q),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.textContaining('TASK AVAILABLE'), findsOneWidget);
+      expect(find.text('Accept Now'), findsOneWidget);
+
+      // Advance full 10 seconds so timer expires -> card disappears cleanly.
+      for (int i = 0; i < 10; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(q.visibleStack, isEmpty);
+      expect(find.text('Accept Now'), findsNothing);
+      q.dispose();
+    });
   });
 }
 

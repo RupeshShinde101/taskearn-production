@@ -614,17 +614,22 @@ class TaskOfferQueueService extends ChangeNotifier {
         _visibleStack[idx] = current.copyWith(secondsRemaining: nextSec);
         notifyListeners();
       } else {
-        _visibleStack[idx] = current.copyWith(
-          secondsRemaining: 0,
-          timerEnded: true,
-        );
+        // Timer ended: remove expired offer popup automatically and advance queue.
+        _visibleStack.removeAt(idx);
+        _dismissedOfferIds.add(current.taskId);
         _countdownTimer?.cancel();
         unawaited(recordIgnore());
         if (_pendingQueue.isNotEmpty) {
           final nextOffer = _pendingQueue.removeAt(0);
           _pushOntoVisibleStack(nextOffer);
         } else {
-          unawaited(AlarmSoundService.stopAlarm());
+          final newTop = topOffer;
+          if (newTop != null && !newTop.timerEnded && !newTop.isMissed) {
+            _startCountdownForTop();
+            unawaited(AlarmSoundService.startAlarm());
+          } else {
+            unawaited(AlarmSoundService.stopAlarm());
+          }
           notifyListeners();
         }
       }

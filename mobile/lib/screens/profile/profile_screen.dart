@@ -1180,93 +1180,139 @@ class _ProfileScreenState extends State<ProfileScreen> {
       },
       pageBuilder: (dialogCtx, _, __) => StatefulBuilder(
         builder: (ctx, setDialogState) => Center(
-          child: Material(
-            color: Colors.transparent,
-            child: Container(
-              margin: const EdgeInsets.symmetric(horizontal: 28),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(24),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.danger.withValues(alpha: 0.18),
-                    blurRadius: 32,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // Red header
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(vertical: 24),
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [Color(0xFFDC2626), Color(0xFFEF4444)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              24,
+              24,
+              24,
+              MediaQuery.of(ctx).viewInsets.bottom + 24,
+            ),
+            child: Material(
+              color: Colors.transparent,
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 400),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(24),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF0F172A).withValues(alpha: 0.20),
+                      blurRadius: 28,
+                      offset: const Offset(0, 12),
                     ),
-                    child: Column(
-                      children: [
-                        Container(
-                          width: 60, height: 60,
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.2),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(Icons.delete_forever_rounded,
-                              color: Colors.white, size: 30),
+                  ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Red header
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 20, vertical: 20),
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [Color(0xFFDC2626), Color(0xFFEF4444)],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
                         ),
-                        const SizedBox(height: 10),
-                        const Text('Delete Account',
-                            style: TextStyle(
-                                color: Colors.white, fontSize: 18,
-                                fontWeight: FontWeight.w800)),
-                        const SizedBox(height: 4),
-                        const Text('This action is permanent',
-                            style: TextStyle(color: Colors.white70, fontSize: 12)),
-                      ],
-                    ),
-                  ),
-                  // Body
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('The following will be permanently removed:',
-                            style: TextStyle(
-                                fontSize: 13, fontWeight: FontWeight.w600,
-                                color: Color(0xFF1E293B))),
-                        const SizedBox(height: 12),
-                        ...[
-                          'ðŸ“‹ Your profile & personal details',
-                          'ðŸ’° Wallet balance & transaction history',
-                          'ðŸ“Œ Posted & accepted tasks',
-                          'â­ Ratings & reviews',
-                        ].map((item) => Padding(
-                          padding: const EdgeInsets.only(bottom: 6),
-                          child: Text(item, style: const TextStyle(
-                              fontSize: 13, color: Color(0xFF475569))),
-                        )),
-                        if (!isGoogleUser) ...[
-                          const SizedBox(height: 16),
-                          const Divider(),
+                        borderRadius:
+                            BorderRadius.vertical(top: Radius.circular(24)),
+                      ),
+                      child: Column(
+                        children: [
+                          Container(
+                            width: 56,
+                            height: 56,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.2),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.delete_forever_rounded,
+                                color: Colors.white, size: 28),
+                          ),
                           const SizedBox(height: 10),
-                          const Text('Enter your password to confirm:',
+                          const Text('Delete Your Account?',
                               style: TextStyle(
-                                  fontSize: 13, fontWeight: FontWeight.w600,
+                                  color: Colors.white,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800)),
+                          const SizedBox(height: 4),
+                          const Text(
+                              'This action is permanent and cannot be undone.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                  color: Colors.white70, fontSize: 12.5)),
+                        ],
+                      ),
+                    ),
+                    // Body
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                        const Text('What happens when you delete your account:',
+                            style: TextStyle(
+                                fontSize: 13.5, fontWeight: FontWeight.w700,
+                                color: Color(0xFF0F172A))),
+                        const SizedBox(height: 12),
+                        const _DeleteAccountInfoRow(
+                          icon: Icons.person_off_outlined,
+                          text: 'Your profile, KYC documents, saved addresses, and ratings are permanently erased.',
+                        ),
+                        const _DeleteAccountInfoRow(
+                          icon: Icons.account_balance_wallet_outlined,
+                          text: 'Any remaining wallet balance and transaction history are closed permanently.',
+                        ),
+                        const _DeleteAccountInfoRow(
+                          icon: Icons.assignment_turned_in_outlined,
+                          text: 'Complete or cancel active tasks and clear pending withdrawals first.',
+                        ),
+                        if (isGoogleUser) ...[
+                          const SizedBox(height: 4),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(12),
+                              border:
+                                  Border.all(color: const Color(0xFFE2E8F0)),
+                            ),
+                            child: const Row(
+                              children: [
+                                Icon(Icons.verified_user_outlined,
+                                    size: 16, color: Color(0xFF475569)),
+                                SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Signed in via Google — no password required to confirm.',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF475569),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ] else ...[
+                          const SizedBox(height: 12),
+                          const Divider(height: 1),
+                          const SizedBox(height: 12),
+                          const Text('Confirm with your password:',
+                              style: TextStyle(
+                                  fontSize: 13, fontWeight: FontWeight.w700,
                                   color: Color(0xFF1E293B))),
-                          const SizedBox(height: 10),
+                          const SizedBox(height: 8),
                           TextField(
                             controller: passwordCtrl,
                             obscureText: obscure,
                             decoration: InputDecoration(
-                              hintText: 'Your password',
+                              hintText: 'Enter account password',
                               prefixIcon: const Icon(Icons.lock_outline,
                                   color: AppColors.danger),
                               suffixIcon: IconButton(
@@ -1356,6 +1402,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 ),
                                 child: ElevatedButton(
                                   onPressed: deleting ? null : () async {
+                                    if (!isGoogleUser &&
+                                        passwordCtrl.text.trim().isEmpty) {
+                                      setDialogState(() {
+                                        errorMsg =
+                                            'Please enter your password to confirm deletion.';
+                                      });
+                                      return;
+                                    }
                                     setDialogState(() {
                                       deleting = true;
                                       errorMsg = null;
@@ -1389,7 +1443,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                           width: 18, height: 18,
                                           child: CircularProgressIndicator(
                                               strokeWidth: 2, color: Colors.white))
-                                      : const Text('Delete',
+                                      : const Text('Delete Forever',
                                           style: TextStyle(
                                               color: Colors.white,
                                               fontWeight: FontWeight.w700,
@@ -1406,6 +1460,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ),
           ),
+        ),
         ),
       ),
     );
@@ -3395,6 +3450,47 @@ class _MenuItem extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _DeleteAccountInfoRow extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  const _DeleteAccountInfoRow({required this.icon, required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              color: const Color(0xFFFEF2F2),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(icon, size: 16, color: const Color(0xFFDC2626)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Text(
+                text,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  height: 1.38,
+                  color: Color(0xFF475569),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

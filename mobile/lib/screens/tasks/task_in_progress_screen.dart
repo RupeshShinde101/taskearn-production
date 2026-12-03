@@ -1134,7 +1134,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
               // ── Concept A Connected Route Timeline Card ──────────────
               if (!_isVerifyPending && !_isDone)
                 Builder(builder: (context) {
-                  final isGrocery = Task.isGroceryCategory(task.category);
+                  final isGrocery = Task.isGroceryOrShoppingCategory(task.category);
                   final pickupAddr = GroceryCatalog.unescapeHtml(
                     task.effectivePickupAddress.isNotEmpty
                         ? task.effectivePickupAddress
@@ -1414,8 +1414,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
 
               if (!_isVerifyPending && !_isDone) const SizedBox(height: 12),
 
-              // ── Concept A Interactive Grocery Items Card ─────────────
-              if (Task.isGroceryCategory(task.category))
+              // ── Concept A Interactive Grocery / Shopping Items Card ─────────
+              if (Task.isGroceryOrShoppingCategory(task.category))
                 Builder(builder: (context) {
                   final groceryItems = (task.groceryItems != null &&
                           task.groceryItems!.isNotEmpty)
@@ -1423,6 +1423,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                       : GroceryCatalog.parseGroceryItems(
                           null, task.description);
                   if (groceryItems.isEmpty) return const SizedBox.shrink();
+                  final isShoppingOnly =
+                      Task.normalizeCategoryKey(task.category) == 'shopping';
                   final pickedCount = _pickedItemIndices
                       .where((i) => i >= 0 && i < groceryItems.length)
                       .length;
@@ -1451,10 +1453,10 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                             const Icon(Icons.shopping_bag_outlined,
                                 size: 20, color: Color(0xFF0F172A)),
                             const SizedBox(width: 8),
-                            const Expanded(
+                            Expanded(
                               child: Text(
-                                'Grocery Items',
-                                style: TextStyle(
+                                isShoppingOnly ? 'Shopping Items' : 'Grocery Items',
+                                style: const TextStyle(
                                   fontWeight: FontWeight.w800,
                                   fontSize: 16,
                                   color: Color(0xFF0F172A),

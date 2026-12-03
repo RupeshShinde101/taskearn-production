@@ -3023,18 +3023,11 @@ def create_task():
         if len(str(data.get('description', ''))) > 5000:
             return jsonify({'success': False, 'message': 'Description max 5000 characters'}), 400
         
-        # Price validation
+        # Price validation (no arbitrary minimum/maximum budget cap)
         try:
             price = float(data['price'])
-            category = str(data.get('category', 'other')).lower()
-            min_allowed = get_min_price_for_category(category)
-            if category in REPAIR_FIXED_PRICES:
-                if price < min_allowed:
-                    cat_label = category.replace('_', ' ').replace('-', ' ').title()
-                    return jsonify({'success': False, 'message': f'Fixed visit price for {cat_label} is ₹{min_allowed:.0f}'}), 400
-            elif price < min_allowed or price > 50000:
-                cat_label = category.replace('_', ' ').replace('-', ' ').title()
-                return jsonify({'success': False, 'message': f'Minimum budget for {cat_label} is ₹{min_allowed:.0f} (max ₹50,000)'}), 400
+            if price <= 0:
+                return jsonify({'success': False, 'message': 'Price must be greater than ₹0'}), 400
         except (ValueError, TypeError):
             return jsonify({'success': False, 'message': 'Invalid price'}), 400
 
@@ -3944,14 +3937,8 @@ def update_task(task_id):
 
             try:
                 price = float(raw_price)
-                min_allowed = get_min_price_for_category(category)
-                if category in REPAIR_FIXED_PRICES:
-                    if price < min_allowed:
-                        cat_label = category.replace('_', ' ').replace('-', ' ').title()
-                        return jsonify({'success': False, 'message': f'Fixed visit price for {cat_label} is ₹{min_allowed:.0f}'}), 400
-                elif price < min_allowed or price > 50000:
-                    cat_label = category.replace('_', ' ').replace('-', ' ').title()
-                    return jsonify({'success': False, 'message': f'Minimum budget for {cat_label} is ₹{min_allowed:.0f} (max ₹50,000)'}), 400
+                if price <= 0:
+                    return jsonify({'success': False, 'message': 'Price must be greater than ₹0'}), 400
             except (ValueError, TypeError):
                 return jsonify({'success': False, 'message': 'Invalid price'}), 400
 

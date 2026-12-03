@@ -192,40 +192,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     });
   }
 
-  double _currentMinBudget() {
-    if (_isDelivery) {
-      if (_calculatedDistanceKm != null) {
-        return Task.calculateDistancePrice(
-          _calculatedDistanceKm!,
-          _selectedCategory,
-          vehicle: _deliveryVehicle,
-        );
-      }
-      return Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle);
-    }
-    if (_isFreelancer) {
-      return _freelancerQuote!.minBudget;
-    }
-    return Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle);
-  }
-
-  String _currentMinBudgetMessage() {
-    if (_isDelivery && _calculatedDistanceKm != null) {
-      final distMin = Task.calculateDistancePrice(
-        _calculatedDistanceKm!,
-        _selectedCategory,
-        vehicle: _deliveryVehicle,
-      );
-      return 'Minimum ₹${distMin.toInt()} for ${_calculatedDistanceKm!.toStringAsFixed(1)} km';
-    }
-    if (_isFreelancer) {
-      final q = _freelancerQuote!;
-      return 'Minimum budget for ${_selectedCategory.replaceAll('_', ' ')} (${q.scopeSummary}) is ₹${q.minBudget.toInt()}';
-    }
-    final catMin = Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle);
-    return 'Minimum budget for ${_selectedCategory.replaceAll('_', ' ')} is ₹${catMin.toInt()}';
-  }
-
   String _currentAreaCandidate() {
     if (_isDelivery) {
       final parts = [
@@ -3274,35 +3240,11 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     final double budget = isRepair
         ? Task.fixedVisitPriceForRepairCategory(_selectedCategory)
         : (double.tryParse(_budgetCtrl.text) ?? 0);
-    final isGrocery = Task.isGroceryCategory(_selectedCategory);
-    if (!isGrocery && !isRepair) {
-      if (_isDelivery) {
-        if (_calculatedDistanceKm != null) {
-          final distMin = Task.calculateDistancePrice(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle);
-          if (budget < distMin) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('Minimum budget for ${_calculatedDistanceKm!.toStringAsFixed(1)} km is ₹${distMin.toInt()}')),
-            );
-            return;
-          }
-        } else {
-          final catMin = Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle);
-          if (catMin > 0 && budget < catMin) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('Minimum budget for ${_selectedCategory.replaceAll('_', ' ')} is ₹${catMin.toInt()}')),
-            );
-            return;
-          }
-        }
-      } else {
-        final minAllowed = _currentMinBudget();
-        if (budget < minAllowed) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(_currentMinBudgetMessage())),
-          );
-          return;
-        }
-      }
+    if (!isRepair && budget <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter a budget greater than ₹0')),
+      );
+      return;
     }
     final isDelivery = const {'delivery', 'pickup', 'transport', 'moving'}.contains(_selectedCategory);
     final charge = isDelivery ? Task.serviceChargeForCategory(_selectedCategory).toDouble() : 0.0;
@@ -5549,20 +5491,16 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
           keyboardType: TextInputType.number,
           decoration: InputDecoration(
             labelText: 'Budget (₹)',
-            hintText: _isDelivery
-                ? (_calculatedDistanceKm != null
-                    ? 'Min ₹${Task.calculateDistancePrice(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle).toInt()} (${_calculatedDistanceKm!.toStringAsFixed(1)} km)'
-                    : 'Minimum ₹${Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle).toInt()}')
+            hintText: _isDelivery && _calculatedDistanceKm != null
+                ? 'Suggested ₹${Task.calculateDistancePrice(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle).toInt()} (${_calculatedDistanceKm!.toStringAsFixed(1)} km)'
                 : (_isFreelancer && _freelancerQuote != null
-                    ? 'Minimum ₹${_freelancerQuote!.minBudget.toInt()} (${_freelancerQuote!.scopeSummary})'
-                    : 'Minimum ₹${Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle).toInt()}'),
-            helperText: _isDelivery
-                ? (_calculatedDistanceKm != null
-                    ? 'Estimated fare: ₹${Task.calculateDistancePrice(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle).toInt()} (${_calculatedDistanceKm!.toStringAsFixed(1)} km)'
-                    : 'Minimum ₹${Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle).toInt()}')
+                    ? 'Suggested ₹${_freelancerQuote!.suggestedBudget.toInt()} (${_freelancerQuote!.scopeSummary})'
+                    : 'Enter your budget amount'),
+            helperText: _isDelivery && _calculatedDistanceKm != null
+                ? 'Estimated fare: ₹${Task.calculateDistancePrice(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle).toInt()} (${_calculatedDistanceKm!.toStringAsFixed(1)} km)'
                 : (_isFreelancer && _freelancerQuote != null
-                    ? 'Min ₹${_freelancerQuote!.minBudget.toInt()} · ${_freelancerQuote!.scopeSummary} (${_freelancerQuote!.separateCostsTitle})'
-                    : 'Market minimum for ${_selectedCategory.replaceAll('_', ' ')} is ₹${Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle).toInt()}'),
+                    ? '${_freelancerQuote!.scopeSummary} (${_freelancerQuote!.separateCostsTitle})'
+                    : 'Set the amount you want to offer for this task'),
             helperMaxLines: 2,
             prefixIcon: const Icon(Icons.currency_rupee, color: Color(0xFF2563EB)),
             filled: true,
@@ -5582,25 +5520,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
           ),
           validator: (v) {
             final n = double.tryParse(v ?? '');
-            if (n == null || n <= 0) return 'Please enter a budget';
-            if (_isDelivery) {
-              if (_calculatedDistanceKm != null) {
-                final distMin = Task.calculateDistancePrice(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle);
-                if (n < distMin) {
-                  return 'Minimum ₹${distMin.toInt()} for ${_calculatedDistanceKm!.toStringAsFixed(1)} km';
-                }
-              } else {
-                final catMin = Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle);
-                if (catMin > 0 && n < catMin) {
-                  return 'Minimum budget for ${_selectedCategory.replaceAll('_', ' ')} is ₹${catMin.toInt()}';
-                }
-              }
-            } else {
-              final minAllowed = _currentMinBudget();
-              if (n < minAllowed) {
-                return _currentMinBudgetMessage();
-              }
-            }
+            if (n == null || n <= 0) return 'Please enter a budget greater than ₹0';
             return null;
           },
         ),
@@ -8276,7 +8196,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                             _buildStepperButton(
                               key: const Key('freelancer_rate_inc'),
                               icon: Icons.add_rounded,
-                              enabled: (_freelancerHourlyRate + 50) * _freelancerHours <= 50000,
+                              enabled: true,
                               onTap: () => updateQuoteAndSync(
                                 () => _freelancerHourlyRate += 50,
                               ),
@@ -8337,8 +8257,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                             _buildStepperButton(
                               key: const Key('freelancer_hours_inc'),
                               icon: Icons.add_rounded,
-                              enabled: _freelancerHours < cfg.maxHours &&
-                                  (_freelancerHourlyRate * (_freelancerHours + 1)) <= 50000,
+                              enabled: _freelancerHours < cfg.maxHours,
                               onTap: () => updateQuoteAndSync(() => _freelancerHours++),
                             ),
                           ],

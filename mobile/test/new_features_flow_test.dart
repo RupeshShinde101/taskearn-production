@@ -13,6 +13,7 @@ import 'package:workmate4u/screens/browse/task_detail_screen.dart';
 import 'package:workmate4u/screens/tasks/edit_task_screen.dart';
 import 'package:workmate4u/screens/tasks/post_task_screen.dart';
 import 'package:workmate4u/services/delivery_acceptance_monitor.dart';
+import 'package:workmate4u/services/notification_service.dart';
 import 'package:workmate4u/services/storage_service.dart';
 import 'package:workmate4u/services/task_offer_queue_service.dart';
 import 'package:workmate4u/services/time_slot_reminder_service.dart';
@@ -692,6 +693,44 @@ void main() {
       expect(q.visibleStack, isEmpty);
       expect(find.text('Accept Now'), findsNothing);
       q.dispose();
+    });
+
+    group('Verification FCM Notification Routing', () {
+      test('vehicle verification notifications resolve to /vehicle-verification', () {
+        expect(
+          NotificationService.isVerificationNotification('vehicle_verification_approved'),
+          isTrue,
+        );
+        expect(
+          NotificationService.isVerificationNotification('vehicle_verification_rejected'),
+          isTrue,
+        );
+        expect(
+          NotificationService.resolveVerificationRoute('vehicle_verification_approved'),
+          '/vehicle-verification',
+        );
+        expect(
+          NotificationService.resolveVerificationRoute('vehicle_verification_rejected'),
+          '/vehicle-verification',
+        );
+      });
+
+      test('physical onboarding notifications resolve to /physical-onboarding and non-verification return null', () {
+        expect(
+          NotificationService.isVerificationNotification('physical_onboarding_approved'),
+          isTrue,
+        );
+        expect(
+          NotificationService.resolveVerificationRoute('physical_onboarding_approved'),
+          '/physical-onboarding',
+        );
+        expect(
+          NotificationService.resolveVerificationRoute('physical_onboarding_rejected'),
+          '/physical-onboarding',
+        );
+        expect(NotificationService.isVerificationNotification('task_posted'), isFalse);
+        expect(NotificationService.resolveVerificationRoute('task_posted'), isNull);
+      });
     });
   });
 }

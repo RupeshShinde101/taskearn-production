@@ -483,7 +483,9 @@ def send_fcm_to_user(user_id, title, body, data=None, channel='workmate4u_main')
         notif_type = payload.get('type', '')
         include_native_notification = notif_type in (
             'chat', 'chat_message', 'task_accepted', 'task_completed',
-            'verify_and_pay', 'payment_released', 'payment_done'
+            'verify_and_pay', 'payment_released', 'payment_done',
+            'vehicle_verification_approved', 'vehicle_verification_rejected',
+            'physical_onboarding_approved', 'physical_onboarding_rejected',
         )
 
         fcm_notif = None
@@ -12718,16 +12720,29 @@ def admin_approve_physical_verification(request_id=None):
                 ''', (_json_pv.dumps(merged_skills), user_id))
 
             # 3. Send notification to helper (savepoint-protected)
+            notif_title = 'Skills Verification Approved! 🛡️'
+            notif_body = (
+                f'Congratulations {user_name}! Your onboarding verification has been approved by Admin. '
+                f'Your sensitive skills ({skills_str}) are now automatically activated on your profile.'
+            )
             _safe_insert_verification_notif(
                 cursor,
                 user_id,
                 'physical_onboarding_approved',
-                'Skills Verification Approved! 🛡️',
-                f'Congratulations {user_name}! Your onboarding verification has been approved by Admin. Your sensitive skills ({skills_str}) are now automatically activated on your profile.',
+                notif_title,
+                notif_body,
                 now,
             )
 
             conn.commit()
+
+        _run_async_bg(
+            send_fcm_to_user,
+            user_id,
+            notif_title,
+            notif_body,
+            {'type': 'physical_onboarding_approved', 'status': 'verified'},
+        )
 
         return jsonify({
             'success': True,
@@ -12782,16 +12797,29 @@ def admin_reject_physical_verification(request_id=None):
                 WHERE id = {PH}
             ''', (now, reason, user_id))
 
+            notif_title = 'Onboarding Verification Rejected 🛡️'
+            notif_body = (
+                f'Your onboarding request for sensitive skills was not approved: {reason}. '
+                'You can reapply with updated details after 24 hours.'
+            )
             _safe_insert_verification_notif(
                 cursor,
                 user_id,
                 'physical_onboarding_rejected',
-                'Onboarding Verification Rejected 🛡️',
-                f'Your onboarding request for sensitive skills was not approved: {reason}. You can reapply with updated details after 24 hours.',
+                notif_title,
+                notif_body,
                 now,
             )
 
             conn.commit()
+
+        _run_async_bg(
+            send_fcm_to_user,
+            user_id,
+            notif_title,
+            notif_body,
+            {'type': 'physical_onboarding_rejected', 'status': 'rejected'},
+        )
 
         return jsonify({
             'success': True,
@@ -13170,16 +13198,29 @@ def admin_approve_vehicle_verification(request_id=None):
                     WHERE id = {PH}
                 ''', (_json_vv.dumps(merged_skills), user_id))
 
+            notif_title = 'Vehicle Verification Approved! 🚗'
+            notif_body = (
+                f'Congratulations {user_name}! Your vehicle verification has been approved by Admin. '
+                f'Your vehicle skills ({skills_str}) are now active on your profile.'
+            )
             _safe_insert_verification_notif(
                 cursor,
                 user_id,
                 'vehicle_verification_approved',
-                'Vehicle Verification Approved! 🚗',
-                f'Congratulations {user_name}! Your vehicle verification has been approved by Admin. Your vehicle skills ({skills_str}) are now active on your profile.',
+                notif_title,
+                notif_body,
                 now,
             )
 
             conn.commit()
+
+        _run_async_bg(
+            send_fcm_to_user,
+            user_id,
+            notif_title,
+            notif_body,
+            {'type': 'vehicle_verification_approved', 'status': 'verified'},
+        )
 
         return jsonify({'success': True, 'message': 'Vehical verification request approved successfully.'})
     except Exception as e:
@@ -13228,16 +13269,29 @@ def admin_reject_vehicle_verification(request_id=None):
                 WHERE id = {PH}
             ''', (now, reason, user_id))
 
+            notif_title = 'Vehicle Verification Rejected 🚗'
+            notif_body = (
+                f'Your vehicle verification request was not approved: {reason}. '
+                'You can reapply with valid DL & RC documents after 24 hours.'
+            )
             _safe_insert_verification_notif(
                 cursor,
                 user_id,
                 'vehicle_verification_rejected',
-                'Vehicle Verification Rejected 🚗',
-                f'Your vehicle verification request was not approved: {reason}. You can reapply with valid DL & RC documents after 24 hours.',
+                notif_title,
+                notif_body,
                 now,
             )
 
             conn.commit()
+
+        _run_async_bg(
+            send_fcm_to_user,
+            user_id,
+            notif_title,
+            notif_body,
+            {'type': 'vehicle_verification_rejected', 'status': 'rejected'},
+        )
 
         return jsonify({'success': True, 'message': 'Vehical verification request rejected.'})
     except Exception as e:
@@ -13261,6 +13315,26 @@ def _require_ai_token(f):
             return jsonify({'success': False, 'message': 'Unauthorized'}), 401
         return f(*args, **kwargs)
     return _inner
+
+
+@app.route('/api/internal/send-fcm', methods=['POST'])
+@_require_ai_token
+def internal_send_fcm():
+    """Internal relay for WorkmateAdmin / internal services to dispatch FCM pushes."""
+    data = request.get_json(silent=True) or {}
+    user_id = data.get('user_id') or data.get('userId')
+    title = (data.get('title') or '').strip()
+    body = (data.get('body') or '').strip()
+    notif_type = (data.get('type') or 'general').strip()
+    channel = (data.get('channel') or 'workmate4u_main').strip()
+    extra_data = data.get('data') if isinstance(data.get('data'), dict) else {}
+
+    if not user_id or not title:
+        return jsonify({'success': False, 'message': 'user_id and title are required'}), 400
+
+    payload = {'type': notif_type, **{str(k): str(v) for k, v in extra_data.items() if v is not None}}
+    sent = send_fcm_to_user(str(user_id), title, body, data=payload, channel=channel)
+    return jsonify({'success': bool(sent)}), (200 if sent else 200)
 
 
 @app.route('/api/ai-team/actions', methods=['GET'])

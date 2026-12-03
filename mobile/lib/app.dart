@@ -59,6 +59,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
   StreamSubscription<Map<String, dynamic>>? _taskAcceptedSub;
   StreamSubscription<Map<String, dynamic>>? _taskCancelledSub;
   StreamSubscription<Map<String, dynamic>>? _taskUpdatedSub;
+  StreamSubscription<Map<String, dynamic>>? _verificationSub;
   /// Navigation path deferred until the user is authenticated.
   /// Set when a notification tap arrives before auth is established.
   String? _pendingNavPath;
@@ -309,6 +310,13 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
       unawaited(taskProvider.fetchMyTasks());
     });
 
+    _verificationSub ??=
+        NotificationService.onVerificationUpdated.stream.listen((_) {
+      if (_authProvider?.status == AuthStatus.authenticated) {
+        unawaited(_authProvider!.refreshUser());
+      }
+    });
+
     _taskCancelledSub ??= NotificationService.onTaskCancelled.stream.listen((data) {
       final taskId = data['task_id']?.toString() ?? '';
       if (taskId.isNotEmpty) {
@@ -463,9 +471,16 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
     // ShellRoute child throws '!keyReservation.contains(key)'.
     const shellTabRoutes = {'/my-tasks', '/home', '/browse', '/profile'};
 
+    final verificationRoute = NotificationService.resolveVerificationRoute(type);
+    if (verificationRoute != null && _authProvider?.status == AuthStatus.authenticated) {
+      unawaited(_authProvider!.refreshUser());
+    }
+
     const chatTypes = {'chat', 'chat_message'};
     String destination;
-    if (deletedTaskTypes.contains(type)) {
+    if (verificationRoute != null) {
+      destination = verificationRoute;
+    } else if (deletedTaskTypes.contains(type)) {
       destination = '/home';
     } else if (chatTypes.contains(type) && taskId != null && taskId.isNotEmpty) {
       destination = '/chat/$taskId';
@@ -573,6 +588,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
     _taskAcceptedSub?.cancel();
     _taskCancelledSub?.cancel();
     _taskUpdatedSub?.cancel();
+    _verificationSub?.cancel();
     super.dispose();
   }
 

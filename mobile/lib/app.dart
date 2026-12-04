@@ -222,7 +222,9 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
         ),
         GoRoute(
           path: '/wallet',
-          builder: (_, __) => const WalletScreen(),
+          builder: (_, state) => WalletScreen(
+            initialRole: state.uri.queryParameters['role'],
+          ),
         ),
         GoRoute(
           path: '/notifications',

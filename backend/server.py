@@ -3690,15 +3690,15 @@ def abandon_task(task_id):
             # actions until the helper tops up.
             release_penalty = round(total_task_value * 0.10, 2)
             if release_penalty > 0:
-                helper_wallet = get_or_create_wallet(request.user_id)
+                helper_wallet = get_or_create_wallet(request.user_id, wallet_role='partner')
                 helper_balance = float(helper_wallet.get('balance', 0) or 0)
                 helper_new_balance = helper_balance - release_penalty
                 penalty_now = datetime.datetime.now(datetime.timezone.utc).isoformat()
                 cursor.execute(f'''
                     UPDATE wallets
                     SET balance = {PH}, total_spent = total_spent + {PH}, updated_at = {PH}
-                    WHERE user_id = {PH}
-                ''', (helper_new_balance, release_penalty, penalty_now, request.user_id))
+                    WHERE id = {PH}
+                ''', (helper_new_balance, release_penalty, penalty_now, helper_wallet.get('id')))
                 cursor.execute(f'''
                     INSERT INTO wallet_transactions (
                         wallet_id, user_id, type, amount, balance_after,
@@ -5034,8 +5034,8 @@ def pay_helper(task_id):
             cursor.execute(f'''
                 UPDATE wallets
                 SET balance = {PH}, total_spent = total_spent + {PH}, updated_at = {PH}
-                WHERE user_id = {PH}
-            ''', (poster_new_balance, total_poster_cost, now, request.user_id))
+                WHERE id = {PH}
+            ''', (poster_new_balance, total_task_value, now, poster_wallet.get('id')))
             
             # Record poster payment transaction (for the task value)
             cursor.execute(f'''
@@ -5065,7 +5065,7 @@ def pay_helper(task_id):
                 ))
             
             # ===== HELPER WALLET OPERATIONS (credit after poster deducted) =====
-            helper_wallet = get_or_create_wallet(helper_id)
+            helper_wallet = get_or_create_wallet(helper_id, wallet_role='partner')
             helper_balance = float(helper_wallet.get('balance', 0))
             
             helper_balance_after_credit = helper_balance + total_task_value
@@ -5081,8 +5081,8 @@ def pay_helper(task_id):
             cursor.execute(f'''
                 UPDATE wallets
                 SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH}
-                WHERE user_id = {PH}
-            ''', (helper_new_balance, total_task_value, now, helper_id))
+                WHERE id = {PH}
+            ''', (helper_new_balance, total_task_value, now, helper_wallet.get('id')))
             
             # Record helper earning transaction
             cursor.execute(f'''
@@ -5128,8 +5128,8 @@ def pay_helper(task_id):
             cursor.execute(f'''
                 UPDATE wallets
                 SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH}
-                WHERE user_id = {PH}
-            ''', (company_new_balance, total_platform_income, now, '1'))
+                WHERE id = {PH}
+            ''', (company_new_balance, total_platform_income, now, company_wallet.get('id')))
             
             # Record helper commission transaction
             cursor.execute(f'''
@@ -6117,7 +6117,7 @@ def _ensure_wallet_role_schema():
             return False
 
 
-def _resolve_wallet_role_for_request(explicit_role=None):
+def _resolve_wallet_role_for_request(explicit_role=None, allow_cross_role_for_partner=False):
     """Resolve role-scoped wallet role ('poster' | 'partner' | 'store') for current request."""
     app_type = getattr(request, 'app_type', 'poster') if request else 'poster'
     req_role = str(
@@ -6126,8 +6126,138 @@ def _resolve_wallet_role_for_request(explicit_role=None):
         or ''
     ).strip().lower()
     if app_type == 'partner':
-        return req_role if req_role in ('partner', 'store') else 'partner'
+        allowed = ('partner', 'store', 'poster') if allow_cross_role_for_partner else ('partner', 'store')
+        return req_role if req_role in allowed else 'partner'
     return 'poster'
+
+
+def _carry_over_legacy_partner_earnings(user_id, partner_wallet):
+    """If a pre-split account has untouched Partner wallet and earned Helper balance in 'poster',
+    carry over min(poster.balance, poster.total_earned) into 'partner' once cleanly."""
+    if not partner_wallet or str(user_id) == '1':
+        return partner_wallet
+    if (
+        float(partner_wallet.get('balance') or 0) != 0
+        or float(partner_wallet.get('total_added') or 0) != 0
+        or float(partner_wallet.get('total_spent') or 0) != 0
+        or float(partner_wallet.get('total_earned') or 0) != 0
+        or float(partner_wallet.get('total_cashback') or 0) != 0
+    ):
+        return partner_wallet
+    partner_id = partner_wallet.get('id')
+    if partner_id is None:
+        return partner_wallet
+    try:
+        with get_db() as (cursor, conn):
+            cursor.execute(
+                f'SELECT COUNT(*) AS cnt FROM wallet_transactions WHERE wallet_id = {PH}',
+                (partner_id,),
+            )
+            cnt_row = cursor.fetchone()
+            tx_count = int((dict_from_row(cnt_row) or {}).get('cnt') or 0)
+            if tx_count > 0:
+                return partner_wallet
+
+            cursor.execute(
+                f'SELECT * FROM wallets WHERE user_id = {PH} AND wallet_role = {PH}',
+                (str(user_id), 'poster'),
+            )
+            poster_row = cursor.fetchone()
+            if not poster_row:
+                return partner_wallet
+            poster = dict_from_row(poster_row)
+            poster_bal = float(poster.get('balance') or 0)
+            poster_earned = float(poster.get('total_earned') or 0)
+            carry = round(min(poster_bal, poster_earned), 2)
+            if carry <= 0:
+                return partner_wallet
+
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            new_poster_bal = round(poster_bal - carry, 2)
+            new_partner_bal = round(carry, 2)
+            cursor.execute(
+                f'''
+                UPDATE wallets
+                SET balance = {PH}, total_earned = GREATEST(0, total_earned - {PH}), updated_at = {PH}
+                WHERE id = {PH} AND balance >= {PH}
+                ''',
+                (new_poster_bal, carry, now, poster.get('id'), carry),
+            )
+            if cursor.rowcount == 0:
+                conn.rollback()
+                return partner_wallet
+
+            cursor.execute(
+                f'''
+                UPDATE wallets
+                SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH}
+                WHERE id = {PH}
+                ''',
+                (new_partner_bal, carry, now, partner_id),
+            )
+            cursor.execute(
+                f'''
+                INSERT INTO wallet_transactions
+                (wallet_id, user_id, type, amount, balance_after, description, reference_id, created_at)
+                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                ''',
+                (
+                    poster.get('id'), str(user_id), 'transfer_out', carry, new_poster_bal,
+                    'Moved prior partner earnings to Partner Wallet',
+                    f'legacy-partner-carryover-{user_id}', now,
+                ),
+            )
+            cursor.execute(
+                f'''
+                INSERT INTO wallet_transactions
+                (wallet_id, user_id, type, amount, balance_after, description, reference_id, created_at)
+                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                ''',
+                (
+                    partner_id, str(user_id), 'transfer_in', carry, new_partner_bal,
+                    'Carried over prior partner earnings',
+                    f'legacy-partner-carryover-{user_id}', now,
+                ),
+            )
+            conn.commit()
+            cursor.execute(f'SELECT * FROM wallets WHERE id = {PH}', (partner_id,))
+            refreshed = cursor.fetchone()
+            return dict_from_row(refreshed) if refreshed else partner_wallet
+    except Exception as _carry_err:
+        print(f"⚠️  [Wallet] Legacy partner carryover skipped: {_carry_err}")
+        return partner_wallet
+
+
+def _get_linked_wallet_balances(user_id):
+    """Return all role-scoped balances for the user so existing funds across roles stay visible."""
+    balances = {'poster': 0.0, 'partner': 0.0, 'store': 0.0}
+    try:
+        with get_db() as (cursor, conn):
+            cursor.execute(
+                f'SELECT wallet_role, balance FROM wallets WHERE user_id = {PH}',
+                (str(user_id),),
+            )
+            for row in cursor.fetchall() or []:
+                r = dict_from_row(row)
+                role_key = str(r.get('wallet_role') or 'poster').strip().lower()
+                if role_key in balances:
+                    balances[role_key] = round(float(r.get('balance') or 0), 2)
+    except Exception:
+        try:
+            with get_db() as (cursor, conn):
+                cursor.execute(
+                    f'SELECT balance FROM wallets WHERE user_id = {PH} ORDER BY id ASC LIMIT 1',
+                    (str(user_id),),
+                )
+                row = cursor.fetchone()
+                if row:
+                    balances['poster'] = round(float(dict_from_row(row).get('balance') or 0), 2)
+        except Exception:
+            pass
+    balances['totalAccountBalance'] = round(
+        balances['poster'] + balances['partner'] + balances['store'], 2
+    )
+    return balances
 
 
 def _get_or_create_legacy_wallet(user_id, role):
@@ -6201,7 +6331,10 @@ def get_or_create_wallet(user_id, wallet_role='poster'):
                 if not wallet:
                     return _get_or_create_legacy_wallet(user_id, role)
 
-                return dict_from_row(wallet)
+                wallet_dict = dict_from_row(wallet)
+                if role == 'partner':
+                    wallet_dict = _carry_over_legacy_partner_earnings(user_id, wallet_dict)
+                return wallet_dict
         except Exception as e:
             err = str(e).lower()
             is_schema_lag = any(
@@ -6226,10 +6359,11 @@ def get_or_create_wallet(user_id, wallet_role='poster'):
 @app.route('/api/wallet', methods=['GET'])
 @require_auth
 def get_wallet():
-    """Get role-scoped user wallet details."""
-    wallet_role = _resolve_wallet_role_for_request()
+    """Get role-scoped user wallet details (plus linked role balances on the account)."""
+    wallet_role = _resolve_wallet_role_for_request(allow_cross_role_for_partner=True)
     wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
     wallet_id = wallet.get('id')
+    linked_wallets = _get_linked_wallet_balances(request.user_id)
 
     transactions = []
     if wallet_id is not None:
@@ -6254,7 +6388,96 @@ def get_wallet():
             'totalCashback': float(wallet.get('total_cashback') or 0),
             'walletRole': wallet_role,
         },
+        'linkedWallets': linked_wallets,
         'transactions': transactions
+    })
+
+
+@app.route('/api/wallet/transfer-role', methods=['POST'])
+@require_auth
+def transfer_between_user_wallets():
+    """Atomically move balance between the same user's poster/partner/store wallets."""
+    data = request.get_json(silent=True) or {}
+    from_role = str(data.get('fromRole') or '').strip().lower()
+    to_role = str(data.get('toRole') or '').strip().lower()
+    valid_roles = ('poster', 'partner', 'store')
+    if from_role not in valid_roles or to_role not in valid_roles or from_role == to_role:
+        return jsonify({'success': False, 'message': 'Invalid wallet transfer roles'}), 400
+
+    try:
+        amount = round(float(data.get('amount') or 0), 2)
+    except Exception:
+        amount = 0.0
+    if amount <= 0:
+        return jsonify({'success': False, 'message': 'Transfer amount must be greater than ₹0'}), 400
+
+    src_wallet = get_or_create_wallet(request.user_id, wallet_role=from_role)
+    dst_wallet = get_or_create_wallet(request.user_id, wallet_role=to_role)
+    if float(src_wallet.get('balance') or 0) < amount:
+        return jsonify({
+            'success': False,
+            'message': f'Insufficient balance in {from_role} wallet',
+        }), 400
+
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    with get_db() as (cursor, conn):
+        cursor.execute(
+            f'''
+            UPDATE wallets
+            SET balance = balance - {PH}, updated_at = {PH}
+            WHERE id = {PH} AND balance >= {PH}
+            RETURNING balance
+            ''',
+            (amount, now, src_wallet.get('id'), amount),
+        )
+        src_row = cursor.fetchone()
+        if not src_row:
+            conn.rollback()
+            return jsonify({'success': False, 'message': f'Insufficient balance in {from_role} wallet'}), 400
+        src_after = float(dict_from_row(src_row).get('balance') or 0)
+
+        cursor.execute(
+            f'''
+            UPDATE wallets
+            SET balance = balance + {PH}, updated_at = {PH}
+            WHERE id = {PH}
+            RETURNING balance
+            ''',
+            (amount, now, dst_wallet.get('id')),
+        )
+        dst_row = cursor.fetchone()
+        dst_after = float(dict_from_row(dst_row).get('balance') or 0) if dst_row else float(dst_wallet.get('balance') or 0) + amount
+
+        cursor.execute(
+            f'''
+            INSERT INTO wallet_transactions
+            (wallet_id, user_id, type, amount, balance_after, description, created_at)
+            VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+            ''',
+            (
+                src_wallet.get('id'), str(request.user_id), 'transfer_out', amount, src_after,
+                f'Transferred to {to_role.title()} Wallet', now,
+            ),
+        )
+        cursor.execute(
+            f'''
+            INSERT INTO wallet_transactions
+            (wallet_id, user_id, type, amount, balance_after, description, created_at)
+            VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+            ''',
+            (
+                dst_wallet.get('id'), str(request.user_id), 'transfer_in', amount, dst_after,
+                f'Transferred from {from_role.title()} Wallet', now,
+            ),
+        )
+        conn.commit()
+
+    return jsonify({
+        'success': True,
+        'message': f'₹{amount:.2f} moved to {to_role.title()} Wallet',
+        'fromBalance': src_after,
+        'toBalance': dst_after,
+        'linkedWallets': _get_linked_wallet_balances(request.user_id),
     })
 
 
@@ -6503,7 +6726,7 @@ def get_transactions():
     page = int(request.args.get('page', 1))
     limit = min(int(request.args.get('limit', 20)), 100)  # Cap at 100
     offset = (page - 1) * limit
-    wallet_role = _resolve_wallet_role_for_request()
+    wallet_role = _resolve_wallet_role_for_request(allow_cross_role_for_partner=True)
     wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
     wallet_id = wallet.get('id')
     
@@ -6849,8 +7072,8 @@ def admin_process_withdrawal():
             # Refund amount back to wallet
             wallet = get_or_create_wallet(user_id)
             new_bal = float(wallet['balance']) + amount
-            cursor.execute(f'UPDATE wallets SET balance = {PH}, updated_at = {PH} WHERE user_id = {PH}',
-                           (new_bal, now, user_id))
+            cursor.execute(f'UPDATE wallets SET balance = {PH}, updated_at = {PH} WHERE id = {PH}',
+                           (new_bal, now, wallet['id']))
             cursor.execute(f'''
                 INSERT INTO wallet_transactions
                 (wallet_id, user_id, type, amount, balance_after, description, created_at)
@@ -7588,13 +7811,13 @@ def apply_referral_code():
         cursor.execute(f'UPDATE users SET referred_by = {PH} WHERE id = {PH}', (referrer['id'], request.user_id))
         
         # Add reward to new user's wallet
-        wallet = get_or_create_wallet(request.user_id)
+        wallet = get_or_create_wallet(request.user_id, wallet_role=_resolve_wallet_role_for_request())
         new_balance = float(wallet['balance']) + reward
         
         cursor.execute(f'''
             UPDATE wallets SET balance = {PH}, total_cashback = total_cashback + {PH}, updated_at = {PH}
-            WHERE user_id = {PH}
-        ''', (new_balance, reward, now, request.user_id))
+            WHERE id = {PH}
+        ''', (new_balance, reward, now, wallet['id']))
         
         cursor.execute(f'''
             INSERT INTO wallet_transactions (wallet_id, user_id, type, amount, balance_after, description, created_at)
@@ -7987,8 +8210,8 @@ def verify_payment():
                 cursor.execute(f'''
                     UPDATE wallets
                     SET balance = {PH}
-                    WHERE user_id = {PH}
-                ''', (new_poster_balance, poster_id))
+                    WHERE id = {PH}
+                ''', (new_poster_balance, poster_wallet.get('id')))
                 
                 # Record payment deduction
                 now = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -8005,14 +8228,14 @@ def verify_payment():
                 ))
                 
                 # Credit helper's wallet
-                helper_wallet = get_or_create_wallet(helper_id)
+                helper_wallet = get_or_create_wallet(helper_id, wallet_role='partner')
                 helper_balance = float(helper_wallet.get('balance', 0)) + task_amount
                 
                 cursor.execute(f'''
                     UPDATE wallets
                     SET balance = {PH}, total_earned = total_earned + {PH}
-                    WHERE user_id = {PH}
-                ''', (helper_balance, task_amount, helper_id))
+                    WHERE id = {PH}
+                ''', (helper_balance, task_amount, helper_wallet.get('id')))
                 
                 # Record earned transaction for helper
                 cursor.execute(f'''
@@ -8097,14 +8320,14 @@ def verify_payment():
             ))
             
             # Credit helper's wallet (90%)
-            helper_wallet = get_or_create_wallet(helper_id)
+            helper_wallet = get_or_create_wallet(helper_id, wallet_role='partner')
             helper_balance = float(helper_wallet.get('balance', 0)) + helper_amount
             
             cursor.execute(f'''
                 UPDATE wallets
                 SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = NOW()
-                WHERE user_id = {PH}
-            ''', (helper_balance, helper_amount, helper_id))
+                WHERE id = {PH}
+            ''', (helper_balance, helper_amount, helper_wallet.get('id')))
             
             # Record earning transaction for helper
             cursor.execute(f'''
@@ -8126,8 +8349,8 @@ def verify_payment():
             cursor.execute(f'''
                 UPDATE wallets
                 SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = NOW()
-                WHERE user_id = {PH}
-            ''', (company_balance, platform_fee, 1))
+                WHERE id = {PH}
+            ''', (company_balance, platform_fee, company_wallet.get('id')))
             
             # Record commission transaction for company
             cursor.execute(f'''
@@ -8308,6 +8531,10 @@ def create_wallet_topup_order():
         print(f"[WALLET] Creating Razorpay order for wallet top-up: {amount} paise (₹{amount/100})")
         
         # Create Razorpay order
+        topup_role = _resolve_wallet_role_for_request(
+            data.get('role') if isinstance(data, dict) else None,
+            allow_cross_role_for_partner=True,
+        )
         order_data = {
             'amount': amount,
             'currency': 'INR',
@@ -8315,6 +8542,7 @@ def create_wallet_topup_order():
             'description': f'Wallet Top-up - ₹{amount/100}',
             'notes': {
                 'userId': str(request.user_id),
+                'walletRole': topup_role,
                 'type': 'wallet_topup',
                 'platform': 'Workmate4u'
             }
@@ -8753,7 +8981,11 @@ def payment_webhook():
                         print(f"⚠️ [WEBHOOK] Wallet already credited for {payment_id}, skipping")
                     else:
                         print(f"💳 [WEBHOOK] Crediting wallet for user {topup_user_id}: ₹{amount}")
-                        wallet = get_or_create_wallet(topup_user_id)
+                        notes_obj = payment_entity.get('notes') if 'payment_entity' in locals() and isinstance(payment_entity, dict) else {}
+                        wh_role = str((notes_obj or {}).get('walletRole') or 'poster').strip().lower()
+                        if wh_role not in ('poster', 'partner', 'store'):
+                            wh_role = 'poster'
+                        wallet = get_or_create_wallet(topup_user_id, wallet_role=wh_role)
                         current_balance = float(wallet.get('balance', 0))
                         new_balance = current_balance + amount
                         wallet_id = wallet.get('id')
@@ -8761,8 +8993,8 @@ def payment_webhook():
                         cursor.execute(f'''
                             UPDATE wallets
                             SET balance = {PH}, total_added = total_added + {PH}
-                            WHERE user_id = {PH}
-                        ''', (new_balance, amount, topup_user_id))
+                            WHERE id = {PH}
+                        ''', (new_balance, amount, wallet_id))
                         
                         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
                         cursor.execute(f'''
@@ -10353,11 +10585,14 @@ def admin_analytics():
             ''')
             tasks_by_status = [{'status': r[0], 'count': r[1]} for r in cursor.fetchall()]
             
-            # Top earners
+            # Top earners (aggregated across role wallets so users never appear twice)
             cursor.execute('''
-                SELECT u.id, u.name, w.total_earned, w.balance
+                SELECT u.id, u.name,
+                       COALESCE(SUM(w.total_earned), 0) AS total_earned,
+                       COALESCE(SUM(w.balance), 0) AS balance
                 FROM users u JOIN wallets w ON u.id = w.user_id
-                ORDER BY w.total_earned DESC
+                GROUP BY u.id, u.name
+                ORDER BY total_earned DESC
                 LIMIT 10
             ''')
             top_earners = [{'id': r[0], 'name': r[1], 'total_earned': float(r[2] or 0), 'balance': float(r[3] or 0)} for r in cursor.fetchall()]
@@ -11409,8 +11644,8 @@ def admin_resolve_dispute(dispute_id):
                 new_balance = float(wallet['balance']) + refund_amount
                 
                 cursor.execute(f'''
-                    UPDATE wallets SET balance = {PH}, total_earned = total_earned + {PH} WHERE user_id = {PH}
-                ''', (new_balance, refund_amount, filed_by))
+                    UPDATE wallets SET balance = {PH}, total_earned = total_earned + {PH} WHERE id = {PH}
+                ''', (new_balance, refund_amount, wallet['id']))
                 
                 cursor.execute(f'''
                     INSERT INTO wallet_transactions (wallet_id, user_id, type, amount, balance_after, description, task_id, created_at)

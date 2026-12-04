@@ -6,6 +6,13 @@ import '../services/api_service.dart';
 class WalletProvider extends ChangeNotifier {
   WalletBalance _balance = WalletBalance.empty();
   WalletBalance _storeBalance = WalletBalance.empty();
+  Map<String, double> _linkedWallets = const {
+    'poster': 0.0,
+    'partner': 0.0,
+    'store': 0.0,
+    'totalAccountBalance': 0.0,
+  };
+  String _activeRole = AppConfig.isPartnerApp ? 'partner' : 'poster';
   List<Transaction> _transactions = [];
   List<WithdrawalRequest> _withdrawals = [];
   bool _loading = false;
@@ -16,19 +23,35 @@ class WalletProvider extends ChangeNotifier {
 
   WalletBalance get balance => _balance;
   WalletBalance get storeBalance => _storeBalance;
+  Map<String, double> get linkedWallets => _linkedWallets;
+  String get activeRole => _activeRole;
   List<Transaction> get transactions => _transactions;
   List<WithdrawalRequest> get withdrawals => _withdrawals;
   bool get isLoading => _loading;
   String? get error => _error;
 
+  static double _toDouble(dynamic v) =>
+      double.tryParse(v?.toString() ?? '0') ?? 0.0;
+
   Future<void> fetchWallet({String? role}) async {
     _loading = true;
+    _error = null;
     notifyListeners();
 
-    final targetRole = role ?? (AppConfig.isPartnerApp ? 'partner' : 'poster');
+    final targetRole = role ?? _activeRole;
+    _activeRole = targetRole;
     try {
       final data = await ApiService.get('/wallet', queryParams: {'role': targetRole});
       _balance = WalletBalance.fromJson(data['wallet'] ?? data);
+      if (data['linkedWallets'] is Map) {
+        final raw = Map<String, dynamic>.from(data['linkedWallets'] as Map);
+        _linkedWallets = {
+          'poster': _toDouble(raw['poster']),
+          'partner': _toDouble(raw['partner']),
+          'store': _toDouble(raw['store']),
+          'totalAccountBalance': _toDouble(raw['totalAccountBalance']),
+        };
+      }
       if (data['transactions'] is List) {
         _transactions = (data['transactions'] as List)
             .map((j) => Transaction.fromJson(j))
@@ -46,12 +69,15 @@ class WalletProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> fetchTransactions() async {
+  Future<void> fetchTransactions({String? role}) async {
+    final targetRole = role ?? _activeRole;
     try {
-      final data = await ApiService.get('/wallet/transactions');
+      final data = await ApiService.get('/wallet/transactions',
+          queryParams: {'role': targetRole});
       _transactions = (data['transactions'] as List? ?? [])
           .map((j) => Transaction.fromJson(j))
           .toList();
+      _error = null;
       notifyListeners();
     } on ApiException catch (e) {
       _error = e.message;
@@ -69,6 +95,37 @@ class WalletProvider extends ChangeNotifier {
     } on ApiException catch (e) {
       _error = e.message;
       notifyListeners();
+    }
+  }
+
+  Future<bool> transferBetweenWallets({
+    required String fromRole,
+    required String toRole,
+    required double amount,
+  }) async {
+    _loading = true;
+    _error = null;
+    notifyListeners();
+    try {
+      final data = await ApiService.post('/wallet/transfer-role', body: {
+        'fromRole': fromRole,
+        'toRole': toRole,
+        'amount': amount,
+      });
+      if (data is Map && data['success'] == false) {
+        _error = data['message']?.toString() ?? 'Transfer failed';
+        _loading = false;
+        notifyListeners();
+        return false;
+      }
+      await fetchWallet(role: _activeRole);
+      await fetchTransactions(role: _activeRole);
+      return true;
+    } on ApiException catch (e) {
+      _error = e.message;
+      _loading = false;
+      notifyListeners();
+      return false;
     }
   }
 

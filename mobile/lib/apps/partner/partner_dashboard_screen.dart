@@ -118,7 +118,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                   child: _WalletMiniChip(
                     label: 'Partner Wallet',
                     amount: wallet.balance.balance,
-                    onTap: () => context.push('/wallet'),
+                    onTap: () => context.push('/wallet?role=partner'),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -126,12 +126,54 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                   child: _WalletMiniChip(
                     label: 'Store Wallet',
                     amount: wallet.storeBalance.balance,
-                    onTap: () => context.push('/wallet'),
+                    onTap: () => context.push('/wallet?role=store'),
                   ),
                 ),
               ],
             ),
           ),
+          if ((wallet.linkedWallets['poster'] ?? 0) > 0)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => context.push('/wallet?role=poster'),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF6FF),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFBFDBFE)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.account_balance_wallet_outlined,
+                          size: 16, color: Color(0xFF1D4ED8)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Existing Main (Poster) Balance: ₹${(wallet.linkedWallets['poster'] ?? 0).toStringAsFixed(2)}',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF1E3A8A),
+                          ),
+                        ),
+                      ),
+                      const Text(
+                        'View / Move →',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF2563EB),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           Expanded(
             child: _partnerSegment == 1
                 ? const StorePartnerHubScreen()

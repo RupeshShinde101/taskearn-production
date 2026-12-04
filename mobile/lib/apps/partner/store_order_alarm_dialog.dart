@@ -1,0 +1,355 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import '../../core/services/partner_api_service.dart';
+import '../../services/alarm_sound_service.dart';
+import '../../theme/app_theme.dart';
+
+/// Full-screen 120-second Store Order Alarm popup with continuous alarm tone,
+/// item list preview, Accept (generates 4-digit Pickup OTP), and Reject buttons.
+class StoreOrderAlarmDialog extends StatefulWidget {
+  final int storeOrderId;
+  final int taskId;
+  final double itemsTotal;
+  final List<Map<String, dynamic>> items;
+  final DateTime? expiresAt;
+
+  const StoreOrderAlarmDialog({
+    super.key,
+    required this.storeOrderId,
+    required this.taskId,
+    required this.itemsTotal,
+    required this.items,
+    this.expiresAt,
+  });
+
+  static Future<Map<String, dynamic>?> show(
+    BuildContext context, {
+    required int storeOrderId,
+    required int taskId,
+    required double itemsTotal,
+    required List<Map<String, dynamic>> items,
+    DateTime? expiresAt,
+  }) {
+    return showDialog<Map<String, dynamic>>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => StoreOrderAlarmDialog(
+        storeOrderId: storeOrderId,
+        taskId: taskId,
+        itemsTotal: itemsTotal,
+        items: items,
+        expiresAt: expiresAt,
+      ),
+    );
+  }
+
+  static List<Map<String, dynamic>> parseItemsJson(dynamic raw) {
+    try {
+      final decoded = raw is String ? jsonDecode(raw) : raw;
+      if (decoded is List) {
+        return decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  @override
+  State<StoreOrderAlarmDialog> createState() => _StoreOrderAlarmDialogState();
+}
+
+class _StoreOrderAlarmDialogState extends State<StoreOrderAlarmDialog> {
+  late int _secondsLeft;
+  Timer? _timer;
+  bool _submitting = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final diff = widget.expiresAt != null
+        ? widget.expiresAt!.difference(DateTime.now().toUtc()).inSeconds
+        : 120;
+    _secondsLeft = diff.clamp(1, 120);
+    AlarmSoundService.startAlarm();
+    _timer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      if (_secondsLeft <= 1) {
+        t.cancel();
+        AlarmSoundService.stopAlarm();
+        Navigator.of(context).pop({'timedOut': true});
+      } else {
+        setState(() => _secondsLeft -= 1);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    AlarmSoundService.stopAlarm();
+    super.dispose();
+  }
+
+  Future<void> _respond(String action) async {
+    if (_submitting) return;
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    await AlarmSoundService.stopAlarm();
+    try {
+      final res = await PartnerApiService.respondStoreOrder(
+        widget.storeOrderId,
+        action,
+      );
+      if (!mounted) return;
+      _timer?.cancel();
+      Navigator.of(context).pop({'action': action, ...res});
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _error = e.toString();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = _secondsLeft / 120.0;
+    return Dialog(
+      insetPadding: const EdgeInsets.all(16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEF3C7),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(
+                    Icons.notifications_active_rounded,
+                    color: Color(0xFFD97706),
+                    size: 28,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'New Store Order!',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                      Text(
+                        'Order #${widget.storeOrderId} • Task #${widget.taskId}',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: _secondsLeft <= 20
+                        ? const Color(0xFFFEE2E2)
+                        : const Color(0xFFDBEAFE),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    '${_secondsLeft}s',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: _secondsLeft <= 20
+                          ? const Color(0xFFDC2626)
+                          : AppColors.primary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 6,
+                backgroundColor: const Color(0xFFE2E8F0),
+                valueColor: AlwaysStoppedAnimation<Color>(
+                  _secondsLeft <= 20 ? const Color(0xFFDC2626) : AppColors.primary,
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              constraints: const BoxConstraints(maxHeight: 210),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Ordered Items',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                      color: Color(0xFF334155),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Flexible(
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: widget.items.length,
+                      separatorBuilder: (_, __) => const Divider(height: 10),
+                      itemBuilder: (_, idx) {
+                        final item = widget.items[idx];
+                        final name = item['name']?.toString() ?? 'Item';
+                        final unit = item['unit']?.toString() ?? '';
+                        final qty = item['quantity'] ?? 1;
+                        final line = item['lineTotal'] ?? item['unitPrice'] ?? 0;
+                        return Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '$qty × $name ${unit.isNotEmpty ? "($unit)" : ""}',
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              '₹$line',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFECFDF5),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Your Store Payout (0% Fee)',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF065F46),
+                    ),
+                  ),
+                  Text(
+                    '₹${widget.itemsTotal.toStringAsFixed(2)}',
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF059669),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _error!,
+                style: const TextStyle(color: AppColors.danger, fontSize: 12.5),
+              ),
+            ],
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: _submitting ? null : () => _respond('reject'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.danger,
+                      side: const BorderSide(color: AppColors.danger),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    child: const Text(
+                      'Reject',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 2,
+                  child: ElevatedButton(
+                    onPressed: _submitting ? null : () => _respond('accept'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF16A34A),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    child: _submitting
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text(
+                            'Accept & Pack',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 15,
+                            ),
+                          ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -92,8 +92,8 @@ socketio = Server(
 CORS(app, 
      resources={r"/api/*": {"origins": config.CORS_ORIGINS}},
      supports_credentials=True,
-     allow_headers=['Content-Type', 'Authorization', 'Accept'],
-     methods=['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+     allow_headers=['Content-Type', 'Authorization', 'Accept', 'X-App-Type'],
+     methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
      max_age=3600)
 
 app.config['SECRET_KEY'] = config.SECRET_KEY
@@ -127,8 +127,8 @@ def add_security_headers(response):
     allowed = [o.strip() for o in config.CORS_ORIGINS]
     if origin and origin in allowed:
         response.headers['Access-Control-Allow-Origin'] = origin
-    response.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, DELETE, OPTIONS'
-    response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, Accept'
+    response.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, PATCH, DELETE, OPTIONS'
+    response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, Accept, X-App-Type'
     response.headers['Access-Control-Max-Age'] = '3600'
     response.headers['Access-Control-Allow-Credentials'] = 'true'
     
@@ -159,8 +159,8 @@ def handle_preflight_and_csrf():
         allowed = [o.strip() for o in config.CORS_ORIGINS]
         if '*' in allowed or origin in allowed:
             response.headers['Access-Control-Allow-Origin'] = origin or '*'
-        response.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, DELETE, OPTIONS'
-        response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, Accept'
+        response.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, PATCH, DELETE, OPTIONS'
+        response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, Accept, X-App-Type'
         response.headers['Access-Control-Max-Age'] = '3600'
         response.status_code = 200
         return response
@@ -440,52 +440,59 @@ def _ensure_fcm_token_column():
         print(f'⚠️ _ensure_fcm_token_column error: {e}')
 
 
-def send_fcm_to_user(user_id, title, body, data=None, channel='workmate4u_main'):
+def send_fcm_to_user(user_id, title, body, data=None, channel='workmate4u_main', app_type=None):
     """Send an FCM push notification to the user's registered device.
-    Falls back silently if firebase-admin is not configured.
-
-    channel values:
-      workmate4u_main    — general task updates (high importance)
-      workmate4u_matched — nearby task matches  (max importance)
-      workmate4u_payment — payment events       (max importance)
-      workmate4u_chat    — chat messages        (max importance)
+    When app_type ('poster' | 'partner') is given, targets that app's token
+    in push_subscriptions first so Partner alarms never ring in the Poster app.
     """
     if not _has_fcm:
         print('[FCM] ⚠️ firebase-admin not initialized — skipping push')
         return False
     _ensure_fcm_token_column()
     try:
+        token = None
         with get_db() as (cursor, _):
-            if PH == '%s':
-                cursor.execute('SELECT fcm_token FROM users WHERE id::text = %s', (str(user_id),))
-            else:
-                cursor.execute(f'SELECT fcm_token FROM users WHERE id = {PH}', (str(user_id),))
-            row = cursor.fetchone()
-        if not row:
-            print(f'[FCM] ⚠️ No user row for user_id={user_id} — skipping push')
-            return False
-        token = dict_from_row(row).get('fcm_token') if hasattr(row, 'keys') else row[0]
+            if app_type in ('poster', 'partner'):
+                try:
+                    cursor.execute(
+                        f'SELECT fcm_token FROM push_subscriptions WHERE user_id = {PH} AND app_type = {PH}',
+                        (str(user_id), app_type),
+                    )
+                    sub_row = cursor.fetchone()
+                    if sub_row:
+                        token = dict_from_row(sub_row).get('fcm_token')
+                except Exception:
+                    token = None
+            if not token and app_type is None:
+                if PH == '%s':
+                    cursor.execute('SELECT fcm_token FROM users WHERE id::text = %s', (str(user_id),))
+                else:
+                    cursor.execute(f'SELECT fcm_token FROM users WHERE id = {PH}', (str(user_id),))
+                row = cursor.fetchone()
+                if row:
+                    token = dict_from_row(row).get('fcm_token') if hasattr(row, 'keys') else row[0]
         if not token:
-            print(f'[FCM] ⚠️ No FCM token registered for user_id={user_id} — skipping push')
+            print(f'[FCM] ⚠️ No FCM token registered for user_id={user_id} app_type={app_type} — skipping push')
             return False
 
         # All data values must be strings for FCM data messages
         payload = {'type': data.get('type', 'general') if data else 'general',
                    'title': title, 'body': body}
+        if app_type:
+            payload['app_type'] = app_type
         if data:
             for k, v in data.items():
                 if v is not None:
                     payload[str(k)] = str(v)
 
-        # For direct targeted alerts (chat, payments, assignment), also attach a
-        # Notification object so Android OS / iOS APNs displays the heads-up banner
-        # directly from Google Play Services even if background execution is restricted.
         notif_type = payload.get('type', '')
         include_native_notification = notif_type in (
             'chat', 'chat_message', 'task_accepted', 'task_completed',
             'verify_and_pay', 'payment_released', 'payment_done',
             'vehicle_verification_approved', 'vehicle_verification_rejected',
             'physical_onboarding_approved', 'physical_onboarding_rejected',
+            'new_store_order', 'store_order_accepted', 'store_order_rejected',
+            'order_picked_up', 'delivery_proof_uploaded',
         )
 
         fcm_notif = None
@@ -496,7 +503,7 @@ def send_fcm_to_user(user_id, title, body, data=None, channel='workmate4u_main')
             is_chat_notif = notif_type in ('chat', 'chat_message')
             android_notif = fb_messaging.AndroidNotification(
                 channel_id=channel,
-                priority='max' if channel in ('workmate4u_chat', 'workmate4u_payment', 'workmate4u_matched') else 'high',
+                priority='max' if channel in ('workmate4u_chat', 'workmate4u_payment', 'workmate4u_matched', 'workmate4u_store_alarm') else 'high',
                 default_sound=True,
                 default_vibrate_timings=True,
                 click_action='FLUTTER_NOTIFICATION_CLICK',
@@ -859,11 +866,57 @@ def generate_user_id():
     return f"TE{timestamp}{random_part}"
 
 
-def generate_jwt_token(user_id, email):
-    """Generate JWT authentication token"""
+def _extract_app_type(data=None):
+    """Extract normalized app_type ('poster' | 'partner') from request body, header, or query."""
+    raw = None
+    if isinstance(data, dict):
+        raw = data.get('appType') or data.get('app_type')
+    if not raw:
+        raw = request.headers.get('X-App-Type') or request.args.get('app_type')
+    val = str(raw or 'poster').strip().lower()
+    return 'partner' if val == 'partner' else 'poster'
+
+
+def _ensure_role_profile(user_id, app_type, display_name=None):
+    """Ensure poster_profiles or partner_profiles + role-scoped wallet exist for user."""
+    wallet_role = 'partner' if app_type == 'partner' else 'poster'
+    try:
+        with get_db() as (cursor, conn):
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            if app_type == 'partner':
+                cursor.execute(
+                    f'''
+                    INSERT INTO partner_profiles (user_id, display_name, created_at)
+                    VALUES ({PH}, {PH}, {PH})
+                    ON CONFLICT (user_id) DO NOTHING
+                    ''',
+                    (str(user_id), display_name, now),
+                )
+            else:
+                cursor.execute(
+                    f'''
+                    INSERT INTO poster_profiles (user_id, display_name, created_at)
+                    VALUES ({PH}, {PH}, {PH})
+                    ON CONFLICT (user_id) DO NOTHING
+                    ''',
+                    (str(user_id), display_name, now),
+                )
+            conn.commit()
+    except Exception as e:
+        print(f'[Profile] _ensure_role_profile warning: {e}')
+    try:
+        get_or_create_wallet(user_id, wallet_role=wallet_role)
+    except Exception as e:
+        print(f'[Wallet] _ensure_role_profile wallet warning: {e}')
+
+
+def generate_jwt_token(user_id, email, app_type='poster'):
+    """Generate JWT authentication token scoped to app_type ('poster' | 'partner')."""
+    normalized_app = 'partner' if str(app_type).lower() == 'partner' else 'poster'
     payload = {
         'user_id': user_id,
         'email': email,
+        'app_type': normalized_app,
         'exp': datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=config.JWT_EXPIRATION_HOURS),
         'iat': datetime.datetime.now(datetime.timezone.utc)
     }
@@ -1289,13 +1342,21 @@ def get_user_by_id(user_id):
         return dict_from_row(row)
 
 
-def user_to_response(user):
-    """Convert user dict to safe response (no password)"""
+def user_to_response(user, app_type=None):
+    """Convert user dict to safe response (no password), scoped to app_type."""
     if not user:
         return None
     _ensure_bio_skills_columns()
     _ensure_gender_column()
     import json as _json_u
+    if not app_type:
+        try:
+            app_type = getattr(request, 'app_type', None) or _extract_app_type()
+        except RuntimeError:
+            app_type = 'poster'
+    app_type = 'partner' if str(app_type).lower() == 'partner' else 'poster'
+    wallet_role = 'partner' if app_type == 'partner' else 'poster'
+
     _skills_raw = user.get('skills')
     if isinstance(_skills_raw, list):
         _skills = _skills_raw
@@ -1307,9 +1368,16 @@ def user_to_response(user):
     else:
         _skills = []
     
-    # Get wallet balance
-    wallet = get_or_create_wallet(user['id'])
+    # Get role-scoped wallet balance
+    wallet = get_or_create_wallet(user['id'], wallet_role=wallet_role)
     wallet_balance = float(wallet.get('balance', 0))
+    store_wallet_balance = 0.0
+    if app_type == 'partner':
+        try:
+            sw = get_or_create_wallet(user['id'], wallet_role='store')
+            store_wallet_balance = float(sw.get('balance', 0))
+        except Exception:
+            store_wallet_balance = 0.0
     wallet_low = wallet_balance < 100
     debt_suspended = wallet_balance < 0
     
@@ -1398,7 +1466,10 @@ def user_to_response(user):
         'physicalVerificationRejectedAt': user.get('physical_verification_rejected_at').isoformat() if hasattr(user.get('physical_verification_rejected_at'), 'isoformat') else (str(user.get('physical_verification_rejected_at')) if user.get('physical_verification_rejected_at') else None),
         'vehicleVerificationStatus': user.get('vehicle_verification_status', 'none'),
         'vehicleVerificationRejectReason': user.get('vehicle_verification_reject_reason'),
-        'vehicleVerificationRejectedAt': user.get('vehicle_verification_rejected_at').isoformat() if hasattr(user.get('vehicle_verification_rejected_at'), 'isoformat') else (str(user.get('vehicle_verification_rejected_at')) if user.get('vehicle_verification_rejected_at') else None)
+        'vehicleVerificationRejectedAt': user.get('vehicle_verification_rejected_at').isoformat() if hasattr(user.get('vehicle_verification_rejected_at'), 'isoformat') else (str(user.get('vehicle_verification_rejected_at')) if user.get('vehicle_verification_rejected_at') else None),
+        'appType': app_type,
+        'profileMode': app_type,
+        'storeWallet': store_wallet_balance,
     }
 
 
@@ -1434,8 +1505,30 @@ def require_auth(f):
         
         request.user_id = user_id
         request.user_email = payload['email']
+        request.app_type = 'partner' if str(payload.get('app_type', 'poster')).lower() == 'partner' else 'poster'
         return f(*args, **kwargs)
     return decorated
+
+
+def require_app(expected_app_type):
+    """Decorator to enforce that the JWT belongs to the specified app ('poster' or 'partner')."""
+    from functools import wraps
+    expected = 'partner' if str(expected_app_type).lower() == 'partner' else 'poster'
+    def decorator(f):
+        @wraps(f)
+        def wrapped(*args, **kwargs):
+            actual = getattr(request, 'app_type', 'poster')
+            if actual != expected:
+                app_label = 'Workmate4u Partner' if expected == 'partner' else 'Workmate4u'
+                return jsonify({
+                    'success': False,
+                    'message': f'This action is only available in the {app_label} app.',
+                    'wrongApp': True,
+                    'expectedAppType': expected,
+                }), 403
+            return f(*args, **kwargs)
+        return wrapped
+    return decorator
 
 
 def require_admin(f):
@@ -1683,6 +1776,14 @@ def disconnect():
     print(f"❌ User {request.sid} disconnected")
 
 
+@socketio.event
+def join_store(data):
+    """Store Partner joins room to receive real-time 120s order alarms."""
+    store_id = (data or {}).get('storeId') or (data or {}).get('store_id')
+    if store_id:
+        socketio.enter_room(request.sid, f'store_{store_id}')
+
+
 # ========================================
 # API ROUTES - AUTHENTICATION
 # ========================================
@@ -1718,9 +1819,31 @@ def register():
         if not is_valid:
             return jsonify({'success': False, 'message': message}), 400
 
-        # Check if email already exists
-        if get_user_by_email(email):
-            return jsonify({'success': False, 'message': 'Email already registered'}), 400
+        # Check if email already exists (activate separate app profile if password matches)
+        app_type = _extract_app_type(data)
+        existing_user = get_user_by_email(email)
+        if existing_user:
+            if existing_user.get('auth_provider') == 'google':
+                return jsonify({
+                    'success': False,
+                    'message': 'This email uses Google Sign-In. Please tap Continue with Google to access your separate app profile.'
+                }), 400
+            if check_password_hash(existing_user['password_hash'], password):
+                _ensure_role_profile(existing_user['id'], app_type, existing_user.get('name'))
+                token = generate_jwt_token(existing_user['id'], email, app_type=app_type)
+                refreshed = get_user_by_id(existing_user['id'])
+                return jsonify({
+                    'success': True,
+                    'message': f'Activated your separate {app_type.title()} profile.',
+                    'token': token,
+                    'appType': app_type,
+                    'user': user_to_response(refreshed, app_type=app_type),
+                    'requiresVerification': False
+                }), 200
+            return jsonify({
+                'success': False,
+                'message': 'This email is already registered on Workmate4u. Please sign in with your existing password to activate your separate app profile.'
+            }), 400
 
         # Validate age (must be 18+ legal adult in India)
         dob_ok, normalized_dob, dob_err = validate_adult_dob(dob)
@@ -1748,8 +1871,9 @@ def register():
                 print(f"[ERROR] Registration failed: {str(e)}")
                 return jsonify({'success': False, 'message': 'Email already registered'}), 400
 
-        # Generate token
-        token = generate_jwt_token(user_id, email)
+        # Generate token scoped to app_type
+        _ensure_role_profile(user_id, app_type, name)
+        token = generate_jwt_token(user_id, email, app_type=app_type)
         user = get_user_by_id(user_id)
 
         # Auto-send email verification OTP
@@ -1794,7 +1918,8 @@ def register():
             'success': True,
             'message': 'Registration successful. Please verify your email.',
             'token': token,
-            'user': user_to_response(user),
+            'appType': app_type,
+            'user': user_to_response(user, app_type=app_type),
             'requiresVerification': True
         }
         return jsonify(response), 201
@@ -1861,15 +1986,18 @@ def login():
                 UPDATE users SET last_login = {PH}, session_token = {PH} WHERE id = {PH}
             ''', (last_login, session_token, user['id']))
 
-        # Generate token
-        token = generate_jwt_token(user['id'], email)
+        # Generate token scoped to app_type & ensure role profile exists
+        app_type = _extract_app_type(data)
+        _ensure_role_profile(user['id'], app_type, user.get('name'))
+        token = generate_jwt_token(user['id'], email, app_type=app_type)
         user = get_user_by_id(user['id'])
 
         return jsonify({
             'success': True,
             'message': 'Login successful',
             'token': token,
-            'user': user_to_response(user)
+            'appType': app_type,
+            'user': user_to_response(user, app_type=app_type)
         })
 
     except Exception as e:
@@ -1892,7 +2020,7 @@ def get_current_user():
     if not user:
         return jsonify({'success': False, 'message': 'User not found'}), 404
     
-    resp = user_to_response(user)
+    resp = user_to_response(user, app_type=getattr(request, 'app_type', 'poster'))
     
     # Compute real-time stats from DB to ensure accuracy
     try:
@@ -2619,25 +2747,40 @@ def update_profile():
 @app.route('/api/user/device-token', methods=['POST'])
 @require_auth
 def save_device_token():
-    """Save or refresh the user's FCM device token for push notifications."""
+    """Save or refresh the user's FCM device token scoped by app_type ('poster' | 'partner')."""
     _ensure_fcm_token_column()
     body = request.get_json() or {}
     token = body.get('token', '').strip()
+    app_type = _extract_app_type(body) if (body.get('appType') or body.get('app_type') or request.headers.get('X-App-Type')) else getattr(request, 'app_type', 'poster')
     if not token:
         return jsonify({'success': False, 'message': 'token required'}), 400
     try:
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         with get_db() as (cursor, conn):
-            # Remove this token from any other user first (prevents cross-account notifications)
             cursor.execute(
-                f'UPDATE users SET fcm_token = NULL WHERE fcm_token = {PH} AND id != {PH}',
-                (token, request.user_id)
+                f'UPDATE push_subscriptions SET fcm_token = NULL WHERE fcm_token = {PH} AND app_type = {PH} AND user_id != {PH}',
+                (token, app_type, str(request.user_id)),
             )
             cursor.execute(
-                f'UPDATE users SET fcm_token = {PH} WHERE id = {PH}',
-                (token, request.user_id)
+                f'''
+                INSERT INTO push_subscriptions (user_id, app_type, subscription_json, fcm_token, created_at)
+                VALUES ({PH}, {PH}, {PH}, {PH}, {PH})
+                ON CONFLICT (user_id, app_type)
+                DO UPDATE SET fcm_token = EXCLUDED.fcm_token
+                ''',
+                (str(request.user_id), app_type, '{}', token, now),
             )
+            if app_type == 'poster':
+                cursor.execute(
+                    f'UPDATE users SET fcm_token = NULL WHERE fcm_token = {PH} AND id != {PH}',
+                    (token, request.user_id),
+                )
+                cursor.execute(
+                    f'UPDATE users SET fcm_token = {PH} WHERE id = {PH}',
+                    (token, request.user_id),
+                )
             conn.commit()
-        return jsonify({'success': True})
+        return jsonify({'success': True, 'appType': app_type})
     except Exception as e:
         print(f'[FCM] device-token save error: {e}')
         return jsonify({'success': False, 'message': str(e)}), 500
@@ -3256,13 +3399,13 @@ def accept_task(task_id):
         task = None
 
         with get_db() as (cursor, conn):
-            # ── 1. Fetch user + wallet balance in one query ──────────────────
+            # ── 1. Fetch user + partner wallet balance in one query ──────────
             cursor.execute(f'''
                 SELECT u.id, u.name, u.phone, u.kyc_status,
                        u.is_suspended, u.suspended_until, u.suspension_reason, u.is_banned,
                        COALESCE(w.balance, 0) AS wallet_balance
                 FROM users u
-                LEFT JOIN wallets w ON w.user_id = u.id
+                LEFT JOIN wallets w ON w.user_id = u.id AND w.wallet_role = 'partner'
                 WHERE u.id = {PH}
             ''', (request.user_id,))
             user_row = cursor.fetchone()
@@ -3337,6 +3480,34 @@ def accept_task(task_id):
             if task['posted_by'] == request.user_id:
                 return jsonify({'success': False, 'message': 'Cannot accept your own task'}), 400
 
+            # ── 6b. Enforce Partner Vehicle & Per-Skill Verification ─────────
+            from partner_marketplace import partner_can_accept_category
+            can_accept, gate_msg, gate_code = partner_can_accept_category(
+                cursor,
+                str(request.user_id),
+                task.get('category') or 'other',
+                task.get('title') or '',
+                task.get('description') or '',
+            )
+            if not can_accept:
+                return jsonify({
+                    'success': False,
+                    'message': gate_msg,
+                    'verificationRequired': gate_code,
+                }), 403
+
+            if task.get('order_type') == 'store_delivery':
+                cursor.execute(
+                    f'SELECT status FROM store_orders WHERE task_id = {PH}',
+                    (task_id,),
+                )
+                so_row = cursor.fetchone()
+                if not so_row or dict_from_row(so_row).get('status') != 'accepted_packing':
+                    return jsonify({
+                        'success': False,
+                        'message': 'This store order is awaiting store confirmation.',
+                    }), 409
+
             # ── 7. One-task-at-a-time check ──────────────────────────────────
             cursor.execute(f'SELECT id, title FROM tasks WHERE accepted_by = {PH} AND status = {PH}', (request.user_id, 'accepted'))
             existing_task = cursor.fetchone()
@@ -3354,9 +3525,14 @@ def accept_task(task_id):
             helper_name = u.get('name') or 'Someone'
             accepted_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
             cursor.execute(f'''
-                UPDATE tasks SET status = 'accepted', accepted_by = {PH}, accepted_at = {PH}
+                UPDATE tasks SET status = 'accepted', accepted_by = {PH}, partner_id = {PH}, accepted_at = {PH}
                 WHERE id = {PH}
-            ''', (request.user_id, accepted_at, task_id))
+            ''', (request.user_id, request.user_id, accepted_at, task_id))
+            if task.get('order_type') == 'store_delivery':
+                cursor.execute(
+                    f'UPDATE task_escrow SET partner_id = {PH}, updated_at = {PH} WHERE task_id = {PH}',
+                    (str(request.user_id), accepted_at, task_id),
+                )
 
             poster_id = task['posted_by']
             action_data = _json_acc.dumps({'type': 'task', 'label': '👁️ View Task', 'taskId': task_id})
@@ -4257,6 +4433,18 @@ def complete_task(task_id):
                 SET status = 'completed', completed_at = {PH}, completion_proof = {PH}
                 WHERE id = {PH}
             ''', (now, proof_data_uri, task_id))
+
+            is_prepaid_store = bool(task.get('is_prepaid')) or task.get('order_type') == 'store_delivery'
+            if is_prepaid_store:
+                auto_rel = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=24)).isoformat()
+                cursor.execute(
+                    f'''
+                    UPDATE task_escrow
+                    SET proof_uploaded_at = {PH}, auto_release_at = {PH}, updated_at = {PH}
+                    WHERE task_id = {PH}
+                    ''',
+                    (now, auto_rel, now, task_id),
+                )
             
             print(f"   ✅ Task status updated to 'completed' (proof={'yes' if proof_data_uri else 'none'})")
             
@@ -4264,26 +4452,40 @@ def complete_task(task_id):
             cursor.execute(f'SELECT name FROM users WHERE id = {PH}', (helper_id,))
             helper_user_row = cursor.fetchone()
             helper_user = dict_from_row(helper_user_row) if helper_user_row else None
-            helper_name = helper_user['name'] if helper_user else 'A helper'
+            helper_name = helper_user['name'] if helper_user else 'A Partner'
             
             import json
-            action_data = json.dumps({
-                'type': 'payment',
-                'label': '💳 Pay Now',
-                'taskId': task_id,
-                'amount': total_poster_cost,
-                'timestamp': now
-            })
+            if is_prepaid_store:
+                action_data = json.dumps({
+                    'type': 'confirm_received',
+                    'label': '✅ Confirm Received',
+                    'taskId': task_id,
+                    'timestamp': now
+                })
+                poster_title = 'Delivery Proof Uploaded! 📦'
+                poster_msg = f'{helper_name} uploaded delivery proof for "{task["title"]}". Verify & tap Received (auto-releases in 24h).'
+                partner_msg = f'Delivery proof uploaded for "{task["title"]}". Payout of ₹{helper_net_receives:.2f} releases when poster taps Received (or auto-releases in 24h).'
+            else:
+                action_data = json.dumps({
+                    'type': 'payment',
+                    'label': '💳 Pay Now',
+                    'taskId': task_id,
+                    'amount': total_poster_cost,
+                    'timestamp': now
+                })
+                poster_title = 'Task Completed! 💰'
+                poster_msg = f'{helper_name} has completed your task "{task["title"]}". Please pay ₹{total_poster_cost:.2f} from your wallet.'
+                partner_msg = f'You completed "{task["title"]}". Waiting for poster to pay ₹{helper_net_receives:.2f}.'
             
             cursor.execute(f'''
                 INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, data, created_at)
                 VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
-            ''', (poster_id, task_id, 'task_completed', 
-                  'Task Completed! 💰',
-                  f'{helper_name} has completed your task "{task["title"]}". Please pay ₹{total_poster_cost:.2f} from your wallet.',
+            ''', (poster_id, task_id, 'delivery_proof_uploaded' if is_prepaid_store else 'task_completed', 
+                  poster_title,
+                  poster_msg,
                   'unread', action_data, now))
             
-            # Create confirmation notification for helper
+            # Create confirmation notification for partner
             helper_data = json.dumps({
                 'type': 'task',
                 'label': '👁️ View Task',
@@ -4294,7 +4496,7 @@ def complete_task(task_id):
                 VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
             ''', (helper_id, task_id, 'task_completed_helper',
                   'Task Done! ✅',
-                  f'You completed "{task["title"]}". Waiting for poster to pay ₹{helper_net_receives:.2f}.',
+                  partner_msg,
                   'unread', helper_data, now))
             
             conn.commit()
@@ -5856,20 +6058,30 @@ def clear_debt_suspension_if_needed(user_id, cursor):
 
 # ========================================
 
-def get_or_create_wallet(user_id):
-    """Get user wallet or create if not exists"""
+def get_or_create_wallet(user_id, wallet_role='poster'):
+    """Get user role-scoped wallet ('poster' | 'partner' | 'store') or create if missing."""
+    role = str(wallet_role or 'poster').strip().lower()
+    if role not in ('poster', 'partner', 'store'):
+        role = 'poster'
     with get_db() as (cursor, conn):
-        cursor.execute(f'SELECT * FROM wallets WHERE user_id = {PH}', (user_id,))
+        cursor.execute(
+            f'SELECT * FROM wallets WHERE user_id = {PH} AND wallet_role = {PH}',
+            (str(user_id), role),
+        )
         wallet = cursor.fetchone()
         
         if not wallet:
             now = datetime.datetime.now(datetime.timezone.utc).isoformat()
             cursor.execute(f'''
-                INSERT INTO wallets (user_id, balance, total_added, total_spent, total_earned, total_cashback, created_at)
-                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
-            ''', (user_id, 0, 0, 0, 0, 0, now))
+                INSERT INTO wallets (user_id, wallet_role, balance, total_added, total_spent, total_earned, total_cashback, created_at)
+                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                ON CONFLICT (user_id, wallet_role) DO NOTHING
+            ''', (str(user_id), role, 0, 0, 0, 0, 0, now))
             conn.commit()
-            cursor.execute(f'SELECT * FROM wallets WHERE user_id = {PH}', (user_id,))
+            cursor.execute(
+                f'SELECT * FROM wallets WHERE user_id = {PH} AND wallet_role = {PH}',
+                (str(user_id), role),
+            )
             wallet = cursor.fetchone()
         
         wallet_dict = dict_from_row(wallet)
@@ -5879,27 +6091,35 @@ def get_or_create_wallet(user_id):
 @app.route('/api/wallet', methods=['GET'])
 @require_auth
 def get_wallet():
-    """Get user wallet details"""
-    wallet = get_or_create_wallet(request.user_id)
+    """Get role-scoped user wallet details."""
+    app_type = getattr(request, 'app_type', 'poster')
+    requested_role = (request.args.get('role') or '').strip().lower()
+    if app_type == 'partner':
+        wallet_role = requested_role if requested_role in ('partner', 'store') else 'partner'
+    else:
+        wallet_role = 'poster'
+
+    wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
     
-    # Get recent transactions
     with get_db() as (cursor, conn):
         cursor.execute(f'''
             SELECT * FROM wallet_transactions 
-            WHERE user_id = {PH} 
+            WHERE wallet_id = {PH}
             ORDER BY created_at DESC 
-            LIMIT 20
-        ''', (request.user_id,))
+            LIMIT 30
+        ''', (wallet['id'],))
         transactions = [dict_from_row(row) for row in cursor.fetchall()]
     
     return jsonify({
         'success': True,
+        'walletRole': wallet_role,
         'wallet': {
             'balance': float(wallet['balance']),
             'totalAdded': float(wallet['total_added']),
             'totalSpent': float(wallet['total_spent']),
             'totalEarned': float(wallet['total_earned']),
-            'totalCashback': float(wallet['total_cashback'])
+            'totalCashback': float(wallet['total_cashback']),
+            'walletRole': wallet_role,
         },
         'transactions': transactions
     })
@@ -13859,14 +14079,17 @@ def google_login():
                     continue
                 raise
 
-        token = generate_jwt_token(user_id, email)
+        app_type = _extract_app_type(data)
+        _ensure_role_profile(user_id, app_type, name)
+        token = generate_jwt_token(user_id, email, app_type=app_type)
         user = user or get_user_by_id(user_id)
 
         return jsonify({
             'success': True,
             'message': 'Google login successful',
             'token': token,
-            'user': user_to_response(user),
+            'appType': app_type,
+            'user': user_to_response(user, app_type=app_type),
             'isNewUser': is_new_user
         })
 
@@ -13909,15 +14132,15 @@ def push_subscribe():
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     try:
         with get_db() as (cursor, conn):
-            # Upsert: update subscription if user already has one
+            _p_app = _extract_app_type(data)
             cursor.execute(
-                f'''INSERT INTO push_subscriptions (user_id, subscription_json, created_at, lat, lng)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH})
-                    ON CONFLICT (user_id) DO UPDATE
+                f'''INSERT INTO push_subscriptions (user_id, app_type, subscription_json, created_at, lat, lng)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                    ON CONFLICT (user_id, app_type) DO UPDATE
                         SET subscription_json = EXCLUDED.subscription_json,
                             lat = EXCLUDED.lat,
                             lng = EXCLUDED.lng''',
-                (str(request.user_id), json.dumps(subscription), now, lat, lng)
+                (str(request.user_id), _p_app, json.dumps(subscription), now, lat, lng)
             )
         return jsonify({'success': True})
     except Exception as e:
@@ -13939,6 +14162,16 @@ def push_unsubscribe():
     except Exception as e:
         print(f'[push] unsubscribe error: {e}')
         return jsonify({'success': False, 'message': 'Error removing subscription'}), 500
+
+
+# Register Partner, Store & Escrow Blueprint + Background Sweeper
+try:
+    from partner_marketplace import partner_bp, start_marketplace_sweeper
+    app.register_blueprint(partner_bp)
+    start_marketplace_sweeper()
+    print("✅ Partner Marketplace & Escrow blueprint registered")
+except Exception as _bp_err:
+    print(f"⚠️  Could not register partner_marketplace blueprint: {_bp_err}")
 
 
 # ========================================

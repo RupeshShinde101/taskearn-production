@@ -3,6 +3,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import '../core/app_config.dart';
 import '../models/user.dart';
 import '../services/api_service.dart';
 import '../services/storage_service.dart';
@@ -40,9 +41,10 @@ class AuthProvider extends ChangeNotifier {
       _googleProfileCompletionRequired;
   bool get pendingSuccessScreen => _pendingSuccessScreen;
   bool get googleAuthPending => _googleAuthPending;
-  String get profileMode => _profileMode;
-  bool get isPosterMode => _profileMode == 'poster';
-  bool get isHelperMode => _profileMode == 'helper';
+  String get profileMode => AppConfig.appType;
+  bool get isPosterMode => AppConfig.isPosterApp;
+  bool get isHelperMode => AppConfig.isPartnerApp;
+  bool get isPartnerMode => AppConfig.isPartnerApp;
 
   /// Client-side auto logout threshold: 30 days since last app use.
   static const Duration _kSessionDuration = Duration(days: 30);
@@ -52,7 +54,7 @@ class AuthProvider extends ChangeNotifier {
     // "Invalid or expired token" response automatically clears the session
     // and redirects the user to login — regardless of where in the app it fires.
     ApiService.onUnauthorized = _handleUnauthorized;
-    _profileMode = StorageService.getString('profile_mode') ?? 'poster';
+    _profileMode = AppConfig.appType;
     _checkAuth();
   }
 
@@ -203,6 +205,7 @@ class AuthProvider extends ChangeNotifier {
       final data = await ApiService.post('/auth/login', body: {
         'email': email.trim(),
         'password': password,
+        'appType': AppConfig.appType,
       });
 
       final token = data['token'] ?? data['access_token'];
@@ -286,6 +289,7 @@ class AuthProvider extends ChangeNotifier {
       'name': name.trim(),
       'email': email.trim(),
       'password': password,
+      'appType': AppConfig.appType,
       if (phone != null) 'phone': phone,
       if (dob != null && dob.isNotEmpty) 'dob': dob,
       if (referralCode != null && referralCode.isNotEmpty)
@@ -526,7 +530,8 @@ class AuthProvider extends ChangeNotifier {
       final res = await ApiService.post('/user/device-token', body: {
         'token': token,
         'platform': 'android',
-        'profile_mode': _profileMode,
+        'appType': AppConfig.appType,
+        'profile_mode': AppConfig.appType,
       });
       debugPrint('[FCM] device-token saved: $res');
     } catch (e) {
@@ -850,6 +855,7 @@ class AuthProvider extends ChangeNotifier {
 
       final data = await ApiService.post('/auth/google', body: {
         'credential': idToken,
+        'appType': AppConfig.appType,
         'email': account.email,
         'name': nameOverride?.isNotEmpty == true
             ? nameOverride

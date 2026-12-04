@@ -64,6 +64,10 @@ class Task {
   final int dailyReleasesUsed;
   /// Structured list of grocery items for grocery delivery tasks.
   final List<SelectedGroceryItem>? groceryItems;
+  final String? orderType;
+  final bool isPrepaid;
+  final int? storeId;
+  final int? storeOrderId;
 
   Task({
     required this.id,
@@ -103,6 +107,10 @@ class Task {
     this.releasePenalty = 0.0,
     this.dailyReleasesUsed = 0,
     this.groceryItems,
+    this.orderType,
+    this.isPrepaid = false,
+    this.storeId,
+    this.storeOrderId,
   });
 
   // ── Timestamp parsing ────────────────────────────────────────────────────
@@ -360,6 +368,10 @@ class Task {
           })(),
       isPaid: json['is_paid'] == true || json['status'] == 'paid' || json['status'] == 'payment_released' || json['status'] == 'done',
       isHidden: json['is_hidden'] == true,
+      orderType: json['order_type']?.toString() ?? json['orderType']?.toString(),
+      isPrepaid: json['is_prepaid'] == true || json['isPrepaid'] == true,
+      storeId: int.tryParse((json['store_id'] ?? json['storeId'] ?? '').toString()),
+      storeOrderId: int.tryParse((json['store_order_id'] ?? json['storeOrderId'] ?? '').toString()),
       posterHasRatedHelper: json['poster_has_rated_helper'] == true,
       helperHasRatedPoster: json['helper_has_rated_poster'] == true,
       pickupAddress: _unescapeNullable((() {

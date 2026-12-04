@@ -2,6 +2,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'core/app_config.dart';
+import 'apps/partner/partner_dashboard_screen.dart';
+import 'apps/partner/partner_verification_hub_screen.dart';
+import 'apps/partner/store_partner_hub_screen.dart';
+import 'apps/poster/partner_store_order_screen.dart';
 import 'theme/app_theme.dart';
 import 'providers/auth_provider.dart';
 import 'providers/notification_provider.dart';
@@ -146,11 +151,19 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
           routes: [
             GoRoute(
               path: '/home',
-              builder: (_, __) => const HomeScreen(),
+              builder: (_, __) => AppConfig.isPartnerApp
+                  ? const PartnerDashboardScreen()
+                  : const HomeScreen(),
             ),
             GoRoute(
               path: '/browse',
               builder: (_, __) => const BrowseScreen(),
+            ),
+            GoRoute(
+              path: '/partner-stores',
+              builder: (_, state) => PartnerStoreOrderScreen(
+                category: state.uri.queryParameters['category'] ?? 'grocery',
+              ),
             ),
             GoRoute(
               path: '/my-tasks',
@@ -161,6 +174,17 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
               builder: (_, __) => const ProfileScreen(),
             ),
           ],
+        ),
+        GoRoute(
+          path: '/partner-verifications',
+          builder: (_, __) => const PartnerVerificationHubScreen(),
+        ),
+        GoRoute(
+          path: '/store-hub',
+          builder: (_, __) => Scaffold(
+            appBar: AppBar(title: const Text('Store Partner Hub')),
+            body: const StorePartnerHubScreen(),
+          ),
         ),
 
         // Full-screen routes
@@ -372,8 +396,8 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
             ],
           ),
           content: const Text(
-            'Your task has been completed by the helper.\n'
-            'Please verify the work and complete payment.',
+            'Your task has been completed by the Partner.\n'
+            'Please verify the work and complete confirmation/payment.',
           ),
           actions: [
             TextButton(
@@ -469,7 +493,16 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
     };
     // Shell tab routes must use go() not push() — push() on an already-mounted
     // ShellRoute child throws '!keyReservation.contains(key)'.
-    const shellTabRoutes = {'/my-tasks', '/home', '/browse', '/profile'};
+    const shellTabRoutes = {'/my-tasks', '/home', '/browse', '/partner-stores', '/profile'};
+
+    if (type == 'new_store_order' && AppConfig.isPartnerApp) {
+      if (_authProvider?.status == AuthStatus.authenticated) {
+        _router.push('/store-hub');
+      } else {
+        _pendingNavPath = '/store-hub';
+      }
+      return;
+    }
 
     final verificationRoute = NotificationService.resolveVerificationRoute(type);
     if (verificationRoute != null && _authProvider?.status == AuthStatus.authenticated) {
@@ -535,7 +568,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
     if (auth == null || tp == null) return;
     TaskOfferQueueService.instance.attach(
       user: auth.status == AuthStatus.authenticated ? auth.user : null,
-      isHelperMode: auth.isHelperMode,
+      isHelperMode: AppConfig.isPartnerApp,
       authToken: StorageService.getToken(),
       fetchTaskDetail: tp.getTaskDetail,
       acceptTask: tp.acceptTask,
@@ -595,7 +628,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp.router(
-      title: 'Workmate4u',
+      title: AppConfig.appDisplayName,
       scaffoldMessengerKey: _scaffoldMessengerKey,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,

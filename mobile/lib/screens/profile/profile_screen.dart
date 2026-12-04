@@ -6,9 +6,9 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/app_config.dart';
 import '../../models/user.dart';
 import '../../providers/auth_provider.dart';
-import '../../providers/task_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/image_utils.dart';
 import 'physical_onboarding_screen.dart';
@@ -262,105 +262,40 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
             const SizedBox(height: 18),
 
-            // â”€â”€ Profile Role Switcher (Poster vs Helper) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-            _ProfileRoleSwitcher(
-              currentMode: auth.profileMode,
-              onModeChanged: (newMode) async {
-                if (newMode == auth.profileMode) return;
-                final tp = context.read<TaskProvider>();
-                if (newMode == 'poster' &&
-                    auth.isHelperMode &&
-                    tp.hasActiveAcceptedTask) {
-                  final active = tp.activeAcceptedTask;
-                  await showDialog<void>(
-                    context: context,
-                    builder: (dCtx) => AlertDialog(
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      title: const Row(
-                        children: [
-                          Icon(Icons.lock_clock_rounded,
-                              color: Color(0xFFEA580C)),
-                          SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              'Active Task in Progress',
-                              style: TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      content: const Text(
-                        'You cannot switch to Poster mode while you have an active accepted task. Complete your current task first.',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          color: Color(0xFF475569),
-                          height: 1.45,
-                        ),
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.of(dCtx).pop(),
-                          child: const Text('OK'),
-                        ),
-                        if (active != null)
-                          ElevatedButton(
-                            onPressed: () {
-                              Navigator.of(dCtx).pop();
-                              if (context.mounted) {
-                                context.push('/task-in-progress/${active.id}');
-                              }
-                            },
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppColors.primary,
-                              foregroundColor: Colors.white,
-                            ),
-                            child: const Text('Open Active Task'),
-                          ),
-                      ],
+            // ── Partner Hub Links (Partner App only) ──────────────────────
+            if (AppConfig.isPartnerApp) ...[
+              Card(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Column(
+                  children: [
+                    ListTile(
+                      leading: const Icon(Icons.verified_user_outlined,
+                          color: AppColors.primary),
+                      title: const Text('Partner Verification Hub',
+                          style: TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: const Text(
+                          'KYC, Vehicle (Bike/Car) & Per-Skill Physical Verification'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => context.push('/partner-verifications'),
                     ),
-                  );
-                  return;
-                }
-                await auth.setProfileMode(newMode);
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Row(
-                        children: [
-                          Icon(
-                            newMode == 'poster'
-                                ? Icons.assignment_turned_in
-                                : Icons.handshake,
-                            color: Colors.white,
-                            size: 18,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              newMode == 'poster'
-                                  ? 'Switched to Poster Mode: You can now post tasks.'
-                                  : 'Switched to Helper Mode: You can now accept tasks & receive task alerts.',
-                            ),
-                          ),
-                        ],
-                      ),
-                      behavior: SnackBarBehavior.floating,
-                      backgroundColor: newMode == 'poster'
-                          ? AppColors.primary
-                          : const Color(0xFF10B981),
-                      duration: const Duration(seconds: 3),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.storefront_rounded,
+                          color: Color(0xFF059669)),
+                      title: const Text('Store Partner Hub',
+                          style: TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: const Text(
+                          'Manage store catalog, orders & 120s alarm offers'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => context.push('/store-hub'),
                     ),
-                  );
-                }
-              },
-            ),
-
-            const SizedBox(height: 16),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
 
             // â”€â”€ Stats card (Tasks Completed | Tasks Posted) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
             Container(
@@ -3037,248 +2972,7 @@ class _KycCard extends StatelessWidget {
   }
 }
 
-// â”€â”€ Profile Role Switcher (Poster vs Helper) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-class _ProfileRoleSwitcher extends StatelessWidget {
-  final String currentMode;
-  final ValueChanged<String> onModeChanged;
-
-  const _ProfileRoleSwitcher({
-    required this.currentMode,
-    required this.onModeChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final isPoster = currentMode == 'poster';
-
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Row(
-                children: [
-                  Icon(Icons.swap_horiz_rounded, size: 20, color: Color(0xFF0F172A)),
-                  SizedBox(width: 8),
-                  Text(
-                    'Profile Mode',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF0F172A),
-                    ),
-                  ),
-                ],
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: isPoster ? const Color(0xFFEFF6FF) : const Color(0xFFECFDF5),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: isPoster ? const Color(0xFFBFDBFE) : const Color(0xFFA7F3D0),
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        color: isPoster ? const Color(0xFF2563EB) : const Color(0xFF10B981),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      isPoster ? 'Poster Active' : 'Helper Active',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: isPoster ? const Color(0xFF2563EB) : const Color(0xFF10B981),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: _RoleCard(
-                  title: 'Poster Profile',
-                  subtitle: 'Post tasks & hire',
-                  icon: Icons.post_add_rounded,
-                  isSelected: isPoster,
-                  onTap: () => onModeChanged('poster'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _RoleCard(
-                  title: 'Helper Profile',
-                  subtitle: 'Accept tasks & earn',
-                  icon: Icons.handshake_rounded,
-                  isSelected: !isPoster,
-                  onTap: () => onModeChanged('helper'),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: const Color(0xFFEFF6FF),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(
-                  Icons.info_outline_rounded,
-                  size: 16,
-                  color: Color(0xFF2563EB),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    isPoster
-                        ? 'Poster Mode: You can post tasks. Helper task alerts are paused.'
-                        : 'Helper Mode: You can accept tasks and receive real-time task alerts.',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Color(0xFF1E40AF),
-                      height: 1.35,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _RoleCard extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  final IconData icon;
-  final bool isSelected;
-  final VoidCallback onTap;
-
-  const _RoleCard({
-    required this.title,
-    required this.subtitle,
-    required this.icon,
-    required this.isSelected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    const selectedColor = Color(0xFF2563EB);
-
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFFEFF6FF) : Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isSelected ? selectedColor : const Color(0xFFE2E8F0),
-            width: isSelected ? 1.5 : 1,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    color: isSelected
-                        ? const Color(0xFFDBEAFE)
-                        : const Color(0xFFEFF6FF),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(
-                    icon,
-                    size: 18,
-                    color: selectedColor,
-                  ),
-                ),
-                if (isSelected)
-                  const Icon(
-                    Icons.check_circle_rounded,
-                    size: 19,
-                    color: selectedColor,
-                  )
-                else
-                  Container(
-                    width: 17,
-                    height: 17,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: const Color(0xFFCBD5E1), width: 1.5),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Text(
-              title,
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w700,
-                color: isSelected ? const Color(0xFF1D4ED8) : const Color(0xFF0F172A),
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              subtitle,
-              style: const TextStyle(
-                fontSize: 11.5,
-                color: Color(0xFF64748B),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// â”€â”€ Section header â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Section header ───────────────────────────────────────────────────────────
 class _SectionHeader extends StatelessWidget {
   final String text;
   const _SectionHeader(this.text);

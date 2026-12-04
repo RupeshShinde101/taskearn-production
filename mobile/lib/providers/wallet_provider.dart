@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import '../core/app_config.dart';
 import '../models/wallet.dart';
 import '../services/api_service.dart';
 
 class WalletProvider extends ChangeNotifier {
   WalletBalance _balance = WalletBalance.empty();
+  WalletBalance _storeBalance = WalletBalance.empty();
   List<Transaction> _transactions = [];
   List<WithdrawalRequest> _withdrawals = [];
   bool _loading = false;
@@ -13,18 +15,29 @@ class WalletProvider extends ChangeNotifier {
   int _pendingTopUpAmountPaise = 0;
 
   WalletBalance get balance => _balance;
+  WalletBalance get storeBalance => _storeBalance;
   List<Transaction> get transactions => _transactions;
   List<WithdrawalRequest> get withdrawals => _withdrawals;
   bool get isLoading => _loading;
   String? get error => _error;
 
-  Future<void> fetchWallet() async {
+  Future<void> fetchWallet({String? role}) async {
     _loading = true;
     notifyListeners();
 
+    final targetRole = role ?? (AppConfig.isPartnerApp ? 'partner' : 'poster');
     try {
-      final data = await ApiService.get('/wallet');
+      final data = await ApiService.get('/wallet', queryParams: {'role': targetRole});
       _balance = WalletBalance.fromJson(data['wallet'] ?? data);
+      if (data['transactions'] is List) {
+        _transactions = (data['transactions'] as List)
+            .map((j) => Transaction.fromJson(j))
+            .toList();
+      }
+      if (AppConfig.isPartnerApp) {
+        final storeData = await ApiService.get('/wallet', queryParams: {'role': 'store'});
+        _storeBalance = WalletBalance.fromJson(storeData['wallet'] ?? storeData);
+      }
     } on ApiException catch (e) {
       _error = e.message;
     }

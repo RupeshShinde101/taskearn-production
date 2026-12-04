@@ -374,61 +374,43 @@ class _HomeScreenState extends State<HomeScreen> {
                   Expanded(
                     flex: 5,
                     child: GestureDetector(
-                      onTap: () => showProfileModeSwitchDialog(
-                        context,
-                        targetMode: auth.isPosterMode ? 'helper' : 'poster',
-                      ),
+                      onTap: () => context.push('/partner-stores'),
                       child: Container(
                         height: 40,
                         padding: const EdgeInsets.symmetric(horizontal: 14),
                         decoration: BoxDecoration(
-                          color: auth.isPosterMode
-                              ? const Color(0xFFEFF6FF)
-                              : const Color(0xFFECFDF5),
+                          color: const Color(0xFFEFF6FF),
                           borderRadius: BorderRadius.circular(22),
                           border: Border.all(
-                            color: auth.isPosterMode
-                                ? const Color(0xFF93C5FD)
-                                : const Color(0xFF6EE7B7),
+                            color: const Color(0xFF93C5FD),
                             width: 1.4,
                           ),
                           boxShadow: [
                             BoxShadow(
-                              color: (auth.isPosterMode
-                                      ? const Color(0xFF2563EB)
-                                      : const Color(0xFF059669))
-                                  .withValues(alpha: 0.10),
+                              color: const Color(0xFF2563EB).withValues(alpha: 0.10),
                               blurRadius: 6,
                               offset: const Offset(0, 2),
                             ),
                           ],
                         ),
-                        child: Row(
+                        child: const Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             Icon(
-                              auth.isPosterMode
-                                  ? Icons.campaign_rounded
-                                  : Icons.handyman_rounded,
+                              Icons.storefront_rounded,
                               size: 17,
-                              color: auth.isPosterMode
-                                  ? const Color(0xFF2563EB)
-                                  : const Color(0xFF059669),
+                              color: Color(0xFF2563EB),
                             ),
-                            const SizedBox(width: 6),
+                            SizedBox(width: 6),
                             Flexible(
                               child: Text(
-                                auth.isPosterMode
-                                    ? 'Poster Mode'
-                                    : 'Helper Mode',
+                                'Stores ≤5 km',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 13.5,
                                   fontWeight: FontWeight.w800,
-                                  color: auth.isPosterMode
-                                      ? const Color(0xFF1E40AF)
-                                      : const Color(0xFF065F46),
+                                  color: Color(0xFF1E40AF),
                                 ),
                               ),
                             ),

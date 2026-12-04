@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'proof_camera_screen.dart';
+import '../../core/services/partner_api_service.dart';
 import '../../providers/task_provider.dart';
 import '../../models/task.dart';
 import '../../models/grocery_item.dart';
@@ -707,6 +708,54 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     }
   }
 
+  Future<void> _promptPickupOtp(int storeOrderId) async {
+    final otpCtrl = TextEditingController();
+    final submitted = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Store Pickup OTP'),
+        content: TextField(
+          controller: otpCtrl,
+          keyboardType: TextInputType.number,
+          maxLength: 4,
+          decoration: const InputDecoration(
+            labelText: 'Enter 4-digit OTP from Store Owner',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, otpCtrl.text.trim()),
+            child: const Text('Confirm Pickup'),
+          ),
+        ],
+      ),
+    );
+    otpCtrl.dispose();
+    if (submitted == null || submitted.isEmpty || !mounted) return;
+    try {
+      final res = await PartnerApiService.markOrderPickedUp(storeOrderId, submitted);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Order picked up! ₹${res["storeCredited"]} released to Store Owner.',
+          ),
+          backgroundColor: const Color(0xFF16A34A),
+        ),
+      );
+      _load();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -796,6 +845,28 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          if (task.orderType == 'store_delivery' && task.storeOrderId != null) ...[
+                            SizedBox(
+                              width: double.infinity,
+                              height: 46,
+                              child: ElevatedButton.icon(
+                                onPressed: busy ? null : () => _promptPickupOtp(task.storeOrderId!),
+                                icon: const Icon(Icons.qr_code_2_rounded, size: 19),
+                                label: const Text(
+                                  'Mark Order Picked (Enter Store OTP)',
+                                  style: TextStyle(fontWeight: FontWeight.w700),
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF059669),
+                                  foregroundColor: Colors.white,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(24),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                          ],
                           SizedBox(
                             width: double.infinity,
                             height: 48,

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/app_config.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
 import '../../providers/wallet_provider.dart';
@@ -34,21 +35,21 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isHelper = context.watch<AuthProvider>().isHelperMode;
+    final isPartner = AppConfig.isPartnerApp;
 
     return DefaultTabController(
-      key: ValueKey(isHelper),
+      key: ValueKey(isPartner),
       length: 2,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('My Tasks'),
+          title: Text(isPartner ? 'My Partner Jobs' : 'My Tasks'),
           bottom: TabBar(
             labelColor: AppColors.primary,
             unselectedLabelColor: AppColors.gray,
             indicatorColor: AppColors.primary,
             tabs: [
-              if (!isHelper) const Tab(text: 'Posted'),
-              if (isHelper) const Tab(text: 'Accepted'),
+              if (!isPartner) const Tab(text: 'Posted'),
+              if (isPartner) const Tab(text: 'Accepted'),
               const Tab(text: 'Completed'),
             ],
           ),
@@ -74,12 +75,12 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
                 children: [
                   TabBarView(
                     children: [
-                      if (!isHelper)
+                      if (!isPartner)
                         _PostedTaskList(tasks: tasks.myPostedTasks),
-                      if (isHelper)
+                      if (isPartner)
                         _TaskList(
                           tasks: tasks.myAcceptedTasks,
-                          emptyMsg: 'No accepted tasks',
+                          emptyMsg: 'No accepted jobs',
                           onTap: (t) => context.push('/task-in-progress/${t.id}'),
                         ),
                       _CompletedTaskList(

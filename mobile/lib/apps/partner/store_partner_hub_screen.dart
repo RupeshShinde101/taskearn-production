@@ -1,0 +1,603 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:socket_io_client/socket_io_client.dart' as io;
+import '../../core/services/partner_api_service.dart';
+import '../../services/api_service.dart';
+import '../../theme/app_theme.dart';
+import 'store_order_alarm_dialog.dart';
+
+/// Store Partner management screen inside Workmate4u Partner:
+/// - Register store (Grocery, Supermarket, Clothing, Pharmacy, Bakery)
+/// - Open/Close store toggle + Reliability Score & Consecutive Accept streak
+/// - Add products from Master Catalog template or custom SKU
+/// - Live Orders tab with Socket.IO + FCM 120s alarm popup and 4-digit Pickup OTP
+class StorePartnerHubScreen extends StatefulWidget {
+  const StorePartnerHubScreen({super.key});
+
+  @override
+  State<StorePartnerHubScreen> createState() => _StorePartnerHubScreenState();
+}
+
+class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabCtrl;
+  bool _loading = true;
+  List<Map<String, dynamic>> _stores = [];
+  Map<String, dynamic>? _activeStore;
+  List<Map<String, dynamic>> _products = [];
+  List<Map<String, dynamic>> _orders = [];
+  Timer? _pollTimer;
+  io.Socket? _socket;
+  final Set<int> _shownAlarmOrderIds = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _tabCtrl = TabController(length: 3, vsync: this);
+    _loadAll();
+    _pollTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (mounted && _activeStore != null) {
+        _loadOrders(silent: true);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    _socket?.dispose();
+    _tabCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadAll() async {
+    setState(() => _loading = true);
+    try {
+      final stores = await PartnerApiService.getMyStores();
+      if (!mounted) return;
+      setState(() {
+        _stores = stores;
+        _activeStore = stores.isNotEmpty ? stores.first : null;
+        _loading = false;
+      });
+      if (_activeStore != null) {
+        final sid = _activeStore!['id'] as int;
+        _connectStoreSocket(sid);
+        await Future.wait([_loadProducts(), _loadOrders()]);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _connectStoreSocket(int storeId) {
+    _socket?.dispose();
+    try {
+      final baseOrigin = ApiService.baseUrl.replaceAll(RegExp(r'/api$'), '');
+      final socket = io.io(
+        baseOrigin,
+        io.OptionBuilder()
+            .setTransports(['websocket'])
+            .disableAutoConnect()
+            .build(),
+      );
+      socket.onConnect((_) {
+        socket.emit('join_store', {'storeId': storeId});
+      });
+      socket.on('new_store_order', (data) {
+        if (!mounted || data is! Map) return;
+        _triggerAlarmForOrderMap(Map<String, dynamic>.from(data));
+      });
+      socket.connect();
+      _socket = socket;
+    } catch (_) {}
+  }
+
+  Future<void> _loadProducts() async {
+    if (_activeStore == null) return;
+    try {
+      final prods = await PartnerApiService.getStoreProducts(_activeStore!['id'] as int);
+      if (mounted) setState(() => _products = prods);
+    } catch (_) {}
+  }
+
+  Future<void> _loadOrders({bool silent = false}) async {
+    if (_activeStore == null) return;
+    try {
+      final orders = await PartnerApiService.getStoreOrders(_activeStore!['id'] as int);
+      if (!mounted) return;
+      setState(() => _orders = orders);
+      for (final ord in orders) {
+        if (ord['status'] == 'pending_store_acceptance') {
+          final oid = int.tryParse(ord['id'].toString()) ?? 0;
+          if (oid > 0 && !_shownAlarmOrderIds.contains(oid)) {
+            _triggerAlarmForOrderMap({
+              'storeOrderId': oid,
+              'taskId': ord['task_id'],
+              'itemsTotal': ord['items_total'],
+              'itemsJson': ord['items_json'],
+              'offerExpiresAt': ord['offer_expires_at'],
+            });
+            break;
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _triggerAlarmForOrderMap(Map<String, dynamic> data) async {
+    final oid = int.tryParse(data['storeOrderId']?.toString() ?? '') ?? 0;
+    final tid = int.tryParse(data['taskId']?.toString() ?? '') ?? 0;
+    if (oid <= 0 || _shownAlarmOrderIds.contains(oid)) return;
+    _shownAlarmOrderIds.add(oid);
+
+    final total = double.tryParse(data['itemsTotal']?.toString() ?? '0') ?? 0;
+    final items = StoreOrderAlarmDialog.parseItemsJson(data['itemsJson']);
+    final exp = DateTime.tryParse(data['offerExpiresAt']?.toString() ?? '');
+    if (!mounted) return;
+
+    await StoreOrderAlarmDialog.show(
+      context,
+      storeOrderId: oid,
+      taskId: tid,
+      itemsTotal: total,
+      items: items,
+      expiresAt: exp,
+    );
+    if (mounted) {
+      await _loadAll();
+    }
+  }
+
+  Future<void> _showRegisterStoreSheet() async {
+    final nameCtrl = TextEditingController();
+    final addrCtrl = TextEditingController();
+    final docCtrl = TextEditingController();
+    String category = 'grocery';
+    double? lat;
+    double? lng;
+
+    try {
+      final pos = await Geolocator.getCurrentPosition();
+      lat = pos.latitude;
+      lng = pos.longitude;
+    } catch (_) {
+      lat = 18.5204;
+      lng = 73.8567;
+    }
+
+    if (!mounted) return;
+    final created = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            20,
+            20,
+            MediaQuery.of(ctx).viewInsets.bottom + 24,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Register Partner Store',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Store Name *',
+                    hintText: 'e.g., FreshMart Kirana',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: category,
+                  decoration: const InputDecoration(labelText: 'Store Category'),
+                  items: const [
+                    DropdownMenuItem(value: 'grocery', child: Text('Grocery / Kirana')),
+                    DropdownMenuItem(value: 'supermarket', child: Text('Supermarket')),
+                    DropdownMenuItem(value: 'shopping', child: Text('Clothing & General Store')),
+                    DropdownMenuItem(value: 'pharmacy', child: Text('Pharmacy')),
+                    DropdownMenuItem(value: 'bakery', child: Text('Bakery & Dairy')),
+                  ],
+                  onChanged: (v) => setModalState(() => category = v ?? 'grocery'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: addrCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Full Shop Address *',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: docCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Shop Act / GST / FSSAI Reference (Optional)',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'Pinned GPS: ${lat?.toStringAsFixed(4)}, ${lng?.toStringAsFixed(4)}',
+                  style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                ),
+                const SizedBox(height: 16),
+                ElevatedButton(
+                  onPressed: () async {
+                    if (nameCtrl.text.trim().isEmpty || addrCtrl.text.trim().isEmpty) {
+                      return;
+                    }
+                    await PartnerApiService.createStore(
+                      storeName: nameCtrl.text.trim(),
+                      category: category,
+                      address: addrCtrl.text.trim(),
+                      lat: lat ?? 18.5204,
+                      lng: lng ?? 73.8567,
+                      kycDocUrl: docCtrl.text.trim().isNotEmpty ? docCtrl.text.trim() : null,
+                    );
+                    if (ctx.mounted) Navigator.pop(ctx, true);
+                  },
+                  child: const Text('Submit Store for Verification'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (created == true && mounted) {
+      await _loadAll();
+    }
+  }
+
+  Future<void> _showAddFromMasterCatalog() async {
+    if (_activeStore == null) return;
+    final storeId = _activeStore!['id'] as int;
+    final cat = _activeStore!['category']?.toString() ?? 'grocery';
+    final master = await PartnerApiService.getMasterProducts(category: cat);
+    if (!mounted) return;
+
+    final selected = <int, double>{};
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => SafeArea(
+          child: SizedBox(
+            height: MediaQuery.of(ctx).size.height * 0.72,
+            child: Column(
+              children: [
+                const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text(
+                    'Add Products from Master Catalog',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                  ),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: master.length,
+                    itemBuilder: (_, i) {
+                      final m = master[i];
+                      final id = m['id'] as int;
+                      final defPrice = double.tryParse(m['default_price'].toString()) ?? 50;
+                      final isChecked = selected.containsKey(id);
+                      return CheckboxListTile(
+                        value: isChecked,
+                        title: Text(m['name'].toString()),
+                        subtitle: Text('${m['unit']} • ₹${defPrice.toStringAsFixed(0)}'),
+                        onChanged: (v) {
+                          setModalState(() {
+                            if (v == true) {
+                              selected[id] = defPrice;
+                            } else {
+                              selected.remove(id);
+                            }
+                          });
+                        },
+                      );
+                    },
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      onPressed: selected.isEmpty
+                          ? null
+                          : () async {
+                              final payload = master
+                                  .where((m) => selected.containsKey(m['id']))
+                                  .map((m) => {
+                                        'masterProductId': m['id'],
+                                        'name': m['name'],
+                                        'unit': m['unit'],
+                                        'category': m['category'],
+                                        'price': selected[m['id']],
+                                        'inStock': true,
+                                      })
+                                  .toList();
+                              await PartnerApiService.addStoreProducts(storeId, payload);
+                              if (ctx.mounted) Navigator.pop(ctx);
+                            },
+                      child: Text('Add ${selected.length} Item(s) to Store'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await _loadProducts();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_stores.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.storefront_rounded, size: 64, color: AppColors.primary),
+              const SizedBox(height: 14),
+              const Text(
+                'Partner Your Store on Workmate4u',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Add your Grocery, Supermarket, Clothing, or Pharmacy store. Posters within 5 km will see your store & catalog, and you receive 100% of item prices with 0% store margin.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Color(0xFF64748B)),
+              ),
+              const SizedBox(height: 18),
+              ElevatedButton.icon(
+                icon: const Icon(Icons.add_business_rounded),
+                label: const Text('Register Your Store'),
+                onPressed: _showRegisterStoreSheet,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final store = _activeStore!;
+    final isOpen = store['is_open'] == true;
+    final isVerified = store['is_verified'] == true;
+    final relScore = double.tryParse(store['reliability_score']?.toString() ?? '80') ?? 80;
+    final streak = store['consecutive_accepts'] ?? 0;
+
+    return Column(
+      children: [
+        Container(
+          margin: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.store_mall_directory_rounded, color: AppColors.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      store['store_name'].toString(),
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  Switch(
+                    value: isOpen,
+                    onChanged: (v) async {
+                      await PartnerApiService.toggleStoreOpen(store['id'] as int, v);
+                      await _loadAll();
+                    },
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  Chip(
+                    label: Text(isVerified ? 'Verified Partner Store' : 'Pending Admin Verification'),
+                    backgroundColor: isVerified ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
+                  ),
+                  Chip(
+                    label: Text('Reliability: ${relScore.toStringAsFixed(0)}/100 • Streak: $streak'),
+                    backgroundColor: const Color(0xFFDBEAFE),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        TabBar(
+          controller: _tabCtrl,
+          labelColor: AppColors.primary,
+          unselectedLabelColor: AppColors.gray,
+          tabs: [
+            Tab(text: 'Orders (${_orders.length})'),
+            Tab(text: 'Catalog (${_products.length})'),
+            const Tab(text: 'Store Info'),
+          ],
+        ),
+        Expanded(
+          child: TabBarView(
+            controller: _tabCtrl,
+            children: [
+              _buildOrdersTab(),
+              _buildCatalogTab(),
+              _buildInfoTab(store),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOrdersTab() {
+    if (_orders.isEmpty) {
+      return const Center(
+        child: Text(
+          'No store orders yet.\nNew prepaid orders ring an alarm popup for 120 seconds.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: Color(0xFF64748B)),
+        ),
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: _loadOrders,
+      child: ListView.builder(
+        padding: const EdgeInsets.all(16),
+        itemCount: _orders.length,
+        itemBuilder: (_, i) {
+          final ord = _orders[i];
+          final status = ord['status']?.toString() ?? '';
+          final otp = ord['pickup_otp']?.toString() ?? '';
+          final items = StoreOrderAlarmDialog.parseItemsJson(ord['items_json']);
+          return Card(
+            margin: const EdgeInsets.only(bottom: 12),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Order #${ord['id']} • Task #${ord['task_id']}',
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      Chip(label: Text(status.toUpperCase())),
+                    ],
+                  ),
+                  Text('Items: ${items.length} • Payout: ₹${ord['items_total']}'),
+                  if (otp.isNotEmpty && status == 'accepted_packing') ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFDBEAFE),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        'Delivery Partner Pickup OTP: $otp',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 15,
+                          color: Color(0xFF1E40AF),
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (status == 'pending_store_acceptance') ...[
+                    const SizedBox(height: 8),
+                    ElevatedButton.icon(
+                      icon: const Icon(Icons.notifications_active),
+                      label: const Text('Open Order Offer'),
+                      onPressed: () => _triggerAlarmForOrderMap({
+                        'storeOrderId': ord['id'],
+                        'taskId': ord['task_id'],
+                        'itemsTotal': ord['items_total'],
+                        'itemsJson': ord['items_json'],
+                        'offerExpiresAt': ord['offer_expires_at'],
+                      }),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildCatalogTab() {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              icon: const Icon(Icons.playlist_add_rounded),
+              label: const Text('Add Items from Master Catalog'),
+              onPressed: _showAddFromMasterCatalog,
+            ),
+          ),
+        ),
+        Expanded(
+          child: _products.isEmpty
+              ? const Center(child: Text('No products added yet.'))
+              : ListView.builder(
+                  padding: const EdgeInsets.all(16),
+                  itemCount: _products.length,
+                  itemBuilder: (_, i) {
+                    final p = _products[i];
+                    return ListTile(
+                      title: Text(p['name'].toString()),
+                      subtitle: Text(p['unit'].toString()),
+                      trailing: Text(
+                        '₹${p['price']}',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildInfoTab(Map<String, dynamic> store) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        ListTile(title: const Text('Category'), subtitle: Text(store['category'].toString())),
+        ListTile(title: const Text('Address'), subtitle: Text(store['address'].toString())),
+        ListTile(
+          title: const Text('Hours'),
+          subtitle: Text('${store['open_time']} - ${store['close_time']}'),
+        ),
+        ListTile(
+          title: const Text('Accepted / Rejected / Timed Out'),
+          subtitle: Text(
+            '${store['accepted_count']} / ${store['rejected_count']} / ${store['timeout_count']}',
+          ),
+        ),
+      ],
+    );
+  }
+}

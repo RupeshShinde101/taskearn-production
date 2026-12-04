@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
+import '../core/app_config.dart';
 import '../services/storage_service.dart';
 import 'doh_helper.dart';
 
@@ -139,6 +140,7 @@ class ApiService {
     return {
       'Content-Type': 'application/json',
       'Accept': 'application/json',
+      'X-App-Type': AppConfig.appType,
       if (token != null) 'Authorization': 'Bearer $token',
     };
   }
@@ -235,6 +237,19 @@ class ApiService {
     return _safeRequest(
       () => _httpClient
           .put(
+            Uri.parse('$baseUrl$path'),
+            headers: _headers,
+            body: body != null ? jsonEncode(body) : null,
+          )
+          .timeout(const Duration(seconds: 30)),
+    );
+  }
+
+  // ─── PATCH ──────────────────────────────────────────────────────────────────
+  static Future<dynamic> patch(String path, {Map<String, dynamic>? body}) async {
+    return _safeRequest(
+      () => _httpClient
+          .patch(
             Uri.parse('$baseUrl$path'),
             headers: _headers,
             body: body != null ? jsonEncode(body) : null,

@@ -14318,8 +14318,10 @@ except Exception as _bp_err:
     print(f"⚠️  Could not register partner_marketplace blueprint: {_bp_err}")
 
 
-# Mount Socket.IO server alongside Flask routes for gunicorn (`server:wsgi_app`)
-wsgi_app = WSGIApp(socketio, app)
+# Wrap Flask's wsgi_app with Socket.IO while keeping `app` a Flask instance so BOTH
+# `server:app` (including any dashboard Start Command) and `server:wsgi_app` serve /socket.io/!
+app.wsgi_app = WSGIApp(socketio, app.wsgi_app)
+wsgi_app = app
 
 
 # ========================================

@@ -171,13 +171,16 @@ class PartnerMarketplaceTests(unittest.TestCase):
             srv_src = f.read()
         with open(os.path.join(os.path.dirname(__file__), 'Procfile'), 'r', encoding='utf-8') as f:
             procfile = f.read()
+        with open(os.path.join(os.path.dirname(__file__), 'railway.json'), 'r', encoding='utf-8') as f:
+            railway_cfg = f.read()
 
         # Every mig_sql iteration must commit inside the try block before any later failure rolls back
         mig_block = db_src.split('for mig_sql in [', 1)[1].split('except Exception as e:', 1)[0]
         self.assertIn('conn.commit()', mig_block)
-        self.assertIn('wsgi_app = WSGIApp(socketio, app)', srv_src)
+        self.assertIn('app.wsgi_app = WSGIApp(socketio, app.wsgi_app)', srv_src)
         self.assertIn('def _get_or_create_legacy_wallet(', srv_src)
         self.assertIn('server:wsgi_app', procfile)
+        self.assertIn('server:wsgi_app', railway_cfg)
 
 
 if __name__ == '__main__':

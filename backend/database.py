@@ -972,14 +972,53 @@ def init_postgres_db():
             except Exception as e:
                 print(f"[DB] \u26a0\ufe0f  {col_sql} error: {e}")
         
+        # Commit base table creations before running idempotent per-statement migrations
+        conn.commit()
+
+        # Drop any legacy single-column UNIQUE constraints/indexes on wallets(user_id)
+        # or push_subscriptions(user_id) regardless of PostgreSQL's auto-generated name.
+        for _tbl in ('wallets', 'push_subscriptions'):
+            try:
+                cursor.execute(
+                    """
+                    SELECT con.conname
+                    FROM pg_constraint con
+                    JOIN pg_class rel ON rel.oid = con.conrelid
+                    JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+                    WHERE nsp.nspname = 'public'
+                      AND rel.relname = %s
+                      AND con.contype = 'u'
+                      AND array_length(con.conkey, 1) = 1
+                      AND EXISTS (
+                          SELECT 1 FROM pg_attribute att
+                          WHERE att.attrelid = rel.oid
+                            AND att.attnum = con.conkey[1]
+                            AND att.attname = 'user_id'
+                      )
+                    """,
+                    (_tbl,),
+                )
+                for _row in list(cursor.fetchall() or []):
+                    _conname = _row[0] if not isinstance(_row, dict) else _row.get('conname')
+                    if _conname:
+                        cursor.execute(f'ALTER TABLE {_tbl} DROP CONSTRAINT IF EXISTS "{_conname}"')
+                conn.commit()
+            except Exception as _con_err:
+                conn.rollback()
+                print(f"[DB] ⚠️  Legacy constraint check skipped ({_tbl}): {_con_err}")
+
         # Role-scoped wallets, app-scoped push_subscriptions, payments type fix, and tasks store columns
+        # Execute each statement in its own committed transaction so a non-fatal skip
+        # never rolls back earlier schema migrations (e.g. wallets.wallet_role).
         for mig_sql in [
             "ALTER TABLE wallets ADD COLUMN IF NOT EXISTS wallet_role VARCHAR(20) NOT NULL DEFAULT 'poster'",
             "ALTER TABLE wallets DROP CONSTRAINT IF EXISTS wallets_user_id_key",
+            "DROP INDEX IF EXISTS wallets_user_id_key",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_wallets_user_role ON wallets(user_id, wallet_role)",
             "ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS app_type VARCHAR(20) NOT NULL DEFAULT 'poster'",
             "ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS fcm_token TEXT",
             "ALTER TABLE push_subscriptions DROP CONSTRAINT IF EXISTS push_subscriptions_user_id_key",
+            "DROP INDEX IF EXISTS push_subscriptions_user_id_key",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_push_subs_user_app ON push_subscriptions(user_id, app_type)",
             "ALTER TABLE payments ALTER COLUMN poster_id TYPE VARCHAR(50) USING poster_id::text",
             "ALTER TABLE payments ALTER COLUMN helper_id TYPE VARCHAR(50) USING helper_id::text",
@@ -990,6 +1029,7 @@ def init_postgres_db():
         ]:
             try:
                 cursor.execute(mig_sql)
+                conn.commit()
             except Exception as e:
                 conn.rollback()
                 print(f"[DB] ⚠️  Migration skipped ({mig_sql[:45]}...): {e}")

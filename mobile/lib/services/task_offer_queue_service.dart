@@ -410,7 +410,7 @@ class TaskOfferQueueService extends ChangeNotifier {
     final sock = io.io(
       socketBase,
       io.OptionBuilder()
-          .setTransports(['websocket'])
+          .setTransports(['websocket', 'polling'])
           .disableAutoConnect()
           .setAuth({'token': token})
           .build(),

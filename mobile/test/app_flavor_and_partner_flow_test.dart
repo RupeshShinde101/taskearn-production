@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:workmate4u/apps/partner/store_order_alarm_dialog.dart';
 import 'package:workmate4u/core/app_config.dart';
 import 'package:workmate4u/models/task.dart';
+import 'package:workmate4u/models/wallet.dart';
 
 void main() {
   test('AppConfig switches cleanly between poster and partner flavors', () {
@@ -65,5 +66,37 @@ void main() {
     expect(find.text('Accept & Pack'), findsOneWidget);
     expect(find.text('Reject'), findsOneWidget);
     expect(find.textContaining('Amul Milk'), findsOneWidget);
+  });
+
+  test('WalletBalance.fromJson parses both camelCase and snake_case API keys', () {
+    final camel = WalletBalance.fromJson({
+      'balance': 420.5,
+      'totalAdded': 500,
+      'totalSpent': 179.5,
+      'totalEarned': 100,
+      'totalCashback': 15,
+      'pendingWithdrawal': 25,
+    });
+    expect(camel.balance, 420.5);
+    expect(camel.totalAdded, 500.0);
+    expect(camel.totalSpent, 179.5);
+    expect(camel.totalEarned, 100.0);
+    expect(camel.totalCashback, 15.0);
+    expect(camel.pendingWithdrawal, 25.0);
+
+    final snake = WalletBalance.fromJson({
+      'walletBalance': '125.0',
+      'total_added': 200,
+      'total_spent': 75,
+      'total_earned': 50,
+      'total_cashback': 5,
+      'pending_withdrawal': 10,
+    });
+    expect(snake.balance, 125.0);
+    expect(snake.totalAdded, 200.0);
+    expect(snake.totalSpent, 75.0);
+    expect(snake.totalEarned, 50.0);
+    expect(snake.totalCashback, 5.0);
+    expect(snake.pendingWithdrawal, 10.0);
   });
 }

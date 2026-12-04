@@ -15,7 +15,7 @@ if sys.platform == 'win32':
 
 from flask import Flask, request, jsonify
 from flask_cors import CORS
-from socketio import Server, ASGIApp
+from socketio import Server, WSGIApp
 from werkzeug.security import generate_password_hash, check_password_hash
 import jwt
 import datetime
@@ -6058,67 +6058,200 @@ def clear_debt_suspension_if_needed(user_id, cursor):
 
 # ========================================
 
+_WALLET_SCHEMA_READY = False
+_WALLET_SCHEMA_LOCK = threading.Lock()
+
+
+def _ensure_wallet_role_schema():
+    """Ensure wallets.wallet_role and composite unique index exist (idempotent)."""
+    global _WALLET_SCHEMA_READY
+    if _WALLET_SCHEMA_READY:
+        return True
+    with _WALLET_SCHEMA_LOCK:
+        if _WALLET_SCHEMA_READY:
+            return True
+        try:
+            with get_db() as (cursor, conn):
+                try:
+                    cursor.execute(
+                        """
+                        SELECT con.conname
+                        FROM pg_constraint con
+                        JOIN pg_class rel ON rel.oid = con.conrelid
+                        JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+                        WHERE nsp.nspname = 'public'
+                          AND rel.relname = 'wallets'
+                          AND con.contype = 'u'
+                          AND array_length(con.conkey, 1) = 1
+                          AND EXISTS (
+                              SELECT 1 FROM pg_attribute att
+                              WHERE att.attrelid = rel.oid
+                                AND att.attnum = con.conkey[1]
+                                AND att.attname = 'user_id'
+                          )
+                        """
+                    )
+                    for row in list(cursor.fetchall() or []):
+                        cname = row[0] if not isinstance(row, dict) else row.get('conname')
+                        if cname:
+                            cursor.execute(f'ALTER TABLE wallets DROP CONSTRAINT IF EXISTS "{cname}"')
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+
+                for stmt in (
+                    "ALTER TABLE wallets ADD COLUMN IF NOT EXISTS wallet_role VARCHAR(20) NOT NULL DEFAULT 'poster'",
+                    "ALTER TABLE wallets DROP CONSTRAINT IF EXISTS wallets_user_id_key",
+                    "DROP INDEX IF EXISTS wallets_user_id_key",
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_wallets_user_role ON wallets(user_id, wallet_role)",
+                ):
+                    try:
+                        cursor.execute(stmt)
+                        conn.commit()
+                    except Exception:
+                        conn.rollback()
+            _WALLET_SCHEMA_READY = True
+            return True
+        except Exception as _w_mig_err:
+            print(f"⚠️  [Wallet] On-demand wallet_role migration warning: {_w_mig_err}")
+            return False
+
+
+def _resolve_wallet_role_for_request(explicit_role=None):
+    """Resolve role-scoped wallet role ('poster' | 'partner' | 'store') for current request."""
+    app_type = getattr(request, 'app_type', 'poster') if request else 'poster'
+    req_role = str(
+        explicit_role
+        or (request.args.get('role') if request and request.args else '')
+        or ''
+    ).strip().lower()
+    if app_type == 'partner':
+        return req_role if req_role in ('partner', 'store') else 'partner'
+    return 'poster'
+
+
+def _get_or_create_legacy_wallet(user_id, role):
+    """Fallback query/insert when legacy DB lacks wallet_role column or composite index."""
+    with get_db() as (cursor, conn):
+        cursor.execute(
+            f'SELECT * FROM wallets WHERE user_id = {PH} ORDER BY id ASC LIMIT 1',
+            (str(user_id),),
+        )
+        wallet = cursor.fetchone()
+        if not wallet:
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            cursor.execute(
+                f'''
+                INSERT INTO wallets (user_id, balance, total_added, total_spent, total_earned, total_cashback, created_at)
+                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                ON CONFLICT DO NOTHING
+                ''',
+                (str(user_id), 0, 0, 0, 0, 0, now),
+            )
+            conn.commit()
+            cursor.execute(
+                f'SELECT * FROM wallets WHERE user_id = {PH} ORDER BY id ASC LIMIT 1',
+                (str(user_id),),
+            )
+            wallet = cursor.fetchone()
+        wallet_dict = dict_from_row(wallet) if wallet else {
+            'id': None,
+            'user_id': str(user_id),
+            'balance': 0,
+            'total_added': 0,
+            'total_spent': 0,
+            'total_earned': 0,
+            'total_cashback': 0,
+        }
+        wallet_dict.setdefault('wallet_role', role)
+        return wallet_dict
+
+
 def get_or_create_wallet(user_id, wallet_role='poster'):
     """Get user role-scoped wallet ('poster' | 'partner' | 'store') or create if missing."""
     role = str(wallet_role or 'poster').strip().lower()
     if role not in ('poster', 'partner', 'store'):
         role = 'poster'
-    with get_db() as (cursor, conn):
-        cursor.execute(
-            f'SELECT * FROM wallets WHERE user_id = {PH} AND wallet_role = {PH}',
-            (str(user_id), role),
-        )
-        wallet = cursor.fetchone()
-        
-        if not wallet:
-            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-            cursor.execute(f'''
-                INSERT INTO wallets (user_id, wallet_role, balance, total_added, total_spent, total_earned, total_cashback, created_at)
-                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
-                ON CONFLICT (user_id, wallet_role) DO NOTHING
-            ''', (str(user_id), role, 0, 0, 0, 0, 0, now))
-            conn.commit()
-            cursor.execute(
-                f'SELECT * FROM wallets WHERE user_id = {PH} AND wallet_role = {PH}',
-                (str(user_id), role),
+
+    for attempt in range(2):
+        try:
+            with get_db() as (cursor, conn):
+                cursor.execute(
+                    f'SELECT * FROM wallets WHERE user_id = {PH} AND wallet_role = {PH}',
+                    (str(user_id), role),
+                )
+                wallet = cursor.fetchone()
+
+                if not wallet:
+                    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+                    cursor.execute(f'''
+                        INSERT INTO wallets (user_id, wallet_role, balance, total_added, total_spent, total_earned, total_cashback, created_at)
+                        VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                        ON CONFLICT (user_id, wallet_role) DO NOTHING
+                    ''', (str(user_id), role, 0, 0, 0, 0, 0, now))
+                    conn.commit()
+                    cursor.execute(
+                        f'SELECT * FROM wallets WHERE user_id = {PH} AND wallet_role = {PH}',
+                        (str(user_id), role),
+                    )
+                    wallet = cursor.fetchone()
+
+                # If an INSERT hit an older single-column unique constraint on user_id
+                # before migration completed, fetch existing user row cleanly.
+                if not wallet:
+                    return _get_or_create_legacy_wallet(user_id, role)
+
+                return dict_from_row(wallet)
+        except Exception as e:
+            err = str(e).lower()
+            is_schema_lag = any(
+                k in err
+                for k in (
+                    'wallet_role',
+                    'does not exist',
+                    'undefined column',
+                    'no such column',
+                    'no unique or exclusion constraint',
+                    'on conflict',
+                )
             )
-            wallet = cursor.fetchone()
-        
-        wallet_dict = dict_from_row(wallet)
-        return wallet_dict
+            if is_schema_lag and attempt == 0:
+                _ensure_wallet_role_schema()
+                continue
+            if is_schema_lag:
+                return _get_or_create_legacy_wallet(user_id, role)
+            raise
 
 
 @app.route('/api/wallet', methods=['GET'])
 @require_auth
 def get_wallet():
     """Get role-scoped user wallet details."""
-    app_type = getattr(request, 'app_type', 'poster')
-    requested_role = (request.args.get('role') or '').strip().lower()
-    if app_type == 'partner':
-        wallet_role = requested_role if requested_role in ('partner', 'store') else 'partner'
-    else:
-        wallet_role = 'poster'
-
+    wallet_role = _resolve_wallet_role_for_request()
     wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
-    
-    with get_db() as (cursor, conn):
-        cursor.execute(f'''
-            SELECT * FROM wallet_transactions 
-            WHERE wallet_id = {PH}
-            ORDER BY created_at DESC 
-            LIMIT 30
-        ''', (wallet['id'],))
-        transactions = [dict_from_row(row) for row in cursor.fetchall()]
-    
+    wallet_id = wallet.get('id')
+
+    transactions = []
+    if wallet_id is not None:
+        with get_db() as (cursor, conn):
+            cursor.execute(f'''
+                SELECT * FROM wallet_transactions 
+                WHERE wallet_id = {PH}
+                   OR (user_id = {PH} AND wallet_id IS NULL)
+                ORDER BY created_at DESC 
+                LIMIT 30
+            ''', (wallet_id, str(request.user_id)))
+            transactions = [dict_from_row(row) for row in cursor.fetchall()]
+
     return jsonify({
         'success': True,
         'walletRole': wallet_role,
         'wallet': {
-            'balance': float(wallet['balance']),
-            'totalAdded': float(wallet['total_added']),
-            'totalSpent': float(wallet['total_spent']),
-            'totalEarned': float(wallet['total_earned']),
-            'totalCashback': float(wallet['total_cashback']),
+            'balance': float(wallet.get('balance') or 0),
+            'totalAdded': float(wallet.get('total_added') or 0),
+            'totalSpent': float(wallet.get('total_spent') or 0),
+            'totalEarned': float(wallet.get('total_earned') or 0),
+            'totalCashback': float(wallet.get('total_cashback') or 0),
             'walletRole': wallet_role,
         },
         'transactions': transactions
@@ -6140,7 +6273,8 @@ def add_money_to_wallet():
     cashback = amount * 0.02 if amount >= 500 else 0
     total_credit = amount + cashback
     
-    wallet = get_or_create_wallet(request.user_id)
+    wallet_role = _resolve_wallet_role_for_request(data.get('role') if isinstance(data, dict) else None)
+    wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
     old_balance = float(wallet['balance'])
     new_balance = old_balance + total_credit
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -6156,8 +6290,8 @@ def add_money_to_wallet():
         cursor.execute(f'''
             UPDATE wallets 
             SET balance = {PH}, total_added = total_added + {PH}, total_cashback = total_cashback + {PH}
-            WHERE user_id = {PH}
-        ''', (new_balance, amount, cashback, request.user_id))
+            WHERE id = {PH}
+        ''', (new_balance, amount, cashback, wallet_id))
         
         # Add transaction record
         cursor.execute(f'''
@@ -6181,8 +6315,8 @@ def add_money_to_wallet():
             cursor.execute(f'''
                 UPDATE wallets
                 SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH}
-                WHERE user_id = {PH}
-            ''', (company_new_balance, debt_recovered, now, '1'))
+                WHERE id = {PH}
+            ''', (company_new_balance, debt_recovered, now, company_wallet.get('id')))
             
             cursor.execute(f'''
                 INSERT INTO wallet_transactions (wallet_id, user_id, type, amount, balance_after, description, reference_id, created_at)
@@ -6248,7 +6382,8 @@ def pay_from_wallet():
     task_id = data.get('taskId')
     description = data.get('description', 'Task payment')
     
-    wallet = get_or_create_wallet(request.user_id)
+    wallet_role = _resolve_wallet_role_for_request(data.get('role') if isinstance(data, dict) else None)
+    wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
     
     if float(wallet['balance']) < amount:
         return jsonify({'success': False, 'message': 'Insufficient wallet balance'}), 400
@@ -6260,8 +6395,8 @@ def pay_from_wallet():
         cursor.execute(f'''
             UPDATE wallets 
             SET balance = {PH}, total_spent = total_spent + {PH}, updated_at = {PH}
-            WHERE user_id = {PH}
-        ''', (new_balance, amount, now, request.user_id))
+            WHERE id = {PH}
+        ''', (new_balance, amount, now, wallet['id']))
         
         cursor.execute(f'''
             INSERT INTO wallet_transactions (wallet_id, user_id, type, amount, balance_after, description, task_id, created_at)
@@ -6287,7 +6422,8 @@ def deduct_penalty():
     if amount <= 0:
         return jsonify({'success': False, 'message': 'Invalid penalty amount'}), 400
     
-    wallet = get_or_create_wallet(request.user_id)
+    wallet_role = _resolve_wallet_role_for_request(data.get('role') if isinstance(data, dict) else None)
+    wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
     new_balance = float(wallet['balance']) - amount
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     
@@ -6295,8 +6431,8 @@ def deduct_penalty():
         cursor.execute(f'''
             UPDATE wallets 
             SET balance = {PH}, total_spent = total_spent + {PH}, updated_at = {PH}
-            WHERE user_id = {PH}
-        ''', (new_balance, amount, now, request.user_id))
+            WHERE id = {PH}
+        ''', (new_balance, amount, now, wallet['id']))
         
         cursor.execute(f'''
             INSERT INTO wallet_transactions (wallet_id, user_id, type, amount, balance_after, description, task_id, created_at)
@@ -6331,7 +6467,8 @@ def earn_to_wallet():
     task_id = data.get('taskId')
     description = data.get('description', 'Task earnings')
     
-    wallet = get_or_create_wallet(request.user_id)
+    wallet_role = _resolve_wallet_role_for_request(data.get('role') if isinstance(data, dict) else None)
+    wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
     new_balance = float(wallet['balance']) + amount
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     
@@ -6339,8 +6476,8 @@ def earn_to_wallet():
         cursor.execute(f'''
             UPDATE wallets 
             SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH}
-            WHERE user_id = {PH}
-        ''', (new_balance, amount, now, request.user_id))
+            WHERE id = {PH}
+        ''', (new_balance, amount, now, wallet['id']))
         
         cursor.execute(f'''
             INSERT INTO wallet_transactions (wallet_id, user_id, type, amount, balance_after, description, task_id, created_at)
@@ -6366,17 +6503,23 @@ def get_transactions():
     page = int(request.args.get('page', 1))
     limit = min(int(request.args.get('limit', 20)), 100)  # Cap at 100
     offset = (page - 1) * limit
+    wallet_role = _resolve_wallet_role_for_request()
+    wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
+    wallet_id = wallet.get('id')
     
     with get_db() as (cursor, conn):
         cursor.execute(f'''
             SELECT * FROM wallet_transactions 
-            WHERE user_id = {PH} 
+            WHERE (wallet_id = {PH} OR (user_id = {PH} AND wallet_id IS NULL))
             ORDER BY created_at DESC 
             LIMIT {PH} OFFSET {PH}
-        ''', (request.user_id, limit, offset))
+        ''', (wallet_id, str(request.user_id), limit, offset))
         transactions = [dict_from_row(row) for row in cursor.fetchall()]
         
-        cursor.execute(f'SELECT COUNT(*) as count FROM wallet_transactions WHERE user_id = {PH}', (request.user_id,))
+        cursor.execute(
+            f'SELECT COUNT(*) as count FROM wallet_transactions WHERE (wallet_id = {PH} OR (user_id = {PH} AND wallet_id IS NULL))',
+            (wallet_id, str(request.user_id)),
+        )
         total = dict_from_row(cursor.fetchone())['count']
     
     return jsonify({
@@ -6432,7 +6575,8 @@ def request_withdrawal():
         return jsonify({'success': False, 'message': 'Invalid IFSC code format'}), 400
     
     # Check wallet balance
-    wallet = get_or_create_wallet(request.user_id)
+    wallet_role = _resolve_wallet_role_for_request(data.get('role') if isinstance(data, dict) else None)
+    wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
     balance = float(wallet['balance'])
     if balance < amount:
         return jsonify({'success': False, 'message': f'Insufficient balance. Available: ₹{balance:.2f}'}), 400
@@ -6456,8 +6600,8 @@ def request_withdrawal():
         cursor.execute(f'''
             UPDATE wallets 
             SET balance = {PH}, total_spent = total_spent + {PH}, updated_at = {PH}
-            WHERE user_id = {PH}
-        ''', (new_balance, amount, now, request.user_id))
+            WHERE id = {PH}
+        ''', (new_balance, amount, now, wallet['id']))
         
         # Store full account number for admin processing
         # Masked version shown to users in API responses
@@ -6582,14 +6726,14 @@ def cancel_withdrawal(withdrawal_id):
         amount = float(withdrawal['amount'])
         
         # Refund to wallet
-        wallet = get_or_create_wallet(request.user_id)
+        wallet = get_or_create_wallet(request.user_id, wallet_role=_resolve_wallet_role_for_request())
         new_balance = float(wallet['balance']) + amount
         
         cursor.execute(f'''
             UPDATE wallets 
             SET balance = {PH}, updated_at = {PH}
-            WHERE user_id = {PH}
-        ''', (new_balance, now, request.user_id))
+            WHERE id = {PH}
+        ''', (new_balance, now, wallet['id']))
         
         # Mark withdrawal as cancelled
         cursor.execute(f'''
@@ -8292,7 +8436,7 @@ def verify_wallet_topup():
             
             if existing:
                 print(f"⚠️ [WALLET] Already credited for {payment_id}, returning current balance")
-                wallet = get_or_create_wallet(request.user_id)
+                wallet = get_or_create_wallet(request.user_id, wallet_role=_resolve_wallet_role_for_request())
                 return jsonify({
                     'success': True,
                     'message': f'Wallet already credited',
@@ -8301,7 +8445,7 @@ def verify_wallet_topup():
                 }), 200
             
             # Get or create wallet for user
-            wallet = get_or_create_wallet(request.user_id)
+            wallet = get_or_create_wallet(request.user_id, wallet_role=_resolve_wallet_role_for_request())
             current_balance = float(wallet.get('balance', 0))
             credit_amount = amount / 100.0  # Convert from paise to rupees
             new_balance = current_balance + credit_amount
@@ -8321,8 +8465,8 @@ def verify_wallet_topup():
             cursor.execute(f'''
                 UPDATE wallets
                 SET balance = {PH}, total_added = total_added + {PH}
-                WHERE user_id = {PH}
-            ''', (new_balance, credit_amount, request.user_id))
+                WHERE id = {PH}
+            ''', (new_balance, credit_amount, wallet.get('id')))
             
             # Get wallet ID for transaction record
             wallet_id = wallet.get('id')
@@ -8358,8 +8502,8 @@ def verify_wallet_topup():
                 cursor.execute(f'''
                     UPDATE wallets
                     SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH}
-                    WHERE user_id = {PH}
-                ''', (company_new_balance, debt_recovered, now, '1'))
+                    WHERE id = {PH}
+                ''', (company_new_balance, debt_recovered, now, company_wallet.get('id')))
                 
                 cursor.execute(f'''
                     INSERT INTO wallet_transactions (
@@ -14174,6 +14318,10 @@ except Exception as _bp_err:
     print(f"⚠️  Could not register partner_marketplace blueprint: {_bp_err}")
 
 
+# Mount Socket.IO server alongside Flask routes for gunicorn (`server:wsgi_app`)
+wsgi_app = WSGIApp(socketio, app)
+
+
 # ========================================
 # RUN SERVER
 # ========================================
@@ -14212,6 +14360,7 @@ if __name__ == '__main__':
     print("💾 Database: PostgreSQL")
     print("=" * 50)
     
-    # Run Flask server
-    app.run(host='0.0.0.0', port=port, debug=False, threaded=True)
+    # Run Werkzeug WSGI server with both Flask REST and /socket.io/ mounted
+    from werkzeug.serving import run_simple
+    run_simple('0.0.0.0', port, wsgi_app, use_reloader=False, threaded=True)
 

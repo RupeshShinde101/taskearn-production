@@ -78,7 +78,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
       final socket = io.io(
         baseOrigin,
         io.OptionBuilder()
-            .setTransports(['websocket'])
+            .setTransports(['websocket', 'polling'])
             .disableAutoConnect()
             .build(),
       );

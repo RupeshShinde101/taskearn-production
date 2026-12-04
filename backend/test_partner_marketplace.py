@@ -164,6 +164,21 @@ class PartnerMarketplaceTests(unittest.TestCase):
         self.assertIn('timeout_count = timeout_count + 1', executed[1][0])
         self.assertIn('reliability_score = GREATEST(0.0, reliability_score - 6.0)', executed[1][0])
 
+    def test_migration_commits_per_statement_and_server_exposes_wsgi_app(self):
+        with open(os.path.join(os.path.dirname(__file__), 'database.py'), 'r', encoding='utf-8') as f:
+            db_src = f.read()
+        with open(os.path.join(os.path.dirname(__file__), 'server.py'), 'r', encoding='utf-8') as f:
+            srv_src = f.read()
+        with open(os.path.join(os.path.dirname(__file__), 'Procfile'), 'r', encoding='utf-8') as f:
+            procfile = f.read()
+
+        # Every mig_sql iteration must commit inside the try block before any later failure rolls back
+        mig_block = db_src.split('for mig_sql in [', 1)[1].split('except Exception as e:', 1)[0]
+        self.assertIn('conn.commit()', mig_block)
+        self.assertIn('wsgi_app = WSGIApp(socketio, app)', srv_src)
+        self.assertIn('def _get_or_create_legacy_wallet(', srv_src)
+        self.assertIn('server:wsgi_app', procfile)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

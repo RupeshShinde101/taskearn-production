@@ -1571,63 +1571,64 @@ def require_admin(f):
 task_users = {}  # {task_id: {user_id: sid}}
 
 @socketio.event
-def connect(auth):
-    """User connected to chat"""
+def connect(sid, environ, auth=None):
+    """Client connected to Socket.IO (chat, task offers, or store live alarms)."""
     try:
-        # Verify user authentication
-        token = auth.get('token') if isinstance(auth, dict) else None
-        task_id = auth.get('taskId') if isinstance(auth, dict) else None
-        
-        if not token or not task_id:
-            return False  # Reject connection
-        
-        payload = verify_jwt_token(token)
-        if not payload:
-            return False
-        
-        user_id = payload['user_id']
-        
-        # Track user in task chat
-        if task_id not in task_users:
-            task_users[task_id] = {}
-        
-        task_users[task_id][user_id] = request.sid
-        
-        # Notify others that user joined
-        socketio.emit('user_joined', {
-            'userId': user_id,
-            'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat()
-        }, room=f'task_{task_id}')
-        
-        print(f"✅ User {user_id} connected to chat for task {task_id}")
+        auth_dict = auth if isinstance(auth, dict) else {}
+        token = auth_dict.get('token')
+        task_id = auth_dict.get('taskId')
+
+        if token:
+            payload = verify_jwt_token(token)
+            if not payload:
+                return False
+
+            user_id = str(payload['user_id'])
+            socketio.enter_room(sid, f'user_{user_id}')
+
+            if task_id:
+                task_users.setdefault(task_id, {})[user_id] = sid
+                room = f'task_{task_id}'
+                socketio.enter_room(sid, room)
+                socketio.emit('user_joined', {
+                    'userId': user_id,
+                    'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat()
+                }, room=room)
+                print(f"✅ User {user_id} connected to chat for task {task_id}")
+            else:
+                print(f"✅ User {user_id} connected to Socket.IO ({sid})")
+        else:
+            print(f"✅ Anonymous Socket.IO client connected ({sid})")
         return True
     except Exception as e:
         print(f"❌ Connection error: {e}")
         return False
 
 @socketio.event
-def join_task(data):
+def join_task(sid, data=None):
     """Join a task chat room"""
+    data = data if isinstance(data, dict) else {}
     task_id = data.get('taskId')
     token = data.get('token')
     
     payload = verify_jwt_token(token)
-    if not payload:
+    if not payload or not task_id:
         return
     
     user_id = payload['user_id']
     room = f'task_{task_id}'
-    socketio.enter_room(request.sid, room)
+    socketio.enter_room(sid, room)
     
     socketio.emit('notification', {
         'message': 'Connected to task chat',
         'type': 'connected'
-    }, to=request.sid)
+    }, to=sid)
 
 @socketio.event
-def send_message(data):
+def send_message(sid, data=None):
     """Send a chat message via Socket.IO"""
-    message = data.get('message', '').strip()
+    data = data if isinstance(data, dict) else {}
+    message = str(data.get('message') or '').strip()
     task_id = data.get('taskId')
     token = data.get('token')
     
@@ -1755,33 +1756,41 @@ def send_message(data):
     print(f"💬 Message from {user_name}: {message[:50]}...")
 
 @socketio.event
-def typing_indicator(data):
+def typing_indicator(sid, data=None):
     """Show when user is typing"""
+    data = data if isinstance(data, dict) else {}
     task_id = data.get('taskId')
     token = data.get('token')
     user_name = data.get('userName', 'User')
     
     payload = verify_jwt_token(token)
-    if not payload:
+    if not payload or not task_id:
         return
     
     room = f'task_{task_id}'
     socketio.emit('user_typing', {
         'userName': user_name
-    }, room=room, skip_sid=request.sid)
+    }, room=room, skip_sid=sid)
 
 @socketio.event
-def disconnect():
+def disconnect(sid):
     """User disconnected"""
-    print(f"❌ User {request.sid} disconnected")
+    for tid, members in list(task_users.items()):
+        for uid, tracked_sid in list(members.items()):
+            if tracked_sid == sid:
+                members.pop(uid, None)
+        if not members:
+            task_users.pop(tid, None)
+    print(f"❌ Socket.IO client {sid} disconnected")
 
 
 @socketio.event
-def join_store(data):
+def join_store(sid, data=None):
     """Store Partner joins room to receive real-time 120s order alarms."""
-    store_id = (data or {}).get('storeId') or (data or {}).get('store_id')
+    data = data if isinstance(data, dict) else {}
+    store_id = data.get('storeId') or data.get('store_id')
     if store_id:
-        socketio.enter_room(request.sid, f'store_{store_id}')
+        socketio.enter_room(sid, f'store_{store_id}')
 
 
 # ========================================

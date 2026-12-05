@@ -181,6 +181,9 @@ class PartnerMarketplaceTests(unittest.TestCase):
         self.assertIn('def _get_or_create_legacy_wallet(', srv_src)
         self.assertIn('server:wsgi_app', procfile)
         self.assertIn('server:wsgi_app', railway_cfg)
+        self.assertNotIn('request.sid', srv_src)
+        self.assertIn('def connect(sid, environ, auth=None):', srv_src)
+        self.assertIn('def disconnect(sid):', srv_src)
 
 
 if __name__ == '__main__':

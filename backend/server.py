@@ -189,6 +189,9 @@ def handle_preflight_and_csrf():
         if origin and origin not in allowed:
             return jsonify({'success': False, 'message': 'Request blocked'}), 403
 
+# Placeholder for SQL queries (%s for PostgreSQL)
+PH = get_placeholder()
+
 # ========================================
 # DATABASE INITIALIZATION
 # ========================================
@@ -196,17 +199,6 @@ def handle_preflight_and_csrf():
 # requests (and passes Railway's health checks) immediately, even if the
 # database is slow to accept connections on cold start.
 import threading as _threading
-
-def _bg_init_db():
-    try:
-        print("🔄 Initializing database (background)...")
-        init_db()
-        print("✅ Database initialized successfully")
-    except Exception as e:
-        print(f"⚠️  Error initializing database: {e}")
-        print("   Database may already be initialized or connection issue")
-
-_threading.Thread(target=_bg_init_db, daemon=True, name="db-init").start()
 
 def ensure_platform_account():
     """Create the platform system account (user_id='1') if it doesn't exist.
@@ -220,6 +212,7 @@ def ensure_platform_account():
                 cursor.execute(f"""
                     INSERT INTO users (id, name, email, password_hash, joined_at)
                     VALUES ({PH}, {PH}, {PH}, {PH}, {PH})
+                    ON CONFLICT DO NOTHING
                 """, ('1', 'Platform Account', 'platform@internal.taskern', 'PLATFORM_NO_AUTH', now))
                 print("✅ Platform user account created (id='1')")
             cursor.execute(f"SELECT id FROM wallets WHERE user_id = {PH}", ('1',))
@@ -228,18 +221,28 @@ def ensure_platform_account():
                 cursor.execute(f"""
                     INSERT INTO wallets (user_id, balance, total_added, total_spent, total_earned, total_cashback, created_at)
                     VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                    ON CONFLICT DO NOTHING
                 """, ('1', 0, 0, 0, 0, 0, now))
                 print("✅ Platform wallet created (user_id='1')")
     except Exception as e:
         print(f"⚠️  Could not ensure platform account: {e}")
 
+def _bg_init_db():
+    try:
+        print("🔄 Initializing database (background)...")
+        init_db()
+        print("✅ Database initialized successfully")
+        ensure_platform_account()
+    except Exception as e:
+        print(f"⚠️  Error initializing database: {e}")
+        print("   Database may already be initialized or connection issue")
+
+_threading.Thread(target=_bg_init_db, daemon=True, name="db-init").start()
+
 try:
     ensure_platform_account()
 except Exception as e:
     print(f"⚠️  Platform account setup failed: {e}")
-
-# Placeholder for SQL queries (%s for PostgreSQL)
-PH = get_placeholder()
 
 # ========================================
 # VAPID / PUSH NOTIFICATION CONFIG

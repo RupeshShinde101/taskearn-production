@@ -86,6 +86,7 @@ class Config:
     )).split(',')
     
     # Razorpay Settings (strip whitespace/quotes and ignore unreplaced placeholders)
+    clean_env_secret = staticmethod(clean_env_secret)
     RAZORPAY_KEY_ID = clean_env_secret('RAZORPAY_KEY_ID')
     RAZORPAY_KEY_SECRET = clean_env_secret('RAZORPAY_KEY_SECRET')
     RAZORPAYX_ACCOUNT_NUMBER = clean_env_secret('RAZORPAYX_ACCOUNT_NUMBER')  # RazorpayX business account number

@@ -3813,6 +3813,16 @@ def accept_task(task_id):
                     (str(request.user_id), accepted_at, task_id),
                 )
 
+            # Remove broadcast/posted task notifications so they disappear from helpers' screens upon acceptance
+            try:
+                cursor.execute(f'''
+                    DELETE FROM notifications
+                    WHERE task_id = {PH}
+                      AND notification_type IN ('task_matched', 'matched_task', 'skill_matched', 'nearby_task', 'task_posted', 'new_task')
+                ''', (task_id,))
+            except Exception:
+                pass
+
             poster_id = task['posted_by']
             action_data = _json_acc.dumps({'type': 'task', 'label': '👁️ View Task', 'taskId': task_id})
 
@@ -3868,6 +3878,13 @@ def accept_task(task_id):
                 data={'type': 'task_assigned', 'task_id': str(task_id)},
                 channel='workmate4u_main',
             )
+        except Exception:
+            pass
+
+        # Clear in-memory deduplication set for this task so it can re-trigger if later released
+        try:
+            with _notified_events_lock:
+                _notified_task_events = {k for k in _notified_task_events if k[0] != int(task_id)}
         except Exception:
             pass
 
@@ -4052,7 +4069,7 @@ def abandon_task(task_id):
                         WHERE id = {PH}
                     ''', (daily_count, today, request.user_id))
 
-        # Notify poster that helper released their task
+        # Notify poster that helper released their task and re-broadcast task notification with updated time
         try:
             with get_db() as (cursor, conn):
                 cursor.execute(f'SELECT title, posted_by, price FROM tasks WHERE id = {PH}', (task_id,))
@@ -4070,8 +4087,39 @@ def abandon_task(task_id):
                         VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
                     ''', (t['posted_by'], task_id, 'task_released',
                           'Task Released ⚠️',
-                          f'{h_name} has released your task "{t["title"]}". It is now available for others to accept.',
+                          f'{h_name} has released your task "{t["title"]}". It is now available for other helpers to accept.',
                           'unread', notif_data, now))
+
+                    # Send push notification + FCM to poster about the release details
+                    try:
+                        send_fcm_to_user(
+                            t['posted_by'],
+                            'Task Released ⚠️',
+                            f'{h_name} has released your task "{t["title"]}". It is now available for other helpers to accept.',
+                            data={'type': 'task_released', 'taskId': str(task_id)},
+                            channel='workmate4u_main',
+                        )
+                    except Exception:
+                        pass
+
+                    # Clear in-memory deduplication cache for this task so it can notify again
+                    try:
+                        with _notified_events_lock:
+                            _notified_task_events = {k for k in _notified_task_events if k[0] != int(task_id)}
+                    except Exception:
+                        pass
+
+                    # Re-trigger skill matched and nearby notifications in a daemon thread with the updated timestamp
+                    import threading as _notify_thread
+                    _rel_task_id = task_id
+                    _rel_poster_id = t['posted_by']
+                    _notify_thread.Thread(
+                        target=lambda: (
+                            _do_notify_skill_matched(_rel_task_id, _rel_poster_id),
+                            _do_notify_nearby(_rel_task_id, _rel_poster_id),
+                        ),
+                        daemon=True,
+                    ).start()
         except Exception as notif_err:
             print(f"⚠️ Failed to create release notification: {notif_err}")
         
@@ -9564,6 +9612,172 @@ def get_contact_messages():
 
 
 # ========================================
+# SUPPORT CHAT & TICKETS API (Synced with WorkmateAdmin)
+# ========================================
+_BACKEND_SUPPORT_TICKETS = []
+
+@app.route('/api/support/ticket/create', methods=['POST'])
+def backend_support_ticket_create():
+    """Create or connect to an active live support ticket (syncs with WorkmateAdmin)."""
+    data = request.get_json(silent=True) or request.form.to_dict() or {}
+    user_id = str(data.get('user_id', '')).strip()
+    customer_name = str(data.get('customer_name', '')).strip() or 'App User'
+    customer_email = str(data.get('customer_email', '')).strip() or 'user@workmate4u.com'
+    customer_phone = str(data.get('customer_phone', '')).strip()
+    category = str(data.get('category', 'General Support')).strip()
+    subject = str(data.get('subject', '')).strip()
+    message = str(data.get('message', '')).strip() or 'Initiated support chat.'
+
+    # 1. Forward to local WorkmateAdmin panel if running
+    try:
+        import requests
+        resp = requests.post('http://localhost:5001/api/support/ticket/create', json=data, timeout=1.5)
+        if resp.status_code in (200, 201):
+            return jsonify(resp.json()), resp.status_code
+    except Exception:
+        pass
+
+    # 2. In-memory / datastore fallback
+    if not subject:
+        subject = f"{category} Request from {customer_name}"
+
+    for t in _BACKEND_SUPPORT_TICKETS:
+        if user_id and str(t.get('user_id', '')) == user_id and t.get('status') in ('unassigned', 'assigned', 'in_progress', 'awaiting_confirmation'):
+            if message and message != 'Initiated support chat.':
+                now_time = datetime.datetime.now().strftime('%I:%M %p').lstrip('0')
+                t['messages'].append({
+                    'id': f"msg-{len(t['messages']) + 1}",
+                    'sender': customer_name,
+                    'sender_type': 'customer',
+                    'text': message,
+                    'time': now_time,
+                    'avatar': '👤'
+                })
+            return jsonify({
+                'success': True,
+                'is_existing': True,
+                'ticket_id': t['id'],
+                'ticket': t
+            }), 200
+
+    import random
+    new_id = f"TK-{random.randint(1100, 9999)}"
+    now_str = datetime.datetime.now().strftime('%d %b %Y, %I:%M %p')
+    now_time = datetime.datetime.now().strftime('%I:%M %p').lstrip('0')
+
+    new_ticket = {
+        'id': new_id,
+        'user_id': user_id,
+        'created_at': now_str,
+        'customer_name': customer_name,
+        'customer_email': customer_email,
+        'phone': customer_phone,
+        'category': category,
+        'priority': 'Medium',
+        'subject': subject,
+        'description': message,
+        'channel': 'Chat',
+        'status': 'in_progress',
+        'assigned_to': 'Support Member',
+        'sla_expires_in': '2 hrs',
+        'attachments': [],
+        'messages': [
+            {
+                'id': 'msg-1',
+                'sender': customer_name,
+                'sender_type': 'customer',
+                'text': message,
+                'time': now_time,
+                'avatar': '👤'
+            }
+        ]
+    }
+    _BACKEND_SUPPORT_TICKETS.insert(0, new_ticket)
+    return jsonify({
+        'success': True,
+        'is_existing': False,
+        'ticket_id': new_id,
+        'ticket': new_ticket
+    }), 201
+
+
+@app.route('/api/support/ticket/<ticket_id>/messages', methods=['GET'])
+def backend_support_ticket_messages(ticket_id):
+    """Fetch live message thread for ticket."""
+    try:
+        import requests
+        resp = requests.get(f'http://localhost:5001/api/support/ticket/{ticket_id}/messages', timeout=1.5)
+        if resp.status_code == 200:
+            return jsonify(resp.json()), 200
+    except Exception:
+        pass
+
+    for t in _BACKEND_SUPPORT_TICKETS:
+        if t['id'] == ticket_id:
+            return jsonify({
+                'success': True,
+                'ticket_id': t['id'],
+                'status': t.get('status', 'in_progress'),
+                'assigned_to': t.get('assigned_to', 'Support Member'),
+                'category': t.get('category', 'General Support'),
+                'subject': t.get('subject', ''),
+                'messages': t.get('messages', [])
+            }), 200
+
+    return jsonify({'success': False, 'error': 'Ticket not found'}), 404
+
+
+@app.route('/api/support/ticket/<ticket_id>/send', methods=['POST'])
+def backend_support_ticket_send(ticket_id):
+    """Customer sends message to ticket."""
+    data = request.get_json(silent=True) or request.form.to_dict() or {}
+    try:
+        import requests
+        resp = requests.post(f'http://localhost:5001/api/support/ticket/{ticket_id}/send', json=data, timeout=1.5)
+        if resp.status_code == 200:
+            return jsonify(resp.json()), 200
+    except Exception:
+        pass
+
+    for t in _BACKEND_SUPPORT_TICKETS:
+        if t['id'] == ticket_id:
+            text = (data.get('message') or data.get('text') or '').strip()
+            if not text:
+                return jsonify({'success': False, 'error': 'Message required'}), 400
+            now_time = datetime.datetime.now().strftime('%I:%M %p').lstrip('0')
+            msg = {
+                'id': f"msg-{len(t['messages']) + 1}",
+                'sender': data.get('sender_name') or t.get('customer_name') or 'Customer',
+                'sender_type': 'customer',
+                'text': text,
+                'time': now_time,
+                'avatar': '👤'
+            }
+            t['messages'].append(msg)
+            return jsonify({'success': True, 'message': msg, 'messages': t['messages']}), 200
+
+    return jsonify({'success': False, 'error': 'Ticket not found'}), 404
+
+
+@app.route('/api/support/user/<user_id>/active-ticket', methods=['GET'])
+def backend_support_user_active_ticket(user_id):
+    """Get active support ticket for user."""
+    try:
+        import requests
+        resp = requests.get(f'http://localhost:5001/api/support/user/{user_id}/active-ticket', timeout=1.5)
+        if resp.status_code == 200:
+            return jsonify(resp.json()), 200
+    except Exception:
+        pass
+
+    for t in _BACKEND_SUPPORT_TICKETS:
+        if str(t.get('user_id', '')) == str(user_id) and t.get('status') in ('unassigned', 'assigned', 'in_progress', 'awaiting_confirmation'):
+            return jsonify({'success': True, 'has_active_ticket': True, 'ticket': t}), 200
+
+    return jsonify({'success': True, 'has_active_ticket': False, 'ticket': None}), 200
+
+
+# ========================================
 # FEEDBACK / REVIEWS API (public form on /feedback.html)
 # ========================================
 
@@ -9713,10 +9927,15 @@ def get_notifications():
     try:
         with get_db() as (cursor, conn):
             cursor.execute(f'''
-                SELECT n.*, t.title as task_title
+                SELECT n.*, t.title as task_title, t.status as task_status
                 FROM notifications n
                 LEFT JOIN tasks t ON n.task_id = t.id
                 WHERE n.user_id = {PH}
+                  AND NOT (
+                    n.notification_type IN ('task_matched', 'matched_task', 'skill_matched', 'nearby_task', 'task_posted', 'new_task')
+                    AND t.status IS NOT NULL
+                    AND t.status != 'active'
+                  )
                 ORDER BY n.created_at DESC
                 LIMIT 50
             ''', (request.user_id,))

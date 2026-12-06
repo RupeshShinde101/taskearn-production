@@ -1,3 +1,5 @@
+// ignore_for_file: unused_element, unused_field, unnecessary_null_comparison
+
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -22,15 +24,28 @@ import '../../widgets/task_price_breakdown_card.dart';
 import '../../widgets/task_posted_success_dialog.dart';
 import '../../widgets/vehicle_task_posting_dialog.dart';
 import 'delivery_location_sheet.dart';
+import 'category_location_sheet.dart';
+import 'category_price_breakdown_screen.dart';
+import 'grocery_task_details_screen.dart';
 
 class PostTaskScreen extends StatefulWidget {
   final String? initialCategory;
   final List<SelectedGroceryItem>? initialGroceryItems;
+  final bool autoOpenCategoryPopup;
+
+  /// Signal set by HomeScreen before navigating to auto-select and open the category popup
+  static String? jumpToCategory;
+  static bool autoOpenCategoryPopupSignal = false;
+  static bool isParentCategorySignal = false;
+
+  final bool isParentCategory;
 
   const PostTaskScreen({
     super.key,
     this.initialCategory,
     this.initialGroceryItems,
+    this.autoOpenCategoryPopup = false,
+    this.isParentCategory = false,
   });
 
   @override
@@ -370,7 +385,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     'photography': ['Type of shoot?', 'Duration?', 'Location?', 'Deliverables?'],
     'data_entry':  ['Type of data?', 'Volume/pages?', 'Format needed?', 'Deadline?'],
     'gardening':   ['Type of work?', 'Garden size?', 'Tools needed?'],
-    'errands':     ['What errand?', 'Location?', 'Time constraint?'],
     'event_help':  ['Event type?', 'No. of guests?', 'Duration?', 'What help needed?'],
     'tech_support':['Device type?', 'What issue?', 'OS/software?'],
     'other':       ['Describe the task clearly?', 'Skills needed?', 'Expected duration?'],
@@ -859,7 +873,29 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
 
   /// Show Option 5 centered dialog popup with category-specific illustrated
   /// banner background and crisp hairline-divided single-line rows.
-  Future<void> _showSubCategorySheet(TaskCategoryGroup group, {TaskCategoryGroup? parentGroup}) async {
+  Future<void> _showSubCategorySheet(
+    TaskCategoryGroup group, {
+    TaskCategoryGroup? parentGroup,
+    bool highlightSelected = true,
+  }) async {
+    // Intercept Delivery and Transport - remove old child category popup and show only Location sheet
+    if (group.label == 'Delivery and Transport' ||
+        group.label == 'Delivery & Moving' ||
+        group.categoryIds.contains('delivery')) {
+      setState(() {
+        _applySelectedCategory('delivery');
+      });
+      await DeliveryLocationSheet.show(
+        context,
+        initialPickupAddress: _pickupAddrCtrl.text.isNotEmpty ? _pickupAddrCtrl.text : null,
+        initialPickupLocation: _pickupLocation,
+        initialDropAddress: _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
+        initialDropLocation: _dropLocation,
+        initialTitle: _titleCtrl.text.isNotEmpty ? _titleCtrl.text : null,
+      );
+      return;
+    }
+
     FocusScope.of(context).unfocus();
     final theme = _categoryPopupTheme(group, parentGroup: parentGroup);
     final breadcrumb = parentGroup != null
@@ -1090,11 +1126,12 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                                   itemBuilder: (_, i) {
                                     final c = group.subCategories[i];
                                     final isFreelancerEntry = c.id == 'freelancer';
-                                    final sel = isFreelancerEntry
+                                    final isItemMatched = isFreelancerEntry
                                         ? (_selectedCategory == 'freelancer' ||
                                             TaskCategoryGroup.freelancerChildIds
                                                 .contains(_selectedCategory))
                                         : _selectedCategory == c.id;
+                                    final sel = highlightSelected && isItemMatched;
                                     final grad = _squircleGradientFor(c.id);
                                     final iconAsset =
                                         TaskCategory.subcatAssetFor(c.id);
@@ -1322,15 +1359,91 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       if (_budgetCtrl.text.trim().isNotEmpty) {
         _budgetFieldKey.currentState?.validate();
       }
+
+      // Groceries: Revert CategoryLocationSheet, open Grocery flow directly
       if (Task.isGroceryCategory(selectedCat.id)) {
-        // Wait for showGeneralDialog exit transition (230ms) to completely finish
-        // so its ModalBarrier overlay is cleanly unmounted and destroyed before pushing the picker.
-        await Future.delayed(const Duration(milliseconds: 320));
-        if (mounted && _selectedGroceryItems.isEmpty) {
+        await Future.delayed(const Duration(milliseconds: 250));
+        if (mounted) {
           await _openGroceryItemPicker();
         }
+        return;
       }
+
+      await Future.delayed(const Duration(milliseconds: 250));
+      if (mounted) {
+        final locData = await CategoryLocationSheet.show(
+          context,
+          parentGroup: group,
+          subCategory: selectedCat,
+          initialAddress: _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
+          initialLocation: _dropLocation ?? _location,
+          initialTitle: _titleCtrl.text.isNotEmpty ? _titleCtrl.text : null,
+          onLocationConfirmed: (data) {
+            setState(() {
+              final addr = data['address'] as String? ?? '';
+              final loc = data['location'] as LatLng?;
+              if (addr.isNotEmpty) {
+                _dropAddrCtrl.text = addr;
+                _addressCtrl.text = addr;
+              }
+              if (loc != null) {
+                _dropLocation = loc;
+                _location = loc;
+              }
+            });
+            _checkAndEstimateDistance();
+          },
+        );
+        if (locData != null && mounted) {
+          await _navigateToCategoryPriceBreakdown(
+            parentGroup: group,
+            subCategory: selectedCat,
+            locationData: locData,
+          );
+        }
+      }
+    } else if (mounted && _selectedCategory.isEmpty && group.categoryIds.isNotEmpty) {
+      setState(() {
+        _applySelectedCategory(group.categoryIds.first);
+      });
     }
+  }
+
+  Future<void> _navigateToCategoryPriceBreakdown({
+    required TaskCategoryGroup parentGroup,
+    TaskCategory? subCategory,
+    required Map<String, dynamic> locationData,
+  }) async {
+    final addr = locationData['address'] as String? ?? '';
+    final loc = locationData['location'] as LatLng?;
+    final landmark = locationData['landmark'] as String?;
+    final flat = locationData['flat'] as String?;
+    final area = locationData['area'] as String?;
+
+    if (addr.isNotEmpty) {
+      _dropAddrCtrl.text = addr;
+      _addressCtrl.text = addr;
+    }
+    if (loc != null) {
+      _dropLocation = loc;
+      _location = loc;
+    }
+
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => CategoryPriceBreakdownScreen(
+          parentGroup: parentGroup,
+          subCategory: subCategory,
+          address: addr.isNotEmpty ? addr : (_locationLabel ?? 'Current Location'),
+          location: loc ?? _location,
+          landmark: landmark,
+          flat: flat,
+          area: area,
+          initialTitle: _titleCtrl.text.isNotEmpty ? _titleCtrl.text : null,
+        ),
+      ),
+    );
   }
 
   /// Auto-fill description with category-specific prompts/questions.
@@ -1356,8 +1469,81 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     if (widget.initialGroceryItems != null && widget.initialGroceryItems!.isNotEmpty) {
       _selectedGroceryItems = List.from(widget.initialGroceryItems!);
     }
-    if (widget.initialCategory != null && widget.initialCategory!.isNotEmpty) {
-      _applySelectedCategory(widget.initialCategory!);
+
+    final initialCat = widget.initialCategory ?? PostTaskScreen.jumpToCategory;
+    final shouldOpenPopup = widget.autoOpenCategoryPopup || PostTaskScreen.autoOpenCategoryPopupSignal;
+    final isExplicitParent = widget.isParentCategory || PostTaskScreen.isParentCategorySignal;
+    PostTaskScreen.jumpToCategory = null;
+    PostTaskScreen.autoOpenCategoryPopupSignal = false;
+    PostTaskScreen.isParentCategorySignal = false;
+
+    TaskCategoryGroup? targetGroup;
+    bool isParent = isExplicitParent;
+    String? resolvedChildCat;
+
+    if (initialCat != null && initialCat.trim().isNotEmpty) {
+      final key = initialCat.trim();
+      final keyLower = key.toLowerCase();
+      final keyNorm = Task.normalizeCategoryKey(key);
+
+      // Check if it's a parent group label (e.g. 'Repair', 'Delivery and Transport', etc.)
+      for (final g in TaskCategoryGroup.all) {
+        if (g.label.toLowerCase() == keyLower ||
+            Task.normalizeCategoryKey(g.label) == keyNorm ||
+            ((keyLower == 'repair' || keyNorm == 'repair') && g.label == 'Repair') ||
+            ((keyLower == 'delivery' || keyLower == 'delivery and transport' || keyLower == 'delivery & transport') &&
+                (g.label == 'Delivery and Transport' || g.label == 'Delivery & Moving'))) {
+          targetGroup = g;
+          isParent = true;
+          break;
+        }
+      }
+
+      // If not a parent group, find which group contains this child category
+      if (targetGroup == null) {
+        for (final g in TaskCategoryGroup.all) {
+          if (g.containsCategory(keyNorm) || g.containsCategory(keyLower)) {
+            targetGroup = g;
+            isParent = isExplicitParent;
+            resolvedChildCat = g.categoryIds.firstWhere(
+              (id) => id.toLowerCase() == keyLower || id == keyNorm,
+              orElse: () => keyNorm,
+            );
+            break;
+          }
+        }
+      }
+
+      // Check freelancer subcategories
+      if (targetGroup == null && TaskCategoryGroup.freelancerChildIds.contains(keyNorm)) {
+        targetGroup = TaskCategoryGroup.freelancerGroup;
+        isParent = false;
+        resolvedChildCat = keyNorm;
+      }
+
+      // Check repair subcategories
+      if (targetGroup == null && Task.isRepairCategory(keyNorm)) {
+        targetGroup = TaskCategoryGroup.all.firstWhere((g) => g.label == 'Repair');
+        isParent = false;
+        resolvedChildCat = keyNorm;
+      }
+
+      if (isParent) {
+        final isDelivery = targetGroup != null &&
+            (targetGroup.label == 'Delivery and Transport' ||
+             targetGroup.label == 'Delivery & Moving' ||
+             targetGroup.categoryIds.contains('delivery'));
+        if (isDelivery) {
+          _applySelectedCategory('delivery');
+        } else {
+          // Parent category (e.g. Repair): do NOT select any child category initially
+          _selectedCategory = '';
+        }
+      } else if (resolvedChildCat != null) {
+        _applySelectedCategory(resolvedChildCat);
+      } else {
+        _applySelectedCategory(keyNorm);
+      }
     } else if (Task.isGroceryCategory(_selectedCategory)) {
       _initGroceryDefaults();
     }
@@ -1384,7 +1570,37 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
           return;
         }
       }
-      if (widget.initialCategory != null &&
+      if (shouldOpenPopup && targetGroup != null && mounted) {
+        await Future.delayed(const Duration(milliseconds: 280));
+        if (mounted) {
+          final isDelivery = targetGroup.label == 'Delivery and Transport' ||
+              targetGroup.label == 'Delivery & Moving' ||
+              targetGroup.categoryIds.contains('delivery');
+          if (isDelivery) {
+            setState(() {
+              _applySelectedCategory('delivery');
+            });
+            await DeliveryLocationSheet.show(
+              context,
+              initialPickupAddress: _pickupAddrCtrl.text.isNotEmpty ? _pickupAddrCtrl.text : null,
+              initialPickupLocation: _pickupLocation,
+              initialDropAddress: _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
+              initialDropLocation: _dropLocation,
+              initialTitle: _titleCtrl.text.isNotEmpty ? _titleCtrl.text : null,
+            );
+          } else {
+            final parentGroup = (targetGroup == TaskCategoryGroup.freelancerGroup)
+                ? TaskCategoryGroup.all.firstWhere((g) => g.label == 'Professional')
+                : null;
+            await _showSubCategorySheet(
+              targetGroup,
+              parentGroup: parentGroup,
+              highlightSelected: !isParent,
+            );
+          }
+        }
+      } else if (!shouldOpenPopup &&
+          widget.initialCategory != null &&
           Task.isGroceryCategory(widget.initialCategory!) &&
           _selectedGroceryItems.isEmpty &&
           (widget.initialGroceryItems == null || widget.initialGroceryItems!.isEmpty) &&
@@ -3408,7 +3624,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     }
     final isDelivery = const {'delivery', 'pickup', 'transport', 'moving'}.contains(_selectedCategory);
     final charge = isDelivery ? Task.serviceChargeForCategory(_selectedCategory).toDouble() : 0.0;
-    final posterFee = isGrocery ? 12.0 : (isRepair ? 20.0 : (budget * 0.20));
+    const posterFee = Task.posterPlatformFeeFlat;
     final total  = budget + charge + posterFee;
 
     // Confirm posting — payment is collected AFTER the helper completes the task
@@ -4076,7 +4292,18 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         } else {
           _initGroceryDefaults();
         }
-        _safeScrollTo(320.0);
+        if (result.isNotEmpty) {
+          await Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => GroceryTaskDetailsScreen(
+                initialItems: result,
+                taskTitle: _titleCtrl.text.isNotEmpty ? _titleCtrl.text : 'Grocery Delivery',
+                initialDropAddress: _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
+                initialDropLocation: _dropLocation ?? _location,
+              ),
+            ),
+          );
+        }
       }
     } catch (e) {
       debugPrint('[PostTask] _openGroceryItemPicker error: $e');
@@ -5323,7 +5550,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     final isSelected = group.containsCategory(_selectedCategory);
 
     return GestureDetector(
-      onTap: () {
+      onTap: () async {
         if (groupName == 'Delivery and Transport' || groupName == 'Delivery & Moving') {
           setState(() {
             _applySelectedCategory('delivery');
@@ -5343,10 +5570,34 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
             _applySelectedCategory(defaultId);
           });
           _checkAndEstimateDistance();
-          if (defaultId == 'groceries' || defaultId == 'grocery') {
-            Future.delayed(const Duration(milliseconds: 300), () {
-              if (mounted && _selectedGroceryItems.isEmpty) _openGroceryItemPicker();
-            });
+          final locData = await CategoryLocationSheet.show(
+            context,
+            parentGroup: group,
+            initialAddress: _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
+            initialLocation: _dropLocation ?? _location,
+            initialTitle: _titleCtrl.text.isNotEmpty ? _titleCtrl.text : null,
+            onLocationConfirmed: (data) {
+              setState(() {
+                final addr = data['address'] as String? ?? '';
+                final loc = data['location'] as LatLng?;
+                if (addr.isNotEmpty) {
+                  _dropAddrCtrl.text = addr;
+                  _addressCtrl.text = addr;
+                }
+                if (loc != null) {
+                  _dropLocation = loc;
+                  _location = loc;
+                }
+              });
+              _checkAndEstimateDistance();
+            },
+          );
+          if (locData != null && mounted) {
+            await _navigateToCategoryPriceBreakdown(
+              parentGroup: group,
+              subCategory: group.subCategories.isNotEmpty ? group.subCategories.first : null,
+              locationData: locData,
+            );
           }
         } else {
           _showSubCategorySheet(group);
@@ -5354,7 +5605,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
-        height: 82,
+        constraints: const BoxConstraints(minHeight: 82),
         padding: const EdgeInsets.fromLTRB(8, 8, 6, 8),
         decoration: BoxDecoration(
           gradient: isSelected
@@ -5383,10 +5634,10 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
           children: [
             Image.asset(
               image,
-              width: 42,
-              height: 42,
+              width: 40,
+              height: 40,
               fit: BoxFit.contain,
-              errorBuilder: (_, __, ___) => const Icon(Icons.category_rounded, size: 34, color: Color(0xFF2563EB)),
+              errorBuilder: (_, __, ___) => const Icon(Icons.category_rounded, size: 32, color: Color(0xFF2563EB)),
             ),
             const SizedBox(width: 6),
             Expanded(
@@ -5428,21 +5679,26 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
             ),
             const SizedBox(width: 2),
             if (isSelected)
-              Column(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Container(
-                    width: 18,
-                    height: 18,
-                    decoration: const BoxDecoration(
-                      color: Colors.white,
-                      shape: BoxShape.circle,
+              Padding(
+                padding: const EdgeInsets.only(left: 2),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Container(
+                      width: 17,
+                      height: 17,
+                      decoration: const BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.check, size: 11, color: Color(0xFF0B63F6)),
                     ),
-                    child: const Icon(Icons.check, size: 12, color: Color(0xFF0B63F6)),
-                  ),
-                  const Icon(Icons.chevron_right_rounded, size: 16, color: Colors.white),
-                ],
+                    const SizedBox(height: 4),
+                    const Icon(Icons.chevron_right_rounded, size: 15, color: Colors.white),
+                  ],
+                ),
               )
             else
               const Icon(Icons.chevron_right_rounded, size: 18, color: Color(0xFF94A3B8)),
@@ -5598,55 +5854,92 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         ),
         const SizedBox(height: 10),
         GestureDetector(
-          onTap: () {
-            if (!isOtherSelected) {
-              setState(() {
-                _applySelectedCategory('other');
-              });
-              _checkAndEstimateDistance();
-            } else {
-              _showSubCategorySheet(otherGroup);
+          onTap: () async {
+            setState(() {
+              _applySelectedCategory('other');
+            });
+            _checkAndEstimateDistance();
+            final locData = await CategoryLocationSheet.show(
+              context,
+              parentGroup: otherGroup,
+              initialAddress: _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
+              initialLocation: _dropLocation ?? _location,
+              initialTitle: _titleCtrl.text.isNotEmpty ? _titleCtrl.text : null,
+              onLocationConfirmed: (data) {
+                setState(() {
+                  final addr = data['address'] as String? ?? '';
+                  final loc = data['location'] as LatLng?;
+                  if (addr.isNotEmpty) {
+                    _dropAddrCtrl.text = addr;
+                    _addressCtrl.text = addr;
+                  }
+                  if (loc != null) {
+                    _dropLocation = loc;
+                    _location = loc;
+                  }
+                });
+                _checkAndEstimateDistance();
+              },
+            );
+            if (locData != null && mounted) {
+              await _navigateToCategoryPriceBreakdown(
+                parentGroup: otherGroup,
+                subCategory: otherGroup.subCategories.isNotEmpty ? otherGroup.subCategories.first : null,
+                locationData: locData,
+              );
             }
           },
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 200),
-            height: 52,
+            constraints: const BoxConstraints(minHeight: 76),
             padding: const EdgeInsets.symmetric(horizontal: 14),
             decoration: BoxDecoration(
-              color: Colors.white,
+              gradient: isOtherSelected
+                  ? const LinearGradient(
+                      colors: [Color(0xFF347BFA), Color(0xFF0B63F6)],
+                      begin: Alignment.centerLeft,
+                      end: Alignment.centerRight,
+                    )
+                  : null,
+              color: isOtherSelected ? null : Colors.white,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: isOtherSelected ? const Color(0xFF0B63F6) : const Color(0xFFE5EDF7),
-                width: isOtherSelected ? 1.8 : 1.2,
-              ),
+              border: isOtherSelected
+                  ? null
+                  : Border.all(color: const Color(0xFFE5EDF7), width: 1.2),
               boxShadow: [
                 BoxShadow(
                   color: isOtherSelected
-                      ? const Color(0xFF0B63F6).withValues(alpha: 0.15)
+                      ? const Color(0xFF0B63F6).withValues(alpha: 0.28)
                       : const Color(0xFF102A56).withValues(alpha: 0.03),
-                  blurRadius: 8,
-                  offset: const Offset(0, 2),
+                  blurRadius: isOtherSelected ? 10 : 6,
+                  offset: const Offset(0, 3),
                 ),
               ],
             ),
             child: Row(
               children: [
                 Container(
-                  width: 32,
-                  height: 32,
+                  width: 42,
+                  height: 42,
                   decoration: BoxDecoration(
-                    color: const Color(0xFFEAF2FF),
-                    borderRadius: BorderRadius.circular(8),
+                    color: isOtherSelected
+                        ? Colors.white.withValues(alpha: 0.2)
+                        : const Color(0xFFEAF2FF),
+                    borderRadius: BorderRadius.circular(10),
                   ),
-                  child: const Icon(Icons.more_horiz_rounded, color: Color(0xFF2563EB), size: 20),
+                  child: Icon(
+                    Icons.more_horiz_rounded,
+                    color: isOtherSelected ? Colors.white : const Color(0xFF2563EB),
+                    size: 24,
+                  ),
                 ),
                 const SizedBox(width: 12),
-                const Text(
+                Text(
                   'Other',
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
-                    color: Color(0xFF102A56),
+                    color: isOtherSelected ? Colors.white : const Color(0xFF102A56),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -5655,7 +5948,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                     alignment: Alignment.bottomRight,
                     child: Image.asset(
                       'assets/images/cat_3d_other_skyline.png',
-                      height: 42,
+                      height: 58,
                       fit: BoxFit.contain,
                       alignment: Alignment.bottomRight,
                       errorBuilder: (_, __, ___) => const SizedBox.shrink(),
@@ -5666,7 +5959,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                 Icon(
                   Icons.chevron_right_rounded,
                   size: 20,
-                  color: isOtherSelected ? const Color(0xFF0B63F6) : const Color(0xFF94A3B8),
+                  color: isOtherSelected ? Colors.white : const Color(0xFF94A3B8),
                 ),
               ],
             ),
@@ -8725,7 +9018,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                 : rawBudget);
         final isDelivery = const {'delivery', 'pickup', 'transport', 'moving'}.contains(_selectedCategory);
         final charge = isDelivery ? Task.serviceChargeForCategory(_selectedCategory).toDouble() : 0.0;
-        final posterFee = isGrocery ? 12.0 : (isRepair ? 20.0 : (budget * 0.20));
+        const posterFee = Task.posterPlatformFeeFlat;
         final total = budget + charge + posterFee;
         final isGroceryLocationsPending = isGrocery &&
             (_dropAddrCtrl.text.trim().isEmpty ||
@@ -8748,7 +9041,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: Text(
-                  'Excluded from 20% fee: ${_freelancerQuote!.separateCostsTitle} (client-paid direct).',
+                  'Excluded from platform fee: ${_freelancerQuote!.separateCostsTitle} (client-paid direct).',
                   style: const TextStyle(
                     fontSize: 11,
                     color: Color(0xFF64748B),
@@ -8852,7 +9145,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Flat ₹20 platform fee incl. GST (no 20% commission on repairs).',
+                        'Flat ₹12 platform fee incl. GST.',
                         style: TextStyle(
                           fontSize: 12,
                           color: Colors.grey.shade700,
@@ -9185,75 +9478,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                       _buildTaskTitleInput(),
                       const SizedBox(height: 18),
                       _buildCategorySection(),
-                      if (_selectedCategory == 'delivery') ...[
-                        const SizedBox(height: 16),
-                        _buildDeliveryVehicleSelector(),
-                        const SizedBox(height: 12),
-                        _buildVehicleCapacityBanner(),
-                      ] else if (_selectedCategory == 'moving') ...[
-                        const SizedBox(height: 16),
-                        _buildMovingVehicleSelector(),
-                        const SizedBox(height: 12),
-                        _buildVehicleCapacityBanner(),
-
-                      ] else if (Task.isGroceryCategory(_selectedCategory)) ...[
-                        const SizedBox(height: 16),
-                        _buildGroceryItemsBanner(),
-                        const SizedBox(height: 12),
-                        _buildVehicleCapacityBanner(),
-                        const SizedBox(height: 16),
-                        _buildGroceryItemsSelectionSection(),
-                      ] else if (_isDelivery) ...[
-                        const SizedBox(height: 16),
-                        _buildDistanceCategoryRateBanner(),
-                      ] else if (_isFreelancer) ...[
-                        const SizedBox(height: 16),
-                        _buildFreelancerPricingCard(),
-                      ],
-                      const SizedBox(height: 16),
-                      _buildDescriptionFormSection(),
-                      if (!_isFreelancer) ...[
-                        const SizedBox(height: 16),
-                        _buildLocationFieldsSection(),
-                      ] else ...[
-                        const SizedBox(height: 12),
-                        Container(
-                          key: const Key('freelancer_remote_badge'),
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFEFF6FF),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: const Color(0xFFBFDBFE)),
-                          ),
-                          child: const Row(
-                            children: [
-                              Icon(Icons.public_rounded, size: 18, color: Color(0xFF2563EB)),
-                              SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  'Remote Freelancer Service — No location needed. Price is suggested from your task details & scope.',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: Color(0xFF1E3A8A),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                      if (!Task.isRepairCategory(_selectedCategory) && !Task.isGroceryCategory(_selectedCategory)) ...[
-                        const SizedBox(height: 16),
-                        _buildSuggestedBudgetCard(),
-                        _buildBudgetField(),
-                      ],
-                      const SizedBox(height: 16),
-                      _buildPriceBreakdownSection(),
                       const SizedBox(height: 24),
-                      _buildBottomContinueButton(),
-                      const SizedBox(height: 12),
                     ],
                   ),
                 ),

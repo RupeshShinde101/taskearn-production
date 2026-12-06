@@ -42,6 +42,8 @@ import 'screens/notifications/notifications_screen.dart';
 import 'screens/referral/referral_screen.dart';
 import 'screens/shell/main_shell.dart';
 import 'screens/tutorial/tutorial_screen.dart';
+import 'screens/help/faq_screen.dart';
+import 'screens/help/support_chat_screen.dart';
 import 'screens/legal/terms_screen.dart';
 import 'screens/legal/privacy_screen.dart';
 import 'screens/auth/auth_success_screen.dart';
@@ -238,9 +240,20 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
         ),
         GoRoute(
           path: '/post-task',
-          builder: (_, state) => PostTaskScreen(
-            initialCategory: state.uri.queryParameters['category'],
-          ),
+          builder: (_, state) {
+            final cat = state.uri.queryParameters['category'] ??
+                PostTaskScreen.jumpToCategory;
+            final isParent = state.uri.queryParameters['is_parent'] == 'true' ||
+                PostTaskScreen.isParentCategorySignal;
+            final openPopup =
+                state.uri.queryParameters['open_popup'] == 'true' ||
+                    PostTaskScreen.autoOpenCategoryPopupSignal;
+            return PostTaskScreen(
+              initialCategory: cat,
+              isParentCategory: isParent,
+              autoOpenCategoryPopup: openPopup,
+            );
+          },
         ),
         GoRoute(
           path: '/grocery-picker',
@@ -284,6 +297,18 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
         GoRoute(
           path: '/tutorial',
           builder: (_, __) => const TutorialScreen(),
+        ),
+        GoRoute(
+          path: '/help-support',
+          builder: (_, __) => const FaqScreen(),
+        ),
+        GoRoute(
+          path: '/support-chat',
+          builder: (_, __) => const SupportChatScreen(),
+        ),
+        GoRoute(
+          path: '/faq',
+          builder: (_, __) => const FaqScreen(),
         ),
         GoRoute(
           path: '/terms',
@@ -705,25 +730,32 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
       routerDelegate: _router.routerDelegate,
       backButtonDispatcher: _backButtonDispatcher,
       builder: (context, child) {
-        return Stack(
-          children: [
-            if (child != null) child,
-            ListenableBuilder(
-              listenable: TaskOfferQueueService.instance,
-              builder: (context, _) {
-                if (TaskOfferQueueService.instance.visibleStack.isEmpty) {
-                  return const SizedBox.shrink();
-                }
-                return Overlay(
-                  initialEntries: [
-                    OverlayEntry(
-                      builder: (_) => const TaskOfferOverlay(),
-                    ),
-                  ],
-                );
-              },
-            ),
-          ],
+        return PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (bool didPop, dynamic result) async {
+            if (didPop) return;
+            await AppNavigationHandler.handleBackPress();
+          },
+          child: Stack(
+            children: [
+              if (child != null) child,
+              ListenableBuilder(
+                listenable: TaskOfferQueueService.instance,
+                builder: (context, _) {
+                  if (TaskOfferQueueService.instance.visibleStack.isEmpty) {
+                    return const SizedBox.shrink();
+                  }
+                  return Overlay(
+                    initialEntries: [
+                      OverlayEntry(
+                        builder: (_) => const TaskOfferOverlay(),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
         );
       },
     );

@@ -482,29 +482,25 @@ class Task {
     return null;
   }
 
-  /// Platform commission rate (20% inclusive of GST & platform fee).
-  static const double platformCommission = 0.20;
+  /// Helper platform fee / commission rate (12% inclusive of GST).
+  static const double platformCommission = 0.12;
 
-  /// Per-task helper commission rate (20% for all categories including delivery, pickup, transport, moving; inclusive of GST).
-  double get commissionRate => 0.20;
+  /// Flat poster platform fee (₹12 inclusive of GST across all categories).
+  static const double posterPlatformFeeFlat = 12.0;
 
-  /// Per-task poster commission / platform fee rate (20% for all categories including delivery, pickup, transport, moving; inclusive of GST).
-  double get posterCommissionRate => 0.20;
+  /// Per-task helper platform fee rate (12% for all categories, inclusive of GST).
+  double get commissionRate => platformCommission;
 
-  /// Poster's platform fee:
-  /// - Groceries: fixed ₹12 incl. GST
-  /// - Repair categories: fixed ₹20 incl. GST
-  /// - All other categories: 20% of budget
-  double get posterFee {
-    if (isGroceryCategory(category)) return 12.0;
-    if (isRepairCategory(category)) return 20.0;
-    return budget * posterCommissionRate;
-  }
+  /// Poster percentage commission rate (0% — replaced by flat ₹12 platform fee).
+  double get posterCommissionRate => 0.0;
+
+  /// Poster's platform fee: flat ₹12 inclusive of GST across all categories.
+  double get posterFee => posterPlatformFeeFlat;
 
   /// Total base task value before helper commission: budget + service charge.
   double get totalTaskValue => budget + (serviceCharge ?? 0);
 
-  /// Total amount the poster pays: budget + distance service charge + 20% platform fee.
+  /// Total amount the poster pays: budget + distance service charge + ₹12 platform fee.
   double get totalPosterCost => totalTaskValue + posterFee;
 
   /// Legacy alias for total poster payment amount.
@@ -527,12 +523,8 @@ class Task {
         return 'child_care';
       case 'eldercare':
         return 'elder_care';
-      case 'errand':
-        return 'errands';
       case 'grocery':
         return 'groceries';
-      case 'queuestanding':
-        return 'queue_standing';
       case 'dataentry':
         return 'data_entry';
       case 'businessadmin':
@@ -583,15 +575,12 @@ class Task {
       case 'cleaning':
         return 300.0;
 
-      // 3. Shopping, Errands & On-Demand
+      // 3. Shopping & Groceries
       case 'groceries':
       case 'grocery':
         return 50.0;
       case 'shopping':
         return 150.0;
-      case 'errands':
-      case 'queue_standing':
-        return 200.0;
       case 'event_help':
         return 400.0;
       case 'catering':
@@ -774,7 +763,7 @@ class Task {
       shortUnitHint: 'From ₹800 · /page or /hr',
       separateCostsTitle: 'Domain & Hosting Separate',
       separateCostsDescription:
-          'Domain registration (~₹900/yr), Hosting/VPS & paid APIs are paid directly by you (excluded from budget & 20% fee).',
+          'Domain registration (~₹900/yr), Hosting/VPS & paid APIs are paid directly by you (excluded from budget & platform fee).',
       tiers: [
         FreelancerPackageTier(
           id: 'website_pages',
@@ -1960,18 +1949,9 @@ class Task {
         baseSuggested = 400.0;
         baseMax = 900.0;
         break;
-      case 'groceries':
-        baseSuggested = 150.0;
-        baseMax = 250.0;
-        break;
       case 'shopping':
         baseSuggested = 200.0;
         baseMax = 400.0;
-        break;
-      case 'errands':
-      case 'queue_standing':
-        baseSuggested = 250.0;
-        baseMax = 450.0;
         break;
       case 'event_help':
         baseSuggested = 550.0;
@@ -2280,8 +2260,6 @@ class TaskCategory {
     TaskCategory(id: 'pet_care', label: 'Pet Care', icon: '🐾'),
     TaskCategory(id: 'child_care', label: 'Child Care', icon: '👶'),
     TaskCategory(id: 'elder_care', label: 'Elder Care', icon: '👴'),
-    TaskCategory(id: 'errands', label: 'Errands', icon: '🏃'),
-    TaskCategory(id: 'queue_standing', label: 'Queue Standing', icon: '🕐'),
     TaskCategory(id: 'event_help', label: 'Event Help', icon: '🎉'),
     TaskCategory(id: 'tech_support', label: 'Tech Support', icon: '💡'),
     TaskCategory(id: 'other', label: 'Other', icon: '📋'),
@@ -2300,7 +2278,6 @@ class TaskCategory {
     'drawing',
     'elder_care',
     'electrician',
-    'errands',
     'event_help',
     'freelancer',
     'gardening',
@@ -2314,7 +2291,6 @@ class TaskCategory {
     'pet_care',
     'photography',
     'plumbing',
-    'queue_standing',
     'shopping',
     'tech_support',
     'tutoring',
@@ -2523,7 +2499,7 @@ class TaskCategoryGroup {
     TaskCategoryGroup(
       label: 'Grocery & Shopping',
       icon: '🛒',
-      categoryIds: ['shopping', 'groceries', 'errands', 'queue_standing'],
+      categoryIds: ['shopping', 'groceries'],
     ),
     TaskCategoryGroup(
       label: 'Professional',

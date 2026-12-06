@@ -112,6 +112,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     // triggers '!keyReservation.contains(key)' when the tab is already mounted.
     // task_expired: notification already marked read by caller — no navigation.
     if (type == 'task_expired') return;
+    if (type == 'task_final_completed_poster') {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) context.go('/home');
+      });
+      return;
+    }
     const noTaskTypes = {'task_cancelled_confirmation'};
     if (noTaskTypes.contains(type)) {
       // Defer until the current frame (markRead notifyListeners) is done.
@@ -211,16 +217,27 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           body: notif.isLoading
               ? const Center(child: CircularProgressIndicator())
               : notifications.isEmpty
-                  ? const Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.notifications_none,
-                              size: 64, color: AppColors.grayLight),
-                          SizedBox(height: 12),
-                          Text('No notifications',
-                              style: TextStyle(color: AppColors.gray)),
-                        ],
+                  ? RefreshIndicator(
+                      onRefresh: () => notif.fetchNotifications(),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) => SingleChildScrollView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                            child: const Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.notifications_none,
+                                      size: 64, color: AppColors.grayLight),
+                                  SizedBox(height: 12),
+                                  Text('No notifications',
+                                      style: TextStyle(color: AppColors.gray)),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
                     )
                   : RefreshIndicator(
@@ -243,6 +260,16 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                 _navigateForNotification(context, n);
                               }
                             },
+                            onLongPress: () {
+                              if (!_selectionMode) {
+                                setState(() {
+                                  _selectionMode = true;
+                                  _selectedIds.add(n.id);
+                                });
+                              } else {
+                                _toggleSelection(n.id);
+                              }
+                            },
                           );
                         },
                       ),
@@ -258,18 +285,21 @@ class _NotificationTile extends StatelessWidget {
   final bool selectionMode;
   final bool isSelected;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   const _NotificationTile({
     required this.notification,
     this.selectionMode = false,
     this.isSelected = false,
     required this.onTap,
+    this.onLongPress,
   });
 
   @override
   Widget build(BuildContext context) {
     return ListTile(
       onTap: onTap,
+      onLongPress: onLongPress,
       leading: selectionMode
           ? Checkbox(
               value: isSelected,

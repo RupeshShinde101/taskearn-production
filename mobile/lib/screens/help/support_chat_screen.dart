@@ -165,7 +165,6 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
   bool _sending = false;
   String? _ticketId;
   String _ticketStatus = 'in_progress';
-  String _assignedAgent = 'Support Member';
   Timer? _pollTimer;
 
   static const String _storageKeyPrefix = 'support_chat_history_';
@@ -256,7 +255,6 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
             setState(() {
               _ticketId = t['id']?.toString();
               _ticketStatus = t['status']?.toString() ?? 'in_progress';
-              _assignedAgent = t['assigned_to']?.toString() ?? 'Support Member';
             });
             StorageService.setString('${_userStorageKey}_ticket_id', _ticketId!);
             _syncServerMessages(t['messages'] as List? ?? []);
@@ -284,7 +282,6 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
           if (createRes['ticket'] is Map) {
             final t = createRes['ticket'] as Map<String, dynamic>;
             _ticketStatus = t['status']?.toString() ?? 'in_progress';
-            _assignedAgent = t['assigned_to']?.toString() ?? 'Support Member';
           }
         });
         StorageService.setString('${_userStorageKey}_ticket_id', _ticketId!);
@@ -349,9 +346,6 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
         if (res['status'] != null) {
           setState(() {
             _ticketStatus = res['status'].toString();
-            if (res['assigned_to'] != null) {
-              _assignedAgent = res['assigned_to'].toString();
-            }
           });
         }
         final msgs = res['messages'] as List? ?? [];
@@ -788,10 +782,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
             ),
             const SizedBox(height: 14),
             _infoRow('Ticket ID', '#${_ticketId ?? "Pending"}'),
-            _infoRow('Status', _ticketStatus.toUpperCase()),
-            _infoRow('Assigned Support', _assignedAgent),
             _infoRow('Channel', 'In-App Live Chat'),
-            _infoRow('Admin Desk', 'C:\\Users\\admin\\Desktop\\WorkmateAdmin'),
             const SizedBox(height: 16),
             SizedBox(
               width: double.infinity,

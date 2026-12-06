@@ -111,15 +111,6 @@ class _FaqScreenState extends State<FaqScreen> {
                 color: Color(0xFF0F172A),
               ),
             ),
-            const SizedBox(height: 6),
-            const Text(
-              'Our team is here 24/7 to help you with any issue',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 14,
-                color: Color(0xFF64748B),
-              ),
-            ),
             const SizedBox(height: 24),
 
             // 2 Large Action Cards (Email & Chat as shown in user wireframe)
@@ -172,17 +163,6 @@ class _FaqScreenState extends State<FaqScreen> {
                               fontWeight: FontWeight.w700,
                               color: Color(0xFF0F172A),
                             ),
-                          ),
-                          const SizedBox(height: 4),
-                          const Text(
-                            'info@workmate4u.com',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: Color(0xFF64748B),
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                           ),
                         ],
                       ),
@@ -237,15 +217,6 @@ class _FaqScreenState extends State<FaqScreen> {
                               fontSize: 16,
                               fontWeight: FontWeight.w700,
                               color: Color(0xFF0F172A),
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          const Text(
-                            'Live 24/7 Agent',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: Color(0xFF64748B),
                             ),
                           ),
                         ],
@@ -507,17 +478,10 @@ class _FaqScreenState extends State<FaqScreen> {
                                   ),
                                 ),
 
-                                // Answer Content (displayed on dropdown expand per wireframe image 3)
+                                // Answer Content (displayed inline in dropdown without a nested card)
                                 if (isQuestionExpanded)
-                                  Container(
-                                    width: double.infinity,
-                                    margin: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                                    padding: const EdgeInsets.all(14),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFF8FAFC),
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                                    ),
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
                                     child: Text(
                                       item.answer,
                                       style: const TextStyle(

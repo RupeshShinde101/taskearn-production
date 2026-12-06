@@ -72,6 +72,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/
+    - assets/images/items/
     - assets/images/subcats/
     - assets/animations/
     - assets/icons/

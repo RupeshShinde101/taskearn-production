@@ -1,0 +1,1003 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+import '../../../core/services/partner_api_service.dart';
+import '../../../providers/auth_provider.dart';
+import '../../../services/storage_service.dart';
+import '../../../theme/app_theme.dart';
+import 'partner_onboarding_helpers.dart';
+
+/// Store Step 2: Store Owner Name, Store Name, GST Toggle ON/OFF, Address + Pincode,
+/// GPS location, and Business Proof (Live Photo of Store & Owner Together).
+class PartnerStoreDetailsScreen extends StatefulWidget {
+  final String storeCategory;
+
+  const PartnerStoreDetailsScreen({
+    super.key,
+    required this.storeCategory,
+  });
+
+  @override
+  State<PartnerStoreDetailsScreen> createState() =>
+      _PartnerStoreDetailsScreenState();
+}
+
+class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _ownerNameCtrl;
+  final _storeNameCtrl = TextEditingController();
+  final _gstNumberCtrl = TextEditingController();
+  final _addressCtrl = TextEditingController();
+  final _pincodeCtrl = TextEditingController();
+
+  bool _gstEnabled = false;
+  double _gstRate = 5.0;
+  double _lat = 18.5204;
+  double _lng = 73.8567;
+  bool _locating = false;
+  CapturedImageResult? _storeOwnerPhoto;
+
+  @override
+  void initState() {
+    super.initState();
+    final user = context.read<AuthProvider>().user;
+    _ownerNameCtrl = TextEditingController(text: user?.name ?? '');
+    _addressCtrl.text =
+        user?.partnerAddress ?? StorageService.getString('partner_setup_address') ?? '';
+    _pincodeCtrl.text =
+        user?.partnerPincode ?? StorageService.getString('partner_setup_pincode') ?? '';
+    _fetchGps();
+  }
+
+  @override
+  void dispose() {
+    _ownerNameCtrl.dispose();
+    _storeNameCtrl.dispose();
+    _gstNumberCtrl.dispose();
+    _addressCtrl.dispose();
+    _pincodeCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _fetchGps() async {
+    setState(() => _locating = true);
+    try {
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.whileInUse ||
+          perm == LocationPermission.always) {
+        final pos = await Geolocator.getCurrentPosition(
+          desiredAccuracy: LocationAccuracy.high,
+        );
+        if (mounted) {
+          setState(() {
+            _lat = pos.latitude;
+            _lng = pos.longitude;
+          });
+        }
+      }
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _locating = false);
+    }
+  }
+
+  Future<void> _captureStoreOwnerPhoto() async {
+    final res = await captureLivePhoto(context, frontCamera: false);
+    if (res != null && mounted) {
+      setState(() => _storeOwnerPhoto = res);
+    }
+  }
+
+  Future<void> _onContinue() async {
+    if (!_formKey.currentState!.validate()) return;
+    if (_storeOwnerPhoto == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Please take a live business proof photo of your Store and Owner together.'),
+          backgroundColor: OnboardingPalette.danger,
+        ),
+      );
+      return;
+    }
+
+    await PartnerApiService.saveLocalPartnerState(
+      category: 'store',
+      subcategory: widget.storeCategory,
+      step: 'store_catalog',
+      address: _addressCtrl.text.trim(),
+      pincode: _pincodeCtrl.text.trim(),
+    );
+
+    if (!mounted) return;
+    final auth = context.read<AuthProvider>();
+    final user = auth.user;
+    final kycSt = (user?.kycStatus ?? 'none').toLowerCase();
+    final needsKyc = kycSt != 'verified' &&
+        kycSt != 'approved' &&
+        kycSt != 'pending';
+
+    if (needsKyc) {
+      // KycScreen calls GoRouter's context.pop(), so push it via GoRouter!
+      await context.push('/kyc');
+      if (!mounted) return;
+      await auth.refreshUser();
+      final updatedKyc = (auth.user?.kycStatus ?? 'none').toLowerCase();
+      if (updatedKyc == 'none' || updatedKyc == 'rejected') {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Please complete User KYC to continue store setup.'),
+              backgroundColor: OnboardingPalette.danger,
+            ),
+          );
+        }
+        return;
+      }
+    }
+
+    if (!mounted) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PartnerStoreCatalogScreen(
+          storeCategory: widget.storeCategory,
+          ownerName: _ownerNameCtrl.text.trim(),
+          storeName: _storeNameCtrl.text.trim(),
+          gstEnabled: _gstEnabled,
+          gstNumber:
+              _gstEnabled ? _gstNumberCtrl.text.trim().toUpperCase() : null,
+          gstRate: _gstEnabled ? _gstRate : 0.0,
+          address: _addressCtrl.text.trim(),
+          pincode: _pincodeCtrl.text.trim(),
+          lat: _lat,
+          lng: _lng,
+          storeOwnerPhotoDataUri: _storeOwnerPhoto!.dataUri,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final catTitle = formatPartnerSubcategoryLabel(widget.storeCategory);
+
+    return Theme(
+      data: OnboardingPalette.themeOverlay(context),
+      child: Scaffold(
+        backgroundColor: OnboardingPalette.bg,
+        appBar: AppBar(
+          backgroundColor: OnboardingPalette.bg,
+          title: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text('$catTitle Setup'),
+          ),
+        ),
+        body: Form(
+          key: _formKey,
+          child: Column(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(18, 10, 18, 28),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: OnboardingPalette.card,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                              color: OnboardingPalette.black, width: 1.4),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.storefront_outlined,
+                                color: OnboardingPalette.black),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                '$catTitle • Next: User KYC → Catalog',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: OnboardingPalette.black,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      TextFormField(
+                        controller: _ownerNameCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Business Owner Name *',
+                          prefixIcon: Icon(Icons.person_outline_rounded),
+                        ),
+                        validator: (v) => (v == null || v.trim().length < 2)
+                            ? 'Enter business owner name'
+                            : null,
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _storeNameCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Store / Business Name *',
+                          hintText: 'e.g., FreshMart Super Kirana',
+                          prefixIcon: Icon(Icons.store_mall_directory_outlined),
+                        ),
+                        validator: (v) => (v == null || v.trim().length < 2)
+                            ? 'Enter store name'
+                            : null,
+                      ),
+                      const SizedBox(height: 14),
+
+                      // GST Toggle Card
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: OnboardingPalette.card,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: _gstEnabled
+                                ? OnboardingPalette.black
+                                : OnboardingPalette.border,
+                            width: _gstEnabled ? 1.8 : 1.2,
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            SwitchListTile.adaptive(
+                              activeThumbColor: OnboardingPalette.black,
+                              contentPadding: EdgeInsets.zero,
+                              value: _gstEnabled,
+                              onChanged: (v) => setState(() => _gstEnabled = v),
+                              title: const Text(
+                                'GST Registered Business',
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: OnboardingPalette.black,
+                                ),
+                              ),
+                              subtitle: Text(
+                                _gstEnabled
+                                    ? 'GST will be added to your store prices.'
+                                    : 'Off — skip GST number.',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: OnboardingPalette.subInk,
+                                ),
+                              ),
+                            ),
+                            if (_gstEnabled) ...[
+                              const SizedBox(height: 10),
+                              TextFormField(
+                                controller: _gstNumberCtrl,
+                                textCapitalization:
+                                    TextCapitalization.characters,
+                                maxLength: 15,
+                                decoration: const InputDecoration(
+                                  labelText: '15-Digit GSTIN Number *',
+                                  hintText: 'e.g., 27AABCU9603R1ZM',
+                                ),
+                                validator: (v) {
+                                  if (!_gstEnabled) return null;
+                                  if (v == null || v.trim().length != 15) {
+                                    return 'Enter valid 15-character GSTIN';
+                                  }
+                                  return null;
+                                },
+                              ),
+                              const SizedBox(height: 8),
+                              DropdownButtonFormField<double>(
+                                initialValue: _gstRate,
+                                decoration: const InputDecoration(
+                                  labelText: 'Applicable GST Slab (%)',
+                                ),
+                                items: const [
+                                  DropdownMenuItem(
+                                      value: 5.0, child: Text('5% GST')),
+                                  DropdownMenuItem(
+                                      value: 12.0, child: Text('12% GST')),
+                                  DropdownMenuItem(
+                                      value: 18.0, child: Text('18% GST')),
+                                ],
+                                onChanged: (v) =>
+                                    setState(() => _gstRate = v ?? 5.0),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      TextFormField(
+                        controller: _addressCtrl,
+                        maxLines: 2,
+                        decoration: const InputDecoration(
+                          labelText:
+                              'Full Shop Address (Shop No, Street, Landmark) *',
+                          prefixIcon: Icon(Icons.location_on_outlined),
+                        ),
+                        validator: (v) => (v == null || v.trim().length < 8)
+                            ? 'Enter complete shop address'
+                            : null,
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: _pincodeCtrl,
+                              keyboardType: TextInputType.number,
+                              maxLength: 6,
+                              decoration: const InputDecoration(
+                                labelText: 'Pincode *',
+                                prefixIcon: Icon(Icons.pin_drop_outlined),
+                              ),
+                              validator: (v) =>
+                                  (v == null || v.trim().length != 6)
+                                      ? '6-digit pincode'
+                                      : null,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          SizedBox(
+                            height: 52,
+                            child: OutlinedButton.icon(
+                              onPressed: _locating ? null : _fetchGps,
+                              icon: _locating
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: OnboardingPalette.black),
+                                    )
+                                  : const Icon(Icons.my_location_rounded,
+                                      size: 18),
+                              label: const Text('Pin GPS'),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        'Store GPS: ${_lat.toStringAsFixed(4)}, ${_lng.toStringAsFixed(4)}',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: OnboardingPalette.subInk,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      const Text(
+                        'Business Proof: Live Photo of Store & Owner Together *',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          color: OnboardingPalette.black,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      InkWell(
+                        onTap: _captureStoreOwnerPhoto,
+                        borderRadius: BorderRadius.circular(16),
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: OnboardingPalette.card,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: _storeOwnerPhoto != null
+                                  ? OnboardingPalette.black
+                                  : OnboardingPalette.border,
+                              width: _storeOwnerPhoto != null ? 2 : 1.2,
+                            ),
+                          ),
+                          child: _storeOwnerPhoto != null
+                              ? Row(
+                                  children: [
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(12),
+                                      child: Image.file(
+                                        File(_storeOwnerPhoto!.path),
+                                        width: 76,
+                                        height: 76,
+                                        fit: BoxFit.cover,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 14),
+                                    const Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'Store + Owner Photo Captured',
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.w800,
+                                              color: OnboardingPalette.black,
+                                            ),
+                                          ),
+                                          SizedBox(height: 4),
+                                          Text(
+                                            'Tap to retake photo',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: OnboardingPalette.subInk,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const Icon(Icons.camera_alt_outlined,
+                                        color: OnboardingPalette.black),
+                                  ],
+                                )
+                              : Column(
+                                  children: [
+                                    Container(
+                                      width: 52,
+                                      height: 52,
+                                      decoration: const BoxDecoration(
+                                        color: OnboardingPalette.bg,
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: const Icon(
+                                        Icons.add_a_photo_outlined,
+                                        color: OnboardingPalette.black,
+                                        size: 26,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    const Text(
+                                      'Capture Live Store + Owner Photo',
+                                      style: TextStyle(
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: OnboardingPalette.black,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    const Text(
+                                      'Stand in front of your store & click live photo',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: OnboardingPalette.subInk,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Container(
+                padding: EdgeInsets.fromLTRB(
+                  18,
+                  12,
+                  18,
+                  MediaQuery.of(context).padding.bottom + 14,
+                ),
+                decoration: const BoxDecoration(
+                  color: OnboardingPalette.card,
+                  border: Border(
+                    top: BorderSide(color: OnboardingPalette.border, width: 1),
+                  ),
+                ),
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 54,
+                  child: ElevatedButton(
+                    onPressed: _onContinue,
+                    child: const Text('Continue to User KYC & Catalog'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Store Step 4: Category-filtered Catalog Selection with Custom Pricing & GST Preview.
+class PartnerStoreCatalogScreen extends StatefulWidget {
+  final String storeCategory;
+  final String ownerName;
+  final String storeName;
+  final bool gstEnabled;
+  final String? gstNumber;
+  final double gstRate;
+  final String address;
+  final String pincode;
+  final double lat;
+  final double lng;
+  final String storeOwnerPhotoDataUri;
+
+  const PartnerStoreCatalogScreen({
+    super.key,
+    required this.storeCategory,
+    required this.ownerName,
+    required this.storeName,
+    required this.gstEnabled,
+    this.gstNumber,
+    required this.gstRate,
+    required this.address,
+    required this.pincode,
+    required this.lat,
+    required this.lng,
+    required this.storeOwnerPhotoDataUri,
+  });
+
+  @override
+  State<PartnerStoreCatalogScreen> createState() =>
+      _PartnerStoreCatalogScreenState();
+}
+
+class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
+  bool _loading = true;
+  bool _submitting = false;
+  List<Map<String, dynamic>> _items = [];
+  final Map<int, bool> _selected = {};
+  final Map<int, TextEditingController> _priceCtrls = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCatalog();
+  }
+
+  @override
+  void dispose() {
+    for (final c in _priceCtrls.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _loadCatalog() async {
+    setState(() => _loading = true);
+    try {
+      final list = await PartnerApiService.getMasterProducts(
+        category: widget.storeCategory,
+      );
+      if (!mounted) return;
+      for (var i = 0; i < list.length; i++) {
+        final def =
+            double.tryParse(list[i]['default_price']?.toString() ?? '50') ?? 50;
+        _selected[i] = i < 5;
+        _priceCtrls[i] = TextEditingController(text: def.toStringAsFixed(0));
+      }
+      setState(() {
+        _items = list;
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _addCustomItemDialog() async {
+    final nameCtrl = TextEditingController();
+    final unitCtrl = TextEditingController(text: '1 pc');
+    final priceCtrl = TextEditingController();
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => Theme(
+        data: OnboardingPalette.themeOverlay(ctx),
+        child: AlertDialog(
+          backgroundColor: OnboardingPalette.card,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: const BorderSide(color: OnboardingPalette.border),
+          ),
+          titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+          contentPadding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+          actionsPadding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+          title: Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: OnboardingPalette.bg,
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(color: OnboardingPalette.border),
+                ),
+                child: const Icon(
+                  Icons.add_shopping_cart_rounded,
+                  color: OnboardingPalette.black,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Add Custom Item',
+                      style: TextStyle(
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w800,
+                        color: OnboardingPalette.ink,
+                      ),
+                    ),
+                    Text(
+                      'Add any extra stock or service pricing',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: OnboardingPalette.subInk,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(
+                    labelText: 'Item / Service Name *',
+                    hintText: 'e.g., Desi Cow Ghee',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: unitCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Unit',
+                          hintText: '1 kg / 1 pc',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: priceCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Price (₹) *',
+                          prefixText: '₹ ',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('Cancel'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('Add Item'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (ok == true &&
+        nameCtrl.text.trim().isNotEmpty &&
+        (double.tryParse(priceCtrl.text.trim()) ?? 0) > 0) {
+      setState(() {
+        final idx = _items.length;
+        _items.add({
+          'id': null,
+          'name': nameCtrl.text.trim(),
+          'unit':
+              unitCtrl.text.trim().isNotEmpty ? unitCtrl.text.trim() : '1 pc',
+          'default_price': double.parse(priceCtrl.text.trim()),
+        });
+        _selected[idx] = true;
+        _priceCtrls[idx] = TextEditingController(
+          text: double.parse(priceCtrl.text.trim()).toStringAsFixed(0),
+        );
+      });
+    }
+  }
+
+  Future<void> _submitStore() async {
+    final chosenProducts = <Map<String, dynamic>>[];
+    for (var i = 0; i < _items.length; i++) {
+      if (_selected[i] != true) continue;
+      final basePrice =
+          double.tryParse(_priceCtrls[i]?.text.trim() ?? '') ?? 0;
+      if (basePrice <= 0) continue;
+      chosenProducts.add({
+        if (_items[i]['id'] != null) 'masterProductId': _items[i]['id'],
+        'name': _items[i]['name'],
+        'unit': _items[i]['unit'],
+        'price': basePrice,
+        'inStock': true,
+      });
+    }
+
+    if (chosenProducts.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content:
+              Text('Select at least one catalog item with a valid price.'),
+          backgroundColor: OnboardingPalette.danger,
+        ),
+      );
+      return;
+    }
+
+    setState(() => _submitting = true);
+    showPartnerAnimatedLoading(
+      context,
+      title: 'Submitting Store & Catalog…',
+      subtitle: 'Sending business proof, KYC & catalog for 24h verification',
+    );
+
+    try {
+      await PartnerApiService.createStore(
+        ownerName: widget.ownerName,
+        storeName: widget.storeName,
+        category: widget.storeCategory,
+        address: widget.address,
+        pincode: widget.pincode,
+        lat: widget.lat,
+        lng: widget.lng,
+        gstEnabled: widget.gstEnabled,
+        gstNumber: widget.gstNumber,
+        gstRate: widget.gstRate,
+        storeOwnerPhoto: widget.storeOwnerPhotoDataUri,
+        products: chosenProducts,
+      );
+      if (mounted) {
+        await context.read<AuthProvider>().refreshUser();
+      }
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      setState(() => _submitting = false);
+
+      Navigator.of(context).popUntil((r) => r.isFirst);
+      if (mounted) {
+        context.go('/partner-verification-pending', extra: 'Store Partner');
+      }
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      setState(() => _submitting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Store submission failed: $e'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final catTitle = formatPartnerSubcategoryLabel(widget.storeCategory);
+
+    return Theme(
+      data: OnboardingPalette.themeOverlay(context),
+      child: Scaffold(
+        backgroundColor: OnboardingPalette.bg,
+        appBar: AppBar(
+          backgroundColor: OnboardingPalette.bg,
+          title: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text('$catTitle Catalog'),
+          ),
+          actions: [
+            TextButton.icon(
+              onPressed: _addCustomItemDialog,
+              icon: const Icon(Icons.add_rounded,
+                  size: 18, color: OnboardingPalette.black),
+              label: const Text('Custom',
+                  style: TextStyle(
+                      color: OnboardingPalette.black,
+                      fontWeight: FontWeight.w800)),
+            ),
+          ],
+        ),
+        body: Column(
+          children: [
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(18, 8, 18, 6),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: OnboardingPalette.card,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: OnboardingPalette.black, width: 1.2),
+              ),
+              child: Text(
+                widget.gstEnabled
+                    ? 'Select items & set base prices. +${widget.gstRate.toStringAsFixed(0)}% GST (${widget.gstNumber}) applies at checkout.'
+                    : 'Select items available in your $catTitle and set your selling price.',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: OnboardingPalette.ink,
+                ),
+              ),
+            ),
+            Expanded(
+              child: _loading
+                  ? const Center(
+                      child: CircularProgressIndicator(
+                          color: OnboardingPalette.black))
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
+                      itemCount: _items.length,
+                      itemBuilder: (_, i) {
+                        final item = _items[i];
+                        final checked = _selected[i] == true;
+                        final ctrl = _priceCtrls[i]!;
+                        final baseVal =
+                            double.tryParse(ctrl.text.trim()) ?? 0;
+                        final withGst = widget.gstEnabled
+                            ? baseVal * (1 + widget.gstRate / 100.0)
+                            : baseVal;
+
+                        final assetPath = productAssetForStoreCategory(
+                          widget.storeCategory,
+                          item,
+                        );
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: OnboardingPalette.card,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: checked
+                                  ? OnboardingPalette.black
+                                  : OnboardingPalette.border,
+                              width: checked ? 1.8 : 1.1,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Checkbox(
+                                value: checked,
+                                activeColor: OnboardingPalette.black,
+                                onChanged: (v) => setState(
+                                    () => _selected[i] = v == true),
+                              ),
+                              if (assetPath != null) ...[
+                                Container(
+                                  width: 44,
+                                  height: 44,
+                                  decoration: BoxDecoration(
+                                    color: OnboardingPalette.bg,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                        color: OnboardingPalette.border),
+                                  ),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(9),
+                                    child: Image.asset(
+                                      assetPath,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, __, ___) => const Icon(
+                                        Icons.inventory_2_outlined,
+                                        color: OnboardingPalette.black,
+                                        size: 22,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                              ],
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      item['name'].toString(),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: OnboardingPalette.ink,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Unit: ${item['unit']}${widget.gstEnabled ? ' • Incl. GST: ₹${withGst.toStringAsFixed(2)}' : ''}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        color: OnboardingPalette.subInk,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              SizedBox(
+                                width: 84,
+                                child: TextField(
+                                  controller: ctrl,
+                                  keyboardType: TextInputType.number,
+                                  onChanged: (_) => setState(() {}),
+                                  decoration: const InputDecoration(
+                                    prefixText: '₹',
+                                    isDense: true,
+                                    contentPadding: EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 8),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            Container(
+              padding: EdgeInsets.fromLTRB(
+                18,
+                12,
+                18,
+                MediaQuery.of(context).padding.bottom + 14,
+              ),
+              decoration: const BoxDecoration(
+                color: OnboardingPalette.card,
+                border: Border(
+                  top: BorderSide(color: OnboardingPalette.border, width: 1),
+                ),
+              ),
+              child: SizedBox(
+                width: double.infinity,
+                height: 54,
+                child: ElevatedButton(
+                  onPressed: _submitting ? null : _submitStore,
+                  child: const Text('Submit Store & Catalog'),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

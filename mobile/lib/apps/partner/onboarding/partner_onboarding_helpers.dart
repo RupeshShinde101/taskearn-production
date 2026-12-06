@@ -1,0 +1,1078 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:permission_handler/permission_handler.dart';
+import '../../../widgets/document_camera_screen.dart';
+
+/// Shared Editorial #6395EE & #F2F0EF Design Tokens for Partner Onboarding
+class OnboardingPalette {
+  OnboardingPalette._();
+
+  static const Color bg = Color(0xFFF2F0EF);
+  static const Color card = Color(0xFFFFFFFF);
+  static const Color black = Color(0xFF6395EE);
+  static const Color ink = Color(0xFF2B2826);
+  static const Color subInk = Color(0xFF475569);
+  static const Color border = Color(0xFFD6D3D1);
+  static const Color softFill = Color(0xFFE7E4E2);
+  static const Color success = Color(0xFF15803D);
+  static const Color danger = Color(0xFFB91C1C);
+
+  static ThemeData themeOverlay(BuildContext context) {
+    final base = Theme.of(context);
+    return base.copyWith(
+      scaffoldBackgroundColor: bg,
+      colorScheme: base.colorScheme.copyWith(
+        primary: black,
+        onPrimary: Colors.white,
+        surface: card,
+        onSurface: ink,
+      ),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: bg,
+        foregroundColor: black,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        centerTitle: false,
+        titleTextStyle: TextStyle(
+          color: black,
+          fontSize: 18,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -0.3,
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: card,
+        labelStyle: const TextStyle(
+          color: subInk,
+          fontSize: 13.5,
+          fontWeight: FontWeight.w600,
+        ),
+        hintStyle: const TextStyle(
+          color: Color(0xFF9CA3AF),
+          fontSize: 13.5,
+        ),
+        prefixIconColor: black,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: border, width: 1.2),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: border, width: 1.2),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: black, width: 2),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: danger, width: 1.4),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: danger, width: 2),
+        ),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: black,
+          foregroundColor: Colors.white,
+          disabledBackgroundColor: const Color(0xFFA1A1AA),
+          disabledForegroundColor: Colors.white,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          textStyle: const TextStyle(
+            fontSize: 15.5,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.1,
+          ),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: black,
+          side: const BorderSide(color: black, width: 1.5),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          textStyle: const TextStyle(
+            fontSize: 14.5,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class PartnerSubOption {
+  final String id;
+  final String label;
+  final String subtitle;
+  final IconData icon;
+
+  const PartnerSubOption({
+    required this.id,
+    required this.label,
+    required this.subtitle,
+    required this.icon,
+  });
+}
+
+const List<PartnerSubOption> kStoreBusinessTypes = [
+  PartnerSubOption(
+    id: 'grocery',
+    label: 'Grocery / Kirana',
+    subtitle: 'Daily essentials, staples & packaged foods',
+    icon: Icons.shopping_basket_outlined,
+  ),
+  PartnerSubOption(
+    id: 'vegetable_shop',
+    label: 'Vegetable & Fruit Shop',
+    subtitle: 'Fresh farm vegetables, greens & fruits',
+    icon: Icons.eco_outlined,
+  ),
+  PartnerSubOption(
+    id: 'dairy',
+    label: 'Dairy & Milk Parlour',
+    subtitle: 'Milk, paneer, curd, ghee & butter',
+    icon: Icons.local_drink_outlined,
+  ),
+  PartnerSubOption(
+    id: 'clothing',
+    label: 'Clothing & Apparel',
+    subtitle: 'Men, women & kids garments',
+    icon: Icons.checkroom_outlined,
+  ),
+  PartnerSubOption(
+    id: 'garage',
+    label: 'Garage & Vehicle Services',
+    subtitle: '2W/4W servicing, oil change & repairs',
+    icon: Icons.car_repair_outlined,
+  ),
+];
+
+const List<PartnerSubOption> kHomeServiceTypes = [
+  PartnerSubOption(
+    id: 'cooking',
+    label: 'Cooking',
+    subtitle: 'Daily meal prep & home chef services',
+    icon: Icons.soup_kitchen_outlined,
+  ),
+  PartnerSubOption(
+    id: 'cleaning',
+    label: 'Cleaning',
+    subtitle: 'Home, kitchen & deep cleaning',
+    icon: Icons.cleaning_services_outlined,
+  ),
+  PartnerSubOption(
+    id: 'laundry',
+    label: 'Laundry',
+    subtitle: 'Washing, ironing & garment care',
+    icon: Icons.local_laundry_service_outlined,
+  ),
+  PartnerSubOption(
+    id: 'gardening',
+    label: 'Gardening',
+    subtitle: 'Plant care & garden upkeep',
+    icon: Icons.yard_outlined,
+  ),
+  PartnerSubOption(
+    id: 'beauty',
+    label: 'Beauty',
+    subtitle: 'At-home salon & grooming',
+    icon: Icons.face_retouching_natural_outlined,
+  ),
+];
+
+const List<PartnerSubOption> kRepairServiceTypes = [
+  PartnerSubOption(
+    id: 'electrician',
+    label: 'Electrician',
+    subtitle: 'Wiring, switches, fans & lighting',
+    icon: Icons.electrical_services_outlined,
+  ),
+  PartnerSubOption(
+    id: 'plumbing',
+    label: 'Plumbing',
+    subtitle: 'Leaks, taps, pipes & fittings',
+    icon: Icons.plumbing_outlined,
+  ),
+  PartnerSubOption(
+    id: 'carpentry',
+    label: 'Carpentry',
+    subtitle: 'Furniture repair, doors & woodwork',
+    icon: Icons.carpenter_outlined,
+  ),
+  PartnerSubOption(
+    id: 'painting',
+    label: 'Painting',
+    subtitle: 'Interior & exterior wall painting',
+    icon: Icons.format_paint_outlined,
+  ),
+  PartnerSubOption(
+    id: 'vehicle',
+    label: 'Vehicle Repair',
+    subtitle: 'On-spot 2-wheeler & car repair',
+    icon: Icons.build_circle_outlined,
+  ),
+];
+
+String formatPartnerCategoryTitle(String? category) {
+  switch ((category ?? '').toLowerCase()) {
+    case 'store':
+      return 'Store Partner';
+    case 'repair':
+      return 'Repair Partner';
+    case 'home':
+      return 'Home Service Partner';
+    case 'delivery':
+      return 'Delivery Partner';
+    default:
+      return 'Partner';
+  }
+}
+
+/// Returns the accurate item-specific asset path for catalog items
+/// in visual store categories (`grocery`, `vegetable_shop`, `dairy`, `clothing`).
+/// Returns `null` for `garage` or custom items without a specific image match.
+String? productAssetForStoreCategory(
+  String? storeCategory, [
+  Map<String, dynamic>? item,
+]) {
+  final cat = (storeCategory ?? '').toLowerCase();
+  if (cat == 'garage') return null;
+
+  final name = (item?['name'] ?? '').toString().toLowerCase();
+  if (name.contains('tomato')) return 'assets/images/items/item_tomatoes.png';
+  if (name.contains('onion')) return 'assets/images/items/item_onions.png';
+  if (name.contains('potato')) return 'assets/images/items/item_potatoes.png';
+  if (name.contains('spinach') || name.contains('palak')) {
+    return 'assets/images/items/item_spinach.png';
+  }
+  if (name.contains('banana')) return 'assets/images/items/item_bananas.png';
+  if (name.contains('apple')) return 'assets/images/items/item_apples.png';
+  if (name.contains('pomegranate') || name.contains('anar')) {
+    return 'assets/images/items/item_pomegranate.png';
+  }
+  if (name.contains('chaas') ||
+      name.contains('buttermilk') ||
+      name.contains('lassi')) {
+    return 'assets/images/items/item_chaas.png';
+  }
+  if (name.contains('paneer')) return 'assets/images/items/item_paneer.png';
+  if (name.contains('curd') || name.contains('dahi')) {
+    return 'assets/images/items/item_curd.png';
+  }
+  if (name.contains('butter')) return 'assets/images/items/item_butter.png';
+  if (name.contains('ghee')) return 'assets/images/items/item_ghee.png';
+  if (name.contains('cheese')) return 'assets/images/items/item_cheese.png';
+  if (name.contains('milk')) return 'assets/images/items/item_milk.png';
+  if (name.contains('atta') || name.contains('wheat') || name.contains('flour')) {
+    return 'assets/images/items/item_atta.png';
+  }
+  if (name.contains('oil')) return 'assets/images/items/item_oil.png';
+  if (name.contains('sugar')) return 'assets/images/items/item_sugar.png';
+  if (name.contains('salt')) return 'assets/images/items/item_salt.png';
+  if (name.contains('rice') || name.contains('basmati')) {
+    return 'assets/images/items/item_rice.png';
+  }
+  if (name.contains('moong')) return 'assets/images/items/item_moong_dal.png';
+  if (name.contains('toor') || name.contains('dal') || name.contains('lentil')) {
+    return 'assets/images/items/item_toor_dal.png';
+  }
+  if (name.contains('spice') ||
+      name.contains('turmeric') ||
+      name.contains('chilli') ||
+      name.contains('masala')) {
+    return 'assets/images/items/item_spices.png';
+  }
+  if (name.contains('kurti')) return 'assets/images/items/item_kurti.png';
+  if (name.contains('dupatta') || name.contains('scarf')) {
+    return 'assets/images/items/item_dupatta.png';
+  }
+  if (name.contains('jeans') || name.contains('denim')) {
+    return 'assets/images/items/item_jeans.png';
+  }
+  if (name.contains('hoodie') ||
+      name.contains('sweatshirt') ||
+      name.contains('jogger') ||
+      name.contains('track') ||
+      name.contains('kids')) {
+    return 'assets/images/items/item_hoodie.png';
+  }
+  if (name.contains('sock')) return 'assets/images/items/item_socks.png';
+  if (name.contains('shirt')) return 'assets/images/items/item_shirt.png';
+
+  final explicit = item?['image_asset']?.toString();
+  if (explicit != null && explicit.isNotEmpty) return explicit;
+  return null;
+}
+
+String formatPartnerSubcategoryLabel(String? sub) {
+  if (sub == null || sub.isEmpty) return '';
+  for (final list in [
+    kStoreBusinessTypes,
+    kHomeServiceTypes,
+    kRepairServiceTypes
+  ]) {
+    for (final opt in list) {
+      if (opt.id == sub.toLowerCase()) return opt.label;
+    }
+  }
+  switch (sub.toLowerCase()) {
+    case 'bike':
+      return 'Bike (Motorcycle)';
+    case 'scooty':
+      return 'Scooty (Scooter)';
+    case 'auto':
+    case 'rikshaw':
+      return '3 Wheeler (Auto / Rikshaw)';
+    case 'tempo':
+      return 'Tempo (Mini Truck)';
+    case 'truck':
+      return '14ft Truck';
+    case 'car':
+      return '4 Wheeler (Car)';
+    default:
+      return sub.replaceAll('_', ' ').toUpperCase();
+  }
+}
+
+class CapturedImageResult {
+  final String path;
+  final String dataUri;
+  final int sizeBytes;
+
+  const CapturedImageResult({
+    required this.path,
+    required this.dataUri,
+    required this.sizeBytes,
+  });
+}
+
+Future<bool> ensureCameraPermission(BuildContext context) async {
+  if (kIsWeb) return true;
+  final status = await Permission.camera.status;
+  if (status.isGranted) return true;
+  final req = await Permission.camera.request();
+  if (req.isGranted) return true;
+  if (!context.mounted) return false;
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: OnboardingPalette.card,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      title: const Text(
+        'Camera Permission Required',
+        style: TextStyle(fontWeight: FontWeight.w800, color: OnboardingPalette.black),
+      ),
+      content: const Text(
+        'Workmate4u Partner requires camera access to capture your live verification photo and KYC documents.',
+        style: TextStyle(color: OnboardingPalette.subInk, height: 1.45),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Cancel', style: TextStyle(color: OnboardingPalette.subInk)),
+        ),
+        ElevatedButton(
+          onPressed: () {
+            Navigator.pop(ctx);
+            openAppSettings();
+          },
+          style: ElevatedButton.styleFrom(
+            backgroundColor: OnboardingPalette.black,
+            foregroundColor: Colors.white,
+          ),
+          child: const Text('Open Settings'),
+        ),
+      ],
+    ),
+  );
+  return false;
+}
+
+Future<CapturedImageResult?> captureLivePhoto(
+  BuildContext context, {
+  bool frontCamera = true,
+}) async {
+  final ok = await ensureCameraPermission(context);
+  if (!ok || !context.mounted) return null;
+  try {
+    final picker = ImagePicker();
+    final picked = await picker.pickImage(
+      source: ImageSource.camera,
+      preferredCameraDevice:
+          frontCamera ? CameraDevice.front : CameraDevice.rear,
+      imageQuality: 65,
+      maxWidth: 960,
+    );
+    if (picked == null) return null;
+    final bytes = await picked.readAsBytes();
+    final ext = picked.path.toLowerCase().endsWith('.png') ? 'png' : 'jpeg';
+    final dataUri = 'data:image/$ext;base64,${base64Encode(bytes)}';
+    return CapturedImageResult(
+      path: picked.path,
+      dataUri: dataUri,
+      sizeBytes: bytes.length,
+    );
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not open camera: $e'),
+          backgroundColor: OnboardingPalette.danger,
+        ),
+      );
+    }
+    return null;
+  }
+}
+
+Future<CapturedImageResult?> captureDocumentPhoto(
+  BuildContext context, {
+  required String title,
+  bool allowGallery = true,
+}) async {
+  ImageSource? source = ImageSource.camera;
+  if (allowGallery) {
+    source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      backgroundColor: OnboardingPalette.card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 14),
+                decoration: BoxDecoration(
+                  color: OnboardingPalette.border,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              Text(
+                'Upload $title',
+                style: const TextStyle(
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w800,
+                  color: OnboardingPalette.black,
+                ),
+              ),
+              const SizedBox(height: 10),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: OnboardingPalette.bg,
+                  child: Icon(Icons.camera_alt_outlined,
+                      color: OnboardingPalette.black),
+                ),
+                title: const Text('Capture with Camera',
+                    style: TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: const Text('Framed document capture'),
+                onTap: () => Navigator.pop(ctx, ImageSource.camera),
+              ),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: OnboardingPalette.bg,
+                  child: Icon(Icons.photo_library_outlined,
+                      color: OnboardingPalette.black),
+                ),
+                title: const Text('Choose from Gallery',
+                    style: TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: const Text('PNG or JPEG up to 2 MB'),
+                onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+  if (source == null || !context.mounted) return null;
+
+  String? chosenPath;
+  if (source == ImageSource.camera) {
+    final permOk = await ensureCameraPermission(context);
+    if (!permOk || !context.mounted) return null;
+    chosenPath = await DocumentCameraScreen.capture(
+      context,
+      documentTitle: title,
+    );
+  } else {
+    final picker = ImagePicker();
+    final picked = await picker.pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 70,
+      maxWidth: 1024,
+    );
+    if (picked != null) {
+      chosenPath = await cropDocumentToCardRatio(picked.path);
+    }
+  }
+  if (chosenPath == null) return null;
+
+  final bytes = await File(chosenPath).readAsBytes();
+  if (bytes.length > 2 * 1024 * 1024) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Image exceeds 2 MB limit. Please capture a clearer smaller image.'),
+          backgroundColor: OnboardingPalette.danger,
+        ),
+      );
+    }
+    return null;
+  }
+  final ext = chosenPath.toLowerCase().endsWith('.png') ? 'png' : 'jpeg';
+  final dataUri = 'data:image/$ext;base64,${base64Encode(bytes)}';
+  return CapturedImageResult(
+    path: chosenPath,
+    dataUri: dataUri,
+    sizeBytes: bytes.length,
+  );
+}
+
+Future<void> showPartnerAnimatedLoading(
+  BuildContext context, {
+  String title = 'Submitting Request…',
+  String subtitle = 'Securing & verifying your onboarding details',
+}) {
+  return showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    barrierColor: Colors.black.withValues(alpha: 0.55),
+    builder: (_) => PopScope(
+      canPop: false,
+      child: Center(
+        child: Material(
+          color: Colors.transparent,
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 32),
+            padding: const EdgeInsets.fromLTRB(24, 28, 24, 26),
+            decoration: BoxDecoration(
+              color: OnboardingPalette.bg,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: OnboardingPalette.black, width: 1.5),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x33000000),
+                  blurRadius: 28,
+                  offset: Offset(0, 12),
+                ),
+              ],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 64,
+                  height: 64,
+                  decoration: const BoxDecoration(
+                    color: OnboardingPalette.black,
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Padding(
+                    padding: EdgeInsets.all(16),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 3.2,
+                      valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 17.5,
+                    fontWeight: FontWeight.w900,
+                    color: OnboardingPalette.black,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  subtitle,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: OnboardingPalette.subInk,
+                    height: 1.45,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+Future<bool> showLeaveOnboardingDialog(BuildContext context) async {
+  final shouldExit = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: OnboardingPalette.bg,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+        side: const BorderSide(color: OnboardingPalette.black, width: 1.5),
+      ),
+      icon: Container(
+        width: 54,
+        height: 54,
+        decoration: const BoxDecoration(
+          color: OnboardingPalette.black,
+          shape: BoxShape.circle,
+        ),
+        child: const Icon(Icons.warning_amber_rounded,
+            color: Colors.white, size: 28),
+      ),
+      title: const Text(
+        'Leave Verification Process?',
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 17.5,
+          fontWeight: FontWeight.w900,
+          color: OnboardingPalette.ink,
+        ),
+      ),
+      content: const Text(
+        'You are leaving the setup process. Unsaved details on this step will be lost and you must complete verification before accessing Partner features.',
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 13.5,
+          color: OnboardingPalette.subInk,
+          height: 1.48,
+        ),
+      ),
+      actionsAlignment: MainAxisAlignment.center,
+      actions: [
+        OutlinedButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: OnboardingPalette.black,
+            side: const BorderSide(color: OnboardingPalette.black, width: 1.4),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          ),
+          child: const Text('Exit', style: TextStyle(fontWeight: FontWeight.w800)),
+        ),
+        const SizedBox(width: 8),
+        ElevatedButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: OnboardingPalette.black,
+            foregroundColor: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          ),
+          child: const Text('Continue',
+              style: TextStyle(fontWeight: FontWeight.w800)),
+        ),
+      ],
+    ),
+  );
+  return shouldExit == true;
+}
+
+Future<void> showPartnerGatingPopup(
+  BuildContext context, {
+  required String title,
+  required String message,
+  String primaryLabel = 'Check Status',
+  VoidCallback? onPrimary,
+}) {
+  return showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: OnboardingPalette.bg,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+        side: const BorderSide(color: OnboardingPalette.black, width: 1.4),
+      ),
+      icon: Container(
+        width: 56,
+        height: 56,
+        decoration: const BoxDecoration(
+          color: OnboardingPalette.black,
+          shape: BoxShape.circle,
+        ),
+        child: const Icon(Icons.verified_user_outlined,
+            color: Colors.white, size: 28),
+      ),
+      title: Text(
+        title,
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+          fontSize: 17.5,
+          fontWeight: FontWeight.w900,
+          color: OnboardingPalette.ink,
+        ),
+      ),
+      content: Text(
+        message,
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+          fontSize: 13.5,
+          color: OnboardingPalette.subInk,
+          height: 1.5,
+        ),
+      ),
+      actionsAlignment: MainAxisAlignment.center,
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text(
+            'Close',
+            style: TextStyle(
+              color: OnboardingPalette.subInk,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        if (onPrimary != null)
+          ElevatedButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              onPrimary();
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: OnboardingPalette.black,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: Text(primaryLabel),
+          ),
+      ],
+    ),
+  );
+}
+
+// ── Strict Indian Government ID Validators ───────────────────────────────────
+
+String _normalizeDocType(String raw) {
+  final lower = raw.trim().toLowerCase();
+  if (lower.contains('pan')) return 'pan';
+  if (lower.contains('aadhaar') || lower.contains('aadhar')) return 'aadhaar';
+  if (lower.contains('voter') || lower.contains('epic')) return 'voter_id';
+  if (lower.contains('driving') || lower == 'dl' || lower.contains('license')) {
+    return 'driving_license';
+  }
+  return lower;
+}
+
+/// Validates a 12-digit Indian Aadhaar number using UIDAI Verhoeff checksum.
+bool isValidAadhaarVerhoeff(String raw) {
+  final digits = raw.replaceAll(RegExp(r'[\s-]'), '');
+  if (!RegExp(r'^[2-9][0-9]{11}$').hasMatch(digits)) return false;
+  if (digits.split('').toSet().length <= 1) return false;
+  const d = [
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+    [1, 2, 3, 4, 0, 6, 7, 8, 9, 5],
+    [2, 3, 4, 0, 1, 7, 8, 9, 5, 6],
+    [3, 4, 0, 1, 2, 8, 9, 5, 6, 7],
+    [4, 0, 1, 2, 3, 9, 5, 6, 7, 8],
+    [5, 9, 8, 7, 6, 0, 4, 3, 2, 1],
+    [6, 5, 9, 8, 7, 1, 0, 4, 3, 2],
+    [7, 6, 5, 9, 8, 2, 1, 0, 4, 3],
+    [8, 7, 6, 5, 9, 3, 2, 1, 0, 4],
+    [9, 8, 7, 6, 5, 4, 3, 2, 1, 0],
+  ];
+  const p = [
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+    [1, 5, 7, 6, 2, 8, 3, 0, 9, 4],
+    [5, 8, 0, 3, 7, 9, 6, 1, 4, 2],
+    [8, 9, 1, 6, 0, 4, 3, 5, 2, 7],
+    [9, 4, 5, 3, 1, 2, 6, 8, 7, 0],
+    [4, 2, 8, 6, 5, 7, 3, 9, 0, 1],
+    [2, 7, 9, 3, 8, 0, 6, 4, 1, 5],
+    [7, 0, 4, 6, 9, 1, 3, 2, 5, 8],
+  ];
+  var c = 0;
+  for (var i = 0; i < digits.length; i++) {
+    final digit = int.parse(digits[digits.length - 1 - i]);
+    c = d[c][p[i % 8][digit]];
+  }
+  return c == 0;
+}
+
+/// Validates PAN, Aadhaar, Voter ID, or Driving License number strictly.
+/// Returns `null` when valid, or a clear error message explaining the mismatch.
+String? validateGovernmentIdNumber(String docType, String? rawValue) {
+  final raw = (rawValue ?? '').trim().toUpperCase();
+  if (raw.isEmpty) return 'Document number is required';
+  final clean = raw.replaceAll(RegExp(r'[\s-]+'), '');
+  final normalized = _normalizeDocType(docType);
+
+  if (normalized == 'pan') {
+    if (RegExp(r'^\d{12}$').hasMatch(clean)) {
+      return 'Aadhaar number entered in PAN field. Select Aadhaar or enter 10-char PAN (e.g. ABCDE1234F).';
+    }
+    if (!RegExp(r'^[A-Z]{5}[0-9]{4}[A-Z]$').hasMatch(clean)) {
+      return 'Invalid PAN format. Expected 5 letters + 4 digits + 1 letter (e.g. ABCDE1234F).';
+    }
+    return null;
+  }
+
+  if (normalized == 'aadhaar') {
+    if (RegExp(r'^[A-Z]{5}[0-9]{4}[A-Z]$').hasMatch(clean)) {
+      return 'PAN number entered in Aadhaar field. Select PAN Card or enter 12-digit Aadhaar.';
+    }
+    if (!RegExp(r'^\d{12}$').hasMatch(clean)) {
+      return 'Aadhaar must be exactly 12 digits.';
+    }
+    if (!isValidAadhaarVerhoeff(clean)) {
+      return 'Invalid Aadhaar number (UIDAI checksum check failed).';
+    }
+    return null;
+  }
+
+  if (normalized == 'voter_id') {
+    if (!RegExp(r'^[A-Z]{2,3}[0-9]{7}$').hasMatch(clean)) {
+      return 'Invalid Voter ID format (e.g. ABC1234567).';
+    }
+    return null;
+  }
+
+  if (normalized == 'driving_license') {
+    if (!RegExp(r'^[A-Z]{2}[0-9]{2}[0-9A-Z]{6,13}$').hasMatch(clean)) {
+      return 'Invalid Driving License format (e.g. MH1220210012345).';
+    }
+    return null;
+  }
+
+  if (clean.length < 6) {
+    return 'Enter a valid document number (min 6 characters).';
+  }
+  return null;
+}
+
+/// Validates an optional alternate mobile number without accepting fake placeholders.
+String? validateAlternateMobile(String? rawValue, {String? primaryPhone}) {
+  final trimmed = (rawValue ?? '').trim();
+  if (trimmed.isEmpty) return null;
+  var digits = trimmed.replaceAll(RegExp(r'\D'), '');
+  if (digits.length == 12 && digits.startsWith('91')) {
+    digits = digits.substring(2);
+  }
+  if (!RegExp(r'^[6-9]\d{9}$').hasMatch(digits)) {
+    return 'Enter a valid 10-digit Indian mobile number';
+  }
+  if (digits == '9000000000' ||
+      digits == '9999999999' ||
+      digits.split('').toSet().length <= 2) {
+    return 'Please enter a real alternate phone number (or leave blank)';
+  }
+  if (primaryPhone != null) {
+    var primaryDigits = primaryPhone.replaceAll(RegExp(r'\D'), '');
+    if (primaryDigits.length == 12 && primaryDigits.startsWith('91')) {
+      primaryDigits = primaryDigits.substring(2);
+    }
+    if (primaryDigits.isNotEmpty && digits == primaryDigits) {
+      return 'Alternate mobile must differ from primary number';
+    }
+  }
+  return null;
+}
+
+/// Reusable collapsible card dropdown styled like Vehicle Verification sections.
+class OnboardingCollapsibleCard extends StatefulWidget {
+  final String title;
+  final String? subtitle;
+  final IconData icon;
+  final String? badgeText;
+  final bool badgeOk;
+  final bool initiallyExpanded;
+  final Widget child;
+
+  const OnboardingCollapsibleCard({
+    super.key,
+    required this.title,
+    required this.icon,
+    required this.child,
+    this.subtitle,
+    this.badgeText,
+    this.badgeOk = false,
+    this.initiallyExpanded = true,
+  });
+
+  @override
+  State<OnboardingCollapsibleCard> createState() =>
+      _OnboardingCollapsibleCardState();
+}
+
+class _OnboardingCollapsibleCardState extends State<OnboardingCollapsibleCard> {
+  late bool _expanded;
+
+  @override
+  void initState() {
+    super.initState();
+    _expanded = widget.initiallyExpanded;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: OnboardingPalette.card,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: _expanded
+              ? OnboardingPalette.black.withValues(alpha: 0.45)
+              : OnboardingPalette.border,
+          width: _expanded ? 1.5 : 1.1,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          InkWell(
+            onTap: () => setState(() => _expanded = !_expanded),
+            borderRadius: BorderRadius.vertical(
+              top: const Radius.circular(17),
+              bottom: Radius.circular(_expanded ? 0 : 17),
+            ),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+              decoration: BoxDecoration(
+                color: _expanded
+                    ? OnboardingPalette.black.withValues(alpha: 0.06)
+                    : OnboardingPalette.card,
+                borderRadius: BorderRadius.vertical(
+                  top: const Radius.circular(17),
+                  bottom: Radius.circular(_expanded ? 0 : 17),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: OnboardingPalette.black.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    child: Icon(widget.icon,
+                        color: OnboardingPalette.black, size: 20),
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.title,
+                          style: const TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                            color: OnboardingPalette.ink,
+                          ),
+                        ),
+                        if (widget.subtitle != null &&
+                            widget.subtitle!.trim().isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            widget.subtitle!,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: OnboardingPalette.subInk,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (widget.badgeText != null &&
+                      widget.badgeText!.trim().isNotEmpty) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: widget.badgeOk
+                            ? OnboardingPalette.success.withValues(alpha: 0.12)
+                            : OnboardingPalette.softFill,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        widget.badgeText!,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: widget.badgeOk
+                              ? OnboardingPalette.success
+                              : OnboardingPalette.subInk,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  AnimatedRotation(
+                    turns: _expanded ? 0.5 : 0.0,
+                    duration: const Duration(milliseconds: 180),
+                    child: Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: _expanded
+                            ? OnboardingPalette.black
+                            : OnboardingPalette.softFill,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 18,
+                        color: _expanded
+                            ? Colors.white
+                            : OnboardingPalette.ink,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          AnimatedCrossFade(
+            duration: const Duration(milliseconds: 200),
+            crossFadeState: _expanded
+                ? CrossFadeState.showFirst
+                : CrossFadeState.showSecond,
+            firstChild: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
+              child: widget.child,
+            ),
+            secondChild: const SizedBox(width: double.infinity),
+          ),
+        ],
+      ),
+    );
+  }
+}

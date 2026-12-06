@@ -245,6 +245,18 @@ class TermsScreen extends StatelessWidget {
               ],
             ),
 
+            _section(
+              '15A. Partner Categories, Store Merchants, MV Act 1988 & Zero Corporate Liability',
+              'All Partners onboarding on Workmate4u Partner (Store Partner, Repair Partner, Home Service Partner, Delivery Partner) operate strictly as independent self-employed contractors or independent retail merchants — NEVER as employees, agents, franchisees, or representatives of WORKMATE4U PRIVATE LIMITED:',
+              bullets: [
+                'Category-Specific Onboarding & 24-Hour Verification Gate: Partners must select a single primary category (Store, Repair, Home, or Delivery), submit authentic personal details, live camera verification photo, identity KYC (Aadhaar/PAN/Voter ID), and category documents. Until Workmate4u Admin approves the application (typically within 24 hours), Partners may explore the app interface but are strictly prohibited from accepting tasks or live orders. Partners may accept ONLY tasks strictly belonging to their verified category and vehicle class (e.g., 2-Wheeler Bike/Scooty unlocks Shopping, Grocery & Bike Delivery).',
+                'Delivery Partners — Indian Motor Vehicles Act, 1988 & CMVR, 1989 Compliance: Delivery Partners solely warrant and maintain at all times a valid Indian Driving Licence (Section 3), Registration Certificate (RC, Section 39), mandatory Third-Party Motor Insurance Policy (Section 146), valid Pollution Under Control (PUC) Certificate (CMVR Rule 115), and Commercial Transport Permit & Fitness Certificate (Sections 56 & 66 for 3-Wheelers, Tempos, and Trucks). WORKMATE4U PRIVATE LIMITED bears zero liability for traffic challans, accidents, lapsed insurance/PUC, bodily injury, third-party claims, or parcel damage.',
+                'Store Partners — GST, FSSAI, Shop Act & Product Liability: Store Partners (Grocery, Vegetable Shop, Dairy, Clothing, Garage & Vehicle Services) solely represent that they hold valid Shop & Establishment registration, FSSAI licence (for food/dairy/vegetables), and valid GSTIN if GST is enabled. Store Partners bear 100% sole legal responsibility for product quality, freshness, expiry dates, weights/measures, pricing accuracy, GST invoicing/tax remittance under the CGST/SGST Acts, and customer refunds/claims arising from defective or adulterated goods.',
+                'Home & Repair Partners — Trade Competence & Site Safety: Technicians and home-service partners (Electrician, Plumbing, Carpentry, Painting, Vehicle Repair, Cleaning, Cooking, Laundry, Gardening, Beauty) warrant full competence, safety gear, and lawful conduct, and indemnify WORKMATE4U PRIVATE LIMITED against all on-site property damage, short circuits, allergies, or personal injury claims.',
+                'Live Photo & Location Tracking Consent: Partners expressly consent to real-time live camera photo capture (selfie / store+owner business proof) and GPS location tracking while using the app for proximity matching, customer safety tracking, and anti-fraud audits.',
+              ],
+            ),
+
             _section('16. Governing Law, Arbitration & General Provisions', null, subsections: [
               const _SubSection(
                 '16.1 Governing Law & Binding Arbitration',

@@ -257,6 +257,7 @@ class TaskOfferQueueService extends ChangeNotifier {
   void Function(String taskId)? _onAcceptedNavigate;
   bool Function()? _hasActiveAcceptedTask;
   String? Function()? _getAcceptError;
+  bool Function()? _isAcceptTakenByAnother;
   void Function(String message)? _onBlockedMessage;
 
   int _memoryConsecutiveIgnores = 0;
@@ -349,6 +350,7 @@ class TaskOfferQueueService extends ChangeNotifier {
     void Function(String taskId)? onAcceptedNavigate,
     bool Function()? hasActiveAcceptedTask,
     String? Function()? getAcceptError,
+    bool Function()? isAcceptTakenByAnother,
     void Function(String message)? onBlockedMessage,
   }) {
     _currentUser = user;
@@ -359,18 +361,24 @@ class TaskOfferQueueService extends ChangeNotifier {
     _onAcceptedNavigate = onAcceptedNavigate;
     _hasActiveAcceptedTask = hasActiveAcceptedTask;
     _getAcceptError = getAcceptError;
+    _isAcceptTakenByAnother = isAcceptTakenByAnother;
     _onBlockedMessage = onBlockedMessage;
 
     if (!_streamsAttached) {
       _streamsAttached = true;
       _fcmOfferSub = NotificationService.onTaskOffer.stream
           .listen((payload) => unawaited(handleIncomingOfferMap(payload)));
-      _fcmTakenSub = NotificationService.onTaskTaken.stream
-          .listen((payload) => handleTaskTaken(
-                payload['task_id']?.toString() ??
-                    payload['taskId']?.toString() ??
-                    '',
-              ));
+      _fcmTakenSub = NotificationService.onTaskTaken.stream.listen((payload) {
+        final tid = payload['task_id']?.toString() ??
+            payload['taskId']?.toString() ??
+            '';
+        final acceptedById = payload['accepted_by']?.toString() ??
+            payload['helper_id']?.toString() ??
+            payload['taken_by']?.toString();
+        if (tid.isNotEmpty) {
+          unawaited(_guardAndHandleTaskTaken(tid, acceptedById: acceptedById));
+        }
+      });
       _fcmUpdatedSub = NotificationService.onTaskUpdated.stream
           .listen(handleTaskUpdated);
     }
@@ -424,7 +432,12 @@ class TaskOfferQueueService extends ChangeNotifier {
       if (data is Map) {
         final tid =
             data['task_id']?.toString() ?? data['taskId']?.toString() ?? '';
-        if (tid.isNotEmpty) handleTaskTaken(tid);
+        final acceptedById = data['accepted_by']?.toString() ??
+            data['helper_id']?.toString() ??
+            data['taken_by']?.toString();
+        if (tid.isNotEmpty) {
+          unawaited(_guardAndHandleTaskTaken(tid, acceptedById: acceptedById));
+        }
       }
     });
     sock.on('task_updated', (data) {
@@ -726,21 +739,84 @@ class TaskOfferQueueService extends ChangeNotifier {
       return true;
     } else {
       final errMsg = (_getAcceptError?.call() ?? '').trim();
-      final lower = errMsg.toLowerCase();
-      if (lower.contains('active task') ||
-          lower.contains('already accepted a') ||
-          lower.contains('one task at a time') ||
-          lower.contains('kyc') ||
-          lower.contains('suspend')) {
-        _visibleStack.removeWhere((o) => o.taskId == taskId);
-        _dismissedOfferIds.add(taskId);
-        _afterTopCardRemoved(wasTop: true);
-        _onBlockedMessage?.call(errMsg);
-      } else {
+      final explicitlyTaken = _isAcceptTakenByAnother?.call() == true;
+      if (explicitlyTaken) {
         handleTaskTaken(taskId);
+        return false;
       }
+
+      // Guard: verify live task status with server before claiming someone else took it.
+      if (_fetchTaskDetail != null) {
+        try {
+          final latest = await _fetchTaskDetail!(taskId);
+          if (latest != null) {
+            final curUid = _currentUser?.id;
+            final helperId = latest.helperId;
+            if (latest.status == 'accepted' &&
+                curUid != null &&
+                helperId == curUid) {
+              _visibleStack.removeWhere((o) => o.taskId == taskId);
+              _pendingQueue.removeWhere((o) => o.taskId == taskId);
+              _dismissedOfferIds.add(taskId);
+              _takenOfferIds.add(taskId);
+              notifyListeners();
+              _onAcceptedNavigate?.call(taskId);
+              return true;
+            }
+            if (latest.status != 'active' &&
+                helperId != null &&
+                helperId.isNotEmpty &&
+                helperId != curUid) {
+              handleTaskTaken(taskId);
+              return false;
+            }
+          }
+        } catch (_) {}
+      }
+
+      // Not accepted by anyone else — show the real error without false "missed task" popup.
+      _visibleStack.removeWhere((o) => o.taskId == taskId);
+      _dismissedOfferIds.add(taskId);
+      _afterTopCardRemoved(wasTop: true);
+      _onBlockedMessage?.call(
+        errMsg.isNotEmpty
+            ? errMsg
+            : 'Could not accept this task right now. Please try again.',
+      );
       return false;
     }
+  }
+
+  /// Verifies real server acceptance state before showing "You missed this task"
+  /// from an async socket/FCM `task_taken` event.
+  Future<void> _guardAndHandleTaskTaken(
+    String taskId, {
+    String? acceptedById,
+  }) async {
+    if (taskId.isEmpty) return;
+    final curUid = _currentUser?.id;
+    if (acceptedById != null &&
+        acceptedById.isNotEmpty &&
+        curUid != null &&
+        acceptedById == curUid) {
+      // Accepted by current user — ignore missed overlay.
+      return;
+    }
+    if (_fetchTaskDetail != null) {
+      try {
+        final latest = await _fetchTaskDetail!(taskId);
+        if (latest != null) {
+          if (latest.status == 'active') {
+            // Task is still open on server — do NOT show false missed popup!
+            return;
+          }
+          if (curUid != null && latest.helperId == curUid) {
+            return;
+          }
+        }
+      } catch (_) {}
+    }
+    handleTaskTaken(taskId);
   }
 
   /// Called when `task_taken` arrives from Socket.IO or FCM.

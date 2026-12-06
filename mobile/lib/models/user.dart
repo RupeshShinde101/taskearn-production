@@ -36,6 +36,14 @@ class User {
   final DateTime? physicalVerificationRejectedAt;
   final String? vehicleVerificationRejectReason;
   final DateTime? vehicleVerificationRejectedAt;
+  final String? partnerCategory; // 'store' | 'repair' | 'home' | 'delivery' | null
+  final String? partnerSubcategory; // e.g. 'grocery', 'electrician', 'cleaning', 'bike'
+  final String? partnerOnboardingStatus; // 'none' | 'pending' | 'verified' | 'rejected'
+  final String? partnerOnboardingNotes;
+  final DateTime? partnerOnboardingSubmittedAt;
+  final String? partnerAddress;
+  final String? partnerPincode;
+  final bool locationTrackingConsent;
 
   User({
     required this.id,
@@ -70,9 +78,95 @@ class User {
     this.physicalVerificationRejectedAt,
     this.vehicleVerificationRejectReason,
     this.vehicleVerificationRejectedAt,
+    this.partnerCategory,
+    this.partnerSubcategory,
+    this.partnerOnboardingStatus,
+    this.partnerOnboardingNotes,
+    this.partnerOnboardingSubmittedAt,
+    this.partnerAddress,
+    this.partnerPincode,
+    this.locationTrackingConsent = false,
   });
 
   bool get isConfirmedUnderage => dob != null && !isEligibleAdultDob(dob!);
+  bool get hasSelectedPartnerCategory =>
+      partnerCategory != null && partnerCategory!.trim().isNotEmpty;
+  bool get isStorePartner =>
+      (partnerCategory ?? '').trim().toLowerCase() == 'store';
+  bool get isDeliveryPartner =>
+      (partnerCategory ?? '').trim().toLowerCase() == 'delivery';
+  bool get isHomePartner =>
+      (partnerCategory ?? '').trim().toLowerCase() == 'home';
+  bool get isRepairPartner =>
+      (partnerCategory ?? '').trim().toLowerCase() == 'repair';
+  bool get isPartnerOnboardingVerified =>
+      (partnerOnboardingStatus ?? 'none').trim().toLowerCase() == 'verified';
+  bool get isPartnerOnboardingRejected {
+    if (isPartnerOnboardingVerified) return false;
+    final onb = (partnerOnboardingStatus ?? 'none').trim().toLowerCase();
+    final kyc = (kycStatus ?? 'none').trim().toLowerCase();
+    final veh = (vehicleVerificationStatus ?? 'none').trim().toLowerCase();
+    final phy = (physicalVerificationStatus ?? 'none').trim().toLowerCase();
+    if (onb == 'rejected' || kyc == 'rejected') return true;
+    if (isDeliveryPartner && veh == 'rejected') return true;
+    if ((isHomePartner || isRepairPartner) && phy == 'rejected') return true;
+    return false;
+  }
+  bool get isPartnerOnboardingPending =>
+      !isPartnerOnboardingRejected &&
+      !isPartnerOnboardingVerified &&
+      (partnerOnboardingStatus ?? 'none').trim().toLowerCase() == 'pending';
+
+  /// Remaining time inside the 24-hour admin review SLA before auto-rejection.
+  Duration? get pendingReviewRemaining {
+    if (!isPartnerOnboardingPending || partnerOnboardingSubmittedAt == null) {
+      return null;
+    }
+    return partnerOnboardingSubmittedAt!
+        .toLocal()
+        .add(const Duration(hours: 24))
+        .difference(DateTime.now());
+  }
+
+  bool get isPendingTimedOut24h {
+    final rem = pendingReviewRemaining;
+    return rem != null && rem <= Duration.zero;
+  }
+
+  String? get effectiveOnboardingRejectionReason {
+    for (final r in [
+      partnerOnboardingNotes,
+      kycFlagReason,
+      vehicleVerificationRejectReason,
+      physicalVerificationRejectReason,
+    ]) {
+      if (r != null && r.trim().isNotEmpty) return r.trim();
+    }
+    return null;
+  }
+
+  DateTime? get effectiveOnboardingRejectedAt {
+    final candidates = [
+      if (isDeliveryPartner) vehicleVerificationRejectedAt,
+      if (isHomePartner || isRepairPartner) physicalVerificationRejectedAt,
+      kycRejectedAt,
+      vehicleVerificationRejectedAt,
+      physicalVerificationRejectedAt,
+    ].whereType<DateTime>().toList();
+    if (candidates.isEmpty) return null;
+    candidates.sort((a, b) => b.compareTo(a));
+    return candidates.first;
+  }
+
+  /// Remaining 24-hour cooling period specifically for this rejected account.
+  Duration? get onboardingCooldownRemaining {
+    if (!isPartnerOnboardingRejected) return null;
+    final rejectedAt = effectiveOnboardingRejectedAt;
+    if (rejectedAt == null) return null;
+    final diff =
+        rejectedAt.toLocal().add(const Duration(hours: 24)).difference(DateTime.now());
+    return diff.isNegative ? Duration.zero : diff;
+  }
 
   factory User.fromJson(Map<String, dynamic> json) {
     final kycStatus = json['kyc_status']?.toString();
@@ -134,6 +228,17 @@ class User {
       vehicleVerificationRejectedAt: json['vehicle_verification_rejected_at'] != null
           ? DateTime.tryParse(json['vehicle_verification_rejected_at'].toString())
           : null,
+      partnerCategory: json['partner_category']?.toString() ?? json['partnerCategory']?.toString(),
+      partnerSubcategory: json['partner_subcategory']?.toString() ?? json['partnerSubcategory']?.toString(),
+      partnerOnboardingStatus: json['partner_onboarding_status']?.toString() ?? json['partnerOnboardingStatus']?.toString(),
+      partnerOnboardingNotes: json['partner_onboarding_notes']?.toString() ?? json['partnerOnboardingNotes']?.toString(),
+      partnerOnboardingSubmittedAt: (json['partnerOnboardingSubmittedAt'] ?? json['partner_onboarding_submitted_at']) != null
+          ? DateTime.tryParse((json['partnerOnboardingSubmittedAt'] ?? json['partner_onboarding_submitted_at']).toString())
+          : null,
+      partnerAddress: json['partner_address']?.toString() ?? json['partnerAddress']?.toString(),
+      partnerPincode: json['partner_pincode']?.toString() ?? json['partnerPincode']?.toString(),
+      locationTrackingConsent: (json['location_tracking_consent'] == true) ||
+          (json['locationTrackingConsent'] == true),
     );
   }
 
@@ -168,6 +273,15 @@ class User {
         'physical_verification_rejected_at': physicalVerificationRejectedAt?.toIso8601String(),
         'vehicle_verification_reject_reason': vehicleVerificationRejectReason,
         'vehicle_verification_rejected_at': vehicleVerificationRejectedAt?.toIso8601String(),
+        'partner_category': partnerCategory,
+        'partner_subcategory': partnerSubcategory,
+        'partner_onboarding_status': partnerOnboardingStatus,
+        'partner_onboarding_notes': partnerOnboardingNotes,
+        if (partnerOnboardingSubmittedAt != null)
+          'partner_onboarding_submitted_at': partnerOnboardingSubmittedAt!.toIso8601String(),
+        'partner_address': partnerAddress,
+        'partner_pincode': partnerPincode,
+        'location_tracking_consent': locationTrackingConsent,
       };
 
   User copyWith({
@@ -203,6 +317,14 @@ class User {
     DateTime? physicalVerificationRejectedAt,
     String? vehicleVerificationRejectReason,
     DateTime? vehicleVerificationRejectedAt,
+    String? partnerCategory,
+    String? partnerSubcategory,
+    String? partnerOnboardingStatus,
+    String? partnerOnboardingNotes,
+    DateTime? partnerOnboardingSubmittedAt,
+    String? partnerAddress,
+    String? partnerPincode,
+    bool? locationTrackingConsent,
   }) =>
       User(
         id: id ?? this.id,
@@ -237,6 +359,14 @@ class User {
         physicalVerificationRejectedAt: physicalVerificationRejectedAt ?? this.physicalVerificationRejectedAt,
         vehicleVerificationRejectReason: vehicleVerificationRejectReason ?? this.vehicleVerificationRejectReason,
         vehicleVerificationRejectedAt: vehicleVerificationRejectedAt ?? this.vehicleVerificationRejectedAt,
+        partnerCategory: partnerCategory ?? this.partnerCategory,
+        partnerSubcategory: partnerSubcategory ?? this.partnerSubcategory,
+        partnerOnboardingStatus: partnerOnboardingStatus ?? this.partnerOnboardingStatus,
+        partnerOnboardingNotes: partnerOnboardingNotes ?? this.partnerOnboardingNotes,
+        partnerOnboardingSubmittedAt: partnerOnboardingSubmittedAt ?? this.partnerOnboardingSubmittedAt,
+        partnerAddress: partnerAddress ?? this.partnerAddress,
+        partnerPincode: partnerPincode ?? this.partnerPincode,
+        locationTrackingConsent: locationTrackingConsent ?? this.locationTrackingConsent,
       );
 
   /// Returns remaining Duration before user can reapply for KYC (24 hours after rejection).
@@ -313,5 +443,13 @@ class User {
         physicalVerificationRejectedAt: physicalVerificationRejectedAt,
         vehicleVerificationRejectReason: vehicleVerificationRejectReason,
         vehicleVerificationRejectedAt: vehicleVerificationRejectedAt,
+        partnerCategory: partnerCategory,
+        partnerSubcategory: partnerSubcategory,
+        partnerOnboardingStatus: partnerOnboardingStatus,
+        partnerOnboardingNotes: partnerOnboardingNotes,
+        partnerOnboardingSubmittedAt: partnerOnboardingSubmittedAt,
+        partnerAddress: partnerAddress,
+        partnerPincode: partnerPincode,
+        locationTrackingConsent: locationTrackingConsent,
       );
 }

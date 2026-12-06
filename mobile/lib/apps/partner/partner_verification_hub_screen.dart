@@ -2,13 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../core/services/partner_api_service.dart';
+import '../../models/user.dart';
 import '../../providers/auth_provider.dart';
-import '../../theme/app_theme.dart';
+import 'onboarding/partner_home_repair_onboarding_screen.dart';
+import 'onboarding/partner_onboarding_helpers.dart';
 
-/// Partner Verification Hub:
-/// 1. Digital KYC (required for all Partners)
-/// 2. Vehicle Verification (Bike unlocks Delivery, Grocery & Shopping)
-/// 3. Physical Onboarding & Per-Skill Physical Verification for Home & Repair
+/// Category-specific Partner Verification & Skills Hub.
+/// - Strictly renders ONLY sections relevant to the Partner's fixed service category.
+/// - Service category cannot be changed once created.
+/// - Delivery Partners see Vehicle Verification / Update Vehicle.
+/// - Home Service Partners ONLY can add extra Home Service skills via Physical Onboarding.
+/// - Blocks starting a new verification request while one is already pending review.
 class PartnerVerificationHubScreen extends StatefulWidget {
   const PartnerVerificationHubScreen({super.key});
 
@@ -19,20 +23,6 @@ class PartnerVerificationHubScreen extends StatefulWidget {
 
 class _PartnerVerificationHubScreenState
     extends State<PartnerVerificationHubScreen> {
-  static const List<Map<String, String>> _repairAndHomeSkills = [
-    {'label': 'Electrician', 'slug': 'electrician', 'category': 'repair'},
-    {'label': 'Plumbing', 'slug': 'plumbing', 'category': 'repair'},
-    {'label': 'Carpentry', 'slug': 'carpentry', 'category': 'repair'},
-    {'label': 'AC & Appliance Repair', 'slug': 'ac_repair', 'category': 'repair'},
-    {'label': 'Cleaning', 'slug': 'cleaning', 'category': 'home'},
-    {'label': 'Painting', 'slug': 'painting', 'category': 'home'},
-    {'label': 'Cooking', 'slug': 'cooking', 'category': 'home'},
-    {'label': 'Gardening', 'slug': 'gardening', 'category': 'home'},
-    {'label': 'Pet Care', 'slug': 'pet_care', 'category': 'care'},
-    {'label': 'Babysitting', 'slug': 'babysitting', 'category': 'care'},
-    {'label': 'Elder Care', 'slug': 'elder_care', 'category': 'care'},
-  ];
-
   bool _loading = true;
   List<Map<String, dynamic>> _vehicles = [];
   List<String> _unlockedCategories = [];
@@ -47,102 +37,176 @@ class _PartnerVerificationHubScreenState
   Future<void> _loadAll() async {
     setState(() => _loading = true);
     try {
-      await context.read<AuthProvider>().refreshUser();
-      final vehData = await PartnerApiService.getVehicleStatus();
-      final skillRows = await PartnerApiService.getPartnerSkills();
+      final auth = context.read<AuthProvider>();
+      await auth.refreshUser();
       if (!mounted) return;
-      setState(() {
+      final user = auth.user;
+      if (user?.isDeliveryPartner == true) {
+        final vehData = await PartnerApiService.getVehicleStatus();
         _vehicles = ((vehData['vehicles'] as List?) ?? const [])
             .map((e) => Map<String, dynamic>.from(e as Map))
             .toList();
-        _unlockedCategories = ((vehData['unlockedCategories'] as List?) ?? const [])
-            .map((e) => e.toString())
-            .toList();
-        _partnerSkills = skillRows;
-        _loading = false;
-      });
+        _unlockedCategories =
+            ((vehData['unlockedCategories'] as List?) ?? const [])
+                .map((e) => e.toString())
+                .toList();
+      }
+      if (user?.isHomePartner == true || user?.isRepairPartner == true) {
+        _partnerSkills = await PartnerApiService.getPartnerSkills();
+      }
+      if (!mounted) return;
+      setState(() => _loading = false);
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     }
   }
 
-  Future<void> _requestNewSkill() async {
-    final existingSlugs = _partnerSkills
-        .map((s) => s['skill_slug']?.toString() ?? '')
-        .toSet();
-    final available = _repairAndHomeSkills
-        .where((s) => !existingSlugs.contains(s['slug']))
+  bool _hasPendingVerification(User? user) {
+    if (user == null) return false;
+    if (user.isPartnerOnboardingPending) return true;
+    if ((user.kycStatus ?? '').toLowerCase() == 'pending') return true;
+    if (user.isDeliveryPartner &&
+        (user.vehicleVerificationStatus ?? '').toLowerCase() == 'pending') {
+      return true;
+    }
+    if ((user.isHomePartner || user.isRepairPartner) &&
+        (user.physicalVerificationStatus ?? '').toLowerCase() == 'pending') {
+      return true;
+    }
+    if (_vehicles
+        .any((v) => (v['status'] ?? '').toString().toLowerCase() == 'pending')) {
+      return true;
+    }
+    if (_partnerSkills
+        .any((s) => (s['status'] ?? '').toString().toLowerCase() == 'pending')) {
+      return true;
+    }
+    return false;
+  }
+
+  void _showPendingBlockedSnackBar() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'A verification request is already under review. Wait until it completes before submitting another.',
+        ),
+        backgroundColor: OnboardingPalette.black,
+      ),
+    );
+  }
+
+  /// Strictly available ONLY to Home Service Partners, offering ONLY kHomeServiceTypes.
+  Future<void> _addHomeServiceSkill(User user) async {
+    if (_hasPendingVerification(user)) {
+      _showPendingBlockedSnackBar();
+      return;
+    }
+
+    final existingSlugs = <String>{
+      if ((user.partnerSubcategory ?? '').isNotEmpty)
+        user.partnerSubcategory!.toLowerCase(),
+      ..._partnerSkills.map(
+        (s) => (s['skill_slug'] ?? s['skill_label'] ?? '')
+            .toString()
+            .toLowerCase(),
+      ),
+      ...user.skills.map((s) => s.toLowerCase()),
+    };
+
+    final available = kHomeServiceTypes
+        .where((opt) => !existingSlugs.contains(opt.id.toLowerCase()) &&
+            !existingSlugs.contains(opt.label.toLowerCase()))
         .toList();
+
     if (available.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('All Home & Repair skills are already requested or verified.')),
+        const SnackBar(
+          content: Text('All Home Service skills are already added or pending.'),
+        ),
       );
       return;
     }
 
-    final selected = await showModalBottomSheet<Map<String, String>>(
+    final selected = await showModalBottomSheet<PartnerSubOption>(
       context: context,
+      backgroundColor: OnboardingPalette.card,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text(
-                'Add Skill for Physical Verification',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Add Another Home Service Skill',
+                style: TextStyle(
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w900,
+                  color: OnboardingPalette.ink,
+                ),
               ),
-            ),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 16),
-              child: Text(
-                'Each Home & Repair skill requires separate physical verification before you can accept tasks in that skill.',
-                style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+              const SizedBox(height: 4),
+              const Text(
+                'Requires fresh Physical Onboarding & document review before you can accept tasks in that skill.',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: OnboardingPalette.subInk,
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Flexible(
-              child: ListView.builder(
-                shrinkWrap: true,
-                itemCount: available.length,
-                itemBuilder: (_, i) {
-                  final sk = available[i];
-                  return ListTile(
-                    leading: const Icon(Icons.build_circle_outlined, color: AppColors.primary),
-                    title: Text(sk['label']!),
-                    subtitle: Text('Category: ${sk['category']!.toUpperCase()}'),
-                    onTap: () => Navigator.pop(ctx, sk),
-                  );
-                },
+              const SizedBox(height: 10),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: available.length,
+                  itemBuilder: (_, i) {
+                    final opt = available[i];
+                    return ListTile(
+                      leading: Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: OnboardingPalette.bg,
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        child: Icon(opt.icon, color: OnboardingPalette.black),
+                      ),
+                      title: Text(
+                        opt.label,
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      subtitle: Text(
+                        opt.subtitle,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: OnboardingPalette.subInk,
+                        ),
+                      ),
+                      trailing: const Icon(Icons.arrow_forward_ios_rounded,
+                          size: 14, color: OnboardingPalette.black),
+                      onTap: () => Navigator.pop(ctx, opt),
+                    );
+                  },
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
 
     if (selected == null || !mounted) return;
-    try {
-      await PartnerApiService.requestSkillVerification([
-        {'skill': selected['label']!, 'category': selected['category']!},
-      ]);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${selected['label']} queued for physical verification!'),
-          backgroundColor: const Color(0xFF16A34A),
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PartnerHomeRepairOnboardingScreen(
+          partnerCategory: 'home',
+          serviceOption: selected,
         ),
-      );
-      await _loadAll();
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
-      );
-    }
+      ),
+    );
+    if (mounted) await _loadAll();
   }
 
   Color _statusBg(String status) {
@@ -155,7 +219,7 @@ class _PartnerVerificationHubScreenState
       case 'rejected':
         return const Color(0xFFFEE2E2);
       default:
-        return const Color(0xFFF1F5F9);
+        return OnboardingPalette.bg;
     }
   }
 
@@ -169,7 +233,7 @@ class _PartnerVerificationHubScreenState
       case 'rejected':
         return const Color(0xFF991B1B);
       default:
-        return const Color(0xFF475569);
+        return OnboardingPalette.subInk;
     }
   }
 
@@ -179,129 +243,284 @@ class _PartnerVerificationHubScreenState
     final kycStatus = (user?.kycStatus ?? 'none').toLowerCase();
     final physStatus = (user?.physicalVerificationStatus ?? 'none').toLowerCase();
     final vehStatus = (user?.vehicleVerificationStatus ?? 'none').toLowerCase();
+    final isPending = _hasPendingVerification(user);
+    final catTitle = formatPartnerCategoryTitle(user?.partnerCategory);
+    final subTitle = formatPartnerSubcategoryLabel(user?.partnerSubcategory);
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Partner Verification Hub')),
-      body: RefreshIndicator(
-        onRefresh: _loadAll,
-        child: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  _VerificationCard(
-                    icon: Icons.verified_user_outlined,
-                    title: '1. Digital KYC (Mandatory)',
-                    subtitle: 'Verify Aadhaar / PAN identity to activate your Partner account.',
-                    statusLabel: kycStatus.toUpperCase(),
-                    statusBg: _statusBg(kycStatus),
-                    statusFg: _statusFg(kycStatus),
-                    actionLabel: user?.isKycVerified == true ? 'Verified' : 'Complete KYC',
-                    onAction: user?.isKycVerified == true
-                        ? null
-                        : () => context.push('/kyc').then((_) => _loadAll()),
-                  ),
-                  const SizedBox(height: 14),
-                  _VerificationCard(
-                    icon: Icons.two_wheeler_rounded,
-                    title: '2. Vehicle Verification (Delivery / Grocery / Shopping)',
-                    subtitle: _unlockedCategories.isNotEmpty
-                        ? 'Unlocked: ${_unlockedCategories.join(", ")}'
-                        : 'Verify your Bike to unlock Delivery, Grocery & Shopping tasks (Auto/Car/Tempo unlocks Moving & Driving).',
-                    statusLabel: vehStatus.toUpperCase(),
-                    statusBg: _statusBg(vehStatus),
-                    statusFg: _statusFg(vehStatus),
-                    actionLabel: _vehicles.isEmpty ? 'Verify Vehicle' : 'Update / Add Vehicle',
-                    onAction: () => context.push('/vehicle-verification').then((_) => _loadAll()),
-                  ),
-                  const SizedBox(height: 14),
-                  Card(
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+    return Theme(
+      data: OnboardingPalette.themeOverlay(context),
+      child: Scaffold(
+        backgroundColor: OnboardingPalette.bg,
+        appBar: AppBar(
+          backgroundColor: OnboardingPalette.bg,
+          title: const FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text('Account & Verification'),
+          ),
+        ),
+        body: RefreshIndicator(
+          color: OnboardingPalette.black,
+          onRefresh: _loadAll,
+          child: _loading
+              ? const Center(
+                  child: CircularProgressIndicator(
+                      color: OnboardingPalette.black),
+                )
+              : ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    // Locked Service Category Card (Read-only once created)
+                    Container(
+                      padding: const EdgeInsets.all(15),
+                      decoration: BoxDecoration(
+                        color: OnboardingPalette.card,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(
+                            color: OnboardingPalette.black, width: 1.4),
+                      ),
+                      child: Row(
                         children: [
-                          Row(
-                            children: [
-                              const Icon(Icons.handyman_rounded, color: AppColors.primary),
-                              const SizedBox(width: 10),
-                              const Expanded(
-                                child: Text(
-                                  '3. Home & Repair Skills (Per-Skill Physical Verification)',
-                                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
-                                ),
-                              ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: _statusBg(physStatus),
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: Text(
-                                  physStatus.toUpperCase(),
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: _statusFg(physStatus),
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: OnboardingPalette.black,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Icon(Icons.lock_outline_rounded,
+                                color: Colors.white, size: 22),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  catTitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w900,
+                                    color: OnboardingPalette.ink,
                                   ),
                                 ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          const Text(
-                            'Complete general physical onboarding and physically verify each skill (e.g., Electrician, Plumbing) individually. Adding a new skill requires fresh physical verification for that skill.',
-                            style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
-                          ),
-                          const SizedBox(height: 12),
-                          if (physStatus != 'verified')
-                            SizedBox(
-                              width: double.infinity,
-                              child: OutlinedButton.icon(
-                                icon: const Icon(Icons.assignment_ind_outlined),
-                                label: const Text('Complete General Physical Onboarding'),
-                                onPressed: () =>
-                                    context.push('/physical-onboarding').then((_) => _loadAll()),
-                              ),
-                            ),
-                          if (_partnerSkills.isNotEmpty) ...[
-                            const SizedBox(height: 10),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: _partnerSkills.map((s) {
-                                final label = (s['skill_label'] ?? s['skill_slug'] ?? '').toString();
-                                final st = (s['status'] ?? 'pending').toString();
-                                return Chip(
-                                  backgroundColor: _statusBg(st),
-                                  label: Text(
-                                    '$label • ${st.toUpperCase()}',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                      color: _statusFg(st),
-                                    ),
+                                Text(
+                                  subTitle.isNotEmpty
+                                      ? '$subTitle • Main category is locked after signup'
+                                      : 'Main category cannot be changed after account creation',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: OnboardingPalette.subInk,
                                   ),
-                                );
-                              }).toList(),
-                            ),
-                          ],
-                          const SizedBox(height: 12),
-                          SizedBox(
-                            width: double.infinity,
-                            child: ElevatedButton.icon(
-                              icon: const Icon(Icons.add_circle_outline),
-                              label: const Text('Add / Request Skill Physical Verification'),
-                              onPressed: _requestNewSkill,
+                                ),
+                              ],
                             ),
                           ),
                         ],
                       ),
                     ),
-                  ),
-                ],
-              ),
+                    if (isPending) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF3C7),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: const Color(0xFFF59E0B)),
+                        ),
+                        child: const Row(
+                          children: [
+                            Icon(Icons.hourglass_top_rounded,
+                                color: Color(0xFF92400E), size: 20),
+                            SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'Verification in progress. New verification or update requests are paused until the current review finishes.',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF92400E),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    _VerificationCard(
+                      icon: Icons.verified_user_outlined,
+                      title: 'Digital KYC',
+                      subtitle:
+                          'Aadhaar / PAN identity verification for your Partner profile.',
+                      statusLabel: kycStatus.toUpperCase(),
+                      statusBg: _statusBg(kycStatus),
+                      statusFg: _statusFg(kycStatus),
+                      actionLabel: user?.isKycVerified == true
+                          ? 'Verified'
+                          : (isPending ? 'Under Review' : 'Complete KYC'),
+                      onAction: user?.isKycVerified == true || isPending
+                          ? null
+                          : () => context.push('/kyc').then((_) => _loadAll()),
+                    ),
+                    if (user?.isDeliveryPartner == true) ...[
+                      const SizedBox(height: 14),
+                      _VerificationCard(
+                        icon: Icons.two_wheeler_rounded,
+                        title: 'Delivery Vehicle Verification',
+                        subtitle: _unlockedCategories.isNotEmpty
+                            ? 'Vehicle: ${subTitle.isNotEmpty ? subTitle : "Verified"} • Unlocked: ${_unlockedCategories.join(", ")}'
+                            : 'Verify DL, RC, Insurance & PUC per Motor Vehicles Act 1988. Changing vehicle requires fresh verification.',
+                        statusLabel: vehStatus.toUpperCase(),
+                        statusBg: _statusBg(vehStatus),
+                        statusFg: _statusFg(vehStatus),
+                        actionLabel: isPending
+                            ? 'Verification Pending'
+                            : (_vehicles.isEmpty && vehStatus != 'verified'
+                                ? 'Verify Vehicle'
+                                : 'Change / Update Vehicle'),
+                        onAction: isPending
+                            ? null
+                            : () => context
+                                .push('/vehicle-verification')
+                                .then((_) => _loadAll()),
+                      ),
+                    ],
+                    if (user?.isStorePartner == true) ...[
+                      const SizedBox(height: 14),
+                      _VerificationCard(
+                        icon: Icons.storefront_outlined,
+                        title: 'Store & Business Verification',
+                        subtitle:
+                            'Store Type: ${subTitle.isNotEmpty ? subTitle : "Store"}. Business proof, owner identity, and catalog approved by WorkmateAdmin.',
+                        statusLabel: (user?.partnerOnboardingStatus ?? 'none')
+                            .toUpperCase(),
+                        statusBg: _statusBg(
+                            user?.partnerOnboardingStatus ?? 'none'),
+                        statusFg: _statusFg(
+                            user?.partnerOnboardingStatus ?? 'none'),
+                        actionLabel: 'Manage Store & Catalog',
+                        onAction: isPending
+                            ? null
+                            : () => context.push('/store-hub'),
+                      ),
+                    ],
+                    if (user?.isHomePartner == true ||
+                        user?.isRepairPartner == true) ...[
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: OnboardingPalette.card,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: OnboardingPalette.border),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  user?.isHomePartner == true
+                                      ? Icons.home_work_outlined
+                                      : Icons.handyman_outlined,
+                                  color: OnboardingPalette.black,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    user?.isHomePartner == true
+                                        ? 'Verified Home Service Skills'
+                                        : 'Verified Repair Trade Skill',
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w800,
+                                      color: OnboardingPalette.ink,
+                                    ),
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: _statusBg(physStatus),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Text(
+                                    physStatus.toUpperCase(),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: _statusFg(physStatus),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              user?.isHomePartner == true
+                                  ? 'Only verified skills unlock tasks. To accept additional Home Service categories, complete Physical Onboarding again for each new skill.'
+                                  : 'Your verified repair trade (${subTitle.isNotEmpty ? subTitle : "Repair"}) unlocks matching repair requests.',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: OnboardingPalette.subInk,
+                              ),
+                            ),
+                            if (_partnerSkills.isNotEmpty) ...[
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: _partnerSkills.map((s) {
+                                  final label = (s['skill_label'] ??
+                                          s['skill_slug'] ??
+                                          '')
+                                      .toString();
+                                  final st =
+                                      (s['status'] ?? 'pending').toString();
+                                  return Chip(
+                                    backgroundColor: _statusBg(st),
+                                    label: Text(
+                                      '$label • ${st.toUpperCase()}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: _statusFg(st),
+                                      ),
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                            ],
+                            if (user?.isHomePartner == true) ...[
+                              const SizedBox(height: 12),
+                              SizedBox(
+                                width: double.infinity,
+                                child: ElevatedButton.icon(
+                                  icon: const Icon(Icons.add_circle_outline),
+                                  label: Text(
+                                    isPending
+                                        ? 'Verification Pending'
+                                        : 'Add Home Skill (Physical Onboarding)',
+                                  ),
+                                  onPressed: isPending || user == null
+                                      ? null
+                                      : () => _addHomeServiceSkill(user),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+        ),
       ),
     );
   }
@@ -330,57 +549,70 @@ class _VerificationCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, color: AppColors.primary),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: OnboardingPalette.card,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: OnboardingPalette.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, color: OnboardingPalette.black),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: OnboardingPalette.ink,
                   ),
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: statusBg,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    statusLabel,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: statusFg,
-                    ),
-                  ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: statusBg,
+                  borderRadius: BorderRadius.circular(12),
                 ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              subtitle,
-              style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
-            ),
-            if (onAction != null) ...[
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: onAction,
-                  child: Text(actionLabel),
+                child: Text(
+                  statusLabel,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: statusFg,
+                  ),
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            subtitle,
+            style: const TextStyle(
+              fontSize: 12.5,
+              color: OnboardingPalette.subInk,
+            ),
+          ),
+          if (onAction != null) ...[
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: onAction,
+                child: Text(actionLabel),
+              ),
+            ),
           ],
-        ),
+        ],
       ),
     );
   }

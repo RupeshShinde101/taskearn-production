@@ -6,6 +6,8 @@ import 'core/app_config.dart';
 import 'apps/partner/partner_dashboard_screen.dart';
 import 'apps/partner/partner_verification_hub_screen.dart';
 import 'apps/partner/store_partner_hub_screen.dart';
+import 'apps/partner/onboarding/partner_category_screen.dart';
+import 'apps/partner/onboarding/partner_verification_pending_screen.dart';
 import 'apps/poster/partner_store_order_screen.dart';
 import 'theme/app_theme.dart';
 import 'providers/auth_provider.dart';
@@ -111,6 +113,25 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
           if (isAuthFlowRoute || loc == '/splash') {
             return auth.pendingSuccessScreen ? '/auth-success' : '/home';
           }
+          // Strict Partner Verification Lock:
+          // Until Admin approves verification, Partner cannot enter /home or any app tab.
+          if (AppConfig.isPartnerApp && auth.user != null) {
+            final u = auth.user!;
+            if (!u.isPartnerOnboardingVerified) {
+              final allowedPending = loc == '/partner-verification-pending' ||
+                  loc.startsWith('/terms') ||
+                  loc.startsWith('/privacy');
+              final allowedSetup = loc == '/partner-onboarding' ||
+                  loc == '/kyc' ||
+                  loc.startsWith('/terms') ||
+                  loc.startsWith('/privacy');
+
+              if (u.isPartnerOnboardingPending || u.isPartnerOnboardingRejected) {
+                return allowedPending ? null : '/partner-verification-pending';
+              }
+              return allowedSetup ? null : '/partner-onboarding';
+            }
+          }
         }
 
         return null;
@@ -174,6 +195,17 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
               builder: (_, __) => const ProfileScreen(),
             ),
           ],
+        ),
+        GoRoute(
+          path: '/partner-onboarding',
+          builder: (_, __) => const PartnerCategoryScreen(),
+        ),
+        GoRoute(
+          path: '/partner-verification-pending',
+          builder: (_, state) {
+            final label = (state.extra as String?) ?? 'Partner';
+            return PartnerVerificationPendingScreen(categoryLabel: label);
+          },
         ),
         GoRoute(
           path: '/partner-verifications',
@@ -337,9 +369,30 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
     });
 
     _verificationSub ??=
-        NotificationService.onVerificationUpdated.stream.listen((_) {
+        NotificationService.onVerificationUpdated.stream.listen((data) {
       if (_authProvider?.status == AuthStatus.authenticated) {
         unawaited(_authProvider!.refreshUser());
+        final type = (data['type'] ?? '').toString().toLowerCase();
+        final status = (data['status'] ?? '').toString().toLowerCase();
+        final isRej = status == 'rejected' || type.contains('rejected');
+        final title = (data['title'] ?? '').toString().trim();
+        final body = (data['body'] ?? '').toString().trim();
+        final msg = body.isNotEmpty
+            ? (title.isNotEmpty ? '$title — $body' : body)
+            : (isRej
+                ? 'Verification rejected. Check reason and resubmit valid documents.'
+                : 'Verification status updated!');
+        _scaffoldMessengerKey.currentState
+          ?..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(msg),
+              backgroundColor:
+                  isRej ? const Color(0xFFB91C1C) : const Color(0xFF15803D),
+              duration: const Duration(seconds: 5),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
       }
     });
 
@@ -577,6 +630,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
       syncLocation: auth.updateUserLocation,
       hasActiveAcceptedTask: () => tp.hasActiveAcceptedTask,
       getAcceptError: () => tp.error,
+      isAcceptTakenByAnother: () => tp.lastAcceptTakenByAnother,
       onBlockedMessage: (msg) {
         _scaffoldMessengerKey.currentState
           ?..clearSnackBars()

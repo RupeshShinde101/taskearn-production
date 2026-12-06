@@ -64,7 +64,7 @@ AUTO_RELEASE_HOURS = 24
 def normalize_vehicle_category(vehicle_type: str) -> str:
     """Normalize human vehicle label into 'bike' | 'auto' | 'car' | 'tempo'."""
     v = (vehicle_type or '').strip().lower()
-    if any(k in v for k in ('two', 'bike', 'scooter', 'motorcycle')):
+    if any(k in v for k in ('two', 'bike', 'scooty', 'scooter', 'motorcycle')):
         return 'bike'
     if any(k in v for k in ('three', 'auto', 'rickshaw')):
         return 'auto'
@@ -109,8 +109,230 @@ def _skill_matches_verified(required_slug: str, verified_slugs: set) -> bool:
     return any(normalize_skill_slug(a) in verified_slugs for a in aliases)
 
 
+def _parse_dt_utc(val):
+    if not val:
+        return None
+    if isinstance(val, datetime):
+        return val if val.tzinfo else val.replace(tzinfo=timezone.utc)
+    try:
+        dt = datetime.fromisoformat(str(val).replace('Z', '+00:00'))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+def enforce_partner_verification_24h_timeout(user_id=None):
+    """Auto-reject pending Partner verification requests older than 24 hours without admin action."""
+    s = _srv()
+    PH = s.PH
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(hours=24)
+    auto_reason = (
+        'Verification automatically rejected: admin did not take action within 24 hours. '
+        'Please tap Resubmit and sign in again.'
+    )
+    try:
+        with s.get_db() as (cursor, conn):
+            if user_id:
+                cursor.execute(
+                    f'''SELECT id, partner_category, partner_onboarding_submitted_at, joined_at,
+                               physical_verification_status, vehicle_verification_status, kyc_status
+                        FROM users
+                        WHERE id = {PH} AND partner_onboarding_status = 'pending' ''',
+                    (str(user_id),),
+                )
+            else:
+                cursor.execute(
+                    '''SELECT id, partner_category, partner_onboarding_submitted_at, joined_at,
+                              physical_verification_status, vehicle_verification_status, kyc_status
+                       FROM users
+                       WHERE partner_onboarding_status = 'pending'
+                       LIMIT 200'''
+                )
+            rows = [s.dict_from_row(r) for r in (cursor.fetchall() or [])]
+            for u in rows:
+                uid = str(u['id'])
+                sub_dt = _parse_dt_utc(u.get('partner_onboarding_submitted_at'))
+                if not sub_dt:
+                    # Fallback to latest pending record timestamp
+                    for tbl, col in [
+                        ('physical_onboarding_requests', 'user_id'),
+                        ('partner_vehicles', 'partner_id'),
+                        ('partner_stores', 'owner_partner_id'),
+                    ]:
+                        try:
+                            cursor.execute(
+                                f"SELECT created_at FROM {tbl} WHERE CAST({col} AS VARCHAR) = {PH} ORDER BY created_at DESC LIMIT 1",
+                                (uid,),
+                            )
+                            tr = cursor.fetchone()
+                            if tr and tr[0]:
+                                sub_dt = _parse_dt_utc(tr[0])
+                                break
+                        except Exception:
+                            pass
+                if not sub_dt:
+                    sub_dt = _parse_dt_utc(u.get('joined_at'))
+                if not sub_dt or sub_dt > cutoff:
+                    continue
+
+                now_iso = now.isoformat()
+                cursor.execute(
+                    f'''UPDATE users
+                        SET partner_onboarding_status = 'rejected',
+                            partner_onboarding_notes = {PH},
+                            physical_verification_status = CASE WHEN physical_verification_status = 'pending' THEN 'rejected' ELSE physical_verification_status END,
+                            physical_verification_rejected_at = CASE WHEN physical_verification_status = 'pending' THEN {PH} ELSE physical_verification_rejected_at END,
+                            physical_verification_reject_reason = CASE WHEN physical_verification_status = 'pending' THEN {PH} ELSE physical_verification_reject_reason END,
+                            vehicle_verification_status = CASE WHEN vehicle_verification_status = 'pending' THEN 'rejected' ELSE vehicle_verification_status END,
+                            vehicle_verification_rejected_at = CASE WHEN vehicle_verification_status = 'pending' THEN {PH} ELSE vehicle_verification_rejected_at END,
+                            vehicle_verification_reject_reason = CASE WHEN vehicle_verification_status = 'pending' THEN {PH} ELSE vehicle_verification_reject_reason END,
+                            kyc_status = CASE WHEN kyc_status = 'pending' THEN 'rejected' ELSE kyc_status END,
+                            kyc_rejected_at = CASE WHEN kyc_status = 'pending' THEN {PH} ELSE kyc_rejected_at END,
+                            kyc_flag_reason = CASE WHEN kyc_status = 'pending' THEN {PH} ELSE kyc_flag_reason END
+                        WHERE id = {PH}''',
+                    (auto_reason, now_iso, auto_reason, now_iso, auto_reason, now_iso, auto_reason, uid),
+                )
+                for q_sql, q_params in [
+                    (f"UPDATE physical_onboarding_requests SET status = 'rejected', notes = {PH}, updated_at = {PH} WHERE CAST(user_id AS VARCHAR) = {PH} AND status = 'pending'", (auto_reason, now_iso, uid)),
+                    (f"UPDATE partner_skill_verifications SET status = 'rejected', reject_reason = {PH}, updated_at = {PH} WHERE CAST(partner_id AS VARCHAR) = {PH} AND status = 'pending'", (auto_reason, now_iso, uid)),
+                    (f"UPDATE partner_vehicles SET status = 'rejected', reject_reason = {PH}, rejected_at = {PH}, updated_at = {PH} WHERE CAST(partner_id AS VARCHAR) = {PH} AND status = 'pending'", (auto_reason, now_iso, now_iso, uid)),
+                    (f"UPDATE partner_stores SET reject_reason = {PH}, updated_at = {PH} WHERE CAST(owner_partner_id AS VARCHAR) = {PH} AND is_verified = FALSE AND (reject_reason IS NULL OR reject_reason = '')", (auto_reason, now_iso, uid)),
+                ]:
+                    try:
+                        cursor.execute(q_sql, q_params)
+                    except Exception:
+                        pass
+                try:
+                    cursor.execute(
+                        f'''INSERT INTO notifications (user_id, type, title, message, status, created_at)
+                            VALUES ({PH}, 'partner_onboarding_rejected', 'Verification Rejected (24h Timeout)', {PH}, 'unread', {PH})''',
+                        (uid, auto_reason, now_iso),
+                    )
+                except Exception:
+                    pass
+            conn.commit()
+    except Exception as _to_err:
+        print(f'[PartnerTimeout] 24h auto-reject check note: {_to_err}')
+
+
+def finalize_approved_partner_account(user_id):
+    """Create partner_profiles & wallet ONLY once Admin approves Partner onboarding."""
+    s = _srv()
+    try:
+        u = s.get_user_by_id(str(user_id))
+        if not u:
+            return
+        s._ensure_role_profile(str(user_id), 'partner', u.get('name'))
+        if (u.get('partner_category') or '').lower() == 'store':
+            s.get_or_create_wallet(str(user_id), wallet_role='store')
+    except Exception as e:
+        print(f'[PartnerFinalize] note: {e}')
+
+
+def cleanup_unapproved_partner_account(user_id):
+    """Clean up incomplete/rejected partner draft so no duplicate or fake accounts linger.
+    If the user has NO Poster profile / posted tasks, deletes the unapproved user record completely.
+    """
+    s = _srv()
+    PH = s.PH
+    uid = str(user_id)
+    deleted_user = False
+    with s.get_db() as (cursor, conn):
+        cursor.execute(
+            f"SELECT partner_onboarding_status FROM users WHERE id = {PH}",
+            (uid,),
+        )
+        u_row = cursor.fetchone()
+        if not u_row:
+            return True
+        if (u_row[0] or '').lower() == 'verified':
+            return False
+
+        # Clean up store products & store records for unverified stores
+        try:
+            cursor.execute(
+                f"DELETE FROM store_products WHERE store_id IN (SELECT id FROM partner_stores WHERE CAST(owner_partner_id AS VARCHAR) = {PH} AND is_verified = FALSE)",
+                (uid,),
+            )
+            cursor.execute(
+                f"DELETE FROM partner_stores WHERE CAST(owner_partner_id AS VARCHAR) = {PH} AND is_verified = FALSE",
+                (uid,),
+            )
+        except Exception:
+            pass
+        for tbl, col in [
+            ('partner_vehicles', 'partner_id'),
+            ('vehicle_verification_requests', 'user_id'),
+            ('physical_onboarding_requests', 'user_id'),
+            ('partner_skill_verifications', 'partner_id'),
+        ]:
+            try:
+                cursor.execute(f"DELETE FROM {tbl} WHERE CAST({col} AS VARCHAR) = {PH}", (uid,))
+            except Exception:
+                pass
+
+        # Check if user has an independent active Poster profile / posted tasks
+        has_poster = False
+        try:
+            cursor.execute(f"SELECT 1 FROM poster_profiles WHERE CAST(user_id AS VARCHAR) = {PH} LIMIT 1", (uid,))
+            if cursor.fetchone():
+                has_poster = True
+        except Exception:
+            pass
+        try:
+            cursor.execute(f"SELECT 1 FROM tasks WHERE CAST(posted_by AS VARCHAR) = {PH} LIMIT 1", (uid,))
+            if cursor.fetchone():
+                has_poster = True
+        except Exception:
+            pass
+
+        if has_poster:
+            cursor.execute(
+                f'''UPDATE users
+                    SET partner_category = NULL,
+                        partner_subcategory = NULL,
+                        partner_onboarding_status = 'none',
+                        partner_onboarding_notes = NULL,
+                        partner_onboarding_submitted_at = NULL,
+                        physical_verification_status = 'none',
+                        physical_verification_rejected_at = NULL,
+                        physical_verification_reject_reason = NULL,
+                        vehicle_verification_status = 'none',
+                        vehicle_verification_rejected_at = NULL,
+                        vehicle_verification_reject_reason = NULL,
+                        kyc_status = CASE WHEN kyc_status IN ('approved', 'verified') THEN kyc_status ELSE 'none' END,
+                        kyc_rejected_at = CASE WHEN kyc_status IN ('approved', 'verified') THEN kyc_rejected_at ELSE NULL END,
+                        kyc_flag_reason = CASE WHEN kyc_status IN ('approved', 'verified') THEN kyc_flag_reason ELSE NULL END,
+                        session_token = NULL
+                    WHERE id = {PH}''',
+                (uid,),
+            )
+            try:
+                cursor.execute(f"DELETE FROM partner_profiles WHERE CAST(user_id AS VARCHAR) = {PH}", (uid,))
+                cursor.execute(f"DELETE FROM wallets WHERE CAST(user_id AS VARCHAR) = {PH} AND wallet_role IN ('partner', 'store')", (uid,))
+            except Exception:
+                pass
+        else:
+            for tbl, col in [
+                ('partner_profiles', 'user_id'),
+                ('wallets', 'user_id'),
+                ('password_resets', 'user_id'),
+                ('notifications', 'user_id'),
+                ('referrals', 'referred_id'),
+            ]:
+                try:
+                    cursor.execute(f"DELETE FROM {tbl} WHERE CAST({col} AS VARCHAR) = {PH}", (uid,))
+                except Exception:
+                    pass
+            cursor.execute(f"DELETE FROM users WHERE id = {PH}", (uid,))
+            deleted_user = True
+        conn.commit()
+    return deleted_user
+
+
 def partner_can_accept_category(cursor, partner_id: str, task_category: str, task_title: str = '', task_desc: str = ''):
-    """Enforce vehicle-based and per-skill physical verification gating on the server.
+    """Enforce partner onboarding category, vehicle-based, and per-skill physical verification gating.
     Returns (allowed: bool, message: str, error_code: str | None).
     """
     s = _srv()
@@ -118,19 +340,42 @@ def partner_can_accept_category(cursor, partner_id: str, task_category: str, tas
     cat = normalize_skill_slug(task_category)
 
     cursor.execute(
-        f'SELECT kyc_status, physical_verification_status FROM users WHERE id = {PH}',
+        f'''SELECT kyc_status, physical_verification_status, vehicle_verification_status,
+                   partner_category, partner_subcategory, partner_onboarding_status
+            FROM users WHERE id = {PH}''',
         (str(partner_id),),
     )
     u_row = cursor.fetchone()
     if not u_row:
         return False, 'Partner user not found', 'USER_NOT_FOUND'
     u = s.dict_from_row(u_row)
+    p_cat = normalize_skill_slug(u.get('partner_category') or '')
+    p_sub = normalize_skill_slug(u.get('partner_subcategory') or '')
+    onb_status = (u.get('partner_onboarding_status') or 'none').lower()
+
+    if p_cat == 'store':
+        return False, 'Store Partners manage store orders and cannot accept delivery or service tasks.', 'STORE_PARTNER_ONLY'
+
     kyc_status = (u.get('kyc_status') or 'none').lower()
     if kyc_status not in ('approved', 'verified'):
-        return False, 'KYC verification is required before accepting tasks.', 'NEEDS_KYC'
+        return False, 'Verification pending or KYC required before accepting tasks.', 'NEEDS_KYC'
+
+    # If partner went through the new onboarding flow and is still pending/rejected
+    if p_cat and onb_status in ('pending', 'rejected'):
+        return (
+            False,
+            'Your Partner verification is still under review (takes up to 24 hours). You can explore the app, but cannot accept tasks yet.',
+            'ONBOARDING_PENDING',
+        )
 
     # 1. Vehicle-gated categories (delivery / grocery / shopping / moving / driving)
     if cat in VEHICLE_CATEGORIES_SET:
+        # Strict isolation: Home/Repair partners (unless specifically grocery home helper) cannot take vehicle tasks
+        if p_cat == 'repair':
+            return False, f'Your account is registered as a Repair Partner ({p_sub or "repair"}). Only tasks in your selected category can be accepted.', 'CATEGORY_MISMATCH'
+        if p_cat == 'home' and not (p_sub == 'grocery' and cat in ('grocery', 'groceries')):
+            return False, f'Your account is registered as a Home Service Partner ({p_sub or "home"}). Only tasks in your selected category can be accepted.', 'CATEGORY_MISMATCH'
+
         cursor.execute(
             f"SELECT vehicle_category FROM partner_vehicles WHERE partner_id = {PH} AND status = 'verified'",
             (str(partner_id),),
@@ -140,21 +385,29 @@ def partner_can_accept_category(cursor, partner_id: str, task_category: str, tas
         for r in rows:
             vc = s.dict_from_row(r).get('vehicle_category', '')
             unlocked.update(VEHICLE_CATEGORY_MAP.get(vc, set()))
+        # Also allow Home Partner who specifically verified 'grocery' skill for grocery tasks
+        if p_cat == 'home' and p_sub == 'grocery' and cat in ('grocery', 'groceries'):
+            phys_status = (u.get('physical_verification_status') or 'none').lower()
+            if phys_status == 'verified':
+                return True, 'OK', None
         if cat not in unlocked:
             return (
                 False,
-                f'Verified vehicle required for "{task_category}". Bike unlocks Delivery, Grocery & Shopping.',
+                f'Verified vehicle required for "{task_category}". Bike/Scooty unlocks Delivery, Grocery & Shopping.',
                 'NEEDS_VEHICLE_VERIFICATION',
             )
         return True, 'OK', None
 
     # 2. Home & Repair per-skill physical verification
     if cat in SKILL_GATED_CATEGORIES:
+        if p_cat == 'delivery':
+            return False, 'Your account is registered as a Delivery Partner. Only delivery/shopping/grocery tasks for your vehicle can be accepted.', 'CATEGORY_MISMATCH'
+
         phys_status = (u.get('physical_verification_status') or 'none').lower()
         if phys_status != 'verified':
             return (
                 False,
-                'Physical onboarding is required for Home & Repair categories.',
+                'Onboarding & physical verification is required before accepting Home & Repair tasks.',
                 'NEEDS_PHYSICAL_ONBOARDING',
             )
         cursor.execute(
@@ -162,6 +415,8 @@ def partner_can_accept_category(cursor, partner_id: str, task_category: str, tas
             (str(partner_id),),
         )
         verified_slugs = {normalize_skill_slug(s.dict_from_row(r).get('skill_slug', '')) for r in cursor.fetchall()}
+        if p_sub:
+            verified_slugs.add(p_sub)
 
         # Check specific skill if category is generic ('home' / 'repair') by scanning title/description
         if cat in ('home', 'repair'):
@@ -174,14 +429,14 @@ def partner_can_accept_category(cursor, partner_id: str, task_category: str, tas
                 return True, 'OK', None
             return (
                 False,
-                'You need physical verification for this specific Home & Repair skill before accepting.',
+                'You can only accept tasks matching your selected and verified service category.',
                 'NEEDS_SKILL_VERIFICATION',
             )
 
         if not _skill_matches_verified(cat, verified_slugs):
             return (
                 False,
-                f'Physical skill verification required for "{task_category}".',
+                f'You are only allowed to accept tasks for your verified service ({p_sub or "selected service"}), not "{task_category}".',
                 'NEEDS_SKILL_VERIFICATION',
             )
 
@@ -189,24 +444,295 @@ def partner_can_accept_category(cursor, partner_id: str, task_category: str, tas
 
 
 # ==========================================================
-# PARTNER VERIFICATION & GATED TASK FEED ROUTES
+# PARTNER ONBOARDING, VERIFICATION & GATED TASK FEED ROUTES
 # ==========================================================
 
+@partner_bp.route('/api/partner/onboarding/select-category', methods=['POST'])
+def select_partner_onboarding_category():
+    s = _srv()
+    return s.require_auth(s.require_app('partner')(_select_partner_onboarding_category))()
+
+
+def _select_partner_onboarding_category():
+    s = _srv()
+    PH = s.PH
+    data = request.get_json(silent=True) or {}
+    p_cat = normalize_skill_slug(data.get('partnerCategory') or data.get('category') or '')
+    p_sub = normalize_skill_slug(data.get('partnerSubcategory') or data.get('subcategory') or '')
+    loc_consent = bool(data.get('locationConsent', False))
+
+    if p_cat not in ('store', 'repair', 'home', 'delivery'):
+        return jsonify({'success': False, 'message': 'Invalid partner category. Choose store, repair, home, or delivery.'}), 400
+
+    with s.get_db() as (cursor, conn):
+        cursor.execute(
+            f'''
+            UPDATE users
+            SET partner_category = {PH},
+                partner_subcategory = {PH},
+                location_tracking_consent = CASE WHEN {PH} THEN TRUE ELSE COALESCE(location_tracking_consent, FALSE) END
+            WHERE id = {PH}
+            ''',
+            (p_cat, p_sub or None, loc_consent, str(request.user_id)),
+        )
+        conn.commit()
+    return jsonify({
+        'success': True,
+        'partnerCategory': p_cat,
+        'partnerSubcategory': p_sub,
+    })
+
+
+@partner_bp.route('/api/partner/onboarding/status', methods=['GET'])
+def get_partner_onboarding_status():
+    s = _srv()
+    return s.require_auth(s.require_app('partner')(_get_partner_onboarding_status))()
+
+
+def _get_partner_onboarding_status():
+    s = _srv()
+    PH = s.PH
+    uid = str(request.user_id)
+    enforce_partner_verification_24h_timeout(uid)
+    with s.get_db() as (cursor, _):
+        cursor.execute(
+            f'''SELECT id, name, email, phone, kyc_status, physical_verification_status,
+                       vehicle_verification_status, partner_category, partner_subcategory,
+                       partner_onboarding_status, partner_onboarding_notes,
+                       partner_onboarding_submitted_at,
+                       partner_address, partner_pincode, location_tracking_consent
+                FROM users WHERE id = {PH}''',
+            (uid,),
+        )
+        u = s.dict_from_row(cursor.fetchone())
+        cursor.execute(
+            f'SELECT * FROM partner_stores WHERE owner_partner_id = {PH} ORDER BY created_at DESC LIMIT 1',
+            (uid,),
+        )
+        st_row = cursor.fetchone()
+        store = s.dict_from_row(st_row) if st_row else None
+        cursor.execute(
+            f'SELECT id, vehicle_type, vehicle_category, dl_number, rc_number, status, reject_reason, created_at FROM partner_vehicles WHERE partner_id = {PH} ORDER BY created_at DESC',
+            (uid,),
+        )
+        vehicles = [s.dict_from_row(r) for r in cursor.fetchall()]
+        cursor.execute(
+            f'SELECT id, category_slug, skill_slug, skill_label, status, reject_reason, created_at FROM partner_skill_verifications WHERE partner_id = {PH} ORDER BY created_at DESC',
+            (uid,),
+        )
+        skills = [s.dict_from_row(r) for r in cursor.fetchall()]
+
+    return jsonify({
+        'success': True,
+        'partnerCategory': u.get('partner_category'),
+        'partnerSubcategory': u.get('partner_subcategory'),
+        'onboardingStatus': u.get('partner_onboarding_status') or 'none',
+        'onboardingNotes': u.get('partner_onboarding_notes'),
+        'onboardingSubmittedAt': u.get('partner_onboarding_submitted_at'),
+        'kycStatus': u.get('kyc_status') or 'none',
+        'vehicleVerificationStatus': u.get('vehicle_verification_status') or 'none',
+        'physicalVerificationStatus': u.get('physical_verification_status') or 'none',
+        'locationTrackingConsent': bool(u.get('location_tracking_consent', False)),
+        'store': store,
+        'vehicles': vehicles,
+        'skills': skills,
+    })
+
+
+@partner_bp.route('/api/partner/onboarding/resubmit-reset', methods=['POST'])
+def resubmit_reset_partner_onboarding():
+    s = _srv()
+    return s.require_auth(_resubmit_reset_partner_onboarding)()
+
+
+def _resubmit_reset_partner_onboarding():
+    deleted_user = cleanup_unapproved_partner_account(request.user_id)
+    return jsonify({
+        'success': True,
+        'accountDeleted': deleted_user,
+        'message': 'Previous unapproved verification cleared. Please log in or register again.',
+    })
+
+
+@partner_bp.route('/api/partner/onboarding/home-repair', methods=['POST'])
+def submit_home_repair_onboarding():
+    s = _srv()
+    return s.require_auth(s.require_app('partner')(_submit_home_repair_onboarding))()
+
+
+def _submit_home_repair_onboarding():
+    s = _srv()
+    PH = s.PH
+    data = request.get_json(silent=True) or {}
+    uid = str(request.user_id)
+
+    p_cat = normalize_skill_slug(data.get('partnerCategory') or data.get('category') or 'home')
+    service_type = (data.get('serviceType') or data.get('service') or '').strip()
+    service_slug = normalize_skill_slug(service_type)
+    name = (data.get('name') or '').strip()
+    phone = (data.get('phone') or data.get('primaryPhone') or '').strip()
+    alt_phone = (data.get('alternativePhone') or '').strip()
+    email = (data.get('email') or '').strip()
+    address = (data.get('address') or '').strip()
+    pincode = (data.get('pincode') or '').strip()
+    govt_id_type = (data.get('govtIdType') or 'Aadhaar Card').strip()
+    govt_id_number = (data.get('govtIdNumber') or '').strip().upper()
+    doc_front = data.get('docFrontImage')
+    doc_back = data.get('docBackImage')
+    live_photo = data.get('livePhoto')
+    notes = (data.get('notes') or '').strip()
+
+    if not name or not phone or not address or not service_type or not govt_id_number:
+        return jsonify({'success': False, 'message': 'Name, mobile number, address, service type, and identity document number are required.'}), 400
+
+    fmt_ok, govt_id_number, fmt_err = s._validate_gov_id_format(govt_id_type, govt_id_number)
+    if not fmt_ok:
+        return jsonify({'success': False, 'message': fmt_err}), 400
+
+    if alt_phone and alt_phone == phone:
+        return jsonify({'success': False, 'message': 'Alternative mobile number must be different from primary mobile number.'}), 400
+
+    scan_res = {'ocrStatus': 'no_image', 'detectedType': None, 'detectedNumber': None, 'note': ''}
+    if doc_front:
+        scan_res = s._scan_and_verify_document_image(doc_front, govt_id_type, govt_id_number)
+        if not scan_res['ok']:
+            return jsonify({'success': False, 'message': scan_res['note'], 'ocrStatus': scan_res['ocrStatus']}), 400
+
+    full_address = f'{address}, PIN {pincode}' if pincode and pincode not in address else address
+    now_dt = datetime.datetime.now(datetime.timezone.utc)
+    now = now_dt.isoformat()
+
+    with s.get_db() as (cursor, conn):
+        cursor.execute(
+            f'''
+            INSERT INTO physical_onboarding_requests
+                (user_id, user_name, address, primary_phone, alternative_phone, skills,
+                 govt_id_type, govt_id_number, preferred_slot, notes, status,
+                 live_photo, email, pincode, doc_front_image, doc_back_image, partner_category,
+                 ocr_status, ocr_detected_type, ocr_detected_number, ocr_flag_reason, created_at)
+            VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'Flexible / In-person', {PH}, 'pending',
+                    {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
+                    {PH}, {PH}, {PH}, {PH}, {PH})
+            RETURNING id
+            ''',
+            (uid, name, full_address, phone, (alt_phone or None), service_type,
+             govt_id_type, govt_id_number, notes, live_photo, email, pincode, doc_front, doc_back, p_cat,
+             scan_res.get('ocrStatus'), scan_res.get('detectedType'), scan_res.get('detectedNumber'), scan_res.get('note'), now_dt),
+        )
+        req_id = s.dict_from_row(cursor.fetchone())['id']
+
+        # Upsert per-skill verification request
+        cursor.execute(
+            f'SELECT id FROM partner_skill_verifications WHERE partner_id = {PH} AND skill_slug = {PH}',
+            (uid, service_slug),
+        )
+        if cursor.fetchone():
+            cursor.execute(
+                f'''UPDATE partner_skill_verifications
+                    SET status = 'pending', reject_reason = NULL, category_slug = {PH}, skill_label = {PH}, notes = {PH}, updated_at = {PH}
+                    WHERE partner_id = {PH} AND skill_slug = {PH}''',
+                (p_cat, service_type, notes, now, uid, service_slug),
+            )
+        else:
+            cursor.execute(
+                f'''INSERT INTO partner_skill_verifications
+                    (partner_id, category_slug, skill_slug, skill_label, status, notes, created_at, updated_at)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, 'pending', {PH}, {PH}, {PH})''',
+                (uid, p_cat, service_slug, service_type, notes, now, now),
+            )
+
+        # Also update user profile + KYC doc snapshot if not already verified
+        doc_type_norm = 'aadhaar' if 'aadhaar' in govt_id_type.lower() else ('pan' if 'pan' in govt_id_type.lower() else 'voter_id')
+        cursor.execute(
+            f'''UPDATE users
+                SET name = COALESCE(NULLIF({PH}, ''), name),
+                    phone = COALESCE(NULLIF({PH}, ''), phone),
+                    partner_category = {PH},
+                    partner_subcategory = {PH},
+                    partner_onboarding_status = 'pending',
+                    partner_onboarding_submitted_at = {PH},
+                    partner_onboarding_notes = NULL,
+                    partner_address = {PH},
+                    partner_pincode = {PH},
+                    partner_live_photo = COALESCE({PH}, partner_live_photo),
+                    physical_verification_status = 'pending',
+                    kyc_document_type = COALESCE(NULLIF(kyc_document_type, ''), {PH}),
+                    kyc_document_number = COALESCE(NULLIF(kyc_document_number, ''), {PH}),
+                    kyc_document_image = COALESCE({PH}, kyc_document_image),
+                    kyc_document_image_back = COALESCE({PH}, kyc_document_image_back),
+                    kyc_live_selfie = COALESCE({PH}, kyc_live_selfie),
+                    kyc_status = CASE WHEN kyc_status IN ('approved', 'verified') THEN kyc_status ELSE 'pending' END
+                WHERE id = {PH}''',
+            (name, phone, p_cat, service_slug, now, full_address, pincode, live_photo,
+             doc_type_norm, govt_id_number, doc_front, doc_back, live_photo, uid),
+        )
+        conn.commit()
+
+    return jsonify({
+        'success': True,
+        'requestId': req_id,
+        'status': 'pending',
+        'message': 'Request submitted! Verification takes up to 24 hours.',
+    }), 201
+
+
 @partner_bp.route('/api/partner/vehicle-verification/request', methods=['POST'])
+@partner_bp.route('/api/helper/vehicle-verification/request', methods=['POST'])
 def submit_partner_vehicle_verification():
     s = _srv()
-    return s.require_auth(s.require_app('partner')(_submit_partner_vehicle_verification))()
+    return s.require_auth(_submit_partner_vehicle_verification)()
 
 
 def _submit_partner_vehicle_verification():
     s = _srv()
     PH = s.PH
-    data = request.get_json(silent=True) or {}
+    if request.content_type and 'multipart/form-data' in request.content_type:
+        data = request.form.to_dict()
+        # Handle uploaded files if sent as multipart
+        import base64
+        def _file_to_data_uri(key):
+            f = request.files.get(key)
+            if not f:
+                return None
+            raw = f.read()
+            if not raw:
+                return None
+            mime = f.mimetype or 'image/jpeg'
+            return f'data:{mime};base64,' + base64.b64encode(raw).decode('ascii')
+        dl_image = _file_to_data_uri('dlImage') or data.get('dlImage')
+        rc_image = _file_to_data_uri('rcImage') or data.get('rcImage')
+        insurance_image = _file_to_data_uri('insuranceImage') or data.get('insuranceImage')
+        puc_image = _file_to_data_uri('pucImage') or data.get('pucImage')
+        permit_image = _file_to_data_uri('permitImage') or data.get('permitImage')
+        fitness_image = _file_to_data_uri('fitnessImage') or data.get('fitnessImage')
+        live_photo = _file_to_data_uri('livePhoto') or data.get('livePhoto')
+    else:
+        data = request.get_json(silent=True) or {}
+        dl_image = data.get('dlImage') or data.get('dl_image')
+        rc_image = data.get('rcImage') or data.get('rc_image')
+        insurance_image = data.get('insuranceImage')
+        puc_image = data.get('pucImage')
+        permit_image = data.get('permitImage')
+        fitness_image = data.get('fitnessImage')
+        live_photo = data.get('livePhoto')
+
     vehicle_type = (data.get('vehicleType') or data.get('vehicle_type') or 'Two Wheeler (Bike / Scooter)').strip()
     dl_number = (data.get('dlNumber') or data.get('dl_number') or '').strip().upper()
     rc_number = (data.get('rcNumber') or data.get('rc_number') or '').strip().upper()
-    dl_image = data.get('dlImage') or data.get('dl_image')
-    rc_image = data.get('rcImage') or data.get('rc_image')
+    vehicle_reg = (data.get('vehicleRegNumber') or rc_number).strip().upper()
+    dl_expiry = (data.get('dlExpiry') or '').strip()
+    rc_expiry = (data.get('rcExpiry') or '').strip()
+    insurance_number = (data.get('insuranceNumber') or '').strip().upper()
+    insurance_expiry = (data.get('insuranceExpiry') or '').strip()
+    puc_number = (data.get('pucNumber') or '').strip().upper()
+    puc_expiry = (data.get('pucExpiry') or '').strip()
+    permit_number = (data.get('permitNumber') or '').strip().upper()
+    fitness_number = (data.get('fitnessNumber') or '').strip().upper()
+    full_name = (data.get('name') or data.get('fullName') or '').strip()
+    phone = (data.get('phone') or data.get('primaryPhone') or '').strip()
+    email = (data.get('email') or '').strip()
+    address = (data.get('address') or '').strip()
+    loc_consent = str(data.get('locationConsent', 'true')).lower() in ('true', '1', 'yes')
     notes = (data.get('notes') or '').strip()
 
     if not dl_number or not rc_number:
@@ -214,20 +740,59 @@ def _submit_partner_vehicle_verification():
 
     v_cat = normalize_vehicle_category(vehicle_type)
     now = _now_iso()
+    uid = str(request.user_id)
     with s.get_db() as (cursor, conn):
         cursor.execute(
             f'''
             INSERT INTO partner_vehicles
-                (partner_id, vehicle_type, vehicle_category, dl_number, rc_number, dl_image, rc_image, notes, status, created_at, updated_at)
-            VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'pending', {PH}, {PH})
+                (partner_id, vehicle_type, vehicle_category, dl_number, rc_number, dl_image, rc_image,
+                 full_name, phone, email, address, live_photo, vehicle_reg_number, dl_expiry, rc_expiry,
+                 insurance_number, insurance_expiry, insurance_image, puc_number, puc_expiry, puc_image,
+                 permit_number, permit_image, fitness_number, fitness_image, location_consent,
+                 notes, status, created_at, updated_at)
+            VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
+                    {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
+                    {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
+                    {PH}, {PH}, {PH}, {PH}, {PH},
+                    {PH}, 'pending', {PH}, {PH})
             RETURNING id
             ''',
-            (str(request.user_id), vehicle_type, v_cat, dl_number, rc_number, dl_image, rc_image, notes, now, now),
+            (uid, vehicle_type, v_cat, dl_number, rc_number, dl_image, rc_image,
+             full_name, phone, email, address, live_photo, vehicle_reg, dl_expiry, rc_expiry,
+             insurance_number, insurance_expiry, insurance_image, puc_number, puc_expiry, puc_image,
+             permit_number, permit_image, fitness_number, fitness_image, loc_consent,
+             notes, now, now),
         )
         req_id = s.dict_from_row(cursor.fetchone())['id']
+
+        # Also mirror into vehicle_verification_requests for WorkmateAdmin compatibility
+        try:
+            cursor.execute(
+                f'''
+                INSERT INTO vehicle_verification_requests
+                    (user_id, user_name, address, primary_phone, vehicle_type, dl_number, rc_number,
+                     dl_image, rc_image, notes, status, created_at, updated_at)
+                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'pending', NOW(), NOW())
+                ''',
+                (uid, full_name or 'Partner', address or 'India', phone or '', vehicle_type, dl_number, rc_number,
+                 dl_image, rc_image, f'Ins:{insurance_number} PUC:{puc_number} {notes}'.strip()),
+            )
+        except Exception:
+            pass
+
         cursor.execute(
-            f"UPDATE users SET vehicle_verification_status = 'pending' WHERE id = {PH}",
-            (str(request.user_id),),
+            f'''UPDATE users
+                SET vehicle_verification_status = 'pending',
+                    partner_category = 'delivery',
+                    partner_subcategory = {PH},
+                    partner_onboarding_status = 'pending',
+                    partner_onboarding_submitted_at = {PH},
+                    partner_onboarding_notes = NULL,
+                    location_tracking_consent = CASE WHEN {PH} THEN TRUE ELSE COALESCE(location_tracking_consent, FALSE) END,
+                    partner_address = COALESCE(NULLIF({PH}, ''), partner_address),
+                    partner_live_photo = COALESCE({PH}, partner_live_photo)
+                WHERE id = {PH}''',
+            (v_cat, now, loc_consent, address, live_photo, uid),
         )
         conn.commit()
 
@@ -238,7 +803,7 @@ def _submit_partner_vehicle_verification():
         'vehicleCategory': v_cat,
         'status': 'pending',
         'unlocksCategories': unlocked,
-        'message': 'Vehicle verification submitted. Upon approval, matching delivery categories will unlock.',
+        'message': 'Vehicle registration & KYC submitted! Verification takes up to 24 hours.',
     }), 201
 
 
@@ -317,10 +882,12 @@ def _admin_verify_vehicle(req_id):
             ),
         )
         cursor.execute(
-            f'UPDATE users SET vehicle_verification_status = {PH} WHERE id = {PH}',
-            (new_status, partner_id),
+            f'UPDATE users SET vehicle_verification_status = {PH}, partner_onboarding_status = {PH}, partner_onboarding_notes = {PH} WHERE id = {PH}',
+            (new_status, new_status, None if new_status == 'verified' else reason, partner_id),
         )
         conn.commit()
+    if new_status == 'verified':
+        finalize_approved_partner_account(partner_id)
 
     s.send_fcm_to_user(
         partner_id,
@@ -460,10 +1027,17 @@ def _admin_verify_partner_skill(skill_req_id):
         )
         if new_status == 'verified':
             cursor.execute(
-                f"UPDATE users SET physical_verification_status = 'verified' WHERE id = {PH} AND (physical_verification_status IS NULL OR physical_verification_status != 'verified')",
+                f"UPDATE users SET physical_verification_status = 'verified', partner_onboarding_status = 'verified' WHERE id = {PH}",
+                (rec['partner_id'],),
+            )
+        elif new_status == 'rejected':
+            cursor.execute(
+                f"UPDATE users SET partner_onboarding_status = 'rejected' WHERE id = {PH} AND partner_onboarding_status = 'pending'",
                 (rec['partner_id'],),
             )
         conn.commit()
+    if new_status == 'verified':
+        finalize_approved_partner_account(rec['partner_id'])
 
     s.send_fcm_to_user(
         rec['partner_id'],
@@ -551,33 +1125,81 @@ def _create_or_update_store():
     s = _srv()
     PH = s.PH
     data = request.get_json(silent=True) or {}
+    owner_name = (data.get('ownerName') or data.get('owner_name') or '').strip()
     store_name = (data.get('storeName') or data.get('store_name') or '').strip()
     category = normalize_skill_slug(data.get('category') or 'grocery')
     address = (data.get('address') or '').strip()
+    pincode = (data.get('pincode') or '').strip()
     lat = data.get('lat')
     lng = data.get('lng')
     open_time = (data.get('openTime') or '08:00').strip()
     close_time = (data.get('closeTime') or '22:00').strip()
     kyc_doc_url = data.get('kycDocUrl') or data.get('kyc_doc_url')
+    gst_enabled = bool(data.get('gstEnabled', False))
+    gst_number = (data.get('gstNumber') or '').strip().upper() if gst_enabled else None
+    gst_rate = float(data.get('gstRate') or (5.0 if gst_enabled else 0.0))
+    store_owner_photo = data.get('storeOwnerPhoto') or data.get('store_owner_photo')
+    products = data.get('products') or []
 
     if not store_name or not address or lat is None or lng is None:
         return jsonify({'success': False, 'message': 'storeName, address, lat, and lng are required.'}), 400
+    if gst_enabled and (not gst_number or len(gst_number) < 15):
+        return jsonify({'success': False, 'message': 'Valid 15-character GSTIN is required when GST is enabled.'}), 400
 
+    full_address = f'{address}, PIN {pincode}' if pincode and pincode not in address else address
     now = _now_iso()
+    uid = str(request.user_id)
     with s.get_db() as (cursor, conn):
         cursor.execute(
             f'''
             INSERT INTO partner_stores
-                (owner_partner_id, store_name, category, address, lat, lng, open_time, close_time, kyc_doc_url, is_verified, is_open, created_at, updated_at)
-            VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, FALSE, TRUE, {PH}, {PH})
+                (owner_partner_id, owner_name, store_name, category, address, pincode, lat, lng,
+                 open_time, close_time, kyc_doc_url, gst_enabled, gst_number, gst_rate,
+                 store_owner_photo, is_verified, is_open, created_at, updated_at)
+            VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
+                    {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
+                    {PH}, FALSE, TRUE, {PH}, {PH})
             RETURNING *
             ''',
-            (str(request.user_id), store_name, category, address, float(lat), float(lng), open_time, close_time, kyc_doc_url, now, now),
+            (uid, owner_name or None, store_name, category, full_address, pincode or None,
+             float(lat), float(lng), open_time, close_time, kyc_doc_url,
+             gst_enabled, gst_number, gst_rate, store_owner_photo, now, now),
         )
         store = s.dict_from_row(cursor.fetchone())
+        store_id = store['id']
+
+        saved_products = []
+        for p in products:
+            p_name = (p.get('name') or '').strip()
+            p_unit = (p.get('unit') or '1 pc').strip()
+            p_price = float(p.get('price') or 0)
+            p_master_id = p.get('masterProductId')
+            if not p_name or p_price <= 0:
+                continue
+            cursor.execute(
+                f'''INSERT INTO store_products
+                    (store_id, master_product_id, name, category, unit, price, in_stock, created_at, updated_at)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, TRUE, {PH}, {PH})
+                    RETURNING *''',
+                (store_id, p_master_id, p_name, category, p_unit, p_price, now, now),
+            )
+            saved_products.append(s.dict_from_row(cursor.fetchone()))
+
+        cursor.execute(
+            f'''UPDATE users
+                SET partner_category = 'store',
+                    partner_subcategory = {PH},
+                    partner_onboarding_status = 'pending',
+                    partner_onboarding_submitted_at = {PH},
+                    partner_onboarding_notes = NULL,
+                    partner_address = COALESCE(NULLIF({PH}, ''), partner_address),
+                    partner_pincode = COALESCE(NULLIF({PH}, ''), partner_pincode),
+                    partner_live_photo = COALESCE({PH}, partner_live_photo)
+                WHERE id = {PH}''',
+            (category, now, full_address, pincode, store_owner_photo, uid),
+        )
         conn.commit()
-    s.get_or_create_wallet(request.user_id, wallet_role='store')
-    return jsonify({'success': True, 'store': store}), 201
+    return jsonify({'success': True, 'store': store, 'productsCount': len(saved_products)}), 201
 
 
 @partner_bp.route('/api/admin/stores/<int:store_id>/verify', methods=['POST'])
@@ -591,17 +1213,36 @@ def _admin_verify_store(store_id):
     PH = s.PH
     data = request.get_json(silent=True) or {}
     approved = bool(data.get('approved', True))
+    reason = (data.get('reason') or '').strip()
     now = _now_iso()
     with s.get_db() as (cursor, conn):
         cursor.execute(
-            f'UPDATE partner_stores SET is_verified = {PH}, updated_at = {PH} WHERE id = {PH} RETURNING *',
-            (approved, now, store_id),
+            f'UPDATE partner_stores SET is_verified = {PH}, reject_reason = {PH}, updated_at = {PH} WHERE id = {PH} RETURNING *',
+            (approved, None if approved else (reason or 'Verification rejected'), now, store_id),
         )
         row = cursor.fetchone()
         if not row:
             return jsonify({'success': False, 'message': 'Store not found'}), 404
         store = s.dict_from_row(row)
+        owner_id = str(store['owner_partner_id'])
+        new_onb = 'verified' if approved else 'rejected'
+        cursor.execute(
+            f"UPDATE users SET partner_onboarding_status = {PH}, partner_onboarding_notes = {PH} WHERE id = {PH}",
+            (new_onb, None if approved else reason, owner_id),
+        )
         conn.commit()
+    if approved:
+        finalize_approved_partner_account(owner_id)
+
+    s.send_fcm_to_user(
+        owner_id,
+        'Store Verification Approved! 🏪' if approved else 'Store Verification Rejected',
+        f'Your store "{store["store_name"]}" is now live! Customers within 5 km can order.'
+        if approved
+        else f'Your store "{store["store_name"]}" was rejected: {reason or "Check business proof & KYC."}',
+        data={'type': 'store_verification', 'storeId': str(store_id), 'status': new_onb},
+        app_type='partner',
+    )
     return jsonify({'success': True, 'store': store})
 
 
@@ -858,7 +1499,11 @@ def _compute_quote(cursor, store_id: int, items_req: list, drop_lat: float, drop
     if not locked_items:
         return None, 'Select at least one in-stock item.'
 
-    items_amount = round(items_amount, 2)
+    items_subtotal = round(items_amount, 2)
+    gst_enabled = bool(store.get('gst_enabled', False))
+    gst_rate = float(store.get('gst_rate') or (5.0 if gst_enabled else 0.0))
+    gst_amount = round(items_subtotal * (gst_rate / 100.0), 2) if gst_enabled and gst_rate > 0 else 0.0
+    items_amount = round(items_subtotal + gst_amount, 2)
     delivery_fee = round(max(30.0, 25.0 + dist_km * 10.0), 2)
     poster_fee = POSTER_PLATFORM_FEE
     total_paid = round(items_amount + delivery_fee + poster_fee, 2)
@@ -866,6 +1511,10 @@ def _compute_quote(cursor, store_id: int, items_req: list, drop_lat: float, drop
         'store': store,
         'distanceKm': round(dist_km, 2),
         'items': locked_items,
+        'itemsSubtotal': items_subtotal,
+        'gstEnabled': gst_enabled,
+        'gstRate': gst_rate,
+        'gstAmount': gst_amount,
         'itemsAmount': items_amount,
         'deliveryFee': delivery_fee,
         'posterPlatformFee': poster_fee,

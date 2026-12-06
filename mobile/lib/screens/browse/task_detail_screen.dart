@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/app_config.dart';
+import '../../apps/partner/onboarding/partner_onboarding_helpers.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
 import '../../providers/wallet_provider.dart';
@@ -99,6 +101,32 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       if (switched != true) return;
     }
     if (!mounted) return;
+    if (AppConfig.isPartnerApp) {
+      final user = auth.user;
+      if (user == null || !user.hasSelectedPartnerCategory) {
+        await showPartnerGatingPopup(
+          context,
+          title: 'Partner Setup Required',
+          message:
+              'Please select your Partner category and complete verification before accepting tasks.',
+          primaryLabel: 'Start Setup',
+          onPrimary: () => context.push('/partner-onboarding'),
+        );
+        return;
+      }
+      if (user.isPartnerOnboardingPending) {
+        await showPartnerGatingPopup(
+          context,
+          title: 'Verification Under Review',
+          message:
+              'Your Partner verification takes up to 24 hours. You can explore the app, but cannot accept tasks until Admin approves your account.',
+          primaryLabel: 'Check Status',
+          onPrimary: () => context.push('/partner-verification-pending',
+              extra: formatPartnerCategoryTitle(user.partnerCategory)),
+        );
+        return;
+      }
+    }
     if (!(auth.user?.isKycVerified ?? false)) {
       showDialog(
         context: context,

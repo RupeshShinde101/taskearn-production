@@ -1,0 +1,809 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+import '../../../core/services/partner_api_service.dart';
+import '../../../providers/auth_provider.dart';
+import '../../../services/storage_service.dart';
+import 'partner_onboarding_helpers.dart';
+
+/// Home & Repair Step 2: Partner Info, Address, Mobile, Email, Identity Document Upload,
+/// and Live Photo Confirmation — dispatched to WorkmateAdmin for 24-hour verification.
+class PartnerHomeRepairOnboardingScreen extends StatefulWidget {
+  final String partnerCategory; // 'home' | 'repair'
+  final PartnerSubOption serviceOption;
+
+  const PartnerHomeRepairOnboardingScreen({
+    super.key,
+    required this.partnerCategory,
+    required this.serviceOption,
+  });
+
+  @override
+  State<PartnerHomeRepairOnboardingScreen> createState() =>
+      _PartnerHomeRepairOnboardingScreenState();
+}
+
+class _PartnerHomeRepairOnboardingScreenState
+    extends State<PartnerHomeRepairOnboardingScreen> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _phoneCtrl;
+  final _altPhoneCtrl = TextEditingController();
+  late final TextEditingController _emailCtrl;
+  late final TextEditingController _addressCtrl;
+  late final TextEditingController _pincodeCtrl;
+  final _idNumberCtrl = TextEditingController();
+  final _notesCtrl = TextEditingController();
+
+  String _idDocType = 'Aadhaar Card';
+  CapturedImageResult? _docFront;
+  CapturedImageResult? _docBack;
+  CapturedImageResult? _livePhoto;
+  bool _photoConfirmed = false;
+  bool _declarationAccepted = false;
+  bool _submitting = false;
+  bool _scanningDoc = false;
+  String? _scanStatusMessage;
+  bool _scanMismatch = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final user = context.read<AuthProvider>().user;
+    _nameCtrl = TextEditingController(text: user?.name ?? '');
+    _phoneCtrl = TextEditingController(text: user?.phone ?? '');
+    _emailCtrl = TextEditingController(text: user?.email ?? '');
+    _addressCtrl = TextEditingController(
+      text: user?.partnerAddress ??
+          StorageService.getString('partner_setup_address') ??
+          '',
+    );
+    _pincodeCtrl = TextEditingController(
+      text: user?.partnerPincode ??
+          StorageService.getString('partner_setup_pincode') ??
+          '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _phoneCtrl.dispose();
+    _altPhoneCtrl.dispose();
+    _emailCtrl.dispose();
+    _addressCtrl.dispose();
+    _pincodeCtrl.dispose();
+    _idNumberCtrl.dispose();
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _captureLiveSelfie() async {
+    final res = await captureLivePhoto(context, frontCamera: true);
+    if (res != null && mounted) {
+      setState(() {
+        _livePhoto = res;
+        _photoConfirmed = true;
+      });
+    }
+  }
+
+  Future<bool> _verifyFrontDocumentScan({bool showFeedback = true}) async {
+    final fmtErr = validateGovernmentIdNumber(_idDocType, _idNumberCtrl.text);
+    if (fmtErr != null) {
+      if (mounted) {
+        setState(() {
+          _scanMismatch = true;
+          _scanStatusMessage = fmtErr;
+        });
+        if (showFeedback) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(fmtErr), backgroundColor: OnboardingPalette.danger),
+          );
+        }
+      }
+      return false;
+    }
+    if (_docFront == null) return true;
+    setState(() {
+      _scanningDoc = true;
+      _scanMismatch = false;
+      _scanStatusMessage = 'Scanning uploaded $_idDocType image…';
+    });
+    final res = await PartnerApiService.scanVerifyDocument(
+      docType: _idDocType,
+      docNumber: _idNumberCtrl.text.trim().toUpperCase(),
+      docImage: _docFront!.dataUri,
+    );
+    if (!mounted) return false;
+    final ok = res['ok'] != false;
+    final msg = (res['message'] ?? '').toString().trim();
+    setState(() {
+      _scanningDoc = false;
+      _scanMismatch = !ok;
+      _scanStatusMessage = ok
+          ? (msg.isNotEmpty ? msg : 'Document image & ID number verified')
+          : (msg.isNotEmpty
+              ? msg
+              : 'Uploaded document does not match selected $_idDocType or entered number');
+    });
+    if (!ok && showFeedback) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_scanStatusMessage!),
+          backgroundColor: OnboardingPalette.danger,
+          duration: const Duration(seconds: 4),
+        ),
+      );
+    }
+    return ok;
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    if (_docFront == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please upload the front photo of your identity document.'),
+          backgroundColor: OnboardingPalette.danger,
+        ),
+      );
+      return;
+    }
+    if (_idDocType != 'PAN Card' && _docBack == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please upload the back photo of your identity document.'),
+          backgroundColor: OnboardingPalette.danger,
+        ),
+      );
+      return;
+    }
+    if (_livePhoto == null || !_photoConfirmed) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please capture and confirm your live photo using camera.'),
+          backgroundColor: OnboardingPalette.danger,
+        ),
+      );
+      return;
+    }
+    if (!_declarationAccepted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please accept the onboarding verification declaration.'),
+          backgroundColor: OnboardingPalette.danger,
+        ),
+      );
+      return;
+    }
+
+    final scanOk = await _verifyFrontDocumentScan(showFeedback: true);
+    if (!scanOk || !mounted) return;
+
+    setState(() => _submitting = true);
+    showPartnerAnimatedLoading(
+      context,
+      title: 'Submitting Verification Request…',
+      subtitle: 'Sending your profile, ID & live photo to Workmate4u Admin',
+    );
+
+    try {
+      await PartnerApiService.submitHomeRepairOnboarding(
+        partnerCategory: widget.partnerCategory,
+        serviceType: widget.serviceOption.label,
+        name: _nameCtrl.text.trim(),
+        phone: _phoneCtrl.text.trim(),
+        alternativePhone: _altPhoneCtrl.text.trim().isNotEmpty
+            ? _altPhoneCtrl.text.trim()
+            : null,
+        email: _emailCtrl.text.trim(),
+        address: _addressCtrl.text.trim(),
+        pincode: _pincodeCtrl.text.trim(),
+        govtIdType: _idDocType,
+        govtIdNumber: _idNumberCtrl.text.trim().toUpperCase(),
+        docFrontPath: _docFront!.path,
+        docBackPath: _docBack?.path,
+        docFrontImage: _docFront!.dataUri,
+        docBackImage: _docBack?.dataUri,
+        livePhoto: _livePhoto!.dataUri,
+        notes: _notesCtrl.text.trim().isNotEmpty ? _notesCtrl.text.trim() : null,
+      );
+
+      if (mounted) {
+        await context.read<AuthProvider>().refreshUser();
+      }
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      setState(() => _submitting = false);
+
+      final label =
+          '${formatPartnerCategoryTitle(widget.partnerCategory)} (${widget.serviceOption.label})';
+      Navigator.of(context).popUntil((r) => r.isFirst);
+      if (mounted) {
+        context.go('/partner-verification-pending', extra: label);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      setState(() => _submitting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Submission failed: $e'),
+          backgroundColor: OnboardingPalette.danger,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Theme(
+      data: OnboardingPalette.themeOverlay(context),
+      child: Scaffold(
+        backgroundColor: OnboardingPalette.bg,
+        appBar: AppBar(
+          backgroundColor: OnboardingPalette.bg,
+          title: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text('${widget.serviceOption.label} Onboarding'),
+          ),
+        ),
+        body: Form(
+          key: _formKey,
+          child: Column(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(18, 10, 18, 28),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: OnboardingPalette.card,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                              color: OnboardingPalette.black, width: 1.4),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 42,
+                              height: 42,
+                              decoration: BoxDecoration(
+                                color: OnboardingPalette.bg,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Icon(widget.serviceOption.icon,
+                                  color: OnboardingPalette.black),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    formatPartnerCategoryTitle(
+                                            widget.partnerCategory)
+                                        .toUpperCase(),
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                      color: OnboardingPalette.subInk,
+                                      letterSpacing: 0.7,
+                                    ),
+                                  ),
+                                  Text(
+                                    widget.serviceOption.label,
+                                    style: const TextStyle(
+                                      fontSize: 15.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: OnboardingPalette.black,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      OnboardingCollapsibleCard(
+                        title: '1. Partner Information',
+                        subtitle: 'Contact, email & residential address details',
+                        icon: Icons.person_outline_rounded,
+                        badgeText: _nameCtrl.text.trim().isNotEmpty &&
+                                _phoneCtrl.text.trim().length >= 10
+                            ? 'Filled'
+                            : 'Required',
+                        badgeOk: _nameCtrl.text.trim().isNotEmpty &&
+                            _phoneCtrl.text.trim().length >= 10,
+                        initiallyExpanded: true,
+                        child: Column(
+                          children: [
+                            TextFormField(
+                              controller: _nameCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'Full Legal Name *',
+                                prefixIcon: Icon(Icons.person_outline_rounded),
+                              ),
+                              validator: (v) => (v == null || v.trim().length < 2)
+                                  ? 'Enter your full name'
+                                  : null,
+                            ),
+                            const SizedBox(height: 12),
+                            TextFormField(
+                              controller: _phoneCtrl,
+                              keyboardType: TextInputType.phone,
+                              decoration: const InputDecoration(
+                                labelText: 'Mobile Number *',
+                                prefixIcon: Icon(Icons.phone_outlined),
+                              ),
+                              validator: (v) => (v == null || v.trim().length < 10)
+                                  ? 'Enter valid 10-digit mobile number'
+                                  : null,
+                            ),
+                            const SizedBox(height: 12),
+                            TextFormField(
+                              controller: _altPhoneCtrl,
+                              keyboardType: TextInputType.phone,
+                              maxLength: 10,
+                              decoration: const InputDecoration(
+                                labelText: 'Alternative Mobile (Optional)',
+                                hintText: 'Leave blank if none',
+                                counterText: '',
+                                prefixIcon: Icon(Icons.contact_phone_outlined),
+                              ),
+                              validator: (v) => validateAlternateMobile(
+                                v,
+                                primaryPhone: _phoneCtrl.text,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            TextFormField(
+                              controller: _emailCtrl,
+                              keyboardType: TextInputType.emailAddress,
+                              decoration: const InputDecoration(
+                                labelText: 'Email Address *',
+                                prefixIcon: Icon(Icons.email_outlined),
+                              ),
+                              validator: (v) => (v == null || !v.contains('@'))
+                                  ? 'Enter valid email address'
+                                  : null,
+                            ),
+                            const SizedBox(height: 12),
+                            TextFormField(
+                              controller: _addressCtrl,
+                              maxLines: 2,
+                              decoration: const InputDecoration(
+                                labelText: 'Full Residential Address *',
+                                prefixIcon: Icon(Icons.location_on_outlined),
+                              ),
+                              validator: (v) => (v == null || v.trim().length < 8)
+                                  ? 'Enter complete address'
+                                  : null,
+                            ),
+                            const SizedBox(height: 12),
+                            TextFormField(
+                              controller: _pincodeCtrl,
+                              keyboardType: TextInputType.number,
+                              maxLength: 6,
+                              decoration: const InputDecoration(
+                                labelText: 'Pincode *',
+                                prefixIcon: Icon(Icons.pin_drop_outlined),
+                              ),
+                              validator: (v) => (v == null || v.trim().length != 6)
+                                  ? 'Enter 6-digit pincode'
+                                  : null,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      OnboardingCollapsibleCard(
+                        title: '2. Identity Document & Scan Check',
+                        subtitle: '$_idDocType — OCR format & image verification',
+                        icon: Icons.badge_outlined,
+                        badgeText: _docFront != null && !_scanMismatch
+                            ? 'Uploaded'
+                            : 'Required',
+                        badgeOk: _docFront != null && !_scanMismatch,
+                        initiallyExpanded: true,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            DropdownButtonFormField<String>(
+                              initialValue: _idDocType,
+                              decoration: const InputDecoration(
+                                labelText: 'Government ID Type',
+                              ),
+                              items: const [
+                                DropdownMenuItem(
+                                    value: 'Aadhaar Card',
+                                    child: Text('Aadhaar Card')),
+                                DropdownMenuItem(
+                                    value: 'PAN Card', child: Text('PAN Card')),
+                                DropdownMenuItem(
+                                    value: 'Voter ID', child: Text('Voter ID')),
+                              ],
+                              onChanged: (v) => setState(() {
+                                _idDocType = v ?? 'Aadhaar Card';
+                                _docFront = null;
+                                _docBack = null;
+                                _scanMismatch = false;
+                                _scanStatusMessage = null;
+                              }),
+                            ),
+                            const SizedBox(height: 12),
+                            TextFormField(
+                              controller: _idNumberCtrl,
+                              textCapitalization: TextCapitalization.characters,
+                              maxLength: _idDocType == 'PAN Card'
+                                  ? 10
+                                  : (_idDocType == 'Aadhaar Card' ? 12 : 12),
+                              decoration: InputDecoration(
+                                labelText: '$_idDocType Number *',
+                                counterText: '',
+                                helperText: _idDocType == 'PAN Card'
+                                    ? 'Format: 5 letters + 4 digits + 1 letter (e.g. ABCDE1234F)'
+                                    : _idDocType == 'Aadhaar Card'
+                                        ? 'Format: 12 digits UIDAI Aadhaar number'
+                                        : 'Format: 3 letters + 7 digits (e.g. ABC1234567)',
+                              ),
+                              validator: (v) =>
+                                  validateGovernmentIdNumber(_idDocType, v),
+                            ),
+                            const SizedBox(height: 12),
+                            _IdUploadRow(
+                              label: 'Upload $_idDocType Front *',
+                              uploaded: _docFront != null,
+                              onTap: () async {
+                                final res = await captureDocumentPhoto(context,
+                                    title: '$_idDocType Front');
+                                if (res != null && mounted) {
+                                  setState(() {
+                                    _docFront = res;
+                                    _scanStatusMessage = null;
+                                    _scanMismatch = false;
+                                  });
+                                  await _verifyFrontDocumentScan(
+                                      showFeedback: true);
+                                }
+                              },
+                            ),
+                            if (_idDocType != 'PAN Card') ...[
+                              const SizedBox(height: 10),
+                              _IdUploadRow(
+                                label: 'Upload $_idDocType Back *',
+                                uploaded: _docBack != null,
+                                onTap: () async {
+                                  final res = await captureDocumentPhoto(
+                                      context,
+                                      title: '$_idDocType Back');
+                                  if (res != null && mounted) {
+                                    setState(() => _docBack = res);
+                                  }
+                                },
+                              ),
+                            ],
+                            if (_scanningDoc || _scanStatusMessage != null) ...[
+                              const SizedBox(height: 10),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 12, vertical: 10),
+                                decoration: BoxDecoration(
+                                  color: _scanningDoc
+                                      ? OnboardingPalette.softFill
+                                      : (_scanMismatch
+                                          ? OnboardingPalette.danger
+                                              .withValues(alpha: 0.1)
+                                          : OnboardingPalette.success
+                                              .withValues(alpha: 0.1)),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: _scanningDoc
+                                        ? OnboardingPalette.border
+                                        : (_scanMismatch
+                                            ? OnboardingPalette.danger
+                                            : OnboardingPalette.success),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    if (_scanningDoc)
+                                      const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                            strokeWidth: 2),
+                                      )
+                                    else
+                                      Icon(
+                                        _scanMismatch
+                                            ? Icons.error_outline_rounded
+                                            : Icons.verified_outlined,
+                                        size: 18,
+                                        color: _scanMismatch
+                                            ? OnboardingPalette.danger
+                                            : OnboardingPalette.success,
+                                      ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        _scanStatusMessage ??
+                                            'Checking document…',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: _scanMismatch
+                                              ? OnboardingPalette.danger
+                                              : OnboardingPalette.ink,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      OnboardingCollapsibleCard(
+                        title: '3. Live Photo & Declaration',
+                        subtitle: 'Selfie confirmation & consent for review',
+                        icon: Icons.camera_front_rounded,
+                        badgeText: (_livePhoto != null && _photoConfirmed)
+                            ? 'Ready'
+                            : 'Required',
+                        badgeOk: _livePhoto != null && _photoConfirmed,
+                        initiallyExpanded: true,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                      InkWell(
+                        onTap: _captureLiveSelfie,
+                        borderRadius: BorderRadius.circular(16),
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: OnboardingPalette.card,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: _livePhoto != null
+                                  ? OnboardingPalette.black
+                                  : OnboardingPalette.border,
+                              width: _livePhoto != null ? 2 : 1.2,
+                            ),
+                          ),
+                          child: _livePhoto != null
+                              ? Column(
+                                  children: [
+                                    Row(
+                                      children: [
+                                        ClipRRect(
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                          child: Image.file(
+                                            File(_livePhoto!.path),
+                                            width: 74,
+                                            height: 74,
+                                            fit: BoxFit.cover,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 14),
+                                        const Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                'Live Photo Captured',
+                                                style: TextStyle(
+                                                  fontWeight: FontWeight.w800,
+                                                  color:
+                                                      OnboardingPalette.black,
+                                                ),
+                                              ),
+                                              SizedBox(height: 4),
+                                              Text(
+                                                'Tap to retake photo',
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  color:
+                                                      OnboardingPalette.subInk,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const Icon(Icons.refresh_rounded,
+                                            color: OnboardingPalette.black),
+                                      ],
+                                    ),
+                                    CheckboxListTile(
+                                      activeColor: OnboardingPalette.black,
+                                      contentPadding: EdgeInsets.zero,
+                                      value: _photoConfirmed,
+                                      onChanged: (v) => setState(
+                                          () => _photoConfirmed = v == true),
+                                      controlAffinity:
+                                          ListTileControlAffinity.leading,
+                                      title: const Text(
+                                        'I confirm this live photo clearly shows my face.',
+                                        style: TextStyle(fontSize: 12),
+                                      ),
+                                    ),
+                                  ],
+                                )
+                              : Column(
+                                  children: [
+                                    Container(
+                                      width: 52,
+                                      height: 52,
+                                      decoration: const BoxDecoration(
+                                        color: OnboardingPalette.bg,
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: const Icon(
+                                        Icons.camera_front_rounded,
+                                        color: OnboardingPalette.black,
+                                        size: 26,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    const Text(
+                                      'Capture Live Photo',
+                                      style: TextStyle(
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: OnboardingPalette.black,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    const Text(
+                                      'Camera permission required for partner selfie',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: OnboardingPalette.subInk,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      TextFormField(
+                        controller: _notesCtrl,
+                        maxLines: 2,
+                        decoration: const InputDecoration(
+                          labelText:
+                              'Experience / Tools / Trade Notes (Optional)',
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      CheckboxListTile(
+                        activeColor: OnboardingPalette.black,
+                        contentPadding: EdgeInsets.zero,
+                        value: _declarationAccepted,
+                        onChanged: (v) =>
+                            setState(() => _declarationAccepted = v == true),
+                        controlAffinity: ListTileControlAffinity.leading,
+                        title: const Text(
+                          'I confirm all details and documents belong solely to me and consent to Workmate4u Admin verification.',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            height: 1.4,
+                            color: OnboardingPalette.ink,
+                          ),
+                        ),
+                      ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Container(
+                padding: EdgeInsets.fromLTRB(
+                  18,
+                  12,
+                  18,
+                  MediaQuery.of(context).padding.bottom + 14,
+                ),
+                decoration: const BoxDecoration(
+                  color: OnboardingPalette.card,
+                  border: Border(
+                    top: BorderSide(color: OnboardingPalette.border, width: 1),
+                  ),
+                ),
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 54,
+                  child: ElevatedButton(
+                    onPressed: _submitting ? null : _submit,
+                    child: const Text('Confirm & Submit for Verification'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _IdUploadRow extends StatelessWidget {
+  final String label;
+  final bool uploaded;
+  final VoidCallback onTap;
+
+  const _IdUploadRow({
+    required this.label,
+    required this.uploaded,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        decoration: BoxDecoration(
+          color: OnboardingPalette.card,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color:
+                uploaded ? OnboardingPalette.black : OnboardingPalette.border,
+            width: uploaded ? 1.8 : 1.2,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              uploaded ? Icons.check_circle_rounded : Icons.badge_outlined,
+              color: OnboardingPalette.black,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                uploaded ? '$label (Uploaded)' : label,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: uploaded ? FontWeight.w800 : FontWeight.w600,
+                  color: OnboardingPalette.black,
+                ),
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: uploaded ? OnboardingPalette.black : OnboardingPalette.bg,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                uploaded ? 'Change' : 'Upload',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  color: uploaded ? Colors.white : OnboardingPalette.black,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

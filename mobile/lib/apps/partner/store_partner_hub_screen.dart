@@ -5,6 +5,7 @@ import 'package:socket_io_client/socket_io_client.dart' as io;
 import '../../core/services/partner_api_service.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
+import 'onboarding/partner_onboarding_helpers.dart';
 import 'store_order_alarm_dialog.dart';
 
 /// Store Partner management screen inside Workmate4u Partner:
@@ -205,10 +206,10 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                   decoration: const InputDecoration(labelText: 'Store Category'),
                   items: const [
                     DropdownMenuItem(value: 'grocery', child: Text('Grocery / Kirana')),
-                    DropdownMenuItem(value: 'supermarket', child: Text('Supermarket')),
-                    DropdownMenuItem(value: 'shopping', child: Text('Clothing & General Store')),
-                    DropdownMenuItem(value: 'pharmacy', child: Text('Pharmacy')),
-                    DropdownMenuItem(value: 'bakery', child: Text('Bakery & Dairy')),
+                    DropdownMenuItem(value: 'vegetable_shop', child: Text('Vegetable & Fruit Shop')),
+                    DropdownMenuItem(value: 'dairy', child: Text('Dairy & Milk Parlour')),
+                    DropdownMenuItem(value: 'clothing', child: Text('Clothing & Apparel')),
+                    DropdownMenuItem(value: 'garage', child: Text('Garage & Vehicle Services')),
                   ],
                   onChanged: (v) => setModalState(() => category = v ?? 'grocery'),
                 ),
@@ -296,9 +297,29 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                       final id = m['id'] as int;
                       final defPrice = double.tryParse(m['default_price'].toString()) ?? 50;
                       final isChecked = selected.containsKey(id);
+                      final assetPath = productAssetForStoreCategory(cat, m);
                       return CheckboxListTile(
                         value: isChecked,
-                        title: Text(m['name'].toString()),
+                        secondary: assetPath != null
+                            ? ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: Image.asset(
+                                  assetPath,
+                                  width: 40,
+                                  height: 40,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => const Icon(
+                                    Icons.inventory_2_outlined,
+                                    size: 24,
+                                  ),
+                                ),
+                              )
+                            : null,
+                        title: Text(
+                          m['name'].toString(),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                         subtitle: Text('${m['unit']} • ₹${defPrice.toStringAsFixed(0)}'),
                         onChanged: (v) {
                           setModalState(() {
@@ -411,6 +432,8 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                   Expanded(
                     child: Text(
                       store['store_name'].toString(),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                     ),
                   ),
@@ -442,12 +465,16 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
         ),
         TabBar(
           controller: _tabCtrl,
-          labelColor: AppColors.primary,
-          unselectedLabelColor: AppColors.gray,
+          isScrollable: false,
+          labelColor: OnboardingPalette.ink,
+          unselectedLabelColor: OnboardingPalette.subInk,
+          indicatorColor: OnboardingPalette.black,
+          labelPadding: const EdgeInsets.symmetric(horizontal: 6),
+          labelStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
           tabs: [
-            Tab(text: 'Orders (${_orders.length})'),
-            Tab(text: 'Catalog (${_products.length})'),
-            const Tab(text: 'Store Info'),
+            Tab(child: FittedBox(fit: BoxFit.scaleDown, child: Text('Orders (${_orders.length})'))),
+            Tab(child: FittedBox(fit: BoxFit.scaleDown, child: Text('Catalog (${_products.length})'))),
+            const Tab(child: FittedBox(fit: BoxFit.scaleDown, child: Text('Store Profile'))),
           ],
         ),
         Expanded(
@@ -455,7 +482,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
             controller: _tabCtrl,
             children: [
               _buildOrdersTab(),
-              _buildCatalogTab(),
+              _buildCatalogTab(store['category']?.toString() ?? 'grocery'),
               _buildInfoTab(store),
             ],
           ),
@@ -467,84 +494,119 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
   Widget _buildOrdersTab() {
     if (_orders.isEmpty) {
       return const Center(
-        child: Text(
-          'No store orders yet.\nNew prepaid orders ring an alarm popup for 120 seconds.',
-          textAlign: TextAlign.center,
-          style: TextStyle(color: Color(0xFF64748B)),
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'No store orders yet.\nNew prepaid orders ring an alarm popup for 120 seconds.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Color(0xFF64748B)),
+          ),
         ),
       );
     }
-    return RefreshIndicator(
-      onRefresh: _loadOrders,
-      child: ListView.builder(
-        padding: const EdgeInsets.all(16),
-        itemCount: _orders.length,
-        itemBuilder: (_, i) {
-          final ord = _orders[i];
-          final status = ord['status']?.toString() ?? '';
-          final otp = ord['pickup_otp']?.toString() ?? '';
-          final items = StoreOrderAlarmDialog.parseItemsJson(ord['items_json']);
-          return Card(
-            margin: const EdgeInsets.only(bottom: 12),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+    final pendingOrders = _orders.where((o) {
+      final st = (o['status'] ?? '').toString().toLowerCase();
+      return st == 'pending_store_acceptance' || st == 'accepted_packing';
+    }).toList();
+    final completedOrders = _orders.where((o) {
+      final st = (o['status'] ?? '').toString().toLowerCase();
+      return st != 'pending_store_acceptance' && st != 'accepted_packing';
+    }).toList();
+
+    Widget buildOrderCard(Map<String, dynamic> ord) {
+      final status = ord['status']?.toString() ?? '';
+      final otp = ord['pickup_otp']?.toString() ?? '';
+      final items = StoreOrderAlarmDialog.parseItemsJson(ord['items_json']);
+      return Card(
+        margin: const EdgeInsets.only(bottom: 12),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'Order #${ord['id']} • Task #${ord['task_id']}',
-                        style: const TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                      Chip(label: Text(status.toUpperCase())),
-                    ],
+                  Text(
+                    'Order #${ord['id']} • Task #${ord['task_id']}',
+                    style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
-                  Text('Items: ${items.length} • Payout: ₹${ord['items_total']}'),
-                  if (otp.isNotEmpty && status == 'accepted_packing') ...[
-                    const SizedBox(height: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFDBEAFE),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        'Delivery Partner Pickup OTP: $otp',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 15,
-                          color: Color(0xFF1E40AF),
-                        ),
-                      ),
-                    ),
-                  ],
-                  if (status == 'pending_store_acceptance') ...[
-                    const SizedBox(height: 8),
-                    ElevatedButton.icon(
-                      icon: const Icon(Icons.notifications_active),
-                      label: const Text('Open Order Offer'),
-                      onPressed: () => _triggerAlarmForOrderMap({
-                        'storeOrderId': ord['id'],
-                        'taskId': ord['task_id'],
-                        'itemsTotal': ord['items_total'],
-                        'itemsJson': ord['items_json'],
-                        'offerExpiresAt': ord['offer_expires_at'],
-                      }),
-                    ),
-                  ],
+                  Chip(label: Text(status.replaceAll('_', ' ').toUpperCase())),
                 ],
               ),
-            ),
-          );
-        },
+              Text('Items: ${items.length} • Payout: ₹${ord['items_total']}'),
+              if (otp.isNotEmpty && status == 'accepted_packing') ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFDBEAFE),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    'Delivery Partner Pickup OTP: $otp',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 15,
+                      color: Color(0xFF1E40AF),
+                    ),
+                  ),
+                ),
+              ],
+              if (status == 'pending_store_acceptance') ...[
+                const SizedBox(height: 8),
+                ElevatedButton.icon(
+                  icon: const Icon(Icons.notifications_active),
+                  label: const Text('Open Order Offer'),
+                  onPressed: () => _triggerAlarmForOrderMap({
+                    'storeOrderId': ord['id'],
+                    'taskId': ord['task_id'],
+                    'itemsTotal': ord['items_total'],
+                    'itemsJson': ord['items_json'],
+                    'offerExpiresAt': ord['offer_expires_at'],
+                  }),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: _loadOrders,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text(
+            'Pending & Active Orders (${pendingOrders.length})',
+            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 8),
+          if (pendingOrders.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 16),
+              child: Text('No pending orders right now.', style: TextStyle(color: Color(0xFF64748B))),
+            )
+          else
+            ...pendingOrders.map(buildOrderCard),
+          const SizedBox(height: 10),
+          Text(
+            'Completed & Past Orders (${completedOrders.length})',
+            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 8),
+          if (completedOrders.isEmpty)
+            const Text('No completed orders yet.', style: TextStyle(color: Color(0xFF64748B)))
+          else
+            ...completedOrders.map(buildOrderCard),
+        ],
       ),
     );
   }
 
-  Widget _buildCatalogTab() {
+  Widget _buildCatalogTab(String storeCategory) {
     return Column(
       children: [
         Padding(
@@ -566,12 +628,72 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                   itemCount: _products.length,
                   itemBuilder: (_, i) {
                     final p = _products[i];
-                    return ListTile(
-                      title: Text(p['name'].toString()),
-                      subtitle: Text(p['unit'].toString()),
-                      trailing: Text(
-                        '₹${p['price']}',
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                    final assetPath =
+                        productAssetForStoreCategory(storeCategory, p);
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: OnboardingPalette.border),
+                      ),
+                      child: Row(
+                        children: [
+                          if (assetPath != null) ...[
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(10),
+                              child: Image.asset(
+                                assetPath,
+                                width: 44,
+                                height: 44,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => const Icon(
+                                  Icons.inventory_2_outlined,
+                                  size: 24,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                          ],
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  p['name'].toString(),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14,
+                                    color: OnboardingPalette.ink,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  p['unit'].toString(),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: OnboardingPalette.subInk,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '₹${p['price']}',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 15,
+                              color: OnboardingPalette.ink,
+                            ),
+                          ),
+                        ],
                       ),
                     );
                   },
@@ -582,11 +704,20 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
   }
 
   Widget _buildInfoTab(Map<String, dynamic> store) {
+    final gstOn = store['gst_enabled'] == true;
+    final gstNum = store['gst_number']?.toString() ?? '';
+    final ownerName = store['owner_name']?.toString() ?? '';
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        ListTile(title: const Text('Category'), subtitle: Text(store['category'].toString())),
+        if (ownerName.isNotEmpty)
+          ListTile(title: const Text('Business Owner'), subtitle: Text(ownerName)),
+        ListTile(title: const Text('Business Category'), subtitle: Text(store['category'].toString().replaceAll('_', ' ').toUpperCase())),
         ListTile(title: const Text('Address'), subtitle: Text(store['address'].toString())),
+        ListTile(
+          title: const Text('GST Status'),
+          subtitle: Text(gstOn ? 'Enabled • GSTIN: $gstNum (${store['gst_rate'] ?? 5}%)' : 'Not Registered / Skipped'),
+        ),
         ListTile(
           title: const Text('Hours'),
           subtitle: Text('${store['open_time']} - ${store['close_time']}'),

@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import '../../core/app_config.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
 import '../../models/task.dart';
 import '../../widgets/task_card.dart';
@@ -373,9 +375,32 @@ class _BrowseScreenState extends State<BrowseScreen> {
       Map<BrowseCategoryConfig, List<Task>> categoryTasksMap) {
     final query = _searchCtrl.text.trim().toLowerCase();
 
-    // Show ALL categories by default as shown in reference design!
+    final user = context.watch<AuthProvider>().user;
+    final pCat = (user?.partnerCategory ?? '').toLowerCase();
+    final pSub = (user?.partnerSubcategory ?? '').toLowerCase();
+
+    // Show ALL categories in Poster mode; strictly filter in Partner mode
     final List<BrowseCategoryConfig> visibleCategories = [];
     for (final config in BrowseCategoryConfig.all) {
+      if (AppConfig.isPartnerApp && pCat.isNotEmpty) {
+        if (pCat == 'store') {
+          continue;
+        } else if (pCat == 'delivery') {
+          if (config.label != 'Delivery and Transport' &&
+              config.label != 'Grocery & Shopping') {
+            continue;
+          }
+        } else if (pCat == 'home') {
+          final allowGrocery = pSub == 'grocery' && config.label == 'Grocery & Shopping';
+          if (config.label != 'Home' && !allowGrocery) {
+            continue;
+          }
+        } else if (pCat == 'repair') {
+          if (config.label != 'Repair') {
+            continue;
+          }
+        }
+      }
       if (query.isNotEmpty) {
         final catTasks = categoryTasksMap[config] ?? [];
         final matchesLabel = config.label.toLowerCase().contains(query);

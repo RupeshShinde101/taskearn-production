@@ -262,38 +262,45 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
             const SizedBox(height: 18),
 
-            // ── Partner Hub Links (Partner App only) ──────────────────────
+            // ── Partner Account & Verification Hub (Single entry, category-locked) ──
             if (AppConfig.isPartnerApp) ...[
-              Card(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Column(
-                  children: [
-                    ListTile(
-                      leading: const Icon(Icons.verified_user_outlined,
-                          color: AppColors.primary),
-                      title: const Text('Partner Verification Hub',
-                          style: TextStyle(fontWeight: FontWeight.w700)),
-                      subtitle: const Text(
-                          'KYC, Vehicle (Bike/Car) & Per-Skill Physical Verification'),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => context.push('/partner-verifications'),
+              Builder(builder: (_) {
+                final cat = (user?.partnerCategory ?? '').toLowerCase();
+                final sub = (user?.partnerSubcategory ?? '').replaceAll('_', ' ');
+                final status = (user?.partnerOnboardingStatus ?? 'none').toUpperCase();
+                String subtitle = 'Manage verification & info • Status: $status';
+                if (cat == 'delivery') {
+                  subtitle = 'Vehicle (${sub.isNotEmpty ? sub : "Delivery"}) • Update vehicle or view status';
+                } else if (cat == 'home') {
+                  subtitle = 'Home Service (${sub.isNotEmpty ? sub : "Skills"}) • Add Home skill or update info';
+                } else if (cat == 'store') {
+                  subtitle = 'Store (${sub.isNotEmpty ? sub : "Merchant"}) • Store info, catalog & KYC';
+                } else if (cat == 'repair') {
+                  subtitle = 'Repair (${sub.isNotEmpty ? sub : "Trade"}) • Verification & trade details';
+                }
+                return Card(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: ListTile(
+                    leading: const Icon(
+                      Icons.verified_user_outlined,
+                      color: Color(0xFF6395EE),
                     ),
-                    const Divider(height: 1),
-                    ListTile(
-                      leading: const Icon(Icons.storefront_rounded,
-                          color: Color(0xFF059669)),
-                      title: const Text('Store Partner Hub',
-                          style: TextStyle(fontWeight: FontWeight.w700)),
-                      subtitle: const Text(
-                          'Manage store catalog, orders & 120s alarm offers'),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => context.push('/store-hub'),
+                    title: const Text(
+                      'Partner Verification & Skills',
+                      style: TextStyle(fontWeight: FontWeight.w800),
                     ),
-                  ],
-                ),
-              ),
+                    subtitle: Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => context.push('/partner-verifications'),
+                  ),
+                );
+              }),
               const SizedBox(height: 16),
             ],
 
@@ -380,8 +387,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
               const SizedBox(height: 16),
             ],
 
-            // â”€â”€ Skills section (Helper only) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-            if (auth.isHelperMode) ...[
+            // ── Skills section (Home / Repair in Partner app; Helper mode in Poster app) ──
+            if ((!AppConfig.isPartnerApp && auth.isHelperMode) ||
+                (AppConfig.isPartnerApp &&
+                    (user?.isHomePartner == true ||
+                        user?.isRepairPartner == true))) ...[
               Row(
                 children: [
                   Expanded(
@@ -421,10 +431,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ),
                     ),
                   ),
-                  if (userSkills.isNotEmpty)
+                  if (userSkills.isNotEmpty &&
+                      (!AppConfig.isPartnerApp || user?.isHomePartner == true))
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onTap: () => _showSkillsDialog(context, auth),
+                      onTap: () => AppConfig.isPartnerApp
+                          ? context.push('/partner-verifications')
+                          : _showSkillsDialog(context, auth),
                       child: const Padding(
                         padding: EdgeInsets.symmetric(
                             horizontal: 8, vertical: 8),
@@ -453,7 +466,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 const SizedBox(height: 8),
                 if (userSkills.isEmpty)
                   _EmptySkillsHint(
-                      onAdd: () => _showSkillsDialog(context, auth))
+                      onAdd: () => AppConfig.isPartnerApp
+                          ? context.push('/partner-verifications')
+                          : _showSkillsDialog(context, auth))
                 else
                   Container(
                     width: double.infinity,
@@ -589,7 +604,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                   ),
                 ],
-                if (hasVehicleSkill(userSkills)) ...[
+                if (!AppConfig.isPartnerApp && hasVehicleSkill(userSkills)) ...[
                   const SizedBox(height: 8),
                   Container(
                     width: double.infinity,
@@ -689,8 +704,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 children: [
                   _MenuItem(
                     icon: Icons.account_balance_wallet_outlined,
-                    title: 'My Wallet',
-                    onTap: () => context.push('/wallet'),
+                    title: AppConfig.isPartnerApp && user?.isStorePartner == true
+                        ? 'Store Wallet'
+                        : 'My Wallet',
+                    onTap: () => context.push(
+                      AppConfig.isPartnerApp
+                          ? '/wallet?role=${user?.isStorePartner == true ? "store" : "partner"}'
+                          : '/wallet',
+                    ),
                   ),
                   const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
                   _MenuItem(
@@ -706,10 +727,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     onTap: () => context.push('/notifications'),
                   ),
                   const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
-                  if (auth.isHelperMode) ...[
+                  if ((!AppConfig.isPartnerApp && auth.isHelperMode) ||
+                      (AppConfig.isPartnerApp && user?.isHomePartner == true)) ...[
                     _MenuItem(
                       icon: Icons.shield_outlined,
-                      title: 'Physical Onboarding Request',
+                      title: AppConfig.isPartnerApp
+                          ? 'Add Home Service Skill'
+                          : 'Physical Onboarding Request',
                       badge: phyStatus == 'verified'
                           ? 'Verified'
                           : (phyStatus == 'pending'
@@ -724,12 +748,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           : (phyStatus == 'pending'
                               ? AppColors.warning
                               : AppColors.danger),
-                      onTap: () => context.push('/physical-onboarding'),
+                      onTap: () {
+                        if (AppConfig.isPartnerApp) {
+                          context.push('/partner-verifications');
+                        } else {
+                          context.push('/physical-onboarding');
+                        }
+                      },
                     ),
                     const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+                  ],
+                  if ((!AppConfig.isPartnerApp && auth.isHelperMode) ||
+                      (AppConfig.isPartnerApp && user?.isDeliveryPartner == true)) ...[
                     _MenuItem(
                       icon: Icons.directions_car_outlined,
-                      title: 'Vehicle Verification',
+                      title: AppConfig.isPartnerApp && vehStatus == 'verified'
+                          ? 'Vehicle Verified / Change Vehicle'
+                          : 'Vehicle Verification',
                       badge: vehStatus == 'verified'
                           ? 'Verified'
                           : (vehStatus == 'pending'
@@ -744,7 +779,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           : (vehStatus == 'pending'
                               ? AppColors.warning
                               : AppColors.danger),
-                      onTap: () => context.push('/vehicle-verification'),
+                      onTap: () {
+                        if (AppConfig.isPartnerApp &&
+                            (vehStatus == 'pending' ||
+                                (user?.isPartnerOnboardingPending == true))) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                  'A verification request is currently under review. Please wait for completion.'),
+                            ),
+                          );
+                          return;
+                        }
+                        context.push('/vehicle-verification');
+                      },
                     ),
                     const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
                   ],

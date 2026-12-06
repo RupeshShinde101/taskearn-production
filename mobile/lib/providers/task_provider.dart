@@ -512,7 +512,14 @@ class TaskProvider extends ChangeNotifier {
     // Client-side redundant HTTP calls are suppressed to avoid double notifications.
   }
 
+  bool _lastAcceptTakenByAnother = false;
+  String? _lastAcceptReasonCode;
+  bool get lastAcceptTakenByAnother => _lastAcceptTakenByAnother;
+  String? get lastAcceptReasonCode => _lastAcceptReasonCode;
+
   Future<bool> acceptTask(String taskId) async {
+    _lastAcceptTakenByAnother = false;
+    _lastAcceptReasonCode = null;
     try {
       // Clear any stale detail cache so a previous browse-list snapshot
       // (which may lack posterPhone) cannot short-circuit getTaskDetail().
@@ -587,6 +594,9 @@ class TaskProvider extends ChangeNotifier {
       await fetchMyTasks();
       return true;
     } on ApiException catch (e) {
+      _lastAcceptTakenByAnother = e.acceptedByAnother ||
+          e.reasonCode == 'already_taken';
+      _lastAcceptReasonCode = e.reasonCode;
       _error = e.message;
       notifyListeners();
       return false;
@@ -707,6 +717,9 @@ class TaskProvider extends ChangeNotifier {
       await fetchMyTasks();
       return true;
     } on ApiException catch (e) {
+      _lastAcceptTakenByAnother = e.acceptedByAnother ||
+          e.reasonCode == 'already_taken';
+      _lastAcceptReasonCode = e.reasonCode;
       _error = e.message;
       notifyListeners();
       return false;
@@ -720,6 +733,9 @@ class TaskProvider extends ChangeNotifier {
       await fetchMyTasks();
       return true;
     } on ApiException catch (e) {
+      _lastAcceptTakenByAnother = e.acceptedByAnother ||
+          e.reasonCode == 'already_taken';
+      _lastAcceptReasonCode = e.reasonCode;
       _error = e.message;
       notifyListeners();
       return false;
@@ -758,6 +774,9 @@ class TaskProvider extends ChangeNotifier {
       await fetchMyTasks();
       return true;
     } on ApiException catch (e) {
+      _lastAcceptTakenByAnother = e.acceptedByAnother ||
+          e.reasonCode == 'already_taken';
+      _lastAcceptReasonCode = e.reasonCode;
       _error = e.message;
       notifyListeners();
       return false;

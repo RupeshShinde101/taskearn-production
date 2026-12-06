@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../core/app_config.dart';
 import 'storage_service.dart';
 
 bool _isHelperTaskNotification(String type) {
@@ -419,6 +420,36 @@ Future<void> _bgMessageHandler(RemoteMessage message) async {
       importance = Importance.high;
       break;
 
+    case 'kyc_approved':
+      title = data['title'] ?? 'Verification Approved ✅';
+      body = data['body'] ?? 'Your KYC identity verification has been approved!';
+      channelId = 'workmate4u_main';
+      channelName = 'Task Updates';
+      channelDesc = 'Task updates and alerts';
+      importance = Importance.max;
+      break;
+
+    case 'kyc_rejected':
+    case 'vehicle_verification':
+    case 'store_verification':
+      final isRejected = type.contains('rejected') ||
+          (data['status']?.toString().toLowerCase() == 'rejected');
+      title = data['title'] ??
+          (isRejected
+              ? 'Verification Rejected ❌'
+              : 'Partner Verification Update');
+      body = data['body'] ??
+          (isRejected
+              ? 'Your verification needs attention. Tap to view the reason and re-submit.'
+              : 'Your Partner verification status has been updated.');
+      channelId = isRejected ? 'workmate4u_admin' : 'workmate4u_main';
+      channelName = isRejected ? 'Admin Alerts' : 'Task Updates';
+      channelDesc = isRejected
+          ? 'Account status and admin messages'
+          : 'Task updates and alerts';
+      importance = Importance.max;
+      break;
+
     // ── Generic fallback ───────────────────────────────────────────────────
     default:
       if (title.isEmpty || body.isEmpty) return; // nothing to show
@@ -532,6 +563,7 @@ class NotificationService {
   static const Set<String> _vehicleVerificationTypes = {
     'vehicle_verification_approved',
     'vehicle_verification_rejected',
+    'vehicle_verification',
   };
 
   static const Set<String> _physicalVerificationTypes = {
@@ -539,18 +571,33 @@ class NotificationService {
     'physical_onboarding_rejected',
   };
 
+  static const Set<String> _kycAndStoreVerificationTypes = {
+    'kyc_approved',
+    'kyc_rejected',
+    'kyc_result',
+    'store_verification',
+  };
+
   static bool isVerificationNotification(String type) =>
       _vehicleVerificationTypes.contains(type) ||
-      _physicalVerificationTypes.contains(type);
+      _physicalVerificationTypes.contains(type) ||
+      _kycAndStoreVerificationTypes.contains(type);
 
   /// Resolves the GoRouter destination path for verification notifications,
   /// returning null if [type] is not a verification notification.
   static String? resolveVerificationRoute(String type) {
+    if (!isVerificationNotification(type)) return null;
+    if (AppConfig.isPartnerApp) {
+      return '/partner-verification-pending';
+    }
     if (_vehicleVerificationTypes.contains(type)) {
       return '/vehicle-verification';
     }
     if (_physicalVerificationTypes.contains(type)) {
       return '/physical-onboarding';
+    }
+    if (type == 'kyc_approved' || type == 'kyc_rejected' || type == 'kyc_result') {
+      return '/kyc';
     }
     return null;
   }
@@ -712,7 +759,11 @@ class NotificationService {
       final isAdmin = type == 'account_suspended' || type == 'admin_suspended' ||
           type == 'account_banned' || type == 'admin_banned' ||
           type == 'account_restored' || type == 'admin_warning' ||
-          type == 'admin_message' || type == 'admin_balance_adjusted';
+          type == 'admin_message' || type == 'admin_balance_adjusted' ||
+          type == 'kyc_rejected' || type == 'vehicle_verification_rejected' ||
+          type == 'physical_onboarding_rejected' ||
+          (isVerificationNotification(type) &&
+              (message.data['status']?.toString().toLowerCase() == 'rejected'));
       final isTaskCompleted = type == 'task_completed' ||
           type == 'verify_pending' ||
           type == 'task_complete_verify' ||
@@ -866,6 +917,20 @@ class NotificationService {
               msgBody ??=
                   'Your onboarding verification request was not approved.';
               break;
+            case 'kyc_approved':
+              msgTitle ??= '✅ KYC Approved';
+              msgBody ??= 'Your identity verification has been approved!';
+              break;
+            case 'kyc_rejected':
+              msgTitle ??= '❌ KYC Verification Rejected';
+              msgBody ??=
+                  'Your KYC was rejected. Tap to review the reason and resubmit.';
+              break;
+            case 'vehicle_verification':
+            case 'store_verification':
+              msgTitle ??= 'Partner Verification Update';
+              msgBody ??= 'Your Partner verification status has been updated.';
+              break;
             default:
               break;
           }
@@ -957,6 +1022,8 @@ class NotificationService {
         onVerificationUpdated.add({
           ...message.data,
           'type': type,
+          if (notification?.title != null) 'title': notification!.title,
+          if (notification?.body != null) 'body': notification!.body,
         });
       }
 

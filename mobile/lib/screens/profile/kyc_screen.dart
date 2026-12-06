@@ -1,7 +1,11 @@
+import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
+import '../../apps/partner/onboarding/partner_onboarding_helpers.dart';
+import '../../core/services/partner_api_service.dart';
 import '../../providers/auth_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/legal_constants.dart';
@@ -24,6 +28,9 @@ class _KycScreenState extends State<KycScreen> {
   String? _backImagePath;
   bool _consented = false;
   bool _loading = false;
+  bool _scanningDoc = false;
+  bool _scanMismatch = false;
+  String? _scanMessage;
 
   @override
   void dispose() {
@@ -113,10 +120,73 @@ class _KycScreenState extends State<KycScreen> {
       setState(() {
         if (isFront) {
           _frontImagePath = selectedPath;
+          _scanMismatch = false;
+          _scanMessage = null;
         } else {
           _backImagePath = selectedPath;
         }
       });
+      if (isFront && _docNumberCtrl.text.trim().isNotEmpty) {
+        await _verifyFrontScan(showFeedback: true);
+      }
+    }
+  }
+
+  Future<bool> _verifyFrontScan({bool showFeedback = true}) async {
+    final fmtErr = validateGovernmentIdNumber(_docType, _docNumberCtrl.text);
+    if (fmtErr != null) {
+      if (mounted) {
+        setState(() {
+          _scanMismatch = true;
+          _scanMessage = fmtErr;
+        });
+        if (showFeedback) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(fmtErr), backgroundColor: AppColors.danger),
+          );
+        }
+      }
+      return false;
+    }
+    if (_frontImagePath == null) return true;
+    try {
+      setState(() {
+        _scanningDoc = true;
+        _scanMismatch = false;
+        _scanMessage = 'Scanning document image…';
+      });
+      final bytes = await File(_frontImagePath!).readAsBytes();
+      final dataUri = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+      final res = await PartnerApiService.scanVerifyDocument(
+        docType: _docType,
+        docNumber: _docNumberCtrl.text.trim().toUpperCase(),
+        docImage: dataUri,
+      );
+      if (!mounted) return false;
+      final ok = res['ok'] != false;
+      final msg = (res['message'] ?? '').toString().trim();
+      setState(() {
+        _scanningDoc = false;
+        _scanMismatch = !ok;
+        _scanMessage = ok
+            ? (msg.isNotEmpty ? msg : 'Document & ID number verified')
+            : (msg.isNotEmpty
+                ? msg
+                : 'Uploaded document does not match $_docType or entered number');
+      });
+      if (!ok && showFeedback) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(_scanMessage!),
+            backgroundColor: AppColors.danger,
+            duration: const Duration(seconds: 4),
+          ),
+        );
+      }
+      return ok;
+    } catch (_) {
+      if (mounted) setState(() => _scanningDoc = false);
+      return true;
     }
   }
 
@@ -194,6 +264,8 @@ class _KycScreenState extends State<KycScreen> {
       );
       return;
     }
+    final scanOk = await _verifyFrontScan(showFeedback: true);
+    if (!scanOk || !mounted) return;
     setState(() => _loading = true);
     final ok = await auth.submitKyc(
       docType: _docType,
@@ -479,25 +551,58 @@ class _KycScreenState extends State<KycScreen> {
 
               TextFormField(
                 controller: _docNumberCtrl,
+                textCapitalization: TextCapitalization.characters,
+                maxLength: _docType == 'pan' ? 10 : 12,
                 decoration: InputDecoration(
+                  counterText: '',
                   labelText: _docType == 'aadhaar'
                       ? 'Aadhaar Number (12 digits)'
                       : _docType == 'pan'
-                          ? 'PAN Number'
+                          ? 'PAN Number (e.g. ABCDE1234F)'
                           : 'Voter ID Number',
                   prefixIcon: const Icon(Icons.credit_card_outlined),
                 ),
-                validator: (v) {
-                  if (v == null || v.trim().isEmpty) return 'Required';
-                  if (_docType == 'aadhaar' && v.trim().length != 12) {
-                    return 'Aadhaar must be 12 digits';
-                  }
-                  if (_docType == 'pan' && v.trim().length != 10) {
-                    return 'PAN must be 10 characters';
-                  }
-                  return null;
-                },
+                validator: (v) => validateGovernmentIdNumber(_docType, v),
               ),
+              if (_scanningDoc || _scanMessage != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: _scanningDoc
+                        ? const Color(0xFFF1F5F9)
+                        : (_scanMismatch
+                            ? AppColors.danger.withValues(alpha: 0.1)
+                            : AppColors.success.withValues(alpha: 0.1)),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: _scanningDoc
+                          ? const Color(0xFFCBD5E1)
+                          : (_scanMismatch ? AppColors.danger : AppColors.success),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        _scanMismatch ? Icons.error_outline : Icons.verified_outlined,
+                        size: 18,
+                        color: _scanMismatch ? AppColors.danger : AppColors.success,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _scanMessage ?? 'Scanning document…',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: _scanMismatch ? AppColors.danger : AppColors.dark,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 20),
 
               const Text('Document Photo',

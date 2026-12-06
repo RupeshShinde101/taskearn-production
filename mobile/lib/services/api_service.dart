@@ -11,7 +11,16 @@ import 'doh_helper.dart';
 class ApiException implements Exception {
   final String message;
   final int? statusCode;
-  ApiException(this.message, {this.statusCode});
+  final String? reasonCode;
+  final bool acceptedByAnother;
+  final Map<String, dynamic>? responseData;
+  ApiException(
+    this.message, {
+    this.statusCode,
+    this.reasonCode,
+    this.acceptedByAnother = false,
+    this.responseData,
+  });
 
   @override
   String toString() => message;
@@ -418,6 +427,13 @@ class ApiService {
       onUnauthorized?.call();
     }
 
-    throw ApiException(message.toString(), statusCode: response.statusCode);
+    final dataMap = data is Map ? Map<String, dynamic>.from(data) : null;
+    throw ApiException(
+      message.toString(),
+      statusCode: response.statusCode,
+      reasonCode: dataMap?['reasonCode']?.toString(),
+      acceptedByAnother: dataMap?['acceptedByAnother'] == true,
+      responseData: dataMap,
+    );
   }
 }

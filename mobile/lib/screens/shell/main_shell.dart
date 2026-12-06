@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
 import '../../core/app_config.dart';
+import '../../providers/auth_provider.dart';
 import '../../theme/app_theme.dart';
 import '../browse/browse_screen.dart';
 
@@ -262,6 +264,19 @@ class _MainShellState extends State<MainShell> with TickerProviderStateMixin, Wi
   }
 
   void _onTap(int index) {
+    if (AppConfig.isPartnerApp) {
+      final user = context.read<AuthProvider>().user;
+      if (user?.isStorePartner == true) {
+        const storeTabs = ['/home', '/store-hub', '/wallet?role=store', '/profile'];
+        final target = storeTabs[index];
+        if (target == '/store-hub' || target.startsWith('/wallet')) {
+          context.push(target);
+        } else {
+          context.go(target);
+        }
+        return;
+      }
+    }
     context.go(_tabs[index]);
   }
 
@@ -277,6 +292,8 @@ class _MainShellState extends State<MainShell> with TickerProviderStateMixin, Wi
     final location = GoRouterState.of(context).matchedLocation;
     final idx = _indexForPath(location);
     _currentIdx = idx;
+    final isStorePartner = AppConfig.isPartnerApp &&
+        (context.watch<AuthProvider>().user?.isStorePartner == true);
 
     return PopScope(
       canPop: false,
@@ -289,11 +306,16 @@ class _MainShellState extends State<MainShell> with TickerProviderStateMixin, Wi
         body: widget.child,
         bottomNavigationBar: _FloatingNavBar(
           selectedIndex: idx,
+          isStorePartner: isStorePartner,
           onTabTap: _onTap,
           onPostTap: () async {
             if (!context.mounted) return;
             if (AppConfig.isPartnerApp) {
-              context.push('/store-hub');
+              if (isStorePartner) {
+                context.push('/store-hub');
+              } else {
+                context.push('/partner-verifications');
+              }
             } else {
               context.push('/post-task');
             }
@@ -308,28 +330,41 @@ class _MainShellState extends State<MainShell> with TickerProviderStateMixin, Wi
 
 class _FloatingNavBar extends StatelessWidget {
   final int selectedIndex;
+  final bool isStorePartner;
   final ValueChanged<int> onTabTap;
   final VoidCallback onPostTap;
 
   const _FloatingNavBar({
     required this.selectedIndex,
+    this.isStorePartner = false,
     required this.onTabTap,
     required this.onPostTap,
   });
 
-  static List<(IconData, String)> get _tabs => AppConfig.isPartnerApp
-      ? const [
-          (Icons.home_rounded, 'Home'),
-          (Icons.explore_rounded, 'Feed'),
-          (Icons.checklist_rounded, 'Jobs'),
-          (Icons.person_rounded, 'Profile'),
-        ]
-      : const [
-          (Icons.home_rounded, 'Home'),
-          (Icons.storefront_rounded, 'Stores'),
-          (Icons.checklist_rounded, 'Tasks'),
+  List<(IconData, String)> get _tabs {
+    if (AppConfig.isPartnerApp) {
+      if (isStorePartner) {
+        return const [
+          (Icons.storefront_rounded, 'Store'),
+          (Icons.receipt_long_rounded, 'Orders'),
+          (Icons.account_balance_wallet_rounded, 'Wallet'),
           (Icons.person_rounded, 'Profile'),
         ];
+      }
+      return const [
+        (Icons.home_rounded, 'Home'),
+        (Icons.assignment_outlined, 'Tasks'),
+        (Icons.work_history_outlined, 'My Jobs'),
+        (Icons.person_rounded, 'Profile'),
+      ];
+    }
+    return const [
+      (Icons.home_rounded, 'Home'),
+      (Icons.storefront_rounded, 'Stores'),
+      (Icons.checklist_rounded, 'Tasks'),
+      (Icons.person_rounded, 'Profile'),
+    ];
+  }
 
   // ── Geometry (dp) ──────────────────────────────────────────────────────────
   static const _barH   = 70.0;
@@ -337,42 +372,75 @@ class _FloatingNavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final partnerMode = AppConfig.isPartnerApp;
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(textScaler: TextScaler.noScaling),
       child: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          child: CustomPaint(
-            painter: const _NavBarPainter(),
-            child: SizedBox(
-              height: _barH,
-              child: Row(
-                children: [
-                  for (int i = 0; i < 2; i++)
-                    Expanded(
-                      child: _NavItem(
-                        icon: _tabs[i].$1,
-                        label: _tabs[i].$2,
-                        selected: selectedIndex == i,
-                        onTap: () => onTabTap(i),
-                      ),
+          child: partnerMode
+              ? Container(
+                  height: 66,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(35),
+                    border: Border.all(
+                      color: const Color(0xFF6395EE).withValues(alpha: 0.25),
+                      width: 1.2,
                     ),
-                  Expanded(
-                    child: _CenterFab(onTap: onPostTap, fabD: _fabD),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.10),
+                        blurRadius: 18,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
                   ),
-                  for (int i = 2; i < 4; i++)
-                    Expanded(
-                      child: _NavItem(
-                        icon: _tabs[i].$1,
-                        label: _tabs[i].$2,
-                        selected: selectedIndex == i,
-                        onTap: () => onTabTap(i),
-                      ),
+                  child: Row(
+                    children: [
+                      for (int i = 0; i < 4; i++)
+                        Expanded(
+                          child: _NavItem(
+                            icon: _tabs[i].$1,
+                            label: _tabs[i].$2,
+                            selected: selectedIndex == i,
+                            onTap: () => onTabTap(i),
+                          ),
+                        ),
+                    ],
+                  ),
+                )
+              : CustomPaint(
+                  painter: const _NavBarPainter(),
+                  child: SizedBox(
+                    height: _barH,
+                    child: Row(
+                      children: [
+                        for (int i = 0; i < 2; i++)
+                          Expanded(
+                            child: _NavItem(
+                              icon: _tabs[i].$1,
+                              label: _tabs[i].$2,
+                              selected: selectedIndex == i,
+                              onTap: () => onTabTap(i),
+                            ),
+                          ),
+                        Expanded(
+                          child: _CenterFab(onTap: onPostTap, fabD: _fabD),
+                        ),
+                        for (int i = 2; i < 4; i++)
+                          Expanded(
+                            child: _NavItem(
+                              icon: _tabs[i].$1,
+                              label: _tabs[i].$2,
+                              selected: selectedIndex == i,
+                              onTap: () => onTabTap(i),
+                            ),
+                          ),
+                      ],
                     ),
-                ],
-              ),
-            ),
-          ),
+                  ),
+                ),
         ),
       ),
     );

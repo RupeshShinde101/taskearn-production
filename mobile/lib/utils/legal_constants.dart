@@ -11,8 +11,8 @@ library;
 
 const String kCorporateEntityName = 'WORKMATE4U PRIVATE LIMITED';
 const int kMinimumLegalAge = 18;
-const String kTermsVersion = '2026-12-03';
-const String kLegalEffectiveDate = 'December 3, 2026';
+const String kTermsVersion = '2026-12-06';
+const String kLegalEffectiveDate = 'December 6, 2026';
 
 const String kMinAgeErrorMessage =
     'You must be at least 18 years old (legal adult age in India) to use Workmate4u.';
@@ -21,7 +21,7 @@ const String kEligibilitySummaryText =
     '18+ Adults Only (India): Users below 18 years are strictly prohibited.';
 
 const String kIntermediaryDisclaimerText =
-    'WORKMATE4U PRIVATE LIMITED is an intermediary platform connecting independent users under Section 79 of the Information Technology Act, 2000. The company is NOT liable for helper conduct, fraud, misbehaviour, transit damages, or task disputes. Rule violations lead to permanent ban and criminal/legal prosecution under Indian law.';
+    'WORKMATE4U PRIVATE LIMITED is strictly a neutral technology intermediary under Section 79 of the Information Technology Act, 2000. Store Partners, Delivery Partners, Repair Technicians, and Home Service Partners act solely as independent third-party merchants/contractors. WORKMATE4U PRIVATE LIMITED is NOT liable for merchant goods, GST/FSSAI compliance, traffic/MV Act violations, personal injury, fraud, transit damages, or service disputes.';
 
 /// Returns the user's completed age in whole years relative to [now].
 int calculateAgeInYears(DateTime dob, {DateTime? now}) {

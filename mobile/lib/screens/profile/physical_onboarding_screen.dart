@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import '../../apps/partner/onboarding/partner_onboarding_helpers.dart';
 import '../../providers/auth_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/legal_constants.dart';
@@ -188,12 +189,12 @@ class _PhysicalOnboardingScreenState extends State<PhysicalOnboardingScreen> {
               Container(
                 width: 68,
                 height: 68,
-                decoration: const BoxDecoration(
-                  color: Color(0xFFD1FAE5),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF6395EE).withValues(alpha: 0.14),
                   shape: BoxShape.circle,
                 ),
                 child: const Icon(Icons.verified_user_rounded,
-                    color: Color(0xFF059669), size: 38),
+                    color: Color(0xFF6395EE), size: 38),
               ),
               const SizedBox(height: 16),
               const Text(
@@ -201,13 +202,13 @@ class _PhysicalOnboardingScreenState extends State<PhysicalOnboardingScreen> {
                 style: TextStyle(
                   fontSize: 20,
                   fontWeight: FontWeight.w800,
-                  color: Color(0xFF065F46),
+                  color: Color(0xFF2B2826),
                 ),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 10),
               const Text(
-                'Your physical onboarding request for sensitive skills has been successfully dispatched to the Workmate4u Admin team.\n\nOur verification agent will contact your primary or alternative number within 24–48 hours to schedule your physical in-person verification visit.',
+                'Your physical onboarding request for sensitive skills has been successfully dispatched to the Workmate4u Admin team.\n\nOur verification team will review and reach out within 24 hours.',
                 style: TextStyle(
                   fontSize: 13,
                   color: Color(0xFF475569),
@@ -224,10 +225,10 @@ class _PhysicalOnboardingScreenState extends State<PhysicalOnboardingScreen> {
                     context.pop(true);
                   },
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF10B981),
+                    backgroundColor: const Color(0xFF6395EE),
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(14),
                     ),
                   ),
                   child: const Text(
@@ -261,31 +262,37 @@ class _PhysicalOnboardingScreenState extends State<PhysicalOnboardingScreen> {
         : kSensitiveSkills.take(6).toList();
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: const Color(0xFFF2F0EF),
       appBar: AppBar(
-        title: const Text('Physical Onboarding Request'),
+        backgroundColor: const Color(0xFFF2F0EF),
+        foregroundColor: const Color(0xFF2B2826),
+        title: const Text(
+          'Sensitive Skill Onboarding',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
         centerTitle: true,
         elevation: 0,
       ),
       body: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(context).padding.bottom + 24),
+        padding: EdgeInsets.fromLTRB(
+            16, 12, 16, MediaQuery.of(context).padding.bottom + 24),
         child: Form(
           key: _formKey,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // ── Top Header Notice Card ──────────────────────────────────────
+              // ── Top Header Notice Card (matches Vehicle Verification styling) ──
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: AppColors.primary,
-                  borderRadius: BorderRadius.circular(16),
+                  color: const Color(0xFF6395EE),
+                  borderRadius: BorderRadius.circular(18),
                   boxShadow: [
                     BoxShadow(
-                      color: AppColors.primary.withValues(alpha: 0.18),
-                      blurRadius: 8,
-                      offset: const Offset(0, 3),
+                      color: const Color(0xFF6395EE).withValues(alpha: 0.22),
+                      blurRadius: 10,
+                      offset: const Offset(0, 4),
                     ),
                   ],
                 ),
@@ -295,31 +302,46 @@ class _PhysicalOnboardingScreenState extends State<PhysicalOnboardingScreen> {
                     Row(
                       children: [
                         Container(
-                          padding: const EdgeInsets.all(8),
+                          padding: const EdgeInsets.all(9),
                           decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.2),
+                            color: Colors.white.withValues(alpha: 0.22),
                             shape: BoxShape.circle,
                           ),
-                          child: const Icon(Icons.shield_rounded, color: Colors.white, size: 22),
+                          child: const Icon(Icons.verified_user_rounded,
+                              color: Colors.white, size: 22),
                         ),
                         const SizedBox(width: 12),
                         const Expanded(
-                          child: Text(
-                            'Onboarding verification',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 17,
-                              fontWeight: FontWeight.w700,
-                            ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Sensitive Skill & Physical Onboarding',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 16.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              SizedBox(height: 2),
+                              Text(
+                                '24h Admin Verification Required',
+                                style: TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 10),
                     const Text(
-                      'For client safety and community trust, tasks involving in-home services, transit, caregiving, or technical trades require onboarding verification by our administrative team.',
+                      'In-home services, transit, caregiving, and technical trades require identity & physical onboarding verification by our administrative team before tasks unlock.',
                       style: TextStyle(
-                        color: Colors.white70,
+                        color: Colors.white,
                         fontSize: 12.5,
                         height: 1.45,
                       ),
@@ -328,7 +350,7 @@ class _PhysicalOnboardingScreenState extends State<PhysicalOnboardingScreen> {
                 ),
               ),
 
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
 
               // ── Cooldown & Review Status Banner ───────────────────────────
               VerificationCooldownBanner(
@@ -338,57 +360,76 @@ class _PhysicalOnboardingScreenState extends State<PhysicalOnboardingScreen> {
                 rejectedAt: user?.physicalVerificationRejectedAt,
               ),
 
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
 
-              // ── Selected Sensitive Skills Chip Banner ───────────────────────
+              // ── Selected Sensitive Skills Chip Banner (Vehicle style) ─────
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.all(15),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFFEF3C7),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFFDE68A)),
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: const Color(0xFF6395EE).withValues(alpha: 0.45),
+                    width: 1.3,
+                  ),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Row(
+                    Row(
                       children: [
-                        Icon(Icons.verified_outlined, color: Color(0xFFD97706), size: 18),
-                        SizedBox(width: 6),
-                        Text(
-                          'Skill verification and onbaording',
-                          style: TextStyle(
-                            color: Color(0xFF92400E),
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13,
+                        Container(
+                          width: 30,
+                          height: 30,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF6395EE).withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Icon(Icons.handyman_outlined,
+                              color: Color(0xFF6395EE), size: 17),
+                        ),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Sensitive Skills Queued for Onboarding',
+                            style: TextStyle(
+                              color: Color(0xFF2B2826),
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13.5,
+                            ),
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 10),
                     Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
+                      spacing: 8,
+                      runSpacing: 8,
                       children: skillsList.map((skill) {
                         return Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 11, vertical: 6),
                           decoration: BoxDecoration(
-                            color: Colors.white,
+                            color: const Color(0xFFF2F0EF),
                             borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.5)),
+                            border: Border.all(
+                              color: const Color(0xFF6395EE)
+                                  .withValues(alpha: 0.4),
+                            ),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(Icons.check_circle, color: Color(0xFFD97706), size: 14),
-                              const SizedBox(width: 4),
+                              const Icon(Icons.check_circle_rounded,
+                                  color: Color(0xFF6395EE), size: 14),
+                              const SizedBox(width: 5),
                               Text(
                                 skill,
                                 style: const TextStyle(
                                   fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: Color(0xFF78350F),
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF2B2826),
                                 ),
                               ),
                             ],
@@ -400,13 +441,14 @@ class _PhysicalOnboardingScreenState extends State<PhysicalOnboardingScreen> {
                 ),
               ),
 
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
 
               // ── Form Card ──────────────────────────────────────────────────
               Card(
                 elevation: 0,
+                color: Colors.white,
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(18),
                   side: const BorderSide(color: Color(0xFFE2E8F0)),
                 ),
                 child: Padding(
@@ -427,111 +469,140 @@ class _PhysicalOnboardingScreenState extends State<PhysicalOnboardingScreen> {
                         'All marked fields are mandatory for physical inspection and background validation.',
                         style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                       ),
-                      const SizedBox(height: 18),
-
-                      // 1. Full Legal Name *
-                      _buildFieldLabel('Full Legal Name'),
-                      TextFormField(
-                        controller: _nameCtrl,
-                        decoration: InputDecoration(
-                          hintText: 'Enter your legal name as on ID proof',
-                          prefixIcon: const Icon(Icons.person_outline, color: AppColors.primary),
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        ),
-                        validator: (v) {
-                          if (v == null || v.trim().isEmpty) return 'Full legal name is required';
-                          if (v.trim().length < 3) return 'Name must be at least 3 characters';
-                          return null;
-                        },
-                      ),
-
                       const SizedBox(height: 16),
 
-                      // 2. Complete Residential Address *
-                      _buildFieldLabel('Complete Residential Address'),
-                      TextFormField(
-                        controller: _addressCtrl,
-                        maxLines: 3,
-                        decoration: InputDecoration(
-                          hintText: 'Flat/House No., Society/Street, Landmark, City & PIN code',
-                          prefixIcon: const Padding(
-                            padding: EdgeInsets.only(bottom: 40),
-                            child: Icon(Icons.home_outlined, color: AppColors.primary),
-                          ),
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      OnboardingCollapsibleCard(
+                        title: '1. Identity & Contact Details',
+                        subtitle: 'Full legal name, primary & alternate mobile numbers',
+                        icon: Icons.person_outline_rounded,
+                        badgeText: _nameCtrl.text.trim().isNotEmpty &&
+                                _primaryPhoneCtrl.text.trim().length >= 10
+                            ? 'Filled'
+                            : 'Required',
+                        badgeOk: _nameCtrl.text.trim().isNotEmpty &&
+                            _primaryPhoneCtrl.text.trim().length >= 10,
+                        initiallyExpanded: true,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // 1. Full Legal Name *
+                            _buildFieldLabel('Full Legal Name'),
+                            TextFormField(
+                              controller: _nameCtrl,
+                              decoration: InputDecoration(
+                                hintText: 'Enter your legal name as on ID proof',
+                                prefixIcon: const Icon(Icons.person_outline, color: AppColors.primary),
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                              ),
+                              validator: (v) {
+                                if (v == null || v.trim().isEmpty) return 'Full legal name is required';
+                                if (v.trim().length < 3) return 'Name must be at least 3 characters';
+                                return null;
+                              },
+                            ),
+
+                            const SizedBox(height: 14),
+
+                            // 3. Primary Mobile Number *
+                            _buildFieldLabel('Primary Mobile Number'),
+                            TextFormField(
+                              controller: _primaryPhoneCtrl,
+                              keyboardType: TextInputType.phone,
+                              maxLength: 10,
+                              decoration: InputDecoration(
+                                hintText: '10-digit primary contact number',
+                                prefixIcon: const Icon(Icons.phone_outlined, color: AppColors.primary),
+                                prefixText: '+91 ',
+                                counterText: '',
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                              ),
+                              validator: (v) {
+                                final clean = (v ?? '').replaceAll(RegExp(r'\D'), '');
+                                if (clean.isEmpty) return 'Primary mobile number is required';
+                                if (clean.length != 10) return 'Enter a valid 10-digit mobile number';
+                                return null;
+                              },
+                            ),
+
+                            const SizedBox(height: 14),
+
+                            // 4. Alternative Mobile Number *
+                            _buildFieldLabel('Alternative Mobile Number'),
+                            TextFormField(
+                              controller: _altPhoneCtrl,
+                              keyboardType: TextInputType.phone,
+                              maxLength: 10,
+                              decoration: InputDecoration(
+                                hintText: 'Secondary or family contact number',
+                                prefixIcon: const Icon(Icons.phone_android_outlined, color: AppColors.primary),
+                                prefixText: '+91 ',
+                                counterText: '',
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                              ),
+                              validator: (v) {
+                                if ((v ?? '').trim().isEmpty) {
+                                  return 'Alternative mobile number is required';
+                                }
+                                return validateAlternateMobile(
+                                  v,
+                                  primaryPhone: _primaryPhoneCtrl.text,
+                                );
+                              },
+                            ),
+                          ],
                         ),
-                        validator: (v) {
-                          if (v == null || v.trim().isEmpty) return 'Complete residential address is required';
-                          if (v.trim().length < 10) return 'Please provide full address with city and PIN';
-                          return null;
-                        },
                       ),
 
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 14),
 
-                      // 3. Primary Mobile Number *
-                      _buildFieldLabel('Primary Mobile Number'),
-                      TextFormField(
-                        controller: _primaryPhoneCtrl,
-                        keyboardType: TextInputType.phone,
-                        maxLength: 10,
-                        decoration: InputDecoration(
-                          hintText: '10-digit primary contact number',
-                          prefixIcon: const Icon(Icons.phone_outlined, color: AppColors.primary),
-                          prefixText: '+91 ',
-                          counterText: '',
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        ),
-                        validator: (v) {
-                          final clean = (v ?? '').replaceAll(RegExp(r'\D'), '');
-                          if (clean.isEmpty) return 'Primary mobile number is required';
-                          if (clean.length != 10) return 'Enter a valid 10-digit mobile number';
-                          return null;
-                        },
-                      ),
+                      OnboardingCollapsibleCard(
+                        title: '2. Residential Address & Trade Notes',
+                        subtitle: 'Full physical address & skill experience remarks',
+                        icon: Icons.home_outlined,
+                        badgeText: _addressCtrl.text.trim().length >= 10 ? 'Filled' : 'Required',
+                        badgeOk: _addressCtrl.text.trim().length >= 10,
+                        initiallyExpanded: true,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // 2. Complete Residential Address *
+                            _buildFieldLabel('Complete Residential Address'),
+                            TextFormField(
+                              controller: _addressCtrl,
+                              maxLines: 3,
+                              decoration: InputDecoration(
+                                hintText: 'Flat/House No., Society/Street, Landmark, City & PIN code',
+                                prefixIcon: const Padding(
+                                  padding: EdgeInsets.only(bottom: 40),
+                                  child: Icon(Icons.home_outlined, color: AppColors.primary),
+                                ),
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                              ),
+                              validator: (v) {
+                                if (v == null || v.trim().isEmpty) return 'Complete residential address is required';
+                                if (v.trim().length < 10) return 'Please provide full address with city and PIN';
+                                return null;
+                              },
+                            ),
 
-                      const SizedBox(height: 16),
+                            const SizedBox(height: 14),
 
-                      // 4. Alternative Mobile Number *
-                      _buildFieldLabel('Alternative Mobile Number'),
-                      TextFormField(
-                        controller: _altPhoneCtrl,
-                        keyboardType: TextInputType.phone,
-                        maxLength: 10,
-                        decoration: InputDecoration(
-                          hintText: 'Secondary or family contact number',
-                          prefixIcon: const Icon(Icons.phone_android_outlined, color: AppColors.primary),
-                          prefixText: '+91 ',
-                          counterText: '',
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        ),
-                        validator: (v) {
-                          final clean = (v ?? '').replaceAll(RegExp(r'\D'), '');
-                          if (clean.isEmpty) return 'Alternative mobile number is required';
-                          if (clean.length != 10) return 'Enter a valid 10-digit mobile number';
-                          final primaryClean = _primaryPhoneCtrl.text.replaceAll(RegExp(r'\D'), '');
-                          if (clean == primaryClean) {
-                            return 'Alternative number must be different from primary number';
-                          }
-                          return null;
-                        },
-                      ),
-
-                      const SizedBox(height: 16),
-
-                      // 5. Additional Experience / Notes (Optional)
-                      _buildFieldLabel('Experience / Additional Remarks', isRequired: false),
-                      TextFormField(
-                        controller: _notesCtrl,
-                        maxLines: 2,
-                        decoration: InputDecoration(
-                          hintText: 'e.g., 3 years of electrical experience, valid driving license, etc.',
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                            // 5. Additional Experience / Notes (Optional)
+                            _buildFieldLabel('Experience / Additional Remarks', isRequired: false),
+                            TextFormField(
+                              controller: _notesCtrl,
+                              maxLines: 2,
+                              decoration: InputDecoration(
+                                hintText: 'e.g., 3 years of electrical experience, valid driving license, etc.',
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
 
@@ -589,14 +660,15 @@ class _PhysicalOnboardingScreenState extends State<PhysicalOnboardingScreen> {
                       // ── Request Onboarding Button ──────────────────────────
                       SizedBox(
                         width: double.infinity,
-                        height: 50,
+                        height: 52,
                         child: DecoratedBox(
                           decoration: BoxDecoration(
-                            color: AppColors.primary,
-                            borderRadius: BorderRadius.circular(12),
+                            color: const Color(0xFF6395EE),
+                            borderRadius: BorderRadius.circular(14),
                             boxShadow: [
                               BoxShadow(
-                                color: AppColors.primary.withValues(alpha: 0.25),
+                                color: const Color(0xFF6395EE)
+                                    .withValues(alpha: 0.28),
                                 blurRadius: 8,
                                 offset: const Offset(0, 3),
                               ),

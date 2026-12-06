@@ -861,6 +861,198 @@ def _ocr_extract_document_number(b64_image, doc_type):
         return None, 'unavailable'
 
 
+def _normalize_doc_type_key(doc_type):
+    dt = (doc_type or '').strip().lower()
+    if 'pan' in dt:
+        return 'pan'
+    if 'aadhaar' in dt or 'aadhar' in dt:
+        return 'aadhaar'
+    if 'voter' in dt or 'epic' in dt:
+        return 'voter_id'
+    if 'driving' in dt or dt == 'dl':
+        return 'driving_license'
+    return dt or 'aadhaar'
+
+
+def _validate_gov_id_format(doc_type, raw_number):
+    """Strict Indian ID number format validator (PAN, Aadhaar Verhoeff, Voter ID, DL).
+    Returns (ok, normalized_number, error_message)."""
+    import re
+    norm = re.sub(r'[\s\-]+', '', (raw_number or '').strip().upper())
+    key = _normalize_doc_type_key(doc_type)
+    if not norm:
+        return False, norm, 'Document number is required.'
+    if key == 'pan':
+        if re.match(r'^\d{12}$', norm):
+            return False, norm, 'Looks like a 12-digit Aadhaar number. Enter a valid 10-character PAN (e.g., ABCDE1234F).'
+        if not re.match(r'^[A-Z]{5}[0-9]{4}[A-Z]$', norm):
+            return False, norm, 'Invalid PAN format. Must be 5 letters + 4 digits + 1 letter (e.g., ABCDE1234F).'
+        return True, norm, None
+    if key == 'aadhaar':
+        if re.match(r'^[A-Z]{5}[0-9]{4}[A-Z]$', norm):
+            return False, norm, 'Looks like a PAN number. Enter your 12-digit Aadhaar number.'
+        if not re.match(r'^\d{12}$', norm):
+            return False, norm, 'Aadhaar must be exactly 12 digits.'
+        if len(set(norm)) == 1 or not _aadhaar_verhoeff_valid(norm):
+            return False, norm, 'Invalid Aadhaar number (UIDAI checksum failed). Please verify and re-enter.'
+        return True, norm, None
+    if key == 'voter_id':
+        if not re.match(r'^[A-Z]{2,3}[0-9]{7}$', norm):
+            return False, norm, 'Invalid Voter ID (EPIC) format (e.g., ABC1234567).'
+        return True, norm, None
+    if key == 'driving_license':
+        if len(norm) < 10 or not re.match(r'^[A-Z]{2}[0-9]{2}[0-9A-Z]{6,13}$', norm):
+            return False, norm, 'Invalid Driving License format (e.g., MH1220190012345).'
+        return True, norm, None
+    return (len(norm) >= 6, norm, None if len(norm) >= 6 else 'Invalid document number.')
+
+
+def _scan_and_verify_document_image(b64_image, expected_type, expected_number=''):
+    """Scan uploaded document with OCR and cross-check document type & number."""
+    import re
+    key = _normalize_doc_type_key(expected_type)
+    norm_num = re.sub(r'[\s\-]+', '', (expected_number or '').strip().upper())
+    q_ok, q_reason = _kyc_image_quality_check(b64_image)
+    if not b64_image or not str(b64_image).strip():
+        return {'ok': False, 'mismatch': True, 'ocrStatus': 'missing', 'detectedType': None, 'detectedNumber': None, 'note': 'Document image is required.'}
+    if not q_ok and 'could not be decoded' in (q_reason or '').lower():
+        return {'ok': False, 'mismatch': True, 'ocrStatus': 'invalid_image', 'detectedType': None, 'detectedNumber': None, 'note': q_reason}
+
+    detected_type = None
+    detected_num = None
+    ocr_status = 'quality_ok' if q_ok else 'low_quality'
+    note = q_reason or ''
+
+    try:
+        import pytesseract
+        from PIL import Image, ImageEnhance, ImageFilter
+        import base64, io
+
+        s = str(b64_image)
+        if ',' in s:
+            s = s.split(',', 1)[1]
+        raw = base64.b64decode(s, validate=False)
+        img = Image.open(io.BytesIO(raw)).convert('RGB')
+        w, h = img.size
+        if w < 1000:
+            scale = 1000 / max(w, 1)
+            img = img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
+        gray = ImageEnhance.Contrast(img.convert('L')).enhance(2.5).filter(ImageFilter.SHARPEN)
+        text = pytesseract.image_to_string(gray, config='--psm 11 --oem 3')
+        upper = text.upper()
+        clean = re.sub(r'[\s\-\.\n]+', '', upper)
+
+        pan_hits = re.findall(r'[A-Z]{5}[0-9]{4}[A-Z]', clean)
+        aadhaar_digits = re.sub(r'[^0-9]', '', text)
+        aadhaar_hits = [m for m in re.findall(r'\d{12}', aadhaar_digits) if _aadhaar_verhoeff_valid(m)]
+        voter_hits = re.findall(r'[A-Z]{3}[0-9]{7}', clean)
+
+        has_pan_kw = ('INCOMETAX' in clean or 'PERMANENTACCOUNTNUMBER' in clean or 'INCOME TAX' in upper)
+        has_aadhaar_kw = ('AADHAAR' in clean or 'AADHAR' in clean or 'UIDAI' in clean or 'UNIQUEIDENTIFICATION' in clean)
+        has_voter_kw = ('ELECTIONCOMMISSION' in clean or 'ELECTORSPHOTO' in clean)
+
+        if has_pan_kw or (pan_hits and not has_aadhaar_kw):
+            detected_type = 'pan'
+            detected_num = pan_hits[0] if pan_hits else None
+        elif has_aadhaar_kw or (aadhaar_hits and not has_pan_kw):
+            detected_type = 'aadhaar'
+            detected_num = aadhaar_hits[0] if aadhaar_hits else None
+        elif has_voter_kw or voter_hits:
+            detected_type = 'voter_id'
+            detected_num = voter_hits[0] if voter_hits else None
+
+        if detected_type and detected_type != key:
+            label_map = {'pan': 'PAN Card', 'aadhaar': 'Aadhaar Card', 'voter_id': 'Voter ID', 'driving_license': 'Driving License'}
+            msg = f'Uploaded image appears to be a {label_map.get(detected_type, detected_type)}, not a {label_map.get(key, key)}. Please upload the correct document.'
+            return {
+                'ok': False,
+                'mismatch': True,
+                'ocrStatus': 'type_mismatch',
+                'detectedType': detected_type,
+                'detectedNumber': detected_num,
+                'note': msg,
+            }
+
+        hits_for_expected = pan_hits if key == 'pan' else (aadhaar_hits if key == 'aadhaar' else (voter_hits if key == 'voter_id' else []))
+        if hits_for_expected and norm_num:
+            if norm_num in hits_for_expected:
+                return {
+                    'ok': True,
+                    'mismatch': False,
+                    'ocrStatus': 'matched',
+                    'detectedType': key,
+                    'detectedNumber': norm_num,
+                    'note': 'Document type and number verified via scan.',
+                }
+            detected_num = hits_for_expected[0]
+            return {
+                'ok': False,
+                'mismatch': True,
+                'ocrStatus': 'number_mismatch',
+                'detectedType': detected_type or key,
+                'detectedNumber': detected_num,
+                'note': f'Entered number ({norm_num}) does not match scanned number on document ({detected_num}). Please check the card or number.',
+            }
+
+        ocr_status = 'verified_text' if detected_type == key else ('unreadable' if not clean else 'pending_manual_ocr')
+    except ImportError:
+        ocr_status = 'unavailable_server_ocr'
+    except Exception as e:
+        print(f'[DOC SCAN] error: {e}')
+        ocr_status = 'unavailable_server_ocr'
+
+    return {
+        'ok': True,
+        'mismatch': False,
+        'ocrStatus': ocr_status,
+        'detectedType': detected_type,
+        'detectedNumber': detected_num,
+        'note': note or 'Document ready for admin verification.',
+    }
+
+
+@app.route('/api/document/scan-verify', methods=['POST'])
+@require_auth
+def api_scan_verify_document():
+    """Scan uploaded ID/KYC document and verify it matches selected document type & entered number."""
+    data = request.get_json(silent=True) or {}
+    doc_type = (data.get('docType') or data.get('documentType') or '').strip()
+    doc_number = (data.get('docNumber') or data.get('documentNumber') or '').strip()
+    doc_image = (data.get('docImage') or data.get('documentImageFront') or '').strip()
+
+    fmt_ok, norm_num, fmt_err = _validate_gov_id_format(doc_type, doc_number)
+    if not fmt_ok:
+        return jsonify({
+            'success': False,
+            'verified': False,
+            'mismatch': True,
+            'ocrStatus': 'invalid_format',
+            'message': fmt_err,
+        }), 400
+
+    res = _scan_and_verify_document_image(doc_image, doc_type, norm_num)
+    if not res['ok']:
+        return jsonify({
+            'success': False,
+            'verified': False,
+            'mismatch': True,
+            'ocrStatus': res['ocrStatus'],
+            'detectedType': res['detectedType'],
+            'detectedNumber': res['detectedNumber'],
+            'message': res['note'],
+        }), 422
+
+    return jsonify({
+        'success': True,
+        'verified': res['ocrStatus'] == 'matched',
+        'mismatch': False,
+        'ocrStatus': res['ocrStatus'],
+        'detectedType': res['detectedType'],
+        'detectedNumber': res['detectedNumber'],
+        'message': res['note'],
+    })
+
+
 def generate_user_id():
     """Generate unique user ID"""
     import time
@@ -1470,6 +1662,14 @@ def user_to_response(user, app_type=None):
         'vehicleVerificationStatus': user.get('vehicle_verification_status', 'none'),
         'vehicleVerificationRejectReason': user.get('vehicle_verification_reject_reason'),
         'vehicleVerificationRejectedAt': user.get('vehicle_verification_rejected_at').isoformat() if hasattr(user.get('vehicle_verification_rejected_at'), 'isoformat') else (str(user.get('vehicle_verification_rejected_at')) if user.get('vehicle_verification_rejected_at') else None),
+        'partnerCategory': user.get('partner_category'),
+        'partnerSubcategory': user.get('partner_subcategory'),
+        'partnerOnboardingStatus': user.get('partner_onboarding_status') or 'none',
+        'partnerOnboardingNotes': user.get('partner_onboarding_notes'),
+        'partnerOnboardingSubmittedAt': user.get('partner_onboarding_submitted_at').isoformat() if hasattr(user.get('partner_onboarding_submitted_at'), 'isoformat') else (str(user.get('partner_onboarding_submitted_at')) if user.get('partner_onboarding_submitted_at') else None),
+        'partnerAddress': user.get('partner_address'),
+        'partnerPincode': user.get('partner_pincode'),
+        'locationTrackingConsent': bool(user.get('location_tracking_consent', False)),
         'appType': app_type,
         'profileMode': app_type,
         'storeWallet': store_wallet_balance,
@@ -1834,6 +2034,15 @@ def register():
         # Check if email already exists (activate separate app profile if password matches)
         app_type = _extract_app_type(data)
         existing_user = get_user_by_email(email)
+        if existing_user and app_type == 'partner':
+            ex_onb = (existing_user.get('partner_onboarding_status') or 'none').lower()
+            if ex_onb in ('none', 'rejected'):
+                try:
+                    from partner_marketplace import cleanup_unapproved_partner_account
+                    if cleanup_unapproved_partner_account(existing_user['id']):
+                        existing_user = None
+                except Exception as _ce:
+                    print(f'[REGISTER] Cleanup unapproved draft note: {_ce}')
         if existing_user:
             if existing_user.get('auth_provider') == 'google':
                 return jsonify({
@@ -1841,7 +2050,8 @@ def register():
                     'message': 'This email uses Google Sign-In. Please tap Continue with Google to access your separate app profile.'
                 }), 400
             if check_password_hash(existing_user['password_hash'], password):
-                _ensure_role_profile(existing_user['id'], app_type, existing_user.get('name'))
+                if app_type != 'partner' or (existing_user.get('partner_onboarding_status') or '').lower() == 'verified':
+                    _ensure_role_profile(existing_user['id'], app_type, existing_user.get('name'))
                 token = generate_jwt_token(existing_user['id'], email, app_type=app_type)
                 refreshed = get_user_by_id(existing_user['id'])
                 return jsonify({
@@ -1883,8 +2093,9 @@ def register():
                 print(f"[ERROR] Registration failed: {str(e)}")
                 return jsonify({'success': False, 'message': 'Email already registered'}), 400
 
-        # Generate token scoped to app_type
-        _ensure_role_profile(user_id, app_type, name)
+        # Generate token scoped to app_type (Partner profile/wallet created only on Admin approval)
+        if app_type != 'partner':
+            _ensure_role_profile(user_id, app_type, name)
         token = generate_jwt_token(user_id, email, app_type=app_type)
         user = get_user_by_id(user_id)
 
@@ -1998,11 +2209,18 @@ def login():
                 UPDATE users SET last_login = {PH}, session_token = {PH} WHERE id = {PH}
             ''', (last_login, session_token, user['id']))
 
-        # Generate token scoped to app_type & ensure role profile exists
+        # Generate token scoped to app_type & enforce 24h verification timeout
         app_type = _extract_app_type(data)
-        _ensure_role_profile(user['id'], app_type, user.get('name'))
-        token = generate_jwt_token(user['id'], email, app_type=app_type)
+        if app_type == 'partner':
+            try:
+                from partner_marketplace import enforce_partner_verification_24h_timeout
+                enforce_partner_verification_24h_timeout(user['id'])
+            except Exception:
+                pass
         user = get_user_by_id(user['id'])
+        if app_type != 'partner' or (user and (user.get('partner_onboarding_status') or '').lower() == 'verified'):
+            _ensure_role_profile(user['id'], app_type, user.get('name'))
+        token = generate_jwt_token(user['id'], email, app_type=app_type)
 
         return jsonify({
             'success': True,
@@ -2028,6 +2246,12 @@ def login():
 @require_auth
 def get_current_user():
     """Get current authenticated user with real-time computed stats"""
+    if getattr(request, 'app_type', 'poster') == 'partner':
+        try:
+            from partner_marketplace import enforce_partner_verification_24h_timeout
+            enforce_partner_verification_24h_timeout(request.user_id)
+        except Exception:
+            pass
     user = get_user_by_id(request.user_id)
     if not user:
         return jsonify({'success': False, 'message': 'User not found'}), 404
@@ -12596,21 +12820,21 @@ def submit_kyc():
     if doc_image_back and len(doc_image_back) > 7_000_000:
         return jsonify({'success': False, 'message': 'Back image too large (max 5MB)'}), 400
 
-    # Format validation
+    # Format validation (PAN, Aadhaar Verhoeff, Voter ID, DL)
     import re
-    doc_number_norm = doc_number.upper().replace(' ', '')
-    if doc_type == 'aadhaar':
-        if not re.match(r'^\d{12}$', doc_number_norm):
-            return jsonify({'success': False, 'message': 'Aadhaar must be 12 digits'}), 400
-        # UIDAI Verhoeff checksum — rejects randomly typed 12-digit numbers
-        if not _aadhaar_verhoeff_valid(doc_number_norm):
-            return jsonify({
-                'success': False,
-                'message': 'This Aadhaar number is invalid (failed checksum). Please re-enter the correct number from your card.'
-            }), 400
-    if doc_type == 'pan':
-        if not re.match(r'^[A-Z]{5}[0-9]{4}[A-Z]$', doc_number_norm):
-            return jsonify({'success': False, 'message': 'Invalid PAN format (e.g. ABCDE1234F)'}), 400
+    fmt_ok, doc_number_norm, fmt_err = _validate_gov_id_format(doc_type, doc_number)
+    if not fmt_ok:
+        return jsonify({'success': False, 'message': fmt_err}), 400
+
+    # Document image cross-type / number OCR check (blocks wrong doc uploaded e.g. Aadhaar inside PAN)
+    scan_res = _scan_and_verify_document_image(doc_image_front, doc_type, doc_number_norm)
+    if not scan_res['ok']:
+        return jsonify({
+            'success': False,
+            'message': scan_res['note'],
+            'ocrStatus': scan_res['ocrStatus'],
+            'mismatch': True,
+        }), 400
 
     _ensure_kyc_columns()
 
@@ -13046,17 +13270,26 @@ def request_helper_physical_verification():
 
     name = (data.get('name') or '').strip()
     address = (data.get('address') or '').strip()
+    pincode = (data.get('pincode') or '').strip()
+    email = (data.get('email') or (user_row.get('email') if user_row else '') or '').strip()
     primary_phone = (data.get('primaryPhone') or '').strip()
-    alternative_phone = (data.get('alternativePhone') or '').strip()
+    alternative_phone_raw = (data.get('alternativePhone') or '').strip()
+    alt_digits = ''.join([c for c in alternative_phone_raw if c.isdigit()])
+    alternative_phone = '' if alt_digits in ('9000000000', '9999999999', '') else alternative_phone_raw
     skills = data.get('skills')
     if isinstance(skills, list):
         skills_str = ', '.join([s.strip() for s in skills if s.strip()])
     else:
         skills_str = str(skills or '').strip()
     govt_id_type = (data.get('govtIdType') or 'In-person Verification').strip()
-    govt_id_number = (data.get('govtIdNumber') or 'To be verified in-person').strip()
+    govt_id_number = (data.get('govtIdNumber') or '').strip()
     preferred_slot = (data.get('preferredSlot') or 'Flexible / In-person').strip()
     notes = (data.get('notes') or '').strip()
+    partner_cat = (data.get('partnerCategory') or '').strip().lower()
+    partner_sub = (data.get('partnerSubcategory') or '').strip().lower()
+    doc_front_image = data.get('docFrontImage')
+    doc_back_image = data.get('docBackImage')
+    live_photo = data.get('livePhoto')
 
     # Validation
     if not name:
@@ -13074,6 +13307,16 @@ def request_helper_physical_verification():
             return jsonify({'success': False, 'message': 'Alternative mobile number must be different from primary mobile number'}), 400
     if not skills_str:
         return jsonify({'success': False, 'message': 'At least one sensitive skill must be selected'}), 400
+    if govt_id_number:
+        fmt_ok, govt_id_number, fmt_err = _validate_gov_id_format(govt_id_type, govt_id_number)
+        if not fmt_ok:
+            return jsonify({'success': False, 'message': fmt_err}), 400
+    if doc_front_image:
+        scan_res = _scan_and_verify_document_image(doc_front_image, govt_id_type, govt_id_number)
+        if not scan_res['ok']:
+            return jsonify({'success': False, 'message': scan_res['note'], 'ocrStatus': scan_res['ocrStatus']}), 400
+    else:
+        scan_res = {'ocrStatus': 'no_image', 'detectedType': None, 'detectedNumber': None, 'note': ''}
 
     # 24-hour rejection cooldown check
     try:
@@ -13117,19 +13360,60 @@ def request_helper_physical_verification():
     now = datetime.datetime.now()
     try:
         with get_db() as (cursor, conn):
+            for col_sql in [
+                "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS pincode VARCHAR(20)",
+                "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS email VARCHAR(255)",
+                "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS doc_front_image TEXT",
+                "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS doc_back_image TEXT",
+                "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS live_photo TEXT",
+                "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS partner_category VARCHAR(30)",
+                "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS ocr_status VARCHAR(40)",
+                "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS ocr_detected_type VARCHAR(40)",
+                "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS ocr_detected_number VARCHAR(100)",
+                "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS ocr_flag_reason TEXT",
+                "ALTER TABLE physical_onboarding_requests ALTER COLUMN alternative_phone DROP NOT NULL",
+            ]:
+                try:
+                    cursor.execute(col_sql)
+                except Exception:
+                    pass
             cursor.execute(f'''
                 INSERT INTO physical_onboarding_requests
-                (user_id, user_name, address, primary_phone, alternative_phone, skills, govt_id_type, govt_id_number, preferred_slot, notes, status, created_at)
-                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'pending', {PH})
+                (user_id, user_name, address, primary_phone, alternative_phone, skills, govt_id_type, govt_id_number, preferred_slot, notes,
+                 pincode, email, doc_front_image, doc_back_image, live_photo, partner_category,
+                 ocr_status, ocr_detected_type, ocr_detected_number, ocr_flag_reason, status, created_at)
+                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
+                        {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
+                        {PH}, {PH}, {PH}, {PH}, 'pending', {PH})
                 RETURNING id
-            ''', (uid, name, address, primary_phone, alternative_phone, skills_str, govt_id_type, govt_id_number, preferred_slot, notes, now))
+            ''', (uid, name, address, primary_phone, (alternative_phone or None), skills_str, govt_id_type, govt_id_number, preferred_slot, notes,
+                  pincode or None, email or None, doc_front_image, doc_back_image, live_photo, partner_cat or None,
+                  scan_res.get('ocrStatus'), scan_res.get('detectedType'), scan_res.get('detectedNumber'), scan_res.get('note'), now))
             row = cursor.fetchone()
             req_id = (dict_from_row(row).get('id') if (isinstance(row, dict) or hasattr(row, 'keys')) else row[0]) if row else None
 
-            # Update user profile verification status
+            # Update user profile verification status & consented partner onboarding fields
+            doc_type_norm = 'aadhaar' if 'aadhaar' in govt_id_type.lower() else ('pan' if 'pan' in govt_id_type.lower() else 'voter_id')
             cursor.execute(f'''
-                UPDATE users SET physical_verification_status = 'pending' WHERE id = {PH}
-            ''', (uid,))
+                UPDATE users
+                SET physical_verification_status = 'pending',
+                    partner_onboarding_status = 'pending',
+                    partner_onboarding_submitted_at = {PH},
+                    partner_onboarding_notes = NULL,
+                    partner_category = COALESCE(NULLIF({PH}, ''), partner_category),
+                    partner_subcategory = COALESCE(NULLIF({PH}, ''), partner_subcategory),
+                    partner_address = COALESCE(NULLIF({PH}, ''), partner_address),
+                    partner_pincode = COALESCE(NULLIF({PH}, ''), partner_pincode),
+                    partner_live_photo = COALESCE({PH}, partner_live_photo),
+                    kyc_document_type = COALESCE(NULLIF(kyc_document_type, ''), {PH}),
+                    kyc_document_number = COALESCE(NULLIF(kyc_document_number, ''), {PH}),
+                    kyc_document_image = COALESCE({PH}, kyc_document_image),
+                    kyc_document_image_back = COALESCE({PH}, kyc_document_image_back),
+                    kyc_live_selfie = COALESCE({PH}, kyc_live_selfie),
+                    kyc_status = CASE WHEN kyc_status IN ('approved', 'verified') THEN kyc_status ELSE 'pending' END
+                WHERE id = {PH}
+            ''', (now, partner_cat, partner_sub, address, pincode, live_photo,
+                  doc_type_norm, govt_id_number, doc_front_image, doc_back_image, live_photo, uid))
 
             # Confirmation notification to helper (savepoint-protected, valid FK)
             _safe_insert_verification_notif(
@@ -14405,14 +14689,17 @@ def google_login():
                                   True, picture, joined_at,
                                   reg_phone or None, dob_value, terms_at, reg_terms_ver))
 
-                            # Create wallet
-                            cursor.execute(f'''
-                                INSERT INTO wallets (user_id, balance, created_at)
-                                VALUES ({PH}, 0, {PH})
-                            ''', (user_id, joined_at))
+                            # Create wallet (for Partner, deferred until Admin approves onboarding)
+                            _g_app_type = _extract_app_type(data)
+                            if _g_app_type != 'partner':
+                                cursor.execute(f'''
+                                    INSERT INTO wallets (user_id, wallet_role, balance, created_at)
+                                    VALUES ({PH}, 'poster', 0, {PH})
+                                    ON CONFLICT (user_id, wallet_role) DO NOTHING
+                                ''', (user_id, joined_at))
 
-                            # Apply referral code bonus if provided
-                            if reg_referral:
+                            # Apply referral code bonus if provided (for non-partner; partner deferred until approval)
+                            if reg_referral and _g_app_type != 'partner':
                                 try:
                                     cursor.execute(f'SELECT id, name FROM users WHERE referral_code = {PH}', (reg_referral,))
                                     referrer = cursor.fetchone()
@@ -14471,9 +14758,16 @@ def google_login():
                 raise
 
         app_type = _extract_app_type(data)
-        _ensure_role_profile(user_id, app_type, name)
+        if app_type == 'partner':
+            try:
+                from partner_marketplace import enforce_partner_verification_24h_timeout
+                enforce_partner_verification_24h_timeout(user_id)
+            except Exception:
+                pass
+        user = get_user_by_id(user_id)
+        if app_type != 'partner' or (user and (user.get('partner_onboarding_status') or '').lower() == 'verified'):
+            _ensure_role_profile(user_id, app_type, name)
         token = generate_jwt_token(user_id, email, app_type=app_type)
-        user = user or get_user_by_id(user_id)
 
         return jsonify({
             'success': True,

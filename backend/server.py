@@ -1092,48 +1092,6 @@ def _check_identity_duplicates(cursor, exclude_uid=None, phone='', aadhaar_numbe
     return True, None
 
 
-@app.route('/api/document/scan-verify', methods=['POST'])
-@require_auth
-def api_scan_verify_document():
-    """Scan uploaded ID/KYC document and verify it matches selected document type & entered number."""
-    data = request.get_json(silent=True) or {}
-    doc_type = (data.get('docType') or data.get('documentType') or '').strip()
-    doc_number = (data.get('docNumber') or data.get('documentNumber') or '').strip()
-    doc_image = (data.get('docImage') or data.get('documentImageFront') or '').strip()
-
-    fmt_ok, norm_num, fmt_err = _validate_gov_id_format(doc_type, doc_number)
-    if not fmt_ok:
-        return jsonify({
-            'success': False,
-            'verified': False,
-            'mismatch': True,
-            'ocrStatus': 'invalid_format',
-            'message': fmt_err,
-        }), 400
-
-    res = _scan_and_verify_document_image(doc_image, doc_type, norm_num)
-    if not res['ok']:
-        return jsonify({
-            'success': False,
-            'verified': False,
-            'mismatch': True,
-            'ocrStatus': res['ocrStatus'],
-            'detectedType': res['detectedType'],
-            'detectedNumber': res['detectedNumber'],
-            'message': res['note'],
-        }), 422
-
-    return jsonify({
-        'success': True,
-        'verified': res['ocrStatus'] == 'matched',
-        'mismatch': False,
-        'ocrStatus': res['ocrStatus'],
-        'detectedType': res['detectedType'],
-        'detectedNumber': res['detectedNumber'],
-        'message': res['note'],
-    })
-
-
 def generate_user_id():
     """Generate unique user ID"""
     import time
@@ -12821,6 +12779,51 @@ def notify_account_suspended_email(user_id, reason):
 # USER VERIFICATION / KYC
 # ========================================
 
+@app.route('/api/document/scan-verify', methods=['POST'])
+@require_auth
+def api_scan_verify_document():
+    """Scan uploaded ID/KYC document and verify it matches selected document type & entered number."""
+    data = request.get_json(silent=True) or {}
+    doc_type = (data.get('docType') or data.get('documentType') or '').strip()
+    doc_number = (data.get('docNumber') or data.get('documentNumber') or '').strip()
+    doc_image = (data.get('docImage') or data.get('documentImageFront') or '').strip()
+
+    fmt_ok, norm_num, fmt_err = _validate_gov_id_format(doc_type, doc_number)
+    if not fmt_ok:
+        return jsonify({
+            'ok': False,
+            'success': False,
+            'verified': False,
+            'mismatch': True,
+            'ocrStatus': 'invalid_format',
+            'message': fmt_err,
+        }), 400
+
+    res = _scan_and_verify_document_image(doc_image, doc_type, norm_num)
+    if not res['ok']:
+        return jsonify({
+            'ok': False,
+            'success': False,
+            'verified': False,
+            'mismatch': True,
+            'ocrStatus': res['ocrStatus'],
+            'detectedType': res['detectedType'],
+            'detectedNumber': res['detectedNumber'],
+            'message': res['note'],
+        }), 422
+
+    return jsonify({
+        'ok': True,
+        'success': True,
+        'verified': res['ocrStatus'] == 'matched',
+        'mismatch': False,
+        'ocrStatus': res['ocrStatus'],
+        'detectedType': res['detectedType'],
+        'detectedNumber': res['detectedNumber'],
+        'message': res['note'],
+    })
+
+
 @app.route('/api/user/kyc/submit', methods=['POST'])
 @require_auth
 def submit_kyc():
@@ -12916,7 +12919,10 @@ def submit_kyc():
         return jsonify({'success': False, 'message': fmt_err}), 400
 
     pan_extra_norm = ''
-    is_partner_kyc = getattr(request, 'app_role', None) == 'partner'
+    is_partner_kyc = (
+        getattr(request, 'app_type', None) == 'partner'
+        or getattr(request, 'app_role', None) == 'partner'
+    )
     if is_partner_kyc or pan_number_extra:
         if doc_type != 'aadhaar' and is_partner_kyc and not (user_row and user_row.get('aadhaar_number')):
             return jsonify({'success': False, 'message': 'Both Aadhaar Card (number, front & back) and PAN Card (number & front) are mandatory for Partner KYC.'}), 400

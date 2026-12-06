@@ -150,8 +150,33 @@ def _srv():
     return server
 
 
+def _utc_now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
 def _now_iso() -> str:
-    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+    return _utc_now().isoformat()
+
+
+def _safe_optional_query(cursor, sql: str, params=()):
+    """Run an optional-table SELECT safely without aborting a PostgreSQL transaction."""
+    s = _srv()
+    use_sp = getattr(s, 'PH', '?') == '%s' and hasattr(cursor, 'connection')
+    if use_sp:
+        cursor.execute('SAVEPOINT opt_q')
+    try:
+        cursor.execute(sql, params)
+        rows = cursor.fetchall()
+        if use_sp:
+            cursor.execute('RELEASE SAVEPOINT opt_q')
+        return rows
+    except Exception:
+        if use_sp:
+            try:
+                cursor.execute('ROLLBACK TO SAVEPOINT opt_q')
+            except Exception:
+                pass
+        return []
 
 
 def _skill_matches_verified(required_slug: str, verified_slugs: set) -> bool:
@@ -450,17 +475,14 @@ def partner_can_accept_category(cursor, partner_id: str, task_category: str, tas
         if not unlocked and veh_status == 'verified':
             verified_types = []
             for v_tbl, col in (('vehicle_verification_requests', 'skills'), ('vehicle_verifications', 'vehicle_type')):
-                try:
-                    cursor.execute(
-                        f"SELECT {col} FROM {v_tbl} WHERE CAST(user_id AS VARCHAR) = {PH} AND status IN ('verified', 'approved')",
-                        (str(partner_id),),
-                    )
-                    for vr in cursor.fetchall():
-                        val = s.dict_from_row(vr).get(col)
-                        if val:
-                            verified_types.append(str(val))
-                except Exception:
-                    pass
+                for vr in _safe_optional_query(
+                    cursor,
+                    f"SELECT {col} FROM {v_tbl} WHERE CAST(user_id AS VARCHAR) = {PH} AND status IN ('verified', 'approved')",
+                    (str(partner_id),),
+                ):
+                    val = s.dict_from_row(vr).get(col)
+                    if val:
+                        verified_types.append(str(val))
             if not verified_types and u.get('partner_subcategory'):
                 verified_types.append(str(u.get('partner_subcategory')))
             if not verified_types:
@@ -1257,47 +1279,81 @@ def _get_partner_eligible_tasks():
     radius_km = request.args.get('radius', 30.0, type=float)
 
     eligible_tasks = []
-    with s.get_db() as (cursor, _):
-        cursor.execute(
-            f'''
-            SELECT t.*, u.name AS poster_name, u.rating AS poster_rating,
-                   ps.store_name, ps.address AS store_address, ps.lat AS store_lat, ps.lng AS store_lng,
-                   so.id AS store_order_id, so.items_json, so.items_total, so.status AS store_order_status
-            FROM tasks t
-            LEFT JOIN users u ON u.id = t.posted_by
-            LEFT JOIN partner_stores ps ON ps.id = t.store_id
-            LEFT JOIN store_orders so ON so.task_id = t.id
-            WHERE t.status = 'active'
-              AND t.posted_by != {PH}
-            ORDER BY t.posted_at DESC
-            LIMIT 100
-            ''',
-            (str(request.user_id),),
-        )
-        rows = [s.dict_from_row(r) for r in cursor.fetchall()]
+    try:
+        with s.get_db() as (cursor, _):
+            try:
+                cursor.execute(
+                    f'''
+                    SELECT t.*, u.name AS poster_name, u.rating AS poster_rating,
+                           ps.store_name, ps.address AS store_address, ps.lat AS store_lat, ps.lng AS store_lng,
+                           so.id AS store_order_id, so.items_json, so.items_total, so.status AS store_order_status
+                    FROM tasks t
+                    LEFT JOIN users u ON u.id = t.posted_by
+                    LEFT JOIN partner_stores ps ON ps.id = t.store_id
+                    LEFT JOIN store_orders so ON so.task_id = t.id
+                    WHERE t.status = 'active'
+                      AND t.posted_by != {PH}
+                    ORDER BY t.posted_at DESC
+                    LIMIT 100
+                    ''',
+                    (str(request.user_id),),
+                )
+            except Exception as join_err:
+                print(f'[/api/partner/tasks] Full join fallback: {join_err}')
+                try:
+                    cursor.connection.rollback()
+                except Exception:
+                    pass
+                cursor.execute(
+                    f'''
+                    SELECT t.*, COALESCE(u.name, 'Anonymous') AS poster_name,
+                           COALESCE(u.rating, 5.0) AS poster_rating
+                    FROM tasks t
+                    LEFT JOIN users u ON u.id = t.posted_by
+                    WHERE t.status = 'active'
+                      AND t.posted_by != {PH}
+                    ORDER BY t.posted_at DESC
+                    LIMIT 100
+                    ''',
+                    (str(request.user_id),),
+                )
+            rows = [s.dict_from_row(r) for r in cursor.fetchall()]
 
-        for task in rows:
-            exp_dt = _parse_dt_utc(task.get('expires_at'))
-            if exp_dt is not None and exp_dt <= now_dt:
-                continue
-            # Store delivery orders are only visible to delivery partners AFTER store accepts
-            if task.get('order_type') == 'store_delivery' and task.get('store_order_status') != 'accepted_packing':
-                continue
-            ok, _, _ = partner_can_accept_category(
-                cursor,
-                str(request.user_id),
-                task.get('category') or 'other',
-                task.get('title') or '',
-                task.get('description') or '',
-            )
-            if not ok:
-                continue
-            if lat is not None and lng is not None and task.get('location_lat') and task.get('location_lng'):
-                dist = haversine_km(lat, lng, float(task['location_lat']), float(task['location_lng']))
-                if dist > radius_km:
+            for task in rows:
+                exp_dt = _parse_dt_utc(task.get('expires_at'))
+                if exp_dt is not None and exp_dt <= now_dt:
                     continue
-                task['distanceKm'] = round(dist, 2)
-            eligible_tasks.append(task)
+                # Store delivery orders are only visible to delivery partners AFTER store accepts
+                if task.get('order_type') == 'store_delivery' and task.get('store_order_status') != 'accepted_packing':
+                    continue
+                ok, _, _ = partner_can_accept_category(
+                    cursor,
+                    str(request.user_id),
+                    task.get('category') or 'other',
+                    task.get('title') or '',
+                    task.get('description') or '',
+                )
+                if not ok:
+                    continue
+                if lat is not None and lng is not None and task.get('location_lat') and task.get('location_lng'):
+                    dist = haversine_km(lat, lng, float(task['location_lat']), float(task['location_lng']))
+                    if dist > radius_km:
+                        continue
+                    task['distanceKm'] = round(dist, 2)
+                for num_k in ('price', 'service_charge', 'location_lat', 'location_lng',
+                              'drop_location_lat', 'drop_location_lng', 'poster_rating',
+                              'store_lat', 'store_lng', 'items_total'):
+                    if task.get(num_k) is not None:
+                        try:
+                            task[num_k] = float(task[num_k])
+                        except Exception:
+                            pass
+                eligible_tasks.append(task)
+    except Exception as e:
+        import traceback
+        print(f'[/api/partner/tasks] Error: {e}')
+        traceback.print_exc()
+        return jsonify({'success': False, 'message': f'Failed to load partner tasks: {e}', 'tasks': []}), 500
 
     return jsonify({'success': True, 'tasks': eligible_tasks})
 

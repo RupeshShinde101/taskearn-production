@@ -34,10 +34,14 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      context.read<AuthProvider>().refreshUser();
-      _loadEligibleTasks();
+      try {
+        await context.read<AuthProvider>().refreshUser();
+      } catch (_) {}
+      if (mounted) {
+        await _loadEligibleTasks();
+      }
     });
   }
 
@@ -90,16 +94,32 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
   bool _matchesPartnerCategory(User? user, String rawCat) {
     if (user == null) return true;
     final norm = Task.normalizeCategoryKey(rawCat);
-    if (user.isDeliveryPartner) {
-      return const {
+    final rawLower = rawCat.trim().toLowerCase();
+    final isVehPartner = user.isDeliveryPartner ||
+        (user.vehicleVerificationStatus ?? '').toLowerCase() == 'verified';
+    if (isVehPartner) {
+      if (const {
         'delivery',
         'grocery',
+        'groceries',
         'shopping',
         'moving',
+        'moving_packing',
         'driving',
         'errands',
         'other',
-      }.contains(norm);
+      }.contains(norm)) {
+        return true;
+      }
+      return rawLower.contains('deliver') ||
+          rawLower.contains('grocer') ||
+          rawLower.contains('shop') ||
+          rawLower.contains('pickup') ||
+          rawLower.contains('courier') ||
+          rawLower.contains('mov') ||
+          rawLower.contains('pack') ||
+          rawLower.contains('driv') ||
+          rawLower.contains('errand');
     }
     if (user.isHomePartner || user.isRepairPartner) {
       final sub = (user.partnerSubcategory ?? '').trim().toLowerCase();
@@ -113,14 +133,15 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
   bool _canPartnerAccept(User? user) {
     if (user == null) return false;
     final vehVerified =
-        (user.vehicleVerificationStatus ?? '').toLowerCase() == 'verified';
+        (user.vehicleVerificationStatus ?? '').toLowerCase() == 'verified' ||
+            (user.isDeliveryPartner && user.isPartnerOnboardingVerified);
     final phyVerified =
         (user.physicalVerificationStatus ?? '').toLowerCase() == 'verified';
     if (!user.hasSelectedPartnerCategory && !vehVerified && !phyVerified) {
       return false;
     }
     if (user.isPartnerOnboardingPending || user.isPartnerOnboardingRejected) {
-      if (!(user.isDeliveryPartner && vehVerified)) return false;
+      if (!vehVerified) return false;
     }
     if (!user.isKycVerified && !vehVerified) return false;
     if (user.isDeliveryPartner && !vehVerified) {

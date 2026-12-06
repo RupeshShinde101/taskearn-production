@@ -101,6 +101,7 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
   }
 
   Future<void> _selectStore(Map<String, dynamic> store) async {
+    final storeId = parseSafeInt(store['id']) ?? 0;
     setState(() {
       _selectedStore = store;
       _loadingCatalog = true;
@@ -110,7 +111,7 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
       _selectedCatalogCategory = 'All';
     });
     try {
-      final res = await PartnerApiService.getPosterStoreCatalog(store['id'] as int);
+      final res = await PartnerApiService.getPosterStoreCatalog(storeId);
       if (!mounted) return;
       setState(() {
         _catalog = ((res['products'] as List?) ?? const [])
@@ -147,7 +148,7 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
     setState(() => _quoting = true);
     try {
       final res = await PartnerApiService.quoteStoreOrder(
-        storeId: _selectedStore!['id'] as int,
+        storeId: parseSafeInt(_selectedStore!['id']) ?? 0,
         items: _cartPayload,
         dropLat: _dropLat!,
         dropLng: _dropLng!,
@@ -167,7 +168,7 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
     setState(() => _checkingOut = true);
     try {
       final res = await PartnerApiService.checkoutStoreOrder(
-        storeId: _selectedStore!['id'] as int,
+        storeId: parseSafeInt(_selectedStore!['id']) ?? 0,
         items: _cartPayload,
         dropLat: _dropLat!,
         dropLng: _dropLng!,
@@ -191,7 +192,7 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
     setState(() => _checkingOut = true);
     try {
       final orderRes = await PartnerApiService.createStoreRazorpayOrder(
-        storeId: _selectedStore!['id'] as int,
+        storeId: parseSafeInt(_selectedStore!['id']) ?? 0,
         items: _cartPayload,
         dropLat: _dropLat!,
         dropLng: _dropLng!,
@@ -221,7 +222,7 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
   Future<void> _onRazorpaySuccess(PaymentSuccessResponse resp) async {
     try {
       final res = await PartnerApiService.checkoutStoreOrder(
-        storeId: _selectedStore!['id'] as int,
+        storeId: parseSafeInt(_selectedStore!['id']) ?? 0,
         items: _cartPayload,
         dropLat: _dropLat!,
         dropLng: _dropLng!,
@@ -348,8 +349,9 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
         final isTopRanked = i == 0;
         final catLabel =
             formatPartnerSubcategoryLabel(s['category']?.toString());
-        final rel = (s['reliability_score'] as num?)?.round() ?? 90;
-        final rat = (s['rating'] as num?)?.toDouble() ?? 4.8;
+        final rel = (parseSafeDouble(s['reliability_score']) ?? 90.0).round();
+        final rat = parseSafeDouble(s['rating']) ?? 4.8;
+        final distKm = parseSafeDouble(s['distanceKm']) ?? 1.2;
         return Card(
           margin: const EdgeInsets.only(bottom: 12),
           shape:
@@ -409,7 +411,7 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                         ),
                         const SizedBox(height: 3),
                         Text(
-                          '$catLabel • ${s['distanceKm']} km away',
+                          '$catLabel • ${distKm.toStringAsFixed(1)} km away',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(

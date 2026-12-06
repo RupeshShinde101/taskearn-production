@@ -4,6 +4,8 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
+import '../../apps/partner/onboarding/partner_onboarding_helpers.dart';
+import '../../core/services/partner_api_service.dart';
 import '../../models/grocery_item.dart';
 import '../../models/task.dart';
 import '../../services/location_search_service.dart';
@@ -642,7 +644,6 @@ class _GroceryShoppingLocationScreenState
 
   // ─── Store fetching & searching ───────────────────────────────────────────
   void _updateSuggestedStoresForDrop(String dropAddr, LatLng? dropLoc) async {
-    final area = _extractAreaName(dropAddr);
     if (dropLoc == null) {
       if (dropAddr.trim().length >= 3) {
         try {
@@ -680,41 +681,21 @@ class _GroceryShoppingLocationScreenState
       });
     }
 
-    final storeFuture = _isShopping
-        ? LocationSearchService.searchNearbyShoppingStores(
-            dropLoc,
-            radiusKm: 10.0,
-            areaFallback: area,
-          )
-        : LocationSearchService.searchNearbyGroceryStores(
-            dropLoc,
-            radiusKm: 10.0,
-            areaFallback: area,
-          );
-
-    storeFuture.then((realStores) {
+    PartnerApiService.getRankedPartnerStoresForLocation(
+      lat: dropLoc.latitude,
+      lng: dropLoc.longitude,
+      isShopping: _isShopping,
+      radiusKm: 10.0,
+    ).then((partnerStores) {
       if (!mounted || seq != _storeFetchSeq) return;
       setState(() {
         _loadingNearbyStores = false;
-        _suggestedStores = realStores.where((s) {
-          final d =
-              ((s['distanceKm'] ?? s['straightKm'] ?? 0.0) as num).toDouble();
-          final st = ((s['straightKm'] ?? 0.0) as num).toDouble();
-          if (d > 10.0 || st > 10.0) return false;
-          if (_isShopping) {
-            return LocationSearchService.isNonGroceryShoppingStore(
-              s['name'] as String? ?? '',
-              s['shopType'] as String? ?? '',
-              s['amenity'] as String? ?? '',
-            );
-          }
-          return s['hasAllItems'] == true ||
-              LocationSearchService.isAllItemsStore(
-                s['name'] as String? ?? '',
-                s['shopType'] as String? ?? '',
-                s['amenity'] as String? ?? '',
-              );
-        }).toList();
+        _suggestedStores = partnerStores.where((s) {
+          final d = parseSafeDouble(s['distanceKm'] ?? s['straightKm']) ?? 0.0;
+          return d <= 10.0;
+        }).toList()
+          ..sort((a, b) => (parseSafeDouble(b['rankScore']) ?? 0.0)
+              .compareTo(parseSafeDouble(a['rankScore']) ?? 0.0));
         if (!_userPickedStoreManually &&
             _selectedStoreName == null &&
             _suggestedStores.isNotEmpty) {
@@ -741,78 +722,19 @@ class _GroceryShoppingLocationScreenState
       return;
     }
 
-    if (q.startsWith('http://') ||
-        q.startsWith('https://') ||
-        q.contains('maps.app.goo.gl') ||
-        q.contains('google.com/maps') ||
-        q.contains('goo.gl/maps')) {
-      setState(() => _searchingStoresByName = true);
-      LocationSearchService.resolveGoogleMapsUrl(q, userLocation: _dropLocation)
-          .then((resolved) {
-        if (!mounted) return;
-        setState(() => _searchingStoresByName = false);
-        if (resolved != null) {
-          final resNorm = (resolved['name'] as String)
-              .toLowerCase()
-              .replaceAll(RegExp(r'[^a-z0-9]'), '');
-          if (!_suggestedStores.any((s) =>
-              (s['name'] as String)
-                  .toLowerCase()
-                  .replaceAll(RegExp(r'[^a-z0-9]'), '') ==
-              resNorm)) {
-            _suggestedStores.insert(0, resolved);
-          }
-          _selectStore(resolved);
-        }
-      });
-      return;
-    }
-
+    final qLower = q.toLowerCase();
     final inMem = _suggestedStores.where((s) {
       final name = (s['name'] as String? ?? '').toLowerCase();
       final addr = (s['address'] as String? ?? '').toLowerCase();
-      final qLower = q.toLowerCase();
-      return name.contains(qLower) || addr.contains(qLower);
-    }).toList();
+      final cat = (s['category'] as String? ?? '').toLowerCase();
+      return name.contains(qLower) || addr.contains(qLower) || cat.contains(qLower);
+    }).toList()
+      ..sort((a, b) => (parseSafeDouble(b['rankScore']) ?? 0.0)
+          .compareTo(parseSafeDouble(a['rankScore']) ?? 0.0));
 
     setState(() {
       _storeSearchResults = inMem;
-      _searchingStoresByName = true;
-    });
-
-    final center = _dropLocation ?? LocationSearchService.defaultPuneCenter;
-    _storeSearchDebounce = Timer(const Duration(milliseconds: 220), () async {
-      final area = _extractAreaName(_dropAddrCtrl.text);
-      final matches = await LocationSearchService.searchStoresByName(
-        q,
-        center,
-        radiusKm: 10.0,
-        areaFallback: area,
-        isShopping: _isShopping,
-      );
-      if (!mounted) return;
-      if (_storeSearchCtrl.text.trim() != q) return;
-
-      final merged = <Map<String, dynamic>>[...inMem];
-      for (final m in matches) {
-        final d =
-            ((m['distanceKm'] ?? m['straightKm'] ?? 0.0) as num).toDouble();
-        final st = ((m['straightKm'] ?? 0.0) as num).toDouble();
-        if (d > 10.0 || st > 10.0) continue;
-        if (!merged.any((ex) =>
-            (ex['name'] as String).toLowerCase() ==
-            (m['name'] as String).toLowerCase())) {
-          merged.add(m);
-        }
-      }
-      merged.sort((a, b) =>
-          ((a['distanceKm'] ?? a['straightKm'] ?? 0.0) as num)
-              .compareTo((b['distanceKm'] ?? b['straightKm'] ?? 0.0) as num));
-
-      setState(() {
-        _storeSearchResults = merged;
-        _searchingStoresByName = false;
-      });
+      _searchingStoresByName = false;
     });
   }
 
@@ -878,9 +800,9 @@ class _GroceryShoppingLocationScreenState
   }
 
   void _selectStore(Map<String, dynamic> store, {bool isManual = true}) {
-    final dist = (store['distanceKm'] as num).toDouble().clamp(0.1, 10.0);
-    final double? storeLat = (store['lat'] as num?)?.toDouble();
-    final double? storeLng = (store['lng'] as num?)?.toDouble();
+    final dist = (parseSafeDouble(store['distanceKm']) ?? 1.2).clamp(0.1, 10.0);
+    final double? storeLat = parseSafeDouble(store['lat']);
+    final double? storeLng = parseSafeDouble(store['lng'] ?? store['lon']);
     final addr = (store['address'] as String?)?.trim() ?? '';
     final name = (store['name'] as String?)?.trim() ??
         (_isShopping ? 'Shop' : 'Grocery Store');
@@ -920,62 +842,19 @@ class _GroceryShoppingLocationScreenState
   }
 
   Future<void> _setCustomStore(String storeName) async {
-    final trimmed = storeName.trim();
+    final trimmed = storeName.trim().toLowerCase();
     if (trimmed.isEmpty) return;
-
-    final center = _dropLocation;
-    if (center != null) {
-      final matches = await LocationSearchService.searchStoresByName(
-        trimmed,
-        center,
-        radiusKm: 10.0,
-        areaFallback: _extractAreaName(_dropAddrCtrl.text),
+    final match = _suggestedStores.where((s) =>
+        (s['name'] as String? ?? '').toLowerCase().contains(trimmed));
+    if (match.isNotEmpty) {
+      _selectStore(match.first);
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Only verified Partner Stores registered in the Partner app are available here.'),
+        ),
       );
-      if (mounted && matches.isNotEmpty) {
-        final best = matches.first;
-        final bestNorm = (best['name'] as String)
-            .toLowerCase()
-            .replaceAll(RegExp(r'[^a-z0-9]'), '');
-        if (!_suggestedStores.any((s) =>
-            (s['name'] as String)
-                .toLowerCase()
-                .replaceAll(RegExp(r'[^a-z0-9]'), '') ==
-            bestNorm)) {
-          _suggestedStores.insert(0, best);
-        }
-        _selectStore(best);
-        return;
-      }
     }
-
-    if (!mounted) return;
-    LatLng? customLoc;
-    double customDist = 2.0;
-    if (center != null) {
-      try {
-        final queryWithArea =
-            '$trimmed, ${_extractAreaName(_dropAddrCtrl.text)}';
-        final geocoded =
-            await LocationSearchService.geocodeAddress(queryWithArea);
-        if (geocoded != null) {
-          final distFromDrop =
-              const Distance().as(LengthUnit.Kilometer, center, geocoded);
-          if (distFromDrop <= 10.0) {
-            customLoc = geocoded;
-            customDist = distFromDrop.clamp(0.1, 10.0);
-          }
-        }
-      } catch (_) {}
-    }
-
-    setState(() {
-      _userPickedStoreManually = true;
-      _selectedStoreName = trimmed;
-      _calculatedDistanceKm = customDist.clamp(0.1, 10.0);
-      _pickupAddrText = trimmed;
-      _pickupLocation = customLoc;
-      _isStoreDropdownOpen = false;
-    });
   }
 
   Future<void> _recalcDistance() async {
@@ -1421,22 +1300,16 @@ class _GroceryShoppingLocationScreenState
     );
 
     final dist =
-        (_calculatedDistanceKm ?? (currentStore['distanceKm'] as num).toDouble())
+        (_calculatedDistanceKm ?? parseSafeDouble(currentStore['distanceKm']) ?? 1.2)
             .clamp(0.1, 10.0);
     final isSearchingQuery = _storeSearchCtrl.text.trim().isNotEmpty;
     var displayedStores =
         (isSearchingQuery ? _storeSearchResults : _suggestedStores).where((s) {
-      final d = ((s['distanceKm'] ?? s['straightKm'] ?? 0.0) as num).toDouble();
-      final st = ((s['straightKm'] ?? 0.0) as num).toDouble();
-      if (d > 10.0 || st > 10.0) return false;
-      if (_isShopping) return true;
-      return s['hasAllItems'] == true ||
-          LocationSearchService.isAllItemsStore(
-            s['name'] as String? ?? '',
-            s['shopType'] as String? ?? '',
-            s['amenity'] as String? ?? '',
-          );
-    }).toList();
+      final d = parseSafeDouble(s['distanceKm'] ?? s['straightKm']) ?? 0.0;
+      return d <= 10.0 && (s['isPartnerStore'] == true || s['hasAllItems'] == true);
+    }).toList()
+      ..sort((a, b) => (parseSafeDouble(b['rankScore']) ?? 0.0)
+          .compareTo(parseSafeDouble(a['rankScore']) ?? 0.0));
 
     final seenNames = <String>{};
     displayedStores = displayedStores.where((s) {
@@ -2121,7 +1994,7 @@ class _GroceryShoppingLocationScreenState
                                 ] else if (displayedStores.isNotEmpty) ...[
                                   const SizedBox(height: 10),
                                   Text(
-                                    'SUGGESTED SHOPS (${displayedStores.length})',
+                                    'PARTNER STORES • TOP RANKED FIRST (${displayedStores.length})',
                                     style: const TextStyle(
                                       fontSize: 10.5,
                                       fontWeight: FontWeight.w700,
@@ -2141,8 +2014,7 @@ class _GroceryShoppingLocationScreenState
                                         final isSel = _selectedStoreName ==
                                             store['name'];
                                         final sDist =
-                                            ((store['distanceKm'] as num)
-                                                    .toDouble())
+                                            (parseSafeDouble(store['distanceKm']) ?? 1.2)
                                                 .clamp(0.1, 10.0);
                                         return Container(
                                           margin:

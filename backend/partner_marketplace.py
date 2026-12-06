@@ -33,11 +33,19 @@ VEHICLE_TASK_CATEGORY_ALIASES = {
     'vegetables': 'grocery',
     'vegetable_shop': 'grocery',
     'fruits': 'grocery',
+    'fruits_and_vegetables': 'grocery',
     'dairy': 'grocery',
+    'bakery': 'grocery',
     'shopping': 'shopping',
     'shopping_and_errands': 'shopping',
     'shopping_errands': 'shopping',
     'errands': 'shopping',
+    'clothes': 'shopping',
+    'clothing': 'shopping',
+    'retail': 'shopping',
+    'medicine': 'delivery',
+    'pharmacy': 'delivery',
+    'food_delivery': 'delivery',
     'delivery': 'delivery',
     'delivery_and_pickup': 'delivery',
     'delivery_pickup': 'delivery',
@@ -431,20 +439,21 @@ def partner_can_accept_category(cursor, partner_id: str, task_category: str, tas
     p_sub = normalize_skill_slug(u.get('partner_subcategory') or '')
     onb_status = (u.get('partner_onboarding_status') or 'none').lower()
     veh_status = (u.get('vehicle_verification_status') or 'none').lower()
+    is_veh_verified = veh_status == 'verified' or (p_cat == 'delivery' and onb_status == 'verified')
 
     if p_cat == 'store':
         return False, 'Store Partners manage store orders and cannot accept delivery or service tasks.', 'STORE_PARTNER_ONLY'
 
     kyc_status = (u.get('kyc_status') or 'none').lower()
     is_kyc_or_veh_verified = kyc_status in ('approved', 'verified') or (
-        cat in VEHICLE_CATEGORIES_SET and veh_status == 'verified'
+        cat in VEHICLE_CATEGORIES_SET and is_veh_verified
     )
     if not is_kyc_or_veh_verified:
         return False, 'Verification pending or KYC required before accepting tasks.', 'NEEDS_KYC'
 
     # If partner went through the new onboarding flow and is still pending/rejected
     if p_cat and onb_status in ('pending', 'rejected') and not (
-        cat in VEHICLE_CATEGORIES_SET and veh_status == 'verified'
+        cat in VEHICLE_CATEGORIES_SET and is_veh_verified
     ):
         return (
             False,
@@ -472,7 +481,7 @@ def partner_can_accept_category(cursor, partner_id: str, task_category: str, tas
             unlocked.update(VEHICLE_CATEGORY_MAP.get(vc, set()))
 
         # Fallback: partners verified via Admin legacy vehicle queue or users.vehicle_verification_status
-        if not unlocked and veh_status == 'verified':
+        if not unlocked and is_veh_verified:
             verified_types = []
             for v_tbl, col in (('vehicle_verification_requests', 'skills'), ('vehicle_verifications', 'vehicle_type')):
                 for vr in _safe_optional_query(
@@ -1538,7 +1547,14 @@ def _get_my_stores():
             f'SELECT * FROM partner_stores WHERE owner_partner_id = {PH} ORDER BY created_at DESC',
             (str(request.user_id),),
         )
-        stores = [s.dict_from_row(r) for r in cursor.fetchall()]
+        stores = [
+            _coerce_numeric_dict(
+                s.dict_from_row(r),
+                float_keys=('lat', 'lng', 'reliability_score', 'rating', 'gst_rate'),
+                int_keys=('id', 'consecutive_accepts', 'accepted_count', 'rejected_count', 'timeout_count'),
+            )
+            for r in cursor.fetchall()
+        ]
     return jsonify({'success': True, 'stores': stores})
 
 
@@ -1651,6 +1667,23 @@ def get_nearby_partner_stores():
     return s.require_auth(s.require_app('poster')(_get_nearby_partner_stores))()
 
 
+def _coerce_numeric_dict(row: dict, float_keys=(), int_keys=()) -> dict:
+    """Ensure PostgreSQL DECIMAL/NUMERIC fields serialize as native JSON float/int, never strings."""
+    for k in float_keys:
+        if row.get(k) is not None:
+            try:
+                row[k] = float(row[k])
+            except Exception:
+                pass
+    for k in int_keys:
+        if row.get(k) is not None:
+            try:
+                row[k] = int(row[k])
+            except Exception:
+                pass
+    return row
+
+
 def _get_nearby_partner_stores():
     s = _srv()
     PH = s.PH
@@ -1673,8 +1706,11 @@ def _get_nearby_partner_stores():
         params = []
         if category and category != 'all':
             if category in ('grocery', 'groceries'):
-                sql += f" AND category IN ({PH}, {PH}, {PH})"
-                params.extend(['grocery', 'vegetable_shop', 'dairy'])
+                sql += f" AND category IN ({PH}, {PH}, {PH}, {PH}, {PH})"
+                params.extend(['grocery', 'supermarket', 'vegetable_shop', 'dairy', 'bakery'])
+            elif category in ('shopping', 'shopping_and_errands', 'errands'):
+                sql += f" AND category IN ({PH}, {PH}, {PH}, {PH}, {PH}, {PH})"
+                params.extend(['shopping', 'clothing', 'grocery', 'supermarket', 'bakery', 'pharmacy'])
             else:
                 sql += f' AND category = {PH}'
                 params.append(category)
@@ -1688,6 +1724,11 @@ def _get_nearby_partner_stores():
                 rel = float(st.get('reliability_score') or 80.0)
                 rat = float(st.get('rating') or 4.8)
                 rank_score = (rel * 0.65) + (rat * 7.0) - (dist * 3.0)
+                _coerce_numeric_dict(
+                    st,
+                    float_keys=('lat', 'lng', 'reliability_score', 'rating'),
+                    int_keys=('id', 'consecutive_accepts', 'accepted_count', 'rejected_count'),
+                )
                 st['distanceKm'] = round(dist, 2)
                 st['rankScore'] = round(rank_score, 2)
                 results.append(st)
@@ -1704,7 +1745,7 @@ def _get_nearby_partner_stores():
             except Exception:
                 pass
 
-    return jsonify({'success': True, 'radiusKm': MAX_STORE_RADIUS_KM, 'stores': results})
+    return jsonify({'success': True, 'radiusKm': radius_km, 'stores': results})
 
 
 @partner_bp.route('/api/poster/stores/<int:store_id>/products', methods=['GET'])
@@ -1728,8 +1769,20 @@ def _get_store_products_for_poster(store_id):
             f'SELECT * FROM store_products WHERE store_id = {PH} AND in_stock = TRUE ORDER BY name',
             (store_id,),
         )
-        products = [s.dict_from_row(r) for r in cursor.fetchall()]
-    return jsonify({'success': True, 'store': s.dict_from_row(st), 'products': products})
+        store_dict = _coerce_numeric_dict(
+            s.dict_from_row(st),
+            float_keys=('lat', 'lng', 'reliability_score', 'rating', 'gst_rate'),
+            int_keys=('id', 'consecutive_accepts', 'accepted_count', 'rejected_count', 'timeout_count'),
+        )
+        products = [
+            _coerce_numeric_dict(
+                s.dict_from_row(r),
+                float_keys=('price',),
+                int_keys=('id', 'store_id', 'master_product_id'),
+            )
+            for r in cursor.fetchall()
+        ]
+    return jsonify({'success': True, 'store': store_dict, 'products': products})
 
 
 # ==========================================================
@@ -1747,7 +1800,11 @@ def _compute_quote(cursor, store_id: int, items_req: list, drop_lat: float, drop
     st_row = cursor.fetchone()
     if not st_row:
         return None, 'Selected partner store is not open or verified.'
-    store = s.dict_from_row(st_row)
+    store = _coerce_numeric_dict(
+        s.dict_from_row(st_row),
+        float_keys=('lat', 'lng', 'reliability_score', 'rating', 'gst_rate'),
+        int_keys=('id', 'consecutive_accepts', 'accepted_count', 'rejected_count', 'timeout_count'),
+    )
     dist_km = haversine_km(float(store['lat']), float(store['lng']), float(drop_lat), float(drop_lng))
     if dist_km > MAX_STORE_RADIUS_KM:
         return None, f'Store is {dist_km:.1f} km away, outside the strict {MAX_STORE_RADIUS_KM:.0f} km radius.'

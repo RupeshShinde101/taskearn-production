@@ -6,6 +6,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
 
+import '../../apps/partner/onboarding/partner_onboarding_helpers.dart';
 import '../../core/services/partner_api_service.dart';
 import '../../models/task.dart';
 import '../../models/grocery_item.dart';
@@ -223,12 +224,7 @@ class _GroceryTaskDetailsScreenState extends State<GroceryTaskDetailsScreen> {
   }
 
   double _partnerRankScore(Map<String, dynamic> s) {
-    final rank = double.tryParse((s['rankScore'] ?? '').toString());
-    if (rank != null) return rank;
-    final rel = double.tryParse((s['reliability_score'] ?? 80).toString()) ?? 80.0;
-    final rat = double.tryParse((s['rating'] ?? 4.8).toString()) ?? 4.8;
-    final dist = double.tryParse((s['distanceKm'] ?? 2.0).toString()) ?? 2.0;
-    return (rel * 0.7) + (rat * 10.0) - (dist * 2.0);
+    return parseSafeDouble(s['rankScore']) ?? 0.0;
   }
 
   void _fetchStoresForLocation(String address, LatLng loc) {
@@ -240,32 +236,16 @@ class _GroceryTaskDetailsScreenState extends State<GroceryTaskDetailsScreen> {
       _calculatedDistanceKm = null;
     });
 
-    PartnerApiService.getNearbyPartnerStores(
+    PartnerApiService.getRankedPartnerStoresForLocation(
       lat: loc.latitude,
       lng: loc.longitude,
-      category: _getIsShoppingMode() ? 'shopping' : 'grocery',
+      isShopping: _getIsShoppingMode(),
       radiusKm: 10.0,
     ).then((stores) {
       if (!mounted || seq != _storeFetchSeq) return;
-      final normalized = stores.map((st) {
-        final name = (st['store_name'] ?? st['name'] ?? 'Partner Store').toString();
-        final lat = (st['lat'] as num?)?.toDouble();
-        final lng = (st['lng'] as num?)?.toDouble();
-        return <String, dynamic>{
-          ...st,
-          'name': name,
-          'lat': lat,
-          'lon': lng,
-          'lng': lng,
-          'isPartnerStore': true,
-          'rankScore': _partnerRankScore(st),
-        };
-      }).toList()
-        ..sort((a, b) => _partnerRankScore(b).compareTo(_partnerRankScore(a)));
-
       setState(() {
         _loadingNearbyStores = false;
-        _suggestedStores = normalized;
+        _suggestedStores = stores;
       });
     }).catchError((_) {
       if (mounted && seq == _storeFetchSeq) {
@@ -1549,9 +1529,9 @@ class _GroceryTaskDetailsScreenState extends State<GroceryTaskDetailsScreen> {
                           itemBuilder: (_, index) {
                             final s = stores[index];
                             final name = s['name'] as String? ?? 'Partner Store';
-                            final sDist = (s['distanceKm'] as num?)?.toDouble() ?? 1.2;
-                            final rating = (s['rating'] as num?)?.toDouble() ?? 4.8;
-                            final reliability = (s['reliability_score'] as num?)?.round() ?? 90;
+                            final sDist = parseSafeDouble(s['distanceKm']) ?? 1.2;
+                            final rating = parseSafeDouble(s['rating']) ?? 4.8;
+                            final reliability = (parseSafeDouble(s['reliability_score']) ?? 90.0).round();
                             final isSel = _selectedGroceryStoreName == name;
                             final isTopRanked = index == 0;
                             return InkWell(

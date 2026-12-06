@@ -677,6 +677,66 @@ class PartnerApiService {
     return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
   }
 
+  /// Fetch verified Partner Stores (registered via Partner App's Store Partner category)
+  /// sorted descending by system rankScore (`rankScore`), for Shopping & Grocery Enter Location screens.
+  static Future<List<Map<String, dynamic>>> getRankedPartnerStoresForLocation({
+    required double lat,
+    required double lng,
+    required bool isShopping,
+    double radiusKm = 10.0,
+  }) async {
+    final raw = await getNearbyPartnerStores(
+      lat: lat,
+      lng: lng,
+      category: isShopping ? 'shopping' : 'grocery',
+      radiusKm: radiusKm,
+    );
+
+    double toNum(dynamic v, [double fallback = 0.0]) {
+      if (v is num) return v.toDouble();
+      return double.tryParse('${v ?? ''}'.trim()) ?? fallback;
+    }
+
+    final normalized = raw.map((st) {
+      final name = (st['store_name'] ?? st['name'] ?? 'Partner Store').toString().trim();
+      final cat = (st['category'] ?? (isShopping ? 'shopping' : 'grocery')).toString().trim();
+      final storeLat = toNum(st['lat']);
+      final storeLng = toNum(st['lng']);
+      final distKm = toNum(st['distanceKm'], 1.2);
+      final rating = toNum(st['rating'], 4.8);
+      final rel = toNum(st['reliability_score'], 80.0);
+      final rankScore = st['rankScore'] != null
+          ? toNum(st['rankScore'])
+          : ((rel * 0.65) + (rating * 7.0) - (distKm * 3.0));
+      return <String, dynamic>{
+        ...st,
+        'id': int.tryParse('${st['id'] ?? ''}') ?? st['id'],
+        'name': name,
+        'store_name': name,
+        'address': (st['address'] ?? '').toString().trim(),
+        'category': cat,
+        'tag': 'Verified Partner Store • ★ ${rating.toStringAsFixed(1)}',
+        'lat': storeLat,
+        'lng': storeLng,
+        'lon': storeLng,
+        'distanceKm': distKm,
+        'straightKm': distKm,
+        'rating': rating,
+        'ratingScore': rankScore,
+        'reliability_score': rel,
+        'rankScore': rankScore,
+        'hasAllItems': true,
+        'isPartnerStore': true,
+      };
+    }).toList();
+
+    normalized.sort(
+      (a, b) => ((b['rankScore'] as double?) ?? 0.0)
+          .compareTo((a['rankScore'] as double?) ?? 0.0),
+    );
+    return normalized;
+  }
+
   static Future<Map<String, dynamic>> getPosterStoreCatalog(int storeId) async {
     final res = await ApiService.get('/poster/stores/$storeId/products');
     return Map<String, dynamic>.from(res as Map);

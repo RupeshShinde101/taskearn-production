@@ -7,6 +7,20 @@ import 'package:permission_handler/permission_handler.dart';
 import '../../../widgets/document_camera_screen.dart';
 
 /// Shared Editorial #6395EE & #F2F0EF Design Tokens for Partner Onboarding
+
+double? parseSafeDouble(dynamic v) {
+  if (v == null) return null;
+  if (v is num) return v.toDouble();
+  return double.tryParse(v.toString().trim());
+}
+
+int? parseSafeInt(dynamic v) {
+  if (v == null) return null;
+  if (v is int) return v;
+  if (v is num) return v.toInt();
+  return int.tryParse(v.toString().trim()) ?? double.tryParse(v.toString().trim())?.toInt();
+}
+
 class OnboardingPalette {
   OnboardingPalette._();
 

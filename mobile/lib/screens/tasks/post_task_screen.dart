@@ -6,6 +6,8 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:latlong2/latlong.dart' hide Path;
+import '../../apps/partner/onboarding/partner_onboarding_helpers.dart';
+import '../../core/services/partner_api_service.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
 import '../../models/task.dart';
@@ -5838,7 +5840,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
   }
 
   void _updateSuggestedStoresForDrop(String dropAddr, LatLng? dropLoc) async {
-    final area = _extractAreaName(dropAddr);
     if (dropLoc == null) {
       if (dropAddr.trim().length >= 3) {
         try {
@@ -5876,26 +5877,21 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       });
     }
 
-    // Fetch 100% REAL map-verified stores within 10 km (Photon + Nominatim + Overpass)
-    LocationSearchService.searchNearbyGroceryStores(
-      dropLoc,
+    // Fetch ONLY verified Partner Stores (from Partner App's Store Partner category), sorted highest rank first
+    final isShoppingCat = Task.normalizeCategoryKey(_selectedCategory) == 'shopping';
+    PartnerApiService.getRankedPartnerStoresForLocation(
+      lat: dropLoc.latitude,
+      lng: dropLoc.longitude,
+      isShopping: isShoppingCat,
       radiusKm: 10.0,
-      areaFallback: area,
-    ).then((realStores) {
+    ).then((partnerStores) {
       if (!mounted || seq != _storeFetchSeq) return;
       setState(() {
         _loadingNearbyStores = false;
         _hasFetchedNearbyStores = true;
-        _suggestedGroceryStoresList = realStores.where((s) {
-          final d = ((s['distanceKm'] ?? s['straightKm'] ?? 0.0) as num).toDouble();
-          final st = ((s['straightKm'] ?? 0.0) as num).toDouble();
-          if (d > 10.0 || st > 10.0) return false;
-          return s['hasAllItems'] == true ||
-            LocationSearchService.isAllItemsStore(
-              s['name'] as String? ?? '',
-              s['shopType'] as String? ?? '',
-              s['amenity'] as String? ?? '',
-            );
+        _suggestedGroceryStoresList = partnerStores.where((s) {
+          final d = parseSafeDouble(s['distanceKm'] ?? s['straightKm']) ?? 0.0;
+          return d <= 10.0;
         }).toList();
         if (!_userPickedStoreManually && _selectedGroceryStoreName == null && _suggestedGroceryStoresList.isNotEmpty) {
           _selectGroceryStore(_suggestedGroceryStoresList.first, isManual: false);
@@ -5924,69 +5920,19 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       return;
     }
 
-    // Auto-detect and resolve Google Maps shared links (e.g. maps.app.goo.gl, google.com/maps)
-    if (q.startsWith('http://') ||
-        q.startsWith('https://') ||
-        q.contains('maps.app.goo.gl') ||
-        q.contains('google.com/maps') ||
-        q.contains('goo.gl/maps')) {
-      setState(() => _searchingStoresByName = true);
-      LocationSearchService.resolveGoogleMapsUrl(q, userLocation: _dropLocation ?? _location).then((resolved) {
-        if (!mounted) return;
-        setState(() => _searchingStoresByName = false);
-        if (resolved != null) {
-          final resNorm = (resolved['name'] as String).toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
-          if (!_suggestedGroceryStoresList.any((s) => (s['name'] as String).toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '') == resNorm)) {
-            _suggestedGroceryStoresList.insert(0, resolved);
-          }
-          _selectGroceryStore(resolved);
-        }
-      });
-      return;
-    }
-
+    final qLower = q.toLowerCase();
     final inMem = _suggestedGroceryStoresList.where((s) {
       final name = (s['name'] as String? ?? '').toLowerCase();
       final addr = (s['address'] as String? ?? '').toLowerCase();
-      final qLower = q.toLowerCase();
-      return name.contains(qLower) || addr.contains(qLower);
-    }).toList();
+      final cat = (s['category'] as String? ?? '').toLowerCase();
+      return name.contains(qLower) || addr.contains(qLower) || cat.contains(qLower);
+    }).toList()
+      ..sort((a, b) => (parseSafeDouble(b['rankScore']) ?? 0.0)
+          .compareTo(parseSafeDouble(a['rankScore']) ?? 0.0));
 
     setState(() {
       _storeSearchResults = inMem;
-      _searchingStoresByName = true;
-    });
-
-    final center = _dropLocation ?? _location ?? LocationSearchService.defaultPuneCenter;
-
-    _storeSearchDebounce = Timer(const Duration(milliseconds: 200), () async {
-      final area = _extractAreaName(_dropAddrCtrl.text);
-      final matches = await LocationSearchService.searchStoresByName(
-        q,
-        center,
-        radiusKm: 10.0,
-        areaFallback: area,
-      );
-      if (!mounted) return;
-      if (_storeSearchCtrl.text.trim() != q) return;
-
-      final merged = <Map<String, dynamic>>[...inMem];
-      for (final m in matches) {
-        final d = ((m['distanceKm'] ?? m['straightKm'] ?? 0.0) as num).toDouble();
-        final st = ((m['straightKm'] ?? 0.0) as num).toDouble();
-        if (d > 10.0 || st > 10.0) continue;
-        if (!merged.any((ex) => (ex['name'] as String).toLowerCase() == (m['name'] as String).toLowerCase())) {
-          merged.add(m);
-        }
-      }
-      merged.sort((a, b) =>
-          ((a['distanceKm'] ?? a['straightKm'] ?? 0.0) as num)
-              .compareTo((b['distanceKm'] ?? b['straightKm'] ?? 0.0) as num));
-
-      setState(() {
-        _storeSearchResults = merged;
-        _searchingStoresByName = false;
-      });
+      _searchingStoresByName = false;
     });
   }
 
@@ -6054,9 +6000,9 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
   }
 
   void _selectGroceryStore(Map<String, dynamic> store, {bool isManual = true}) {
-    final dist = (store['distanceKm'] as num).toDouble().clamp(0.1, 10.0);
-    final double? storeLat = (store['lat'] as num?)?.toDouble();
-    final double? storeLng = (store['lng'] as num?)?.toDouble();
+    final dist = (parseSafeDouble(store['distanceKm']) ?? 1.2).clamp(0.1, 10.0);
+    final double? storeLat = parseSafeDouble(store['lat']);
+    final double? storeLng = parseSafeDouble(store['lng'] ?? store['lon']);
     final addr = (store['address'] as String?)?.trim() ?? '';
     final name = (store['name'] as String?)?.trim() ?? 'Grocery Store';
     final fullStoreAddr = addr.isNotEmpty && !addr.toLowerCase().startsWith(name.toLowerCase())
@@ -6095,77 +6041,24 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
   }
 
   Future<void> _setCustomGroceryStore(String storeName) async {
-    final trimmed = storeName.trim();
+    final trimmed = storeName.trim().toLowerCase();
     if (trimmed.isEmpty) return;
 
-    final center = _dropLocation ?? _location;
-
-    // Direct Google Maps URL support
-    if (trimmed.startsWith('http://') ||
-        trimmed.startsWith('https://') ||
-        trimmed.contains('maps.app.goo.gl') ||
-        trimmed.contains('google.com/maps') ||
-        trimmed.contains('goo.gl/maps')) {
-      final resolved = await LocationSearchService.resolveGoogleMapsUrl(trimmed, userLocation: center);
-      if (mounted && resolved != null) {
-        final resNorm = (resolved['name'] as String).toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
-        if (!_suggestedGroceryStoresList.any((s) => (s['name'] as String).toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '') == resNorm)) {
-          _suggestedGroceryStoresList.insert(0, resolved);
-        }
-        _selectGroceryStore(resolved);
-        return;
-      }
-    }
-    if (center != null) {
-      final matches = await LocationSearchService.searchStoresByName(
-        trimmed,
-        center,
-        radiusKm: 10.0,
-        areaFallback: _extractAreaName(_dropAddrCtrl.text),
-      );
-      if (mounted && matches.isNotEmpty) {
-        final best = matches.first;
-        final bestNorm = (best['name'] as String).toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
-        if (!_suggestedGroceryStoresList.any((s) => (s['name'] as String).toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '') == bestNorm)) {
-          _suggestedGroceryStoresList.insert(0, best);
-        }
-        _selectGroceryStore(best);
-        setState(() => _showCustomStoreInput = false);
-        return;
-      }
+    final matches = _suggestedGroceryStoresList.where(
+      (s) => (s['name'] as String? ?? '').toLowerCase().contains(trimmed),
+    );
+    if (matches.isNotEmpty) {
+      _selectGroceryStore(matches.first);
+      if (mounted) setState(() => _showCustomStoreInput = false);
+      return;
     }
 
     if (!mounted) return;
-    LatLng? customLoc;
-    double customDist = 2.0;
-    if (center != null) {
-      try {
-        final queryWithArea = '$trimmed, ${_extractAreaName(_dropAddrCtrl.text)}';
-        final geocoded = await LocationSearchService.geocodeAddress(queryWithArea);
-        if (geocoded != null) {
-          final distFromDrop = const Distance().as(LengthUnit.Kilometer, center, geocoded);
-          if (distFromDrop <= 10.0) {
-            customLoc = geocoded;
-            customDist = distFromDrop.clamp(0.1, 10.0);
-          }
-        }
-      } catch (_) {}
-    }
-
-    setState(() {
-      _userPickedStoreManually = true;
-      _selectedGroceryStoreName = trimmed;
-      _calculatedDistanceKm = customDist.clamp(0.1, 10.0);
-      _pickupAddrCtrl.text = trimmed;
-      _pickupLocation = customLoc;
-      _isStoreDropdownOpen = false;
-      _showCustomStoreInput = false;
-    });
-    final travelFare = Task.calculateDistancePrice(customDist, 'groceries');
-    const handlingFee = 40.0;
-    final totalBudget = travelFare + handlingFee;
-    _syncAutoBudget(totalBudget);
-    _compileDescriptionFromForm();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Only verified Partner Stores registered in the Partner app are available here.'),
+      ),
+    );
   }
 
   void _showGroceryWeightLimitDialog(double currentWeight) {
@@ -6285,19 +6178,12 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       },
     );
 
-    final dist = (_calculatedDistanceKm ?? (currentStore['distanceKm'] as num).toDouble()).clamp(0.1, 10.0);
+    final dist = (_calculatedDistanceKm ?? parseSafeDouble(currentStore['distanceKm']) ?? 1.2).clamp(0.1, 10.0);
     final isSearchingQuery = _storeSearchCtrl.text.trim().isNotEmpty;
     var displayedStores = (isSearchingQuery ? _storeSearchResults : _suggestedGroceryStoresList)
         .where((s) {
-          final d = ((s['distanceKm'] ?? s['straightKm'] ?? 0.0) as num).toDouble();
-          final st = ((s['straightKm'] ?? 0.0) as num).toDouble();
-          if (d > 10.0 || st > 10.0) return false;
-          return s['hasAllItems'] == true ||
-              LocationSearchService.isAllItemsStore(
-                s['name'] as String? ?? '',
-                s['shopType'] as String? ?? '',
-                s['amenity'] as String? ?? '',
-              );
+          final d = parseSafeDouble(s['distanceKm'] ?? s['straightKm']) ?? 0.0;
+          return d <= 10.0 && (s['isPartnerStore'] == true || s['hasAllItems'] == true);
         })
         .toList();
 
@@ -6368,11 +6254,13 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
           return scoreB.compareTo(scoreA); // Higher match score first!
         }
       }
-      final distA = ((a['distanceKm'] ?? a['straightKm'] ?? 0.0) as num).toDouble();
-      final distB = ((b['distanceKm'] ?? b['straightKm'] ?? 0.0) as num).toDouble();
-      final distComp = distA.compareTo(distB);
-      if (distComp != 0) return distComp;
-      return ((b['ratingScore'] ?? 0.0) as num).compareTo((a['ratingScore'] ?? 0.0) as num);
+      final distA = parseSafeDouble(a['distanceKm'] ?? a['straightKm']) ?? 0.0;
+      final distB = parseSafeDouble(b['distanceKm'] ?? b['straightKm']) ?? 0.0;
+      final rankA = parseSafeDouble(a['rankScore'] ?? a['ratingScore']) ?? 0.0;
+      final rankB = parseSafeDouble(b['rankScore'] ?? b['ratingScore']) ?? 0.0;
+      final rankComp = rankB.compareTo(rankA);
+      if (rankComp != 0) return rankComp;
+      return distA.compareTo(distB);
     });
 
     // Deduplication pass: ensure zero repeated/duplicate stores in the UI list
@@ -7095,7 +6983,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                                   itemBuilder: (context, index) {
                                     final store = displayedStores[index];
                                     final isSel = _selectedGroceryStoreName == store['name'];
-                                    final sDist = ((store['distanceKm'] as num).toDouble()).clamp(0.1, 10.0);
+                                    final sDist = (parseSafeDouble(store['distanceKm']) ?? 1.2).clamp(0.1, 10.0);
                                     return Container(
                                       margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                       decoration: BoxDecoration(
@@ -7242,7 +7130,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                             itemBuilder: (context, index) {
                               final store = displayedStores[index];
                               final isSel = _selectedGroceryStoreName == store['name'];
-                              final sDist = ((store['distanceKm'] as num).toDouble()).clamp(0.1, 10.0);
+                              final sDist = (parseSafeDouble(store['distanceKm']) ?? 1.2).clamp(0.1, 10.0);
                               return Container(
                                 margin: const EdgeInsets.only(bottom: 6),
                                 decoration: BoxDecoration(

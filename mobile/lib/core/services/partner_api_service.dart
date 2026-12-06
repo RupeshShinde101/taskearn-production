@@ -143,8 +143,13 @@ class PartnerApiService {
     required String email,
     required String address,
     required String pincode,
-    required String govtIdType,
-    required String govtIdNumber,
+    String govtIdType = 'Aadhaar + PAN',
+    String govtIdNumber = '',
+    String? aadhaarNumber,
+    String? aadhaarFrontImage,
+    String? aadhaarBackImage,
+    String? panNumber,
+    String? panFrontImage,
     String? docFrontPath,
     String? docBackPath,
     String? docFrontImage,
@@ -165,22 +170,31 @@ class PartnerApiService {
         : '';
 
     try {
-      final res = await ApiService.post('/partner/onboarding/home-repair', body: {
-        'partnerCategory': partnerCategory,
-        'serviceType': serviceType,
-        'name': name,
-        'phone': phone,
-        if (safeAltPhone.isNotEmpty) 'alternativePhone': safeAltPhone,
-        'email': email,
-        'address': address,
-        'pincode': pincode,
-        'govtIdType': govtIdType,
-        'govtIdNumber': govtIdNumber,
-        if (docFrontImage != null) 'docFrontImage': docFrontImage,
-        if (docBackImage != null) 'docBackImage': docBackImage,
-        if (livePhoto != null) 'livePhoto': livePhoto,
-        if (notes != null && notes.isNotEmpty) 'notes': notes,
-      });
+      final res = await ApiService.post(
+        '/partner/onboarding/home-repair',
+        body: {
+          'partnerCategory': partnerCategory,
+          'serviceType': serviceType,
+          'name': name,
+          'phone': phone,
+          if (safeAltPhone.isNotEmpty) 'alternativePhone': safeAltPhone,
+          'email': email,
+          'address': address,
+          'pincode': pincode,
+          'govtIdType': govtIdType,
+          'govtIdNumber': govtIdNumber,
+          if (aadhaarNumber != null && aadhaarNumber.isNotEmpty) 'aadhaarNumber': aadhaarNumber,
+          if (aadhaarFrontImage != null) 'aadhaarFrontImage': aadhaarFrontImage,
+          if (aadhaarBackImage != null) 'aadhaarBackImage': aadhaarBackImage,
+          if (panNumber != null && panNumber.isNotEmpty) 'panNumber': panNumber,
+          if (panFrontImage != null) 'panFrontImage': panFrontImage,
+          if (docFrontImage != null) 'docFrontImage': docFrontImage,
+          if (docBackImage != null) 'docBackImage': docBackImage,
+          if (livePhoto != null) 'livePhoto': livePhoto,
+          if (notes != null && notes.isNotEmpty) 'notes': notes,
+        },
+        timeout: const Duration(seconds: 90),
+      );
       await saveLocalPartnerState(
         category: partnerCategory,
         subcategory: serviceType.toLowerCase().replaceAll(' ', '_'),
@@ -206,6 +220,11 @@ class PartnerApiService {
           'skills': [serviceType],
           'govtIdType': govtIdType,
           'govtIdNumber': govtIdNumber.trim().toUpperCase(),
+          if (aadhaarNumber != null && aadhaarNumber.isNotEmpty) 'aadhaarNumber': aadhaarNumber,
+          if (aadhaarFrontImage != null) 'aadhaarFrontImage': aadhaarFrontImage,
+          if (aadhaarBackImage != null) 'aadhaarBackImage': aadhaarBackImage,
+          if (panNumber != null && panNumber.isNotEmpty) 'panNumber': panNumber,
+          if (panFrontImage != null) 'panFrontImage': panFrontImage,
           'preferredSlot': 'Flexible / In-person',
           'partnerCategory': partnerCategory,
           'partnerSubcategory': serviceType.toLowerCase().replaceAll(' ', '_'),
@@ -214,7 +233,7 @@ class PartnerApiService {
           if (livePhoto != null) 'livePhoto': livePhoto,
           'notes': 'Category: $partnerCategory | Email: $email | ${notes ?? ""}'.trim(),
         },
-        timeout: const Duration(seconds: 60),
+        timeout: const Duration(seconds: 90),
       );
       // Fallback 2: Queue per-skill verification
       try {
@@ -227,12 +246,13 @@ class PartnerApiService {
         try {
           final normType = govtIdType.toLowerCase().contains('pan')
               ? 'pan'
-              : (govtIdType.toLowerCase().contains('voter') ? 'voter_id' : 'aadhaar');
+              : 'aadhaar';
           await ApiService.postMultipart(
             '/user/kyc/submit',
             fields: {
               'documentType': normType,
-              'documentNumber': govtIdNumber.trim().toUpperCase().replaceAll(' ', ''),
+              'documentNumber': (aadhaarNumber ?? govtIdNumber).trim().toUpperCase().replaceAll(' ', ''),
+              if (panNumber != null && panNumber.isNotEmpty) 'panNumber': panNumber.trim().toUpperCase(),
               'acknowledged': 'true',
             },
             filePaths: {
@@ -327,6 +347,11 @@ class PartnerApiService {
     String? email,
     String? address,
     String? livePhoto,
+    String? aadhaarNumber,
+    String? aadhaarFrontImage,
+    String? aadhaarBackImage,
+    String? panNumber,
+    String? panFrontImage,
     bool locationConsent = true,
     String? notes,
   }) async {
@@ -347,37 +372,46 @@ class PartnerApiService {
       'Location Consent: $locationConsent',
     ].join(' | ');
 
-    final res = await ApiService.post('/partner/vehicle-verification/request', body: {
-      'vehicleType': vehicleType,
-      'dlNumber': dlNumber,
-      'rcNumber': rcNumber,
-      if (vehicleRegNumber != null) 'vehicleRegNumber': vehicleRegNumber,
-      if (dlExpiry != null && dlExpiry.isNotEmpty) 'dlExpiry': dlExpiry,
-      if (rcExpiry != null && rcExpiry.isNotEmpty) 'rcExpiry': rcExpiry,
-      if (dlImage != null) 'dlImage': dlImage,
-      if (rcImage != null) 'rcImage': rcImage,
-      if (insuranceNumber != null && insuranceNumber.isNotEmpty)
-        'insuranceNumber': insuranceNumber,
-      if (insuranceExpiry != null && insuranceExpiry.isNotEmpty)
-        'insuranceExpiry': insuranceExpiry,
-      if (insuranceImage != null) 'insuranceImage': insuranceImage,
-      if (pucNumber != null && pucNumber.isNotEmpty) 'pucNumber': pucNumber,
-      if (pucExpiry != null && pucExpiry.isNotEmpty) 'pucExpiry': pucExpiry,
-      if (pucImage != null) 'pucImage': pucImage,
-      if (permitNumber != null && permitNumber.isNotEmpty)
-        'permitNumber': permitNumber,
-      if (permitImage != null) 'permitImage': permitImage,
-      if (fitnessNumber != null && fitnessNumber.isNotEmpty)
-        'fitnessNumber': fitnessNumber,
-      if (fitnessImage != null) 'fitnessImage': fitnessImage,
-      if (name != null) 'name': name,
-      if (phone != null) 'phone': phone,
-      if (email != null) 'email': email,
-      if (address != null) 'address': address,
-      if (livePhoto != null) 'livePhoto': livePhoto,
-      'locationConsent': locationConsent,
-      if (combinedNotes.isNotEmpty) 'notes': combinedNotes,
-    });
+    final res = await ApiService.post(
+      '/partner/vehicle-verification/request',
+      body: {
+        'vehicleType': vehicleType,
+        'dlNumber': dlNumber,
+        'rcNumber': rcNumber,
+        if (vehicleRegNumber != null) 'vehicleRegNumber': vehicleRegNumber,
+        if (dlExpiry != null && dlExpiry.isNotEmpty) 'dlExpiry': dlExpiry,
+        if (rcExpiry != null && rcExpiry.isNotEmpty) 'rcExpiry': rcExpiry,
+        if (dlImage != null) 'dlImage': dlImage,
+        if (rcImage != null) 'rcImage': rcImage,
+        if (insuranceNumber != null && insuranceNumber.isNotEmpty)
+          'insuranceNumber': insuranceNumber,
+        if (insuranceExpiry != null && insuranceExpiry.isNotEmpty)
+          'insuranceExpiry': insuranceExpiry,
+        if (insuranceImage != null) 'insuranceImage': insuranceImage,
+        if (pucNumber != null && pucNumber.isNotEmpty) 'pucNumber': pucNumber,
+        if (pucExpiry != null && pucExpiry.isNotEmpty) 'pucExpiry': pucExpiry,
+        if (pucImage != null) 'pucImage': pucImage,
+        if (permitNumber != null && permitNumber.isNotEmpty)
+          'permitNumber': permitNumber,
+        if (permitImage != null) 'permitImage': permitImage,
+        if (fitnessNumber != null && fitnessNumber.isNotEmpty)
+          'fitnessNumber': fitnessNumber,
+        if (fitnessImage != null) 'fitnessImage': fitnessImage,
+        if (name != null) 'name': name,
+        if (phone != null) 'phone': phone,
+        if (email != null) 'email': email,
+        if (address != null) 'address': address,
+        if (livePhoto != null) 'livePhoto': livePhoto,
+        if (aadhaarNumber != null && aadhaarNumber.isNotEmpty) 'aadhaarNumber': aadhaarNumber,
+        if (aadhaarFrontImage != null) 'aadhaarFrontImage': aadhaarFrontImage,
+        if (aadhaarBackImage != null) 'aadhaarBackImage': aadhaarBackImage,
+        if (panNumber != null && panNumber.isNotEmpty) 'panNumber': panNumber,
+        if (panFrontImage != null) 'panFrontImage': panFrontImage,
+        'locationConsent': locationConsent,
+        if (combinedNotes.isNotEmpty) 'notes': combinedNotes,
+      },
+      timeout: const Duration(seconds: 90),
+    );
     final lowerType = vehicleType.toLowerCase();
     final sub = lowerType.contains('scooty') || lowerType.contains('scooter')
         ? 'scooty'

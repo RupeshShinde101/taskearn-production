@@ -62,7 +62,7 @@ class PrivacyScreen extends StatelessWidget {
                 'Collected when you verify identity or register for Sensitive Skills:',
                 bullets: [
                   'Partner Category Onboarding, Live Photos & Vehicle/Store Proofs: When onboarding as a Store Partner, Delivery Partner, Home Service Partner, or Repair Partner, we collect your selected service category/subcategory, live camera verification selfie (or live Store + Owner business proof photo), residential/shop address with pincode, GST registration status & 15-digit GSTIN (when toggled ON), Store catalog items/pricing, and Indian Motor Vehicles Act documents (Driving Licence, RC, Motor Insurance Policy, PUC Certificate, and Commercial Permit/Fitness Certificate) strictly for 24-hour Admin verification, regulatory compliance, and anti-fraud protection;',
-                  'Identity KYC: Selected document type (Aadhaar 12-digit, PAN 10-character, or Voter ID), document number, and uploaded front/back document photos captured in our standard ID card ratio (1.59:1) frame — used strictly for identity authentication, anti-fraud, task eligibility, and payout compliance;',
+                  'Identity KYC: Selected document type (Aadhaar 12-digit or PAN 10-character), document number, and uploaded front/back document photos captured in our standard ID card ratio (1.59:1) frame — used strictly for identity authentication, anti-fraud, task eligibility, and payout compliance;',
                   'Physical Onboarding (Sensitive Skills: Cleaning, Delivery, Driving, Cooking, Plumbing, Electrical, Carpentry, Moving & Packing, Pet Care, Babysitting, Elder Care): Full legal name, complete residential address, primary and alternative emergency phone numbers, optional experience/driving-licence notes, and admin physical visit verification status.',
                 ],
               ),
@@ -181,7 +181,7 @@ class PrivacyScreen extends StatelessWidget {
 
             _section('11. Device Permissions & Local Storage', null, bullets: [
               'Location: Nearby task matching, pickup/drop distance, map pin selection, and active-task tracking (manageable anytime in Android Settings);',
-              'Camera & Photos/Media: Profile avatars, KYC Aadhaar/PAN/Voter ID documents, and task completion proof photos;',
+              'Camera & Photos/Media: Profile avatars, KYC Aadhaar/PAN documents, and task completion proof photos;',
               'Notifications: Real-time task alerts, chat replies, and payment confirmations;',
               'Local Storage: Used strictly for login session persistence, saved task locations, mode state, and optional saved payout fields — never for ad tracking.',
             ]),
@@ -264,7 +264,7 @@ class PrivacyScreen extends StatelessWidget {
   Widget _retentionTable() {
     const rows = [
       ['Account profile & DOB verification', 'While active + 30 days backup purge'],
-      ['KYC (Aadhaar/PAN/Voter ID) & Physical Onboarding records', 'Active status + up to 8 years (PMLA / anti-fraud audit)'],
+      ['KYC (Aadhaar/PAN) & Physical Onboarding records', 'Active status + up to 8 years (PMLA / anti-fraud audit)'],
       ['Wallet, Razorpay & bank withdrawal records', 'Up to 8 years (Income Tax / PMLA / RBI regulations)'],
       ['Task records, completion proof photos, chat & reviews', 'Up to 5 years (disputes, safety & tax)'],
       ['Live task GPS tracking coordinates (physical/delivery tasks only)', 'Live sharing stops immediately on completion/cancellation; raw coordinate logs auto-deleted within 30 days'],

@@ -700,6 +700,8 @@ class AuthProvider extends ChangeNotifier {
     required String docNumber,
     required String frontImagePath,
     String? backImagePath, // required for aadhaar, null for pan
+    String? panNumber,
+    String? panFrontImagePath,
   }) async {
     _loading = true;
     _error = null;
@@ -712,12 +714,15 @@ class AuthProvider extends ChangeNotifier {
       final fields = <String, String>{
         'documentType': docType,
         'documentNumber': normNumber,
+        if (panNumber != null && panNumber.trim().isNotEmpty)
+          'panNumber': panNumber.trim().toUpperCase().replaceAll(' ', ''),
         'acknowledged': 'true',
       };
 
       final filePaths = <String, String>{
         'documentImageFront': frontImagePath,
         if (backImagePath != null) 'documentImageBack': backImagePath,
+        if (panFrontImagePath != null) 'panImageFront': panFrontImagePath,
       };
 
       // Send binary files via multipart — backend converts to base64 data URI

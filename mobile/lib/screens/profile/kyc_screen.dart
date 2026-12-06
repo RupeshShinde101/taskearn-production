@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import '../../apps/partner/onboarding/partner_onboarding_helpers.dart';
+import '../../core/app_config.dart';
 import '../../core/services/partner_api_service.dart';
 import '../../providers/auth_provider.dart';
 import '../../theme/app_theme.dart';
@@ -24,8 +25,10 @@ class _KycScreenState extends State<KycScreen> {
   final _formKey = GlobalKey<FormState>();
   String _docType = 'aadhaar';
   final _docNumberCtrl = TextEditingController();
+  final _panNumberCtrl = TextEditingController();
   String? _frontImagePath;
   String? _backImagePath;
+  String? _panFrontImagePath;
   bool _consented = false;
   bool _loading = false;
   bool _scanningDoc = false;
@@ -35,20 +38,18 @@ class _KycScreenState extends State<KycScreen> {
   @override
   void dispose() {
     _docNumberCtrl.dispose();
+    _panNumberCtrl.dispose();
     super.dispose();
   }
 
-  String _docLabel({required bool isFront}) {
-    final docName = _docType == 'aadhaar'
-        ? 'Aadhaar Card'
-        : _docType == 'voter_id'
-            ? 'Voter ID'
-            : 'PAN Card';
+  String _docLabel({required bool isFront, bool isPan = false}) {
+    if (isPan) return 'Front of PAN Card';
+    final docName = _docType == 'aadhaar' ? 'Aadhaar Card' : 'PAN Card';
     return '${isFront ? 'Front' : 'Back'} of $docName';
   }
 
-  Future<void> _pickImage({required bool isFront}) async {
-    final label = _docLabel(isFront: isFront);
+  Future<void> _pickImage({required bool isFront, bool isPan = false}) async {
+    final label = _docLabel(isFront: isFront, isPan: isPan);
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
       shape: const RoundedRectangleBorder(
@@ -118,7 +119,11 @@ class _KycScreenState extends State<KycScreen> {
 
     if (selectedPath != null && mounted) {
       setState(() {
-        if (isFront) {
+        if (isPan) {
+          _panFrontImagePath = selectedPath;
+          _scanMismatch = false;
+          _scanMessage = null;
+        } else if (isFront) {
           _frontImagePath = selectedPath;
           _scanMismatch = false;
           _scanMessage = null;
@@ -126,14 +131,53 @@ class _KycScreenState extends State<KycScreen> {
           _backImagePath = selectedPath;
         }
       });
-      if (isFront && _docNumberCtrl.text.trim().isNotEmpty) {
+      if (isPan && _panNumberCtrl.text.trim().isNotEmpty) {
+        await _verifyFrontScan(showFeedback: true);
+      } else if (isFront && _docNumberCtrl.text.trim().isNotEmpty) {
         await _verifyFrontScan(showFeedback: true);
       }
     }
   }
 
+  Future<bool> _scanSingleImage({
+    required String docType,
+    required String docNumber,
+    required String imagePath,
+    required bool showFeedback,
+  }) async {
+    final bytes = await File(imagePath).readAsBytes();
+    final dataUri = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+    final res = await PartnerApiService.scanVerifyDocument(
+      docType: docType,
+      docNumber: docNumber.trim().toUpperCase(),
+      docImage: dataUri,
+    );
+    if (!mounted) return false;
+    final ok = res['ok'] != false;
+    final msg = (res['message'] ?? '').toString().trim();
+    setState(() {
+      _scanMismatch = !ok;
+      _scanMessage = ok
+          ? (msg.isNotEmpty ? msg : 'Document & ID number verified')
+          : (msg.isNotEmpty
+              ? msg
+              : 'Uploaded document does not match $docType or entered number');
+    });
+    if (!ok && showFeedback) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_scanMessage!),
+          backgroundColor: AppColors.danger,
+          duration: const Duration(seconds: 4),
+        ),
+      );
+    }
+    return ok;
+  }
+
   Future<bool> _verifyFrontScan({bool showFeedback = true}) async {
-    final fmtErr = validateGovernmentIdNumber(_docType, _docNumberCtrl.text);
+    final effectiveType = AppConfig.isPartnerApp ? 'aadhaar' : _docType;
+    final fmtErr = validateGovernmentIdNumber(effectiveType, _docNumberCtrl.text);
     if (fmtErr != null) {
       if (mounted) {
         setState(() {
@@ -148,42 +192,58 @@ class _KycScreenState extends State<KycScreen> {
       }
       return false;
     }
-    if (_frontImagePath == null) return true;
+    if (AppConfig.isPartnerApp && _panNumberCtrl.text.trim().isNotEmpty) {
+      final panErr = validateGovernmentIdNumber('pan', _panNumberCtrl.text);
+      if (panErr != null) {
+        if (mounted) {
+          setState(() {
+            _scanMismatch = true;
+            _scanMessage = panErr;
+          });
+          if (showFeedback) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(panErr), backgroundColor: AppColors.danger),
+            );
+          }
+        }
+        return false;
+      }
+    }
+    if (_frontImagePath == null && _panFrontImagePath == null) return true;
     try {
       setState(() {
         _scanningDoc = true;
         _scanMismatch = false;
         _scanMessage = 'Scanning document image…';
       });
-      final bytes = await File(_frontImagePath!).readAsBytes();
-      final dataUri = 'data:image/jpeg;base64,${base64Encode(bytes)}';
-      final res = await PartnerApiService.scanVerifyDocument(
-        docType: _docType,
-        docNumber: _docNumberCtrl.text.trim().toUpperCase(),
-        docImage: dataUri,
-      );
-      if (!mounted) return false;
-      final ok = res['ok'] != false;
-      final msg = (res['message'] ?? '').toString().trim();
-      setState(() {
-        _scanningDoc = false;
-        _scanMismatch = !ok;
-        _scanMessage = ok
-            ? (msg.isNotEmpty ? msg : 'Document & ID number verified')
-            : (msg.isNotEmpty
-                ? msg
-                : 'Uploaded document does not match $_docType or entered number');
-      });
-      if (!ok && showFeedback) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(_scanMessage!),
-            backgroundColor: AppColors.danger,
-            duration: const Duration(seconds: 4),
-          ),
+      if (_frontImagePath != null) {
+        final ok1 = await _scanSingleImage(
+          docType: effectiveType,
+          docNumber: _docNumberCtrl.text,
+          imagePath: _frontImagePath!,
+          showFeedback: showFeedback,
         );
+        if (!ok1) {
+          if (mounted) setState(() => _scanningDoc = false);
+          return false;
+        }
       }
-      return ok;
+      if (AppConfig.isPartnerApp &&
+          _panFrontImagePath != null &&
+          _panNumberCtrl.text.trim().isNotEmpty) {
+        final ok2 = await _scanSingleImage(
+          docType: 'pan',
+          docNumber: _panNumberCtrl.text,
+          imagePath: _panFrontImagePath!,
+          showFeedback: showFeedback,
+        );
+        if (!ok2) {
+          if (mounted) setState(() => _scanningDoc = false);
+          return false;
+        }
+      }
+      if (mounted) setState(() => _scanningDoc = false);
+      return true;
     } catch (_) {
       if (mounted) setState(() => _scanningDoc = false);
       return true;
@@ -245,11 +305,21 @@ class _KycScreenState extends State<KycScreen> {
       );
       return;
     }
-    // Aadhaar and Voter ID require both sides
-    if ((_docType == 'aadhaar' || _docType == 'voter_id') && _backImagePath == null) {
+    // Aadhaar requires both sides; Partner KYC also requires PAN Card
+    final effectiveType = AppConfig.isPartnerApp ? 'aadhaar' : _docType;
+    if (effectiveType == 'aadhaar' && _backImagePath == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Please upload the back of your document.'),
+          content: Text('Please upload the back of your Aadhaar card.'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+      return;
+    }
+    if (AppConfig.isPartnerApp && _panFrontImagePath == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please upload the front photo of your PAN Card.'),
           backgroundColor: AppColors.danger,
         ),
       );
@@ -268,10 +338,12 @@ class _KycScreenState extends State<KycScreen> {
     if (!scanOk || !mounted) return;
     setState(() => _loading = true);
     final ok = await auth.submitKyc(
-      docType: _docType,
+      docType: effectiveType,
       docNumber: _docNumberCtrl.text.trim(),
       frontImagePath: _frontImagePath!,
       backImagePath: _backImagePath,
+      panNumber: AppConfig.isPartnerApp ? _panNumberCtrl.text.trim().toUpperCase() : null,
+      panFrontImagePath: AppConfig.isPartnerApp ? _panFrontImagePath : null,
     );
     if (!mounted) return;
     setState(() => _loading = false);
@@ -514,56 +586,83 @@ class _KycScreenState extends State<KycScreen> {
               ),
               const SizedBox(height: 24),
 
-              const Text('Document Type',
-                  style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.dark)),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  _DocTypeChip(
-                      label: 'Aadhaar',
-                      selected: _docType == 'aadhaar',
-                      onTap: () => setState(() {
-                        _docType = 'aadhaar';
-                        _frontImagePath = null;
-                        _backImagePath = null;
-                      })),
-                  const SizedBox(width: 8),
-                  _DocTypeChip(
-                      label: 'PAN Card',
-                      selected: _docType == 'pan',
-                      onTap: () => setState(() {
-                        _docType = 'pan';
-                        _frontImagePath = null;
-                        _backImagePath = null;
-                      })),
-                  const SizedBox(width: 8),
-                  _DocTypeChip(
-                      label: 'Voter ID',
-                      selected: _docType == 'voter_id',
-                      onTap: () => setState(() {
-                        _docType = 'voter_id';
-                        _frontImagePath = null;
-                        _backImagePath = null;
-                      })),
-                ],
-              ),
+              if (AppConfig.isPartnerApp) ...[
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF2F0EF),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.black12),
+                  ),
+                  child: const Text(
+                    'Partner Onboarding KYC requires BOTH Aadhaar Card (Front & Back) and PAN Card (Front).',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.black87,
+                    ),
+                  ),
+                ),
+              ] else ...[
+                const Text('Document Type',
+                    style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.dark)),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    _DocTypeChip(
+                        label: 'Aadhaar',
+                        selected: _docType == 'aadhaar',
+                        onTap: () => setState(() {
+                          _docType = 'aadhaar';
+                          _frontImagePath = null;
+                          _backImagePath = null;
+                        })),
+                    const SizedBox(width: 8),
+                    _DocTypeChip(
+                        label: 'PAN Card',
+                        selected: _docType == 'pan',
+                        onTap: () => setState(() {
+                          _docType = 'pan';
+                          _frontImagePath = null;
+                          _backImagePath = null;
+                        })),
+                  ],
+                ),
+              ],
               const SizedBox(height: 16),
 
               TextFormField(
                 controller: _docNumberCtrl,
                 textCapitalization: TextCapitalization.characters,
-                maxLength: _docType == 'pan' ? 10 : 12,
+                keyboardType: (AppConfig.isPartnerApp || _docType == 'aadhaar')
+                    ? TextInputType.number
+                    : TextInputType.text,
+                maxLength: (!AppConfig.isPartnerApp && _docType == 'pan') ? 10 : 12,
                 decoration: InputDecoration(
                   counterText: '',
-                  labelText: _docType == 'aadhaar'
+                  labelText: (AppConfig.isPartnerApp || _docType == 'aadhaar')
                       ? 'Aadhaar Number (12 digits)'
-                      : _docType == 'pan'
-                          ? 'PAN Number (e.g. ABCDE1234F)'
-                          : 'Voter ID Number',
+                      : 'PAN Number (e.g. ABCDE1234F)',
                   prefixIcon: const Icon(Icons.credit_card_outlined),
                 ),
-                validator: (v) => validateGovernmentIdNumber(_docType, v),
+                validator: (v) => validateGovernmentIdNumber(
+                    AppConfig.isPartnerApp ? 'aadhaar' : _docType, v),
               ),
+              if (AppConfig.isPartnerApp) ...[
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: _panNumberCtrl,
+                  textCapitalization: TextCapitalization.characters,
+                  maxLength: 10,
+                  decoration: const InputDecoration(
+                    counterText: '',
+                    labelText: 'PAN Card Number (e.g. ABCDE1234F) *',
+                    prefixIcon: Icon(Icons.badge_outlined),
+                  ),
+                  validator: (v) => validateGovernmentIdNumber('pan', v),
+                ),
+              ],
               if (_scanningDoc || _scanMessage != null) ...[
                 const SizedBox(height: 10),
                 Container(
@@ -605,28 +704,33 @@ class _KycScreenState extends State<KycScreen> {
               ],
               const SizedBox(height: 20),
 
-              const Text('Document Photo',
+              const Text('Document Photos',
                   style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.dark)),
               const SizedBox(height: 8),
               _ImagePickerCard(
-                label: _docType == 'aadhaar'
+                label: (AppConfig.isPartnerApp || _docType == 'aadhaar')
                     ? 'Front of Aadhaar'
-                    : _docType == 'voter_id'
-                        ? 'Front of Voter ID'
-                        : 'Front of PAN Card',
+                    : 'Front of PAN Card',
                 imagePath: _frontImagePath,
                 icon: Icons.document_scanner_outlined,
                 onPick: () => _pickImage(isFront: true),
               ),
-              if (_docType == 'aadhaar' || _docType == 'voter_id') ...[  
+              if (AppConfig.isPartnerApp || _docType == 'aadhaar') ...[
                 const SizedBox(height: 12),
                 _ImagePickerCard(
-                  label: _docType == 'aadhaar'
-                      ? 'Back of Aadhaar'
-                      : 'Back of Voter ID',
+                  label: 'Back of Aadhaar',
                   imagePath: _backImagePath,
                   icon: Icons.flip_outlined,
                   onPick: () => _pickImage(isFront: false),
+                ),
+              ],
+              if (AppConfig.isPartnerApp) ...[
+                const SizedBox(height: 12),
+                _ImagePickerCard(
+                  label: 'Front of PAN Card *',
+                  imagePath: _panFrontImagePath,
+                  icon: Icons.credit_card_outlined,
+                  onPick: () => _pickImage(isFront: true, isPan: true),
                 ),
               ],
               const SizedBox(height: 28),

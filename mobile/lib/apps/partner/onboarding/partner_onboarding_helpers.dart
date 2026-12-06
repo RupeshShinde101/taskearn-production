@@ -778,7 +778,6 @@ String _normalizeDocType(String raw) {
   final lower = raw.trim().toLowerCase();
   if (lower.contains('pan')) return 'pan';
   if (lower.contains('aadhaar') || lower.contains('aadhar')) return 'aadhaar';
-  if (lower.contains('voter') || lower.contains('epic')) return 'voter_id';
   if (lower.contains('driving') || lower == 'dl' || lower.contains('license')) {
     return 'driving_license';
   }
@@ -820,7 +819,7 @@ bool isValidAadhaarVerhoeff(String raw) {
   return c == 0;
 }
 
-/// Validates PAN, Aadhaar, Voter ID, or Driving License number strictly.
+/// Validates PAN, Aadhaar, or Driving License number strictly.
 /// Returns `null` when valid, or a clear error message explaining the mismatch.
 String? validateGovernmentIdNumber(String docType, String? rawValue) {
   final raw = (rawValue ?? '').trim().toUpperCase();
@@ -847,13 +846,6 @@ String? validateGovernmentIdNumber(String docType, String? rawValue) {
     }
     if (!isValidAadhaarVerhoeff(clean)) {
       return 'Invalid Aadhaar number (UIDAI checksum check failed).';
-    }
-    return null;
-  }
-
-  if (normalized == 'voter_id') {
-    if (!RegExp(r'^[A-Z]{2,3}[0-9]{7}$').hasMatch(clean)) {
-      return 'Invalid Voter ID format (e.g. ABC1234567).';
     }
     return null;
   }

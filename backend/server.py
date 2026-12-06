@@ -239,11 +239,6 @@ def _bg_init_db():
 
 _threading.Thread(target=_bg_init_db, daemon=True, name="db-init").start()
 
-try:
-    ensure_platform_account()
-except Exception as e:
-    print(f"⚠️  Platform account setup failed: {e}")
-
 # ========================================
 # VAPID / PUSH NOTIFICATION CONFIG
 # ========================================
@@ -810,46 +805,74 @@ def _hash_kyc_image(b64_image):
         return None
 
 
+def _configure_pytesseract():
+    import shutil
+    import pytesseract
+    cmd = shutil.which('tesseract')
+    if not cmd:
+        for cand in ('/usr/bin/tesseract', '/usr/local/bin/tesseract', r'C:\Program Files\Tesseract-OCR\tesseract.exe'):
+            if os.path.exists(cand):
+                cmd = cand
+                break
+    if cmd:
+        pytesseract.pytesseract.tesseract_cmd = cmd
+    return pytesseract
+
+
+def _extract_ocr_text_variants(b64_image):
+    """Run multi-orientation OCR with contrast & binary thresholding so IDs scan reliably."""
+    pytesseract = _configure_pytesseract()
+    from PIL import Image, ImageEnhance, ImageFilter
+    import base64, io
+
+    s = str(b64_image or '')
+    if ',' in s:
+        s = s.split(',', 1)[1]
+    raw = base64.b64decode(s, validate=False)
+    img = Image.open(io.BytesIO(raw)).convert('RGB')
+    w, h = img.size
+    if w < 1100:
+        scale = 1100 / max(w, 1)
+        img = img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
+
+    texts = []
+    # Check upright first, then sideways rotations (90/270) only if needed inside caller
+    for angle in (0, 90, 270, 180):
+        cand = img.rotate(angle, expand=True) if angle else img
+        gray = ImageEnhance.Contrast(cand.convert('L')).enhance(2.4).filter(ImageFilter.SHARPEN)
+        for psm in ('--psm 6 --oem 3', '--psm 11 --oem 3'):
+            try:
+                txt = pytesseract.image_to_string(gray, config=psm, timeout=6)
+                if txt and txt.strip():
+                    texts.append(txt)
+            except Exception:
+                pass
+        if angle == 0 and texts:
+            joined0 = '\n'.join(texts)
+            if len(re.sub(r'\s+', '', joined0)) >= 25:
+                break
+    return '\n'.join(texts)
+
+
 def _ocr_extract_document_number(b64_image, doc_type):
     """Extract document number from image via OCR. Returns (number|None, status).
     status: 'matched'|'extracted'|'none'|'unavailable'
-    Tries pytesseract; on any failure returns (None, 'unavailable').
     """
     try:
-        import pytesseract
-        from PIL import Image, ImageEnhance, ImageFilter
-        import base64, io, re
+        import re
+        text = _extract_ocr_text_variants(b64_image)
+        clean = re.sub(r'[\s\-\.\n]+', '', text.upper())
+        key = _normalize_doc_type_key(doc_type)
 
-        s = b64_image or ''
-        if ',' in s:
-            s = s.split(',', 1)[1]
-        raw = base64.b64decode(s, validate=False)
-        img = Image.open(io.BytesIO(raw)).convert('RGB')
-
-        # Scale up small images for better OCR accuracy
-        w, h = img.size
-        if w < 1000:
-            scale = 1000 / w
-            img = img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
-
-        gray = img.convert('L')
-        gray = ImageEnhance.Contrast(gray).enhance(2.5)
-        gray = gray.filter(ImageFilter.SHARPEN)
-
-        # --psm 11: sparse text (works well for documents with mixed layout)
-        text = pytesseract.image_to_string(gray, config='--psm 11 --oem 3')
-        clean = text.upper().replace(' ', '').replace('\n', '').replace('-', '').replace('.', '')
-
-        if doc_type == 'pan':
+        if key == 'pan':
             matches = re.findall(r'[A-Z]{5}[0-9]{4}[A-Z]', clean)
-        elif doc_type == 'aadhaar':
-            # Aadhaar may appear as 4-4-4 groups; collapse all digits then find 12-digit run
+        elif key == 'aadhaar':
             digits_only = re.sub(r'[^0-9]', '', text)
-            matches = re.findall(r'\d{12}', digits_only)
-        elif doc_type == 'voter_id':
-            matches = re.findall(r'[A-Z]{2,3}[0-9]{7}', clean)
-        elif doc_type == 'driving_license':
-            matches = re.findall(r'[A-Z]{2}[0-9]{13}', clean)
+            matches = [m for m in re.findall(r'\d{12}', digits_only) if _aadhaar_verhoeff_valid(m)]
+            if not matches:
+                matches = re.findall(r'\d{12}', digits_only)
+        elif key == 'driving_license':
+            matches = re.findall(r'[A-Z]{2}[0-9]{2}[0-9A-Z]{6,13}', clean)
         else:
             matches = []
 
@@ -863,23 +886,24 @@ def _ocr_extract_document_number(b64_image, doc_type):
 
 def _normalize_doc_type_key(doc_type):
     dt = (doc_type or '').strip().lower()
+    if 'voter' in dt or 'epic' in dt:
+        return 'unsupported_voter'
     if 'pan' in dt:
         return 'pan'
     if 'aadhaar' in dt or 'aadhar' in dt:
         return 'aadhaar'
-    if 'voter' in dt or 'epic' in dt:
-        return 'voter_id'
     if 'driving' in dt or dt == 'dl':
         return 'driving_license'
     return dt or 'aadhaar'
 
 
 def _validate_gov_id_format(doc_type, raw_number):
-    """Strict Indian ID number format validator (PAN, Aadhaar Verhoeff, Voter ID, DL).
-    Returns (ok, normalized_number, error_message)."""
+    """Strict Indian ID number format validator (PAN, Aadhaar Verhoeff, DL). Voter ID removed."""
     import re
     norm = re.sub(r'[\s\-]+', '', (raw_number or '').strip().upper())
     key = _normalize_doc_type_key(doc_type)
+    if key == 'unsupported_voter':
+        return False, norm, 'Voter ID is not accepted. Please use Aadhaar Card and PAN Card.'
     if not norm:
         return False, norm, 'Document number is required.'
     if key == 'pan':
@@ -896,10 +920,6 @@ def _validate_gov_id_format(doc_type, raw_number):
         if len(set(norm)) == 1 or not _aadhaar_verhoeff_valid(norm):
             return False, norm, 'Invalid Aadhaar number (UIDAI checksum failed). Please verify and re-enter.'
         return True, norm, None
-    if key == 'voter_id':
-        if not re.match(r'^[A-Z]{2,3}[0-9]{7}$', norm):
-            return False, norm, 'Invalid Voter ID (EPIC) format (e.g., ABC1234567).'
-        return True, norm, None
     if key == 'driving_license':
         if len(norm) < 10 or not re.match(r'^[A-Z]{2}[0-9]{2}[0-9A-Z]{6,13}$', norm):
             return False, norm, 'Invalid Driving License format (e.g., MH1220190012345).'
@@ -911,6 +931,8 @@ def _scan_and_verify_document_image(b64_image, expected_type, expected_number=''
     """Scan uploaded document with OCR and cross-check document type & number."""
     import re
     key = _normalize_doc_type_key(expected_type)
+    if key == 'unsupported_voter':
+        return {'ok': False, 'mismatch': True, 'ocrStatus': 'unsupported', 'detectedType': None, 'detectedNumber': None, 'note': 'Voter ID is not accepted. Submit Aadhaar Card and PAN Card.'}
     norm_num = re.sub(r'[\s\-]+', '', (expected_number or '').strip().upper())
     q_ok, q_reason = _kyc_image_quality_check(b64_image)
     if not b64_image or not str(b64_image).strip():
@@ -924,32 +946,16 @@ def _scan_and_verify_document_image(b64_image, expected_type, expected_number=''
     note = q_reason or ''
 
     try:
-        import pytesseract
-        from PIL import Image, ImageEnhance, ImageFilter
-        import base64, io
-
-        s = str(b64_image)
-        if ',' in s:
-            s = s.split(',', 1)[1]
-        raw = base64.b64decode(s, validate=False)
-        img = Image.open(io.BytesIO(raw)).convert('RGB')
-        w, h = img.size
-        if w < 1000:
-            scale = 1000 / max(w, 1)
-            img = img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
-        gray = ImageEnhance.Contrast(img.convert('L')).enhance(2.5).filter(ImageFilter.SHARPEN)
-        text = pytesseract.image_to_string(gray, config='--psm 11 --oem 3')
+        text = _extract_ocr_text_variants(b64_image)
         upper = text.upper()
         clean = re.sub(r'[\s\-\.\n]+', '', upper)
 
         pan_hits = re.findall(r'[A-Z]{5}[0-9]{4}[A-Z]', clean)
         aadhaar_digits = re.sub(r'[^0-9]', '', text)
         aadhaar_hits = [m for m in re.findall(r'\d{12}', aadhaar_digits) if _aadhaar_verhoeff_valid(m)]
-        voter_hits = re.findall(r'[A-Z]{3}[0-9]{7}', clean)
 
-        has_pan_kw = ('INCOMETAX' in clean or 'PERMANENTACCOUNTNUMBER' in clean or 'INCOME TAX' in upper)
-        has_aadhaar_kw = ('AADHAAR' in clean or 'AADHAR' in clean or 'UIDAI' in clean or 'UNIQUEIDENTIFICATION' in clean)
-        has_voter_kw = ('ELECTIONCOMMISSION' in clean or 'ELECTORSPHOTO' in clean)
+        has_pan_kw = ('INCOMETAX' in clean or 'PERMANENTACCOUNTNUMBER' in clean or 'INCOME TAX' in upper or 'GOVT.OFINDIA' in clean and 'PAN' in clean)
+        has_aadhaar_kw = ('AADHAAR' in clean or 'AADHAR' in clean or 'UIDAI' in clean or 'UNIQUEIDENTIFICATION' in clean or 'MERA' in clean and 'PEHCHAN' in clean)
 
         if has_pan_kw or (pan_hits and not has_aadhaar_kw):
             detected_type = 'pan'
@@ -957,12 +963,9 @@ def _scan_and_verify_document_image(b64_image, expected_type, expected_number=''
         elif has_aadhaar_kw or (aadhaar_hits and not has_pan_kw):
             detected_type = 'aadhaar'
             detected_num = aadhaar_hits[0] if aadhaar_hits else None
-        elif has_voter_kw or voter_hits:
-            detected_type = 'voter_id'
-            detected_num = voter_hits[0] if voter_hits else None
 
         if detected_type and detected_type != key:
-            label_map = {'pan': 'PAN Card', 'aadhaar': 'Aadhaar Card', 'voter_id': 'Voter ID', 'driving_license': 'Driving License'}
+            label_map = {'pan': 'PAN Card', 'aadhaar': 'Aadhaar Card', 'driving_license': 'Driving License'}
             msg = f'Uploaded image appears to be a {label_map.get(detected_type, detected_type)}, not a {label_map.get(key, key)}. Please upload the correct document.'
             return {
                 'ok': False,
@@ -973,7 +976,7 @@ def _scan_and_verify_document_image(b64_image, expected_type, expected_number=''
                 'note': msg,
             }
 
-        hits_for_expected = pan_hits if key == 'pan' else (aadhaar_hits if key == 'aadhaar' else (voter_hits if key == 'voter_id' else []))
+        hits_for_expected = pan_hits if key == 'pan' else (aadhaar_hits if key == 'aadhaar' else [])
         if hits_for_expected and norm_num:
             if norm_num in hits_for_expected:
                 return {
@@ -1009,6 +1012,84 @@ def _scan_and_verify_document_image(b64_image, expected_type, expected_number=''
         'detectedNumber': detected_num,
         'note': note or 'Document ready for admin verification.',
     }
+
+
+def _normalize_phone_10(raw):
+    digits = re.sub(r'\D', '', str(raw or ''))
+    if len(digits) > 10 and digits.startswith('91'):
+        digits = digits[2:]
+    if len(digits) > 10:
+        digits = digits[-10:]
+    return digits if len(digits) == 10 else ''
+
+
+def _check_identity_duplicates(cursor, exclude_uid=None, phone='', aadhaar_number='', pan_number=''):
+    """Prevent creating duplicate accounts using an existing Mobile Number, Aadhaar, or PAN."""
+    ex = str(exclude_uid) if exclude_uid else None
+    p10 = _normalize_phone_10(phone)
+    if p10:
+        if ex:
+            cursor.execute(
+                f"SELECT id FROM users WHERE RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = {PH} AND CAST(id AS VARCHAR) != {PH} LIMIT 1",
+                (p10, ex),
+            )
+        else:
+            cursor.execute(
+                f"SELECT id FROM users WHERE RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = {PH} LIMIT 1",
+                (p10,),
+            )
+        if cursor.fetchone():
+            return False, 'An account with this mobile number already exists. Duplicate accounts with the same mobile number are not allowed.'
+
+    a_clean = re.sub(r'[\s\-]+', '', str(aadhaar_number or '').upper())
+    if a_clean:
+        params = [a_clean, a_clean]
+        excl_u = f" AND CAST(id AS VARCHAR) != {PH}" if ex else ""
+        if ex:
+            params.append(ex)
+        cursor.execute(
+            f"SELECT id FROM users WHERE (UPPER(REPLACE(COALESCE(aadhaar_number,''), ' ', '')) = {PH} OR UPPER(REPLACE(COALESCE(kyc_document_number,''), ' ', '')) = {PH}){excl_u} LIMIT 1",
+            tuple(params),
+        )
+        if cursor.fetchone():
+            return False, 'This Aadhaar Card number is already linked to another account. Duplicate accounts are not allowed.'
+        try:
+            p2 = [a_clean, a_clean] + ([ex] if ex else [])
+            ex2 = f" AND CAST(user_id AS VARCHAR) != {PH}" if ex else ""
+            cursor.execute(
+                f"SELECT id FROM physical_onboarding_requests WHERE status != 'rejected' AND (UPPER(REPLACE(COALESCE(aadhaar_number,''), ' ', '')) = {PH} OR UPPER(REPLACE(COALESCE(govt_id_number,''), ' ', '')) = {PH}){ex2} LIMIT 1",
+                tuple(p2),
+            )
+            if cursor.fetchone():
+                return False, 'This Aadhaar Card number is already registered on another account.'
+        except Exception:
+            pass
+
+    p_clean = re.sub(r'[\s\-]+', '', str(pan_number or '').upper())
+    if p_clean:
+        params = [p_clean, p_clean]
+        excl_u = f" AND CAST(id AS VARCHAR) != {PH}" if ex else ""
+        if ex:
+            params.append(ex)
+        cursor.execute(
+            f"SELECT id FROM users WHERE (UPPER(REPLACE(COALESCE(pan_number,''), ' ', '')) = {PH} OR UPPER(REPLACE(COALESCE(kyc_document_number,''), ' ', '')) = {PH}){excl_u} LIMIT 1",
+            tuple(params),
+        )
+        if cursor.fetchone():
+            return False, 'This PAN Card number is already linked to another account. Duplicate accounts are not allowed.'
+        try:
+            p2 = [p_clean, p_clean] + ([ex] if ex else [])
+            ex2 = f" AND CAST(user_id AS VARCHAR) != {PH}" if ex else ""
+            cursor.execute(
+                f"SELECT id FROM physical_onboarding_requests WHERE status != 'rejected' AND (UPPER(REPLACE(COALESCE(pan_number,''), ' ', '')) = {PH} OR UPPER(REPLACE(COALESCE(govt_id_number,''), ' ', '')) = {PH}){ex2} LIMIT 1",
+                tuple(p2),
+            )
+            if cursor.fetchone():
+                return False, 'This PAN Card number is already registered on another account.'
+        except Exception:
+            pass
+
+    return True, None
 
 
 @app.route('/api/document/scan-verify', methods=['POST'])
@@ -2073,6 +2154,13 @@ def register():
             return jsonify({'success': False, 'message': dob_err}), 400
         dob = normalized_dob
 
+        # Prevent duplicate accounts using the same mobile number across Poster & Partner
+        if phone:
+            with get_db() as (cursor, _):
+                ok_dup, dup_msg = _check_identity_duplicates(cursor, None, phone=phone)
+                if not ok_dup:
+                    return jsonify({'success': False, 'message': dup_msg}), 409
+
         # Create user
         user_id = generate_user_id()
         password_hash = generate_password_hash(password, method='pbkdf2:sha256')
@@ -2944,17 +3032,13 @@ def update_profile():
     if 'phone' in updates:
         new_phone = (updates['phone'] or '').strip()
         if new_phone:
-            # Skip uniqueness check if the number belongs to this user already
             current_user = get_user_by_id(request.user_id)
             current_phone = (current_user.get('phone') or '').strip() if current_user else ''
             if new_phone != current_phone:
                 with get_db() as (cursor, _ph_check):
-                    cursor.execute(
-                        f'SELECT id FROM users WHERE phone = {PH} AND id != {PH}',
-                        (new_phone, request.user_id)
-                    )
-                    if cursor.fetchone():
-                        return jsonify({'success': False, 'message': 'Phone number already in use'}), 400
+                    ok_dup, dup_msg = _check_identity_duplicates(cursor, request.user_id, phone=new_phone)
+                    if not ok_dup:
+                        return jsonify({'success': False, 'message': dup_msg}), 409
         updates['phone'] = new_phone or None
 
     if 'profile_photo' in updates and updates.get('profile_photo'):
@@ -12765,17 +12849,21 @@ def submit_kyc():
         # Mobile app sends binary files via multipart — convert to data URIs for DB storage
         doc_type = (request.form.get('documentType') or '').strip()
         doc_number = (request.form.get('documentNumber') or '').strip()
+        pan_number_extra = (request.form.get('panNumber') or '').strip().upper()
         acknowledged = request.form.get('acknowledged', 'false').lower() in ('true', '1', 'yes')
         doc_image_front = _file_to_data_uri('documentImageFront')
         doc_image_back = _file_to_data_uri('documentImageBack')
+        pan_image_front_extra = _file_to_data_uri('panImageFront')
     else:
         # Website sends JSON with base64 data URI strings
         data = request.get_json() or {}
         doc_type = (data.get('documentType') or '').strip()
         doc_number = (data.get('documentNumber') or '').strip()
+        pan_number_extra = (data.get('panNumber') or '').strip().upper()
         # Accept new front/back fields; fall back to legacy documentImage field
         doc_image_front = data.get('documentImageFront') or data.get('documentImage', '')
         doc_image_back = data.get('documentImageBack') or ''
+        pan_image_front_extra = (data.get('panImageFront') or '').strip()
         if doc_image_front:
             doc_image_front = doc_image_front.strip()
         if doc_image_back:
@@ -12787,6 +12875,7 @@ def submit_kyc():
             return s
         doc_image_front = _ensure_data_uri(doc_image_front)
         doc_image_back = _ensure_data_uri(doc_image_back)
+        pan_image_front_extra = _ensure_data_uri(pan_image_front_extra)
         acknowledged = bool(data.get('acknowledged'))
 
     user_row = get_user_by_id(request.user_id)
@@ -12801,9 +12890,9 @@ def submit_kyc():
             'needsAcknowledge': True
         }), 400
 
-    valid_types = ['aadhaar', 'pan', 'voter_id', 'driving_license']
+    valid_types = ['aadhaar', 'pan', 'driving_license']
     if doc_type not in valid_types:
-        return jsonify({'success': False, 'message': 'Invalid document type'}), 400
+        return jsonify({'success': False, 'message': 'Voter ID is removed. Please select Aadhaar Card or PAN Card.'}), 400
 
     if not doc_number or len(doc_number) < 6 or len(doc_number) > 20:
         return jsonify({'success': False, 'message': 'Invalid document number'}), 400
@@ -12820,11 +12909,30 @@ def submit_kyc():
     if doc_image_back and len(doc_image_back) > 7_000_000:
         return jsonify({'success': False, 'message': 'Back image too large (max 5MB)'}), 400
 
-    # Format validation (PAN, Aadhaar Verhoeff, Voter ID, DL)
+    # Format validation (PAN, Aadhaar Verhoeff, DL)
     import re
     fmt_ok, doc_number_norm, fmt_err = _validate_gov_id_format(doc_type, doc_number)
     if not fmt_ok:
         return jsonify({'success': False, 'message': fmt_err}), 400
+
+    pan_extra_norm = ''
+    is_partner_kyc = getattr(request, 'app_role', None) == 'partner'
+    if is_partner_kyc or pan_number_extra:
+        if doc_type != 'aadhaar' and is_partner_kyc and not (user_row and user_row.get('aadhaar_number')):
+            return jsonify({'success': False, 'message': 'Both Aadhaar Card (number, front & back) and PAN Card (number & front) are mandatory for Partner KYC.'}), 400
+        if (is_partner_kyc and doc_type == 'aadhaar') and (not pan_number_extra or not pan_image_front_extra):
+            return jsonify({'success': False, 'message': 'Please also enter your PAN Card number and upload your PAN Card front photo.'}), 400
+        if pan_number_extra:
+            fmt_ok_p, pan_extra_norm, fmt_err_p = _validate_gov_id_format('pan', pan_number_extra)
+            if not fmt_ok_p:
+                return jsonify({'success': False, 'message': fmt_err_p}), 400
+            if not pan_image_front_extra:
+                return jsonify({'success': False, 'message': 'Please upload the front photo of your PAN Card.'}), 400
+            if len(pan_image_front_extra) > 7_000_000:
+                return jsonify({'success': False, 'message': 'PAN front image too large (max 5MB)'}), 400
+            scan_pan = _scan_and_verify_document_image(pan_image_front_extra, 'pan', pan_extra_norm)
+            if not scan_pan['ok']:
+                return jsonify({'success': False, 'message': scan_pan['note'], 'ocrStatus': scan_pan['ocrStatus'], 'mismatch': True}), 400
 
     # Document image cross-type / number OCR check (blocks wrong doc uploaded e.g. Aadhaar inside PAN)
     scan_res = _scan_and_verify_document_image(doc_image_front, doc_type, doc_number_norm)
@@ -12899,12 +13007,14 @@ def submit_kyc():
                 if row:
                     duplicate_user_id = row[0] if not isinstance(row, dict) else row.get('id')
                     break
-            # Same document number used by a different user
-            cursor.execute(
-                f"SELECT id FROM users WHERE kyc_document_number = {PH} AND id != {PH} LIMIT 1",
-                (doc_number_norm, request.user_id),
+            # Same document number used by a different user (Aadhaar / PAN / KYC)
+            ok_dup, dup_msg = _check_identity_duplicates(
+                cursor,
+                request.user_id,
+                aadhaar_number=doc_number_norm if doc_type == 'aadhaar' else '',
+                pan_number=pan_extra_norm or (doc_number_norm if doc_type == 'pan' else ''),
             )
-            num_dup = cursor.fetchone()
+            num_dup = None if ok_dup else dup_msg
     except Exception as _e:
         print(f"[KYC SUBMIT] dup-check failed: {_e}")
         num_dup = None
@@ -12935,7 +13045,7 @@ def submit_kyc():
     if num_dup:
         return jsonify({
             'success': False,
-            'message': 'This document number is already registered with another account. If you believe this is wrong, contact support.',
+            'message': str(num_dup),
         }), 409
 
     # OCR: extract document number from front image and compare with entered number
@@ -12964,15 +13074,26 @@ def submit_kyc():
     try:
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         with get_db() as (cursor, conn):
+            aadhaar_col = doc_number_norm if doc_type == 'aadhaar' else None
+            aadhaar_f_col = doc_image_front if doc_type == 'aadhaar' else None
+            aadhaar_b_col = doc_image_back if doc_type == 'aadhaar' else None
+            pan_col = pan_extra_norm or (doc_number_norm if doc_type == 'pan' else None)
+            pan_f_col = pan_image_front_extra or (doc_image_front if doc_type == 'pan' else None)
             cursor.execute(f'''
                 UPDATE users SET kyc_document_type = {PH}, kyc_document_number = {PH},
                 kyc_document_image = {PH}, kyc_document_image_back = {PH},
                 kyc_document_image_hash = {PH},
+                aadhaar_number = COALESCE({PH}, aadhaar_number),
+                aadhaar_front_image = COALESCE({PH}, aadhaar_front_image),
+                aadhaar_back_image = COALESCE({PH}, aadhaar_back_image),
+                pan_number = COALESCE({PH}, pan_number),
+                pan_front_image = COALESCE({PH}, pan_front_image),
                 kyc_status = {PH}, kyc_verified_at = {PH},
                 kyc_flag_reason = {PH}, kyc_acknowledged_at = {PH}
                 WHERE id = {PH}
             ''', (doc_type, doc_number_norm, doc_image_front, doc_image_back or None,
                   front_hash,
+                  aadhaar_col, aadhaar_f_col, aadhaar_b_col, pan_col, pan_f_col,
                   final_status, (now if final_status == 'verified' else None),
                   flag_reason_text, now,
                   request.user_id))
@@ -13290,6 +13411,11 @@ def request_helper_physical_verification():
     doc_front_image = data.get('docFrontImage')
     doc_back_image = data.get('docBackImage')
     live_photo = data.get('livePhoto')
+    aadhaar_num = (data.get('aadhaarNumber') or (govt_id_number if 'aadhaar' in govt_id_type.lower() else '') or '').strip().upper()
+    pan_num = (data.get('panNumber') or (govt_id_number if 'pan' in govt_id_type.lower() else '') or '').strip().upper()
+    aadhaar_front = data.get('aadhaarFrontImage') or (doc_front_image if 'aadhaar' in govt_id_type.lower() else None)
+    aadhaar_back = data.get('aadhaarBackImage') or (doc_back_image if 'aadhaar' in govt_id_type.lower() else None)
+    pan_front = data.get('panFrontImage') or (doc_front_image if 'pan' in govt_id_type.lower() else None)
 
     # Validation
     if not name:
@@ -13307,16 +13433,42 @@ def request_helper_physical_verification():
             return jsonify({'success': False, 'message': 'Alternative mobile number must be different from primary mobile number'}), 400
     if not skills_str:
         return jsonify({'success': False, 'message': 'At least one sensitive skill must be selected'}), 400
+    if 'voter' in govt_id_type.lower():
+        return jsonify({'success': False, 'message': 'Voter ID is not accepted. Submit Aadhaar Card and PAN Card.'}), 400
+    if aadhaar_num:
+        ok_a, aadhaar_num, err_a = _validate_gov_id_format('aadhaar', aadhaar_num)
+        if not ok_a:
+            return jsonify({'success': False, 'message': err_a}), 400
+    if pan_num:
+        ok_p, pan_num, err_p = _validate_gov_id_format('pan', pan_num)
+        if not ok_p:
+            return jsonify({'success': False, 'message': err_p}), 400
     if govt_id_number:
         fmt_ok, govt_id_number, fmt_err = _validate_gov_id_format(govt_id_type, govt_id_number)
         if not fmt_ok:
             return jsonify({'success': False, 'message': fmt_err}), 400
-    if doc_front_image:
+    if not govt_id_number and aadhaar_num:
+        govt_id_type = 'Aadhaar + PAN' if pan_num else 'Aadhaar Card'
+        govt_id_number = f'{aadhaar_num} / {pan_num}' if pan_num else aadhaar_num
+    doc_front_image = doc_front_image or aadhaar_front or pan_front
+    doc_back_image = doc_back_image or aadhaar_back
+
+    scan_res = {'ocrStatus': 'no_image', 'detectedType': None, 'detectedNumber': None, 'note': ''}
+    if aadhaar_front and aadhaar_num:
+        s_a = _scan_and_verify_document_image(aadhaar_front, 'aadhaar', aadhaar_num)
+        if not s_a['ok']:
+            return jsonify({'success': False, 'message': s_a['note'], 'ocrStatus': s_a['ocrStatus']}), 400
+        scan_res = s_a
+    if pan_front and pan_num:
+        s_p = _scan_and_verify_document_image(pan_front, 'pan', pan_num)
+        if not s_p['ok']:
+            return jsonify({'success': False, 'message': s_p['note'], 'ocrStatus': s_p['ocrStatus']}), 400
+        if scan_res['ocrStatus'] == 'no_image':
+            scan_res = s_p
+    elif doc_front_image and not (aadhaar_front and aadhaar_num):
         scan_res = _scan_and_verify_document_image(doc_front_image, govt_id_type, govt_id_number)
         if not scan_res['ok']:
             return jsonify({'success': False, 'message': scan_res['note'], 'ocrStatus': scan_res['ocrStatus']}), 400
-    else:
-        scan_res = {'ocrStatus': 'no_image', 'detectedType': None, 'detectedNumber': None, 'note': ''}
 
     # 24-hour rejection cooldown check
     try:
@@ -13371,29 +13523,40 @@ def request_helper_physical_verification():
                 "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS ocr_detected_type VARCHAR(40)",
                 "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS ocr_detected_number VARCHAR(100)",
                 "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS ocr_flag_reason TEXT",
+                "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS aadhaar_number VARCHAR(20)",
+                "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS aadhaar_front_image TEXT",
+                "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS aadhaar_back_image TEXT",
+                "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS pan_number VARCHAR(20)",
+                "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS pan_front_image TEXT",
                 "ALTER TABLE physical_onboarding_requests ALTER COLUMN alternative_phone DROP NOT NULL",
             ]:
                 try:
                     cursor.execute(col_sql)
                 except Exception:
                     pass
+            ok_dup, dup_msg = _check_identity_duplicates(cursor, uid, phone=primary_phone, aadhaar_number=aadhaar_num, pan_number=pan_num)
+            if not ok_dup:
+                return jsonify({'success': False, 'message': dup_msg}), 409
             cursor.execute(f'''
                 INSERT INTO physical_onboarding_requests
                 (user_id, user_name, address, primary_phone, alternative_phone, skills, govt_id_type, govt_id_number, preferred_slot, notes,
                  pincode, email, doc_front_image, doc_back_image, live_photo, partner_category,
+                 aadhaar_number, aadhaar_front_image, aadhaar_back_image, pan_number, pan_front_image,
                  ocr_status, ocr_detected_type, ocr_detected_number, ocr_flag_reason, status, created_at)
                 VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
                         {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
+                        {PH}, {PH}, {PH}, {PH}, {PH},
                         {PH}, {PH}, {PH}, {PH}, 'pending', {PH})
                 RETURNING id
             ''', (uid, name, address, primary_phone, (alternative_phone or None), skills_str, govt_id_type, govt_id_number, preferred_slot, notes,
                   pincode or None, email or None, doc_front_image, doc_back_image, live_photo, partner_cat or None,
+                  aadhaar_num or None, aadhaar_front, aadhaar_back, pan_num or None, pan_front,
                   scan_res.get('ocrStatus'), scan_res.get('detectedType'), scan_res.get('detectedNumber'), scan_res.get('note'), now))
             row = cursor.fetchone()
             req_id = (dict_from_row(row).get('id') if (isinstance(row, dict) or hasattr(row, 'keys')) else row[0]) if row else None
 
             # Update user profile verification status & consented partner onboarding fields
-            doc_type_norm = 'aadhaar' if 'aadhaar' in govt_id_type.lower() else ('pan' if 'pan' in govt_id_type.lower() else 'voter_id')
+            doc_type_norm = 'aadhaar' if ('aadhaar' in govt_id_type.lower() or aadhaar_num) else 'pan'
             cursor.execute(f'''
                 UPDATE users
                 SET physical_verification_status = 'pending',
@@ -13405,6 +13568,11 @@ def request_helper_physical_verification():
                     partner_address = COALESCE(NULLIF({PH}, ''), partner_address),
                     partner_pincode = COALESCE(NULLIF({PH}, ''), partner_pincode),
                     partner_live_photo = COALESCE({PH}, partner_live_photo),
+                    aadhaar_number = COALESCE(NULLIF({PH}, ''), aadhaar_number),
+                    aadhaar_front_image = COALESCE({PH}, aadhaar_front_image),
+                    aadhaar_back_image = COALESCE({PH}, aadhaar_back_image),
+                    pan_number = COALESCE(NULLIF({PH}, ''), pan_number),
+                    pan_front_image = COALESCE({PH}, pan_front_image),
                     kyc_document_type = COALESCE(NULLIF(kyc_document_type, ''), {PH}),
                     kyc_document_number = COALESCE(NULLIF(kyc_document_number, ''), {PH}),
                     kyc_document_image = COALESCE({PH}, kyc_document_image),
@@ -13413,7 +13581,8 @@ def request_helper_physical_verification():
                     kyc_status = CASE WHEN kyc_status IN ('approved', 'verified') THEN kyc_status ELSE 'pending' END
                 WHERE id = {PH}
             ''', (now, partner_cat, partner_sub, address, pincode, live_photo,
-                  doc_type_norm, govt_id_number, doc_front_image, doc_back_image, live_photo, uid))
+                  aadhaar_num, aadhaar_front, aadhaar_back, pan_num, pan_front,
+                  doc_type_norm, (aadhaar_num or govt_id_number), (aadhaar_front or doc_front_image), (aadhaar_back or doc_back_image), live_photo, uid))
 
             # Confirmation notification to helper (savepoint-protected, valid FK)
             _safe_insert_verification_notif(
@@ -14669,12 +14838,11 @@ def google_login():
                             terms_at = reg_terms_at or joined_at
                             # DOB already validated as 18+ if supplied
                             dob_value = validated_reg_dob
-                            # Check phone uniqueness if a phone number was provided
+                            # Enforce single-account-per-phone rule (prevent duplicate accounts via Google)
                             if reg_phone:
-                                cursor.execute(f'SELECT id FROM users WHERE phone = {PH}', (reg_phone,))
-                                if cursor.fetchone():
-                                    # Phone in use — register without phone; user can add it later via profile
-                                    reg_phone = None
+                                ok_dup, dup_msg = _check_identity_duplicates(cursor, None, phone=reg_phone)
+                                if not ok_dup:
+                                    return jsonify({'success': False, 'message': dup_msg}), 409
                             try:
                                 _ensure_terms_columns()
                             except Exception:

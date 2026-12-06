@@ -33,12 +33,13 @@ class _PartnerHomeRepairOnboardingScreenState
   late final TextEditingController _emailCtrl;
   late final TextEditingController _addressCtrl;
   late final TextEditingController _pincodeCtrl;
-  final _idNumberCtrl = TextEditingController();
+  final _aadhaarCtrl = TextEditingController();
+  final _panCtrl = TextEditingController();
   final _notesCtrl = TextEditingController();
 
-  String _idDocType = 'Aadhaar Card';
-  CapturedImageResult? _docFront;
-  CapturedImageResult? _docBack;
+  CapturedImageResult? _aadhaarFront;
+  CapturedImageResult? _aadhaarBack;
+  CapturedImageResult? _panFront;
   CapturedImageResult? _livePhoto;
   bool _photoConfirmed = false;
   bool _declarationAccepted = false;
@@ -74,7 +75,8 @@ class _PartnerHomeRepairOnboardingScreenState
     _emailCtrl.dispose();
     _addressCtrl.dispose();
     _pincodeCtrl.dispose();
-    _idNumberCtrl.dispose();
+    _aadhaarCtrl.dispose();
+    _panCtrl.dispose();
     _notesCtrl.dispose();
     super.dispose();
   }
@@ -89,8 +91,13 @@ class _PartnerHomeRepairOnboardingScreenState
     }
   }
 
-  Future<bool> _verifyFrontDocumentScan({bool showFeedback = true}) async {
-    final fmtErr = validateGovernmentIdNumber(_idDocType, _idNumberCtrl.text);
+  Future<bool> _verifyDocScan({
+    required String docType,
+    required TextEditingController ctrl,
+    required CapturedImageResult? img,
+    bool showFeedback = true,
+  }) async {
+    final fmtErr = validateGovernmentIdNumber(docType, ctrl.text);
     if (fmtErr != null) {
       if (mounted) {
         setState(() {
@@ -105,16 +112,16 @@ class _PartnerHomeRepairOnboardingScreenState
       }
       return false;
     }
-    if (_docFront == null) return true;
+    if (img == null) return true;
     setState(() {
       _scanningDoc = true;
       _scanMismatch = false;
-      _scanStatusMessage = 'Scanning uploaded $_idDocType image…';
+      _scanStatusMessage = 'Scanning uploaded $docType image…';
     });
     final res = await PartnerApiService.scanVerifyDocument(
-      docType: _idDocType,
-      docNumber: _idNumberCtrl.text.trim().toUpperCase(),
-      docImage: _docFront!.dataUri,
+      docType: docType,
+      docNumber: ctrl.text.trim().toUpperCase(),
+      docImage: img.dataUri,
     );
     if (!mounted) return false;
     final ok = res['ok'] != false;
@@ -123,10 +130,10 @@ class _PartnerHomeRepairOnboardingScreenState
       _scanningDoc = false;
       _scanMismatch = !ok;
       _scanStatusMessage = ok
-          ? (msg.isNotEmpty ? msg : 'Document image & ID number verified')
+          ? (msg.isNotEmpty ? msg : '$docType image & number verified')
           : (msg.isNotEmpty
               ? msg
-              : 'Uploaded document does not match selected $_idDocType or entered number');
+              : 'Uploaded document does not match $docType or entered number');
     });
     if (!ok && showFeedback) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -142,19 +149,19 @@ class _PartnerHomeRepairOnboardingScreenState
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
-    if (_docFront == null) {
+    if (_aadhaarFront == null || _aadhaarBack == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Please upload the front photo of your identity document.'),
+          content: Text('Please upload both Front and Back photos of your Aadhaar Card.'),
           backgroundColor: OnboardingPalette.danger,
         ),
       );
       return;
     }
-    if (_idDocType != 'PAN Card' && _docBack == null) {
+    if (_panFront == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Please upload the back photo of your identity document.'),
+          content: Text('Please upload the Front photo of your PAN Card.'),
           backgroundColor: OnboardingPalette.danger,
         ),
       );
@@ -179,17 +186,31 @@ class _PartnerHomeRepairOnboardingScreenState
       return;
     }
 
-    final scanOk = await _verifyFrontDocumentScan(showFeedback: true);
-    if (!scanOk || !mounted) return;
+    final aadhaarOk = await _verifyDocScan(
+      docType: 'Aadhaar Card',
+      ctrl: _aadhaarCtrl,
+      img: _aadhaarFront,
+      showFeedback: true,
+    );
+    if (!aadhaarOk || !mounted) return;
+    final panOk = await _verifyDocScan(
+      docType: 'PAN Card',
+      ctrl: _panCtrl,
+      img: _panFront,
+      showFeedback: true,
+    );
+    if (!panOk || !mounted) return;
 
     setState(() => _submitting = true);
     showPartnerAnimatedLoading(
       context,
       title: 'Submitting Verification Request…',
-      subtitle: 'Sending your profile, ID & live photo to Workmate4u Admin',
+      subtitle: 'Sending your profile, Aadhaar, PAN & live photo to Workmate4u Admin',
     );
 
     try {
+      final aadhaarVal = _aadhaarCtrl.text.trim().replaceAll(RegExp(r'\s+'), '');
+      final panVal = _panCtrl.text.trim().toUpperCase().replaceAll(RegExp(r'\s+'), '');
       await PartnerApiService.submitHomeRepairOnboarding(
         partnerCategory: widget.partnerCategory,
         serviceType: widget.serviceOption.label,
@@ -201,12 +222,17 @@ class _PartnerHomeRepairOnboardingScreenState
         email: _emailCtrl.text.trim(),
         address: _addressCtrl.text.trim(),
         pincode: _pincodeCtrl.text.trim(),
-        govtIdType: _idDocType,
-        govtIdNumber: _idNumberCtrl.text.trim().toUpperCase(),
-        docFrontPath: _docFront!.path,
-        docBackPath: _docBack?.path,
-        docFrontImage: _docFront!.dataUri,
-        docBackImage: _docBack?.dataUri,
+        govtIdType: 'Aadhaar + PAN',
+        govtIdNumber: 'AADHAAR:$aadhaarVal | PAN:$panVal',
+        aadhaarNumber: aadhaarVal,
+        aadhaarFrontImage: _aadhaarFront!.dataUri,
+        aadhaarBackImage: _aadhaarBack!.dataUri,
+        panNumber: panVal,
+        panFrontImage: _panFront!.dataUri,
+        docFrontPath: _aadhaarFront!.path,
+        docBackPath: _aadhaarBack!.path,
+        docFrontImage: _aadhaarFront!.dataUri,
+        docBackImage: _aadhaarBack!.dataUri,
         livePhoto: _livePhoto!.dataUri,
         notes: _notesCtrl.text.trim().isNotEmpty ? _notesCtrl.text.trim() : null,
       );
@@ -406,91 +432,106 @@ class _PartnerHomeRepairOnboardingScreenState
                       const SizedBox(height: 14),
 
                       OnboardingCollapsibleCard(
-                        title: '2. Identity Document & Scan Check',
-                        subtitle: '$_idDocType — OCR format & image verification',
+                        title: '2. Identity Documents (Aadhaar & PAN)',
+                        subtitle: 'Mandatory Aadhaar + PAN — OCR format & scan check',
                         icon: Icons.badge_outlined,
-                        badgeText: _docFront != null && !_scanMismatch
+                        badgeText: _aadhaarFront != null &&
+                                _aadhaarBack != null &&
+                                _panFront != null &&
+                                !_scanMismatch
                             ? 'Uploaded'
                             : 'Required',
-                        badgeOk: _docFront != null && !_scanMismatch,
+                        badgeOk: _aadhaarFront != null &&
+                            _aadhaarBack != null &&
+                            _panFront != null &&
+                            !_scanMismatch,
                         initiallyExpanded: true,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            DropdownButtonFormField<String>(
-                              initialValue: _idDocType,
-                              decoration: const InputDecoration(
-                                labelText: 'Government ID Type',
-                              ),
-                              items: const [
-                                DropdownMenuItem(
-                                    value: 'Aadhaar Card',
-                                    child: Text('Aadhaar Card')),
-                                DropdownMenuItem(
-                                    value: 'PAN Card', child: Text('PAN Card')),
-                                DropdownMenuItem(
-                                    value: 'Voter ID', child: Text('Voter ID')),
-                              ],
-                              onChanged: (v) => setState(() {
-                                _idDocType = v ?? 'Aadhaar Card';
-                                _docFront = null;
-                                _docBack = null;
-                                _scanMismatch = false;
-                                _scanStatusMessage = null;
-                              }),
-                            ),
-                            const SizedBox(height: 12),
                             TextFormField(
-                              controller: _idNumberCtrl,
-                              textCapitalization: TextCapitalization.characters,
-                              maxLength: _idDocType == 'PAN Card'
-                                  ? 10
-                                  : (_idDocType == 'Aadhaar Card' ? 12 : 12),
-                              decoration: InputDecoration(
-                                labelText: '$_idDocType Number *',
+                              controller: _aadhaarCtrl,
+                              keyboardType: TextInputType.number,
+                              maxLength: 12,
+                              decoration: const InputDecoration(
+                                labelText: 'Aadhaar Number (12 digits) *',
                                 counterText: '',
-                                helperText: _idDocType == 'PAN Card'
-                                    ? 'Format: 5 letters + 4 digits + 1 letter (e.g. ABCDE1234F)'
-                                    : _idDocType == 'Aadhaar Card'
-                                        ? 'Format: 12 digits UIDAI Aadhaar number'
-                                        : 'Format: 3 letters + 7 digits (e.g. ABC1234567)',
+                                helperText: 'Format: 12 digits UIDAI Aadhaar number',
                               ),
                               validator: (v) =>
-                                  validateGovernmentIdNumber(_idDocType, v),
+                                  validateGovernmentIdNumber('Aadhaar Card', v),
                             ),
                             const SizedBox(height: 12),
                             _IdUploadRow(
-                              label: 'Upload $_idDocType Front *',
-                              uploaded: _docFront != null,
+                              label: 'Upload Aadhaar Front *',
+                              uploaded: _aadhaarFront != null,
                               onTap: () async {
                                 final res = await captureDocumentPhoto(context,
-                                    title: '$_idDocType Front');
+                                    title: 'Aadhaar Card Front');
                                 if (res != null && mounted) {
                                   setState(() {
-                                    _docFront = res;
+                                    _aadhaarFront = res;
                                     _scanStatusMessage = null;
                                     _scanMismatch = false;
                                   });
-                                  await _verifyFrontDocumentScan(
-                                      showFeedback: true);
+                                  await _verifyDocScan(
+                                    docType: 'Aadhaar Card',
+                                    ctrl: _aadhaarCtrl,
+                                    img: _aadhaarFront,
+                                    showFeedback: true,
+                                  );
                                 }
                               },
                             ),
-                            if (_idDocType != 'PAN Card') ...[
-                              const SizedBox(height: 10),
-                              _IdUploadRow(
-                                label: 'Upload $_idDocType Back *',
-                                uploaded: _docBack != null,
-                                onTap: () async {
-                                  final res = await captureDocumentPhoto(
-                                      context,
-                                      title: '$_idDocType Back');
-                                  if (res != null && mounted) {
-                                    setState(() => _docBack = res);
-                                  }
-                                },
+                            const SizedBox(height: 10),
+                            _IdUploadRow(
+                              label: 'Upload Aadhaar Back *',
+                              uploaded: _aadhaarBack != null,
+                              onTap: () async {
+                                final res = await captureDocumentPhoto(
+                                    context,
+                                    title: 'Aadhaar Card Back');
+                                if (res != null && mounted) {
+                                  setState(() => _aadhaarBack = res);
+                                }
+                              },
+                            ),
+                            const SizedBox(height: 16),
+                            TextFormField(
+                              controller: _panCtrl,
+                              textCapitalization: TextCapitalization.characters,
+                              maxLength: 10,
+                              decoration: const InputDecoration(
+                                labelText: 'PAN Card Number (10 chars) *',
+                                counterText: '',
+                                helperText:
+                                    'Format: 5 letters + 4 digits + 1 letter (e.g. ABCDE1234F)',
                               ),
-                            ],
+                              validator: (v) =>
+                                  validateGovernmentIdNumber('PAN Card', v),
+                            ),
+                            const SizedBox(height: 12),
+                            _IdUploadRow(
+                              label: 'Upload PAN Card Front *',
+                              uploaded: _panFront != null,
+                              onTap: () async {
+                                final res = await captureDocumentPhoto(context,
+                                    title: 'PAN Card Front');
+                                if (res != null && mounted) {
+                                  setState(() {
+                                    _panFront = res;
+                                    _scanStatusMessage = null;
+                                    _scanMismatch = false;
+                                  });
+                                  await _verifyDocScan(
+                                    docType: 'PAN Card',
+                                    ctrl: _panCtrl,
+                                    img: _panFront,
+                                    showFeedback: true,
+                                  );
+                                }
+                              },
+                            ),
                             if (_scanningDoc || _scanStatusMessage != null) ...[
                               const SizedBox(height: 10),
                               Container(

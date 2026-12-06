@@ -112,11 +112,11 @@ def _skill_matches_verified(required_slug: str, verified_slugs: set) -> bool:
 def _parse_dt_utc(val):
     if not val:
         return None
-    if isinstance(val, datetime):
-        return val if val.tzinfo else val.replace(tzinfo=timezone.utc)
+    if isinstance(val, datetime.datetime):
+        return val if val.tzinfo else val.replace(tzinfo=datetime.timezone.utc)
     try:
-        dt = datetime.fromisoformat(str(val).replace('Z', '+00:00'))
-        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        dt = datetime.datetime.fromisoformat(str(val).replace('Z', '+00:00'))
+        return dt if dt.tzinfo else dt.replace(tzinfo=datetime.timezone.utc)
     except Exception:
         return None
 
@@ -125,8 +125,8 @@ def enforce_partner_verification_24h_timeout(user_id=None):
     """Auto-reject pending Partner verification requests older than 24 hours without admin action."""
     s = _srv()
     PH = s.PH
-    now = datetime.now(timezone.utc)
-    cutoff = now - timedelta(hours=24)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cutoff = now - datetime.timedelta(hours=24)
     auto_reason = (
         'Verification automatically rejected: admin did not take action within 24 hours. '
         'Please tap Resubmit and sign in again.'
@@ -575,48 +575,87 @@ def _submit_home_repair_onboarding():
     email = (data.get('email') or '').strip()
     address = (data.get('address') or '').strip()
     pincode = (data.get('pincode') or '').strip()
-    govt_id_type = (data.get('govtIdType') or 'Aadhaar Card').strip()
-    govt_id_number = (data.get('govtIdNumber') or '').strip().upper()
-    doc_front = data.get('docFrontImage')
-    doc_back = data.get('docBackImage')
+    govt_id_type = (data.get('govtIdType') or 'Aadhaar & PAN').strip()
+    aadhaar_num = (data.get('aadhaarNumber') or (data.get('govtIdNumber') if 'aadhaar' in govt_id_type.lower() else '') or '').strip().upper()
+    pan_num = (data.get('panNumber') or (data.get('govtIdNumber') if 'pan' in govt_id_type.lower() else '') or '').strip().upper()
+    aadhaar_front = data.get('aadhaarFrontImage') or (data.get('docFrontImage') if 'aadhaar' in govt_id_type.lower() else None)
+    aadhaar_back = data.get('aadhaarBackImage') or (data.get('docBackImage') if 'aadhaar' in govt_id_type.lower() else None)
+    pan_front = data.get('panFrontImage') or (data.get('docFrontImage') if 'pan' in govt_id_type.lower() else None)
+    doc_front = aadhaar_front or data.get('docFrontImage')
+    doc_back = aadhaar_back or data.get('docBackImage')
     live_photo = data.get('livePhoto')
     notes = (data.get('notes') or '').strip()
 
-    if not name or not phone or not address or not service_type or not govt_id_number:
-        return jsonify({'success': False, 'message': 'Name, mobile number, address, service type, and identity document number are required.'}), 400
+    if 'voter' in govt_id_type.lower():
+        return jsonify({'success': False, 'message': 'Voter ID is removed. Both Aadhaar Card and PAN Card are mandatory for Partner onboarding.'}), 400
 
-    fmt_ok, govt_id_number, fmt_err = s._validate_gov_id_format(govt_id_type, govt_id_number)
-    if not fmt_ok:
-        return jsonify({'success': False, 'message': fmt_err}), 400
+    if not name or not phone or not address or not service_type:
+        return jsonify({'success': False, 'message': 'Name, mobile number, address, and service type are required.'}), 400
+    if not aadhaar_num or not pan_num:
+        return jsonify({'success': False, 'message': 'Both Aadhaar Card number and PAN Card number are mandatory for Partner onboarding.'}), 400
+    if not aadhaar_front or not aadhaar_back:
+        return jsonify({'success': False, 'message': 'Please upload both Front and Back images of your Aadhaar Card.'}), 400
+    if not pan_front:
+        return jsonify({'success': False, 'message': 'Please upload the Front image of your PAN Card.'}), 400
+
+    fmt_ok_a, aadhaar_num, fmt_err_a = s._validate_gov_id_format('aadhaar', aadhaar_num)
+    if not fmt_ok_a:
+        return jsonify({'success': False, 'message': fmt_err_a}), 400
+    fmt_ok_p, pan_num, fmt_err_p = s._validate_gov_id_format('pan', pan_num)
+    if not fmt_ok_p:
+        return jsonify({'success': False, 'message': fmt_err_p}), 400
+
+    govt_id_type = 'Aadhaar + PAN'
+    govt_id_number = f'AADHAAR:{aadhaar_num} | PAN:{pan_num}'
 
     if alt_phone and alt_phone == phone:
         return jsonify({'success': False, 'message': 'Alternative mobile number must be different from primary mobile number.'}), 400
 
-    scan_res = {'ocrStatus': 'no_image', 'detectedType': None, 'detectedNumber': None, 'note': ''}
-    if doc_front:
-        scan_res = s._scan_and_verify_document_image(doc_front, govt_id_type, govt_id_number)
-        if not scan_res['ok']:
-            return jsonify({'success': False, 'message': scan_res['note'], 'ocrStatus': scan_res['ocrStatus']}), 400
+    scan_a = s._scan_and_verify_document_image(aadhaar_front, 'aadhaar', aadhaar_num)
+    if not scan_a['ok']:
+        return jsonify({'success': False, 'message': scan_a['note'], 'ocrStatus': scan_a['ocrStatus']}), 400
+    scan_p = s._scan_and_verify_document_image(pan_front, 'pan', pan_num)
+    if not scan_p['ok']:
+        return jsonify({'success': False, 'message': scan_p['note'], 'ocrStatus': scan_p['ocrStatus']}), 400
+    ocr_notes = [x for x in (scan_a.get('note'), scan_p.get('note')) if x]
+    scan_res = {
+        'ocrStatus': scan_a.get('ocrStatus') or scan_p.get('ocrStatus') or 'checked',
+        'detectedType': 'aadhaar+pan',
+        'detectedNumber': f"{scan_a.get('detectedNumber') or ''}|{scan_p.get('detectedNumber') or ''}".strip('|'),
+        'note': ' ; '.join(ocr_notes),
+    }
 
     full_address = f'{address}, PIN {pincode}' if pincode and pincode not in address else address
     now_dt = datetime.datetime.now(datetime.timezone.utc)
     now = now_dt.isoformat()
 
     with s.get_db() as (cursor, conn):
+        ok_dup, dup_msg = s._check_identity_duplicates(
+            cursor, uid, phone=phone, aadhaar_number=aadhaar_num, pan_number=pan_num
+        )
+        if not ok_dup:
+            return jsonify({'success': False, 'message': dup_msg}), 409
+
         cursor.execute(
             f'''
             INSERT INTO physical_onboarding_requests
                 (user_id, user_name, address, primary_phone, alternative_phone, skills,
                  govt_id_type, govt_id_number, preferred_slot, notes, status,
-                 live_photo, email, pincode, doc_front_image, doc_back_image, partner_category,
+                 live_photo, email, pincode, doc_front_image, doc_back_image,
+                 aadhaar_number, aadhaar_front_image, aadhaar_back_image,
+                 pan_number, pan_front_image, partner_category,
                  ocr_status, ocr_detected_type, ocr_detected_number, ocr_flag_reason, created_at)
             VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'Flexible / In-person', {PH}, 'pending',
-                    {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
+                    {PH}, {PH}, {PH}, {PH}, {PH},
+                    {PH}, {PH}, {PH},
+                    {PH}, {PH}, {PH},
                     {PH}, {PH}, {PH}, {PH}, {PH})
             RETURNING id
             ''',
             (uid, name, full_address, phone, (alt_phone or None), service_type,
-             govt_id_type, govt_id_number, notes, live_photo, email, pincode, doc_front, doc_back, p_cat,
+             govt_id_type, govt_id_number, notes, live_photo, email, pincode, doc_front, doc_back,
+             aadhaar_num, aadhaar_front, aadhaar_back,
+             pan_num, pan_front, p_cat,
              scan_res.get('ocrStatus'), scan_res.get('detectedType'), scan_res.get('detectedNumber'), scan_res.get('note'), now_dt),
         )
         req_id = s.dict_from_row(cursor.fetchone())['id']
@@ -641,8 +680,7 @@ def _submit_home_repair_onboarding():
                 (uid, p_cat, service_slug, service_type, notes, now, now),
             )
 
-        # Also update user profile + KYC doc snapshot if not already verified
-        doc_type_norm = 'aadhaar' if 'aadhaar' in govt_id_type.lower() else ('pan' if 'pan' in govt_id_type.lower() else 'voter_id')
+        # Also update user profile + KYC doc snapshot
         cursor.execute(
             f'''UPDATE users
                 SET name = COALESCE(NULLIF({PH}, ''), name),
@@ -656,15 +694,21 @@ def _submit_home_repair_onboarding():
                     partner_pincode = {PH},
                     partner_live_photo = COALESCE({PH}, partner_live_photo),
                     physical_verification_status = 'pending',
-                    kyc_document_type = COALESCE(NULLIF(kyc_document_type, ''), {PH}),
-                    kyc_document_number = COALESCE(NULLIF(kyc_document_number, ''), {PH}),
+                    kyc_document_type = 'aadhaar',
+                    kyc_document_number = COALESCE(NULLIF({PH}, ''), kyc_document_number),
                     kyc_document_image = COALESCE({PH}, kyc_document_image),
                     kyc_document_image_back = COALESCE({PH}, kyc_document_image_back),
                     kyc_live_selfie = COALESCE({PH}, kyc_live_selfie),
+                    aadhaar_number = COALESCE(NULLIF({PH}, ''), aadhaar_number),
+                    aadhaar_front_image = COALESCE({PH}, aadhaar_front_image),
+                    aadhaar_back_image = COALESCE({PH}, aadhaar_back_image),
+                    pan_number = COALESCE(NULLIF({PH}, ''), pan_number),
+                    pan_front_image = COALESCE({PH}, pan_front_image),
                     kyc_status = CASE WHEN kyc_status IN ('approved', 'verified') THEN kyc_status ELSE 'pending' END
                 WHERE id = {PH}''',
             (name, phone, p_cat, service_slug, now, full_address, pincode, live_photo,
-             doc_type_norm, govt_id_number, doc_front, doc_back, live_photo, uid),
+             aadhaar_num, aadhaar_front, aadhaar_back, live_photo,
+             aadhaar_num, aadhaar_front, aadhaar_back, pan_num, pan_front, uid),
         )
         conn.commit()
 
@@ -734,14 +778,51 @@ def _submit_partner_vehicle_verification():
     address = (data.get('address') or '').strip()
     loc_consent = str(data.get('locationConsent', 'true')).lower() in ('true', '1', 'yes')
     notes = (data.get('notes') or '').strip()
+    aadhaar_num = (data.get('aadhaarNumber') or '').strip().upper()
+    pan_num = (data.get('panNumber') or '').strip().upper()
+    aadhaar_front = data.get('aadhaarFrontImage')
+    aadhaar_back = data.get('aadhaarBackImage')
+    pan_front = data.get('panFrontImage')
 
     if not dl_number or not rc_number:
         return jsonify({'success': False, 'message': 'Driving License number and Vehicle RC number are required.'}), 400
+
+    if aadhaar_num:
+        ok_a, aadhaar_num, err_a = s._validate_gov_id_format('aadhaar', aadhaar_num)
+        if not ok_a:
+            return jsonify({'success': False, 'message': err_a}), 400
+    if pan_num:
+        ok_p, pan_num, err_p = s._validate_gov_id_format('pan', pan_num)
+        if not ok_p:
+            return jsonify({'success': False, 'message': err_p}), 400
+    if aadhaar_front and aadhaar_num:
+        s_a = s._scan_and_verify_document_image(aadhaar_front, 'aadhaar', aadhaar_num)
+        if not s_a['ok']:
+            return jsonify({'success': False, 'message': s_a['note'], 'ocrStatus': s_a['ocrStatus']}), 400
+    if pan_front and pan_num:
+        s_p = s._scan_and_verify_document_image(pan_front, 'pan', pan_num)
+        if not s_p['ok']:
+            return jsonify({'success': False, 'message': s_p['note'], 'ocrStatus': s_p['ocrStatus']}), 400
 
     v_cat = normalize_vehicle_category(vehicle_type)
     now = _now_iso()
     uid = str(request.user_id)
     with s.get_db() as (cursor, conn):
+        cursor.execute(
+            f'SELECT kyc_status, aadhaar_number, pan_number FROM users WHERE id = {PH}',
+            (uid,),
+        )
+        urow = s.dict_from_row(cursor.fetchone()) or {}
+        has_both_on_file = bool(urow.get('aadhaar_number') and urow.get('pan_number'))
+        if not has_both_on_file:
+            if not aadhaar_num or not aadhaar_front or not aadhaar_back or not pan_num or not pan_front:
+                return jsonify({
+                    'success': False,
+                    'message': 'Both Aadhaar Card (number, front & back) and PAN Card (number & front) are mandatory for Partner onboarding.',
+                }), 400
+        ok_dup, dup_msg = s._check_identity_duplicates(cursor, uid, phone=phone, aadhaar_number=aadhaar_num, pan_number=pan_num)
+        if not ok_dup:
+            return jsonify({'success': False, 'message': dup_msg}), 409
         cursor.execute(
             f'''
             INSERT INTO partner_vehicles
@@ -749,10 +830,12 @@ def _submit_partner_vehicle_verification():
                  full_name, phone, email, address, live_photo, vehicle_reg_number, dl_expiry, rc_expiry,
                  insurance_number, insurance_expiry, insurance_image, puc_number, puc_expiry, puc_image,
                  permit_number, permit_image, fitness_number, fitness_image, location_consent,
+                 aadhaar_number, aadhaar_front_image, aadhaar_back_image, pan_number, pan_front_image,
                  notes, status, created_at, updated_at)
             VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
                     {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
                     {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
+                    {PH}, {PH}, {PH}, {PH}, {PH},
                     {PH}, {PH}, {PH}, {PH}, {PH},
                     {PH}, 'pending', {PH}, {PH})
             RETURNING id
@@ -761,6 +844,7 @@ def _submit_partner_vehicle_verification():
              full_name, phone, email, address, live_photo, vehicle_reg, dl_expiry, rc_expiry,
              insurance_number, insurance_expiry, insurance_image, puc_number, puc_expiry, puc_image,
              permit_number, permit_image, fitness_number, fitness_image, loc_consent,
+             aadhaar_num or None, aadhaar_front, aadhaar_back, pan_num or None, pan_front,
              notes, now, now),
         )
         req_id = s.dict_from_row(cursor.fetchone())['id']
@@ -790,9 +874,17 @@ def _submit_partner_vehicle_verification():
                     partner_onboarding_notes = NULL,
                     location_tracking_consent = CASE WHEN {PH} THEN TRUE ELSE COALESCE(location_tracking_consent, FALSE) END,
                     partner_address = COALESCE(NULLIF({PH}, ''), partner_address),
-                    partner_live_photo = COALESCE({PH}, partner_live_photo)
+                    partner_live_photo = COALESCE({PH}, partner_live_photo),
+                    aadhaar_number = COALESCE(NULLIF({PH}, ''), aadhaar_number),
+                    aadhaar_front_image = COALESCE({PH}, aadhaar_front_image),
+                    aadhaar_back_image = COALESCE({PH}, aadhaar_back_image),
+                    pan_number = COALESCE(NULLIF({PH}, ''), pan_number),
+                    pan_front_image = COALESCE({PH}, pan_front_image),
+                    kyc_live_selfie = COALESCE({PH}, kyc_live_selfie),
+                    kyc_status = CASE WHEN kyc_status IN ('approved', 'verified') THEN kyc_status ELSE 'pending' END
                 WHERE id = {PH}''',
-            (v_cat, now, loc_consent, address, live_photo, uid),
+            (v_cat, now, loc_consent, address, live_photo,
+             aadhaar_num, aadhaar_front, aadhaar_back, pan_num, pan_front, live_photo, uid),
         )
         conn.commit()
 
@@ -1149,7 +1241,32 @@ def _create_or_update_store():
     full_address = f'{address}, PIN {pincode}' if pincode and pincode not in address else address
     now = _now_iso()
     uid = str(request.user_id)
+    aadhaar_num = (data.get('aadhaarNumber') or '').strip().upper()
+    pan_num = (data.get('panNumber') or '').strip().upper()
+    aadhaar_front = data.get('aadhaarFrontImage')
+    aadhaar_back = data.get('aadhaarBackImage')
+    pan_front = data.get('panFrontImage')
+    if aadhaar_num:
+        ok_a, aadhaar_num, err_a = s._validate_gov_id_format('aadhaar', aadhaar_num)
+        if not ok_a:
+            return jsonify({'success': False, 'message': err_a}), 400
+        if aadhaar_front:
+            sa = s._scan_and_verify_document_image(aadhaar_front, 'aadhaar', aadhaar_num)
+            if not sa['ok']:
+                return jsonify({'success': False, 'message': sa['note'], 'ocrStatus': sa['ocrStatus']}), 400
+    if pan_num:
+        ok_p, pan_num, err_p = s._validate_gov_id_format('pan', pan_num)
+        if not ok_p:
+            return jsonify({'success': False, 'message': err_p}), 400
+        if pan_front:
+            sp = s._scan_and_verify_document_image(pan_front, 'pan', pan_num)
+            if not sp['ok']:
+                return jsonify({'success': False, 'message': sp['note'], 'ocrStatus': sp['ocrStatus']}), 400
+
     with s.get_db() as (cursor, conn):
+        ok_dup, dup_msg = s._check_identity_duplicates(cursor, uid, aadhaar_number=aadhaar_num, pan_number=pan_num)
+        if not ok_dup:
+            return jsonify({'success': False, 'message': dup_msg}), 409
         cursor.execute(
             f'''
             INSERT INTO partner_stores
@@ -1194,9 +1311,15 @@ def _create_or_update_store():
                     partner_onboarding_notes = NULL,
                     partner_address = COALESCE(NULLIF({PH}, ''), partner_address),
                     partner_pincode = COALESCE(NULLIF({PH}, ''), partner_pincode),
-                    partner_live_photo = COALESCE({PH}, partner_live_photo)
+                    partner_live_photo = COALESCE({PH}, partner_live_photo),
+                    aadhaar_number = COALESCE(NULLIF({PH}, ''), aadhaar_number),
+                    aadhaar_front_image = COALESCE({PH}, aadhaar_front_image),
+                    aadhaar_back_image = COALESCE({PH}, aadhaar_back_image),
+                    pan_number = COALESCE(NULLIF({PH}, ''), pan_number),
+                    pan_front_image = COALESCE({PH}, pan_front_image)
                 WHERE id = {PH}''',
-            (category, now, full_address, pincode, store_owner_photo, uid),
+            (category, now, full_address, pincode, store_owner_photo,
+             aadhaar_num or None, aadhaar_front, aadhaar_back, pan_num or None, pan_front, uid),
         )
         conn.commit()
     return jsonify({'success': True, 'store': store, 'productsCount': len(saved_products)}), 201

@@ -136,8 +136,10 @@ class WalletProvider extends ChangeNotifier {
     try {
       // Send amount as integer rupees. The backend converts to paise internally
       // and returns the Razorpay order with 'amount' in paise.
-      final data = await ApiService.post('/payments/wallet-topup-order',
-          body: {'amount': amountRupees.toInt()});
+      final data = await ApiService.post('/payments/wallet-topup-order', body: {
+        'amount': amountRupees.toInt(),
+        'role': _activeRole,
+      });
       if (data is Map && data['success'] == false) {
         _error = data['message']?.toString() ?? 'Failed to create order';
         notifyListeners();
@@ -170,6 +172,7 @@ class WalletProvider extends ChangeNotifier {
         'orderId': orderId,
         'signature': signature,
         'amount': _pendingTopUpAmountPaise,
+        'role': _activeRole,
       };
       final result = await ApiService.post('/payments/wallet-topup-verify',
           body: body);

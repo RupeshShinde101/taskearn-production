@@ -6,6 +6,7 @@ import 'package:razorpay_flutter/razorpay_flutter.dart';
 import '../../core/services/partner_api_service.dart';
 import '../../providers/auth_provider.dart';
 import '../../theme/app_theme.dart';
+import '../partner/onboarding/partner_onboarding_helpers.dart';
 
 /// Poster flow for ordering from verified Partner Stores strictly within 5 km:
 /// 1. Enter delivery address & detect GPS
@@ -32,6 +33,8 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
 
   bool _loadingCatalog = false;
   List<Map<String, dynamic>> _catalog = [];
+  String _catalogSearch = '';
+  String _selectedCatalogCategory = 'All';
   final Map<int, int> _cartQty = {};
   Map<String, dynamic>? _quote;
   bool _quoting = false;
@@ -103,6 +106,8 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
       _loadingCatalog = true;
       _cartQty.clear();
       _quote = null;
+      _catalogSearch = '';
+      _selectedCatalogCategory = 'All';
     });
     try {
       final res = await PartnerApiService.getPosterStoreCatalog(store['id'] as int);
@@ -116,6 +121,17 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
     } catch (e) {
       if (mounted) setState(() => _loadingCatalog = false);
     }
+  }
+
+  void _setQty(int pid, int nextQty) {
+    setState(() {
+      if (nextQty <= 0) {
+        _cartQty.remove(pid);
+      } else {
+        _cartQty[pid] = nextQty;
+      }
+    });
+    _refreshQuote();
   }
 
   List<Map<String, dynamic>> get _cartPayload => _cartQty.entries
@@ -329,23 +345,95 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
       itemCount: _stores.length,
       itemBuilder: (_, i) {
         final s = _stores[i];
+        final isTopRanked = i == 0;
+        final catLabel =
+            formatPartnerSubcategoryLabel(s['category']?.toString());
+        final rel = (s['reliability_score'] as num?)?.round() ?? 90;
+        final rat = (s['rating'] as num?)?.toDouble() ?? 4.8;
         return Card(
           margin: const EdgeInsets.only(bottom: 12),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          child: ListTile(
-            leading: const CircleAvatar(
-              backgroundColor: Color(0xFFDBEAFE),
-              child: Icon(Icons.storefront_rounded, color: AppColors.primary),
-            ),
-            title: Text(
-              s['store_name'].toString(),
-              style: const TextStyle(fontWeight: FontWeight.w800),
-            ),
-            subtitle: Text(
-              '${s['distanceKm']} km away • Reliability ${s['reliability_score']}/100 • ★ ${s['rating']}',
-            ),
-            trailing: const Icon(Icons.chevron_right),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
             onTap: () => _selectStore(s),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                children: [
+                  Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFDBEAFE),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(Icons.storefront_rounded,
+                        color: AppColors.primary, size: 26),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                s['store_name'].toString(),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w800, fontSize: 15),
+                              ),
+                            ),
+                            if (isTopRanked) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFEF3C7),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: const Text(
+                                  '#1 Top Ranked',
+                                  style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF92400E)),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '$catLabel • ${s['distanceKm']} km away',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF475569),
+                              fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '★ ${rat.toStringAsFixed(1)} • Reliability $rel/100 • Tap to view catalog',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 11.5, color: Color(0xFF2563EB)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  const Icon(Icons.chevron_right_rounded,
+                      color: Color(0xFF64748B)),
+                ],
+              ),
+            ),
           ),
         );
       },
@@ -359,48 +447,245 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
     if (_catalog.isEmpty) {
       return const Center(child: Text('This store has not listed items yet.'));
     }
-    return ListView.builder(
-      padding: const EdgeInsets.all(16),
-      itemCount: _catalog.length,
-      itemBuilder: (_, i) {
-        final p = _catalog[i];
-        final pid = p['id'] as int;
-        final qty = _cartQty[pid] ?? 0;
-        return Card(
-          margin: const EdgeInsets.only(bottom: 10),
-          child: ListTile(
-            title: Text(p['name'].toString(), style: const TextStyle(fontWeight: FontWeight.w700)),
-            subtitle: Text('${p['unit']} • ₹${p['price']}'),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (qty > 0)
-                  IconButton(
-                    icon: const Icon(Icons.remove_circle_outline),
-                    onPressed: () {
-                      setState(() {
-                        if (qty <= 1) {
-                          _cartQty.remove(pid);
-                        } else {
-                          _cartQty[pid] = qty - 1;
-                        }
-                      });
-                      _refreshQuote();
-                    },
-                  ),
-                if (qty > 0) Text('$qty', style: const TextStyle(fontWeight: FontWeight.w800)),
-                IconButton(
-                  icon: const Icon(Icons.add_circle_outline, color: AppColors.primary),
-                  onPressed: () {
-                    setState(() => _cartQty[pid] = qty + 1);
-                    _refreshQuote();
-                  },
-                ),
-              ],
+
+    final storeCategory =
+        _selectedStore?['category']?.toString() ?? widget.category;
+    final storeName =
+        _selectedStore?['store_name']?.toString() ?? 'Partner Store';
+
+    final categories = <String>{'All'};
+    for (final p in _catalog) {
+      categories.add(storeProductCategoryLabel(p, storeCategory));
+    }
+    final activeCat = categories.contains(_selectedCatalogCategory)
+        ? _selectedCatalogCategory
+        : 'All';
+
+    final query = _catalogSearch.trim().toLowerCase();
+    final filtered = _catalog.where((p) {
+      final matchesCat = activeCat == 'All' ||
+          storeProductCategoryLabel(p, storeCategory) == activeCat;
+      final matchesQuery = query.isEmpty ||
+          p['name'].toString().toLowerCase().contains(query) ||
+          (p['unit'] ?? '').toString().toLowerCase().contains(query);
+      return matchesCat && matchesQuery;
+    }).toList();
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+          child: TextField(
+            onChanged: (v) => setState(() => _catalogSearch = v),
+            decoration: InputDecoration(
+              hintText: 'Search items in $storeName...',
+              prefixIcon: const Icon(Icons.search_rounded, size: 20),
+              filled: true,
+              fillColor: Colors.white,
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(vertical: 11),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+              ),
             ),
           ),
-        );
-      },
+        ),
+        if (categories.length > 2)
+          SizedBox(
+            height: 40,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              children: categories.map((cat) {
+                final selected = cat == activeCat;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(
+                      cat,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color:
+                            selected ? Colors.white : const Color(0xFF1E293B),
+                      ),
+                    ),
+                    selected: selected,
+                    selectedColor: AppColors.primary,
+                    backgroundColor: Colors.white,
+                    onSelected: (_) =>
+                        setState(() => _selectedCatalogCategory = cat),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        Expanded(
+          child: filtered.isEmpty
+              ? const Center(
+                  child: Text(
+                    'No matching items found in this store.',
+                    style: TextStyle(color: Color(0xFF64748B)),
+                  ),
+                )
+              : GridView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    mainAxisSpacing: 10,
+                    crossAxisSpacing: 10,
+                    childAspectRatio: 0.76,
+                  ),
+                  itemCount: filtered.length,
+                  itemBuilder: (_, i) {
+                    final p = filtered[i];
+                    final pid = int.tryParse(p['id'].toString()) ?? i;
+                    final qty = _cartQty[pid] ?? 0;
+                    final inStock = p['in_stock'] != false;
+                    return Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: qty > 0
+                              ? AppColors.primary
+                              : const Color(0xFFE2E8F0),
+                          width: qty > 0 ? 1.6 : 1.0,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Center(
+                            child: StoreProductThumbnail(
+                              storeCategory: storeCategory,
+                              item: p,
+                              size: 74,
+                              borderRadius: 12,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            p['name'].toString(),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF0F172A),
+                              height: 1.2,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${p['unit'] ?? '1 pc'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: Color(0xFF64748B),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const Spacer(),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                '₹${p['price']}',
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w900,
+                                  color: Color(0xFF0F172A),
+                                ),
+                              ),
+                              if (!inStock)
+                                const Text(
+                                  'Out',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFFB91C1C),
+                                  ),
+                                )
+                              else if (qty == 0)
+                                InkWell(
+                                  onTap: () => _setQty(pid, 1),
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 5),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.primary,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Text(
+                                      '+ ADD',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              else
+                                Container(
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFEFF6FF),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border:
+                                        Border.all(color: AppColors.primary),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      InkWell(
+                                        onTap: () => _setQty(pid, qty - 1),
+                                        child: const Padding(
+                                          padding: EdgeInsets.symmetric(
+                                              horizontal: 6, vertical: 4),
+                                          child: Icon(Icons.remove,
+                                              size: 14,
+                                              color: AppColors.primary),
+                                        ),
+                                      ),
+                                      Text(
+                                        '$qty',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w800,
+                                          color: AppColors.primary,
+                                        ),
+                                      ),
+                                      InkWell(
+                                        onTap: () => _setQty(pid, qty + 1),
+                                        child: const Padding(
+                                          padding: EdgeInsets.symmetric(
+                                              horizontal: 6, vertical: 4),
+                                          child: Icon(Icons.add,
+                                              size: 14,
+                                              color: AppColors.primary),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
     );
   }
 
@@ -408,7 +693,7 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
     final q = _quote!;
     return SafeArea(
       child: Container(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(14),
         decoration: const BoxDecoration(
           color: Colors.white,
           boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 10)],
@@ -417,10 +702,24 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('Items: ₹${q['itemsAmount']}  •  Delivery: ₹${q['deliveryFee']}  •  Fee: ₹${q['posterPlatformFee']}'),
-                if (_quoting) const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                Expanded(
+                  child: Text(
+                    'Items: ₹${q['itemsAmount']} • Delivery: ₹${q['deliveryFee']} • Fee: ₹${q['posterPlatformFee']}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                if (_quoting)
+                  const Padding(
+                    padding: EdgeInsets.only(left: 8),
+                    child: SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2)),
+                  ),
               ],
             ),
             const SizedBox(height: 8),
@@ -429,7 +728,10 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                 Expanded(
                   child: OutlinedButton(
                     onPressed: _checkingOut ? null : _payWithWallet,
-                    child: Text('Wallet (₹${q['totalPaid']})'),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text('Wallet (₹${q['totalPaid']})', maxLines: 1),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -437,7 +739,11 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                   flex: 2,
                   child: ElevatedButton(
                     onPressed: _checkingOut ? null : _payWithRazorpay,
-                    child: Text('Pay ₹${q['totalPaid']} (Razorpay)'),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text('Pay ₹${q['totalPaid']} (Razorpay)',
+                          maxLines: 1),
+                    ),
                   ),
                 ),
               ],

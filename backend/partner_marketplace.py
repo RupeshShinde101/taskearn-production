@@ -24,6 +24,59 @@ VEHICLE_CATEGORIES_SET = {
     'delivery', 'grocery', 'groceries', 'shopping', 'moving', 'moving_packing', 'driving'
 }
 
+VEHICLE_TASK_CATEGORY_ALIASES = {
+    'grocery': 'grocery',
+    'groceries': 'grocery',
+    'grocery_and_shopping': 'grocery',
+    'grocery_shopping': 'grocery',
+    'kirana': 'grocery',
+    'vegetables': 'grocery',
+    'vegetable_shop': 'grocery',
+    'fruits': 'grocery',
+    'dairy': 'grocery',
+    'shopping': 'shopping',
+    'shopping_and_errands': 'shopping',
+    'shopping_errands': 'shopping',
+    'errands': 'shopping',
+    'delivery': 'delivery',
+    'delivery_and_pickup': 'delivery',
+    'delivery_pickup': 'delivery',
+    'pickup_and_delivery': 'delivery',
+    'pickup': 'delivery',
+    'courier': 'delivery',
+    'parcel': 'delivery',
+    'moving': 'moving_packing',
+    'moving_packing': 'moving_packing',
+    'moving_and_packing': 'moving_packing',
+    'moving_packaging': 'moving_packing',
+    'moving_and_packaging': 'moving_packing',
+    'packers_and_movers': 'moving_packing',
+    'shifting': 'moving_packing',
+    'driving': 'driving',
+    'driver': 'driving',
+    'ride': 'driving',
+}
+
+
+def resolve_canonical_task_category(task_category: str, task_title: str = '', task_desc: str = '') -> str:
+    """Resolve raw task category (e.g. 'Grocery & Shopping', 'Delivery & Pickup') into a canonical gate slug."""
+    slug = normalize_skill_slug(task_category or 'other')
+    if slug in VEHICLE_TASK_CATEGORY_ALIASES:
+        return VEHICLE_TASK_CATEGORY_ALIASES[slug]
+    if slug in ('other', 'errands', 'task', 'general'):
+        text = f'{task_title} {task_desc}'.lower()
+        if any(k in text for k in ('grocery', 'kirana', 'vegetable', 'milk', 'supermarket')):
+            return 'grocery'
+        if any(k in text for k in ('shopping', 'buy ', 'store ', 'mall')):
+            return 'shopping'
+        if any(k in text for k in ('deliver', 'parcel', 'courier', 'pickup', 'drop')):
+            return 'delivery'
+        if any(k in text for k in ('moving', 'packing', 'shifting', 'relocation')):
+            return 'moving_packing'
+        if any(k in text for k in ('drive', 'driver', 'cab', 'taxi')):
+            return 'driving'
+    return slug
+
 # Home & Repair categories requiring KYC + Physical Onboarding + Per-Skill Verification
 SKILL_GATED_CATEGORIES = {
     'cleaning', 'cooking', 'laundry', 'household', 'plumbing', 'electrician',
@@ -64,14 +117,14 @@ AUTO_RELEASE_HOURS = 24
 def normalize_vehicle_category(vehicle_type: str) -> str:
     """Normalize human vehicle label into 'bike' | 'auto' | 'car' | 'tempo'."""
     v = (vehicle_type or '').strip().lower()
-    if any(k in v for k in ('two', 'bike', 'scooty', 'scooter', 'motorcycle')):
-        return 'bike'
-    if any(k in v for k in ('three', 'auto', 'rickshaw')):
-        return 'auto'
-    if any(k in v for k in ('tempo', 'truck', 'commercial', 'pickup', 'van')):
+    if any(k in v for k in ('tempo', 'truck', 'commercial', 'pickup', 'van', 'mini_truck', 'loader')):
         return 'tempo'
-    if any(k in v for k in ('four', 'car', 'taxi')):
+    if any(k in v for k in ('three', 'auto', 'rickshaw', '3w', '3-w')):
+        return 'auto'
+    if any(k in v for k in ('four', 'car', 'taxi', 'cab', 'sedan', 'hatchback', 'suv', '4w', '4-w')):
         return 'car'
+    if any(k in v for k in ('two', 'bike', 'scooty', 'scooter', 'motorcycle', 'moped', 'cycle', 'ev', '2w', '2-w')):
+        return 'bike'
     return 'bike'
 
 
@@ -337,7 +390,7 @@ def partner_can_accept_category(cursor, partner_id: str, task_category: str, tas
     """
     s = _srv()
     PH = s.PH
-    cat = normalize_skill_slug(task_category)
+    cat = resolve_canonical_task_category(task_category, task_title, task_desc)
 
     cursor.execute(
         f'''SELECT kyc_status, physical_verification_status, vehicle_verification_status,
@@ -352,16 +405,22 @@ def partner_can_accept_category(cursor, partner_id: str, task_category: str, tas
     p_cat = normalize_skill_slug(u.get('partner_category') or '')
     p_sub = normalize_skill_slug(u.get('partner_subcategory') or '')
     onb_status = (u.get('partner_onboarding_status') or 'none').lower()
+    veh_status = (u.get('vehicle_verification_status') or 'none').lower()
 
     if p_cat == 'store':
         return False, 'Store Partners manage store orders and cannot accept delivery or service tasks.', 'STORE_PARTNER_ONLY'
 
     kyc_status = (u.get('kyc_status') or 'none').lower()
-    if kyc_status not in ('approved', 'verified'):
+    is_kyc_or_veh_verified = kyc_status in ('approved', 'verified') or (
+        cat in VEHICLE_CATEGORIES_SET and veh_status == 'verified'
+    )
+    if not is_kyc_or_veh_verified:
         return False, 'Verification pending or KYC required before accepting tasks.', 'NEEDS_KYC'
 
     # If partner went through the new onboarding flow and is still pending/rejected
-    if p_cat and onb_status in ('pending', 'rejected'):
+    if p_cat and onb_status in ('pending', 'rejected') and not (
+        cat in VEHICLE_CATEGORIES_SET and veh_status == 'verified'
+    ):
         return (
             False,
             'Your Partner verification is still under review (takes up to 24 hours). You can explore the app, but cannot accept tasks yet.',
@@ -383,8 +442,40 @@ def partner_can_accept_category(cursor, partner_id: str, task_category: str, tas
         rows = cursor.fetchall()
         unlocked = set()
         for r in rows:
-            vc = s.dict_from_row(r).get('vehicle_category', '')
+            raw_vc = s.dict_from_row(r).get('vehicle_category', '')
+            vc = normalize_vehicle_category(raw_vc)
             unlocked.update(VEHICLE_CATEGORY_MAP.get(vc, set()))
+
+        # Fallback: partners verified via Admin legacy vehicle queue or users.vehicle_verification_status
+        if not unlocked and veh_status == 'verified':
+            verified_types = []
+            for v_tbl, col in (('vehicle_verification_requests', 'skills'), ('vehicle_verifications', 'vehicle_type')):
+                try:
+                    cursor.execute(
+                        f"SELECT {col} FROM {v_tbl} WHERE CAST(user_id AS VARCHAR) = {PH} AND status IN ('verified', 'approved')",
+                        (str(partner_id),),
+                    )
+                    for vr in cursor.fetchall():
+                        val = s.dict_from_row(vr).get(col)
+                        if val:
+                            verified_types.append(str(val))
+                except Exception:
+                    pass
+            if not verified_types and u.get('partner_subcategory'):
+                verified_types.append(str(u.get('partner_subcategory')))
+            if not verified_types:
+                verified_types.append('bike')
+            for vt in verified_types:
+                vc = normalize_vehicle_category(vt)
+                unlocked.update(VEHICLE_CATEGORY_MAP.get(vc, set()))
+                vt_l = vt.lower()
+                if any(k in vt_l for k in ('driv', 'car', 'taxi', 'cab')):
+                    unlocked.update(VEHICLE_CATEGORY_MAP['car'])
+                if any(k in vt_l for k in ('mov', 'pack', 'tempo', 'auto', 'rickshaw', 'commercial')):
+                    unlocked.update(VEHICLE_CATEGORY_MAP['auto'])
+                if any(k in vt_l for k in ('tempo', 'truck', 'commercial')):
+                    unlocked.update(VEHICLE_CATEGORY_MAP['tempo'])
+
         # Also allow Home Partner who specifically verified 'grocery' skill for grocery tasks
         if p_cat == 'home' and p_sub == 'grocery' and cat in ('grocery', 'groceries'):
             phys_status = (u.get('physical_verification_status') or 'none').lower()
@@ -393,7 +484,7 @@ def partner_can_accept_category(cursor, partner_id: str, task_category: str, tas
         if cat not in unlocked:
             return (
                 False,
-                f'Verified vehicle required for "{task_category}". Bike/Scooty unlocks Delivery, Grocery & Shopping.',
+                f'Verified vehicle required for "{task_category}". Bike/Scooty/Auto/Car unlocks Delivery, Grocery & Shopping.',
                 'NEEDS_VEHICLE_VERIFICATION',
             )
         return True, 'OK', None
@@ -974,8 +1065,14 @@ def _admin_verify_vehicle(req_id):
             ),
         )
         cursor.execute(
-            f'UPDATE users SET vehicle_verification_status = {PH}, partner_onboarding_status = {PH}, partner_onboarding_notes = {PH} WHERE id = {PH}',
-            (new_status, new_status, None if new_status == 'verified' else reason, partner_id),
+            f'''UPDATE users
+                SET vehicle_verification_status = {PH},
+                    partner_onboarding_status = {PH},
+                    partner_onboarding_notes = {PH},
+                    partner_category = CASE WHEN {PH} = 'verified' THEN COALESCE(NULLIF(partner_category, ''), 'delivery') ELSE partner_category END,
+                    kyc_status = CASE WHEN {PH} = 'verified' AND LOWER(COALESCE(kyc_status, 'none')) NOT IN ('approved', 'verified') THEN 'verified' ELSE kyc_status END
+                WHERE id = {PH}''',
+            (new_status, new_status, None if new_status == 'verified' else reason, new_status, new_status, partner_id),
         )
         conn.commit()
     if new_status == 'verified':
@@ -1154,10 +1251,10 @@ def _get_partner_eligible_tasks():
     s = _srv()
     PH = s.PH
     process_expired_store_offers()
-    now = _now_iso()
+    now_dt = _utc_now()
     lat = request.args.get('lat', type=float)
     lng = request.args.get('lng', type=float)
-    radius_km = request.args.get('radius', 15.0, type=float)
+    radius_km = request.args.get('radius', 30.0, type=float)
 
     eligible_tasks = []
     with s.get_db() as (cursor, _):
@@ -1171,16 +1268,18 @@ def _get_partner_eligible_tasks():
             LEFT JOIN partner_stores ps ON ps.id = t.store_id
             LEFT JOIN store_orders so ON so.task_id = t.id
             WHERE t.status = 'active'
-              AND (t.expires_at IS NULL OR t.expires_at > {PH})
               AND t.posted_by != {PH}
             ORDER BY t.posted_at DESC
             LIMIT 100
             ''',
-            (now, str(request.user_id)),
+            (str(request.user_id),),
         )
         rows = [s.dict_from_row(r) for r in cursor.fetchall()]
 
         for task in rows:
+            exp_dt = _parse_dt_utc(task.get('expires_at'))
+            if exp_dt is not None and exp_dt <= now_dt:
+                continue
             # Store delivery orders are only visible to delivery partners AFTER store accepts
             if task.get('order_type') == 'store_delivery' and task.get('store_order_status') != 'accepted_packing':
                 continue
@@ -1502,6 +1601,8 @@ def _get_nearby_partner_stores():
     lat = request.args.get('lat', type=float)
     lng = request.args.get('lng', type=float)
     category = normalize_skill_slug(request.args.get('category') or '')
+    req_radius = request.args.get('radius', type=float)
+    radius_km = min(max(req_radius if req_radius is not None else MAX_STORE_RADIUS_KM, 1.0), 15.0)
     if lat is None or lng is None:
         return jsonify({'success': False, 'message': 'Delivery lat and lng are required.'}), 400
 
@@ -1515,15 +1616,19 @@ def _get_nearby_partner_stores():
         '''
         params = []
         if category and category != 'all':
-            sql += f' AND category = {PH}'
-            params.append(category)
+            if category in ('grocery', 'groceries'):
+                sql += f" AND category IN ({PH}, {PH}, {PH})"
+                params.extend(['grocery', 'vegetable_shop', 'dairy'])
+            else:
+                sql += f' AND category = {PH}'
+                params.append(category)
         cursor.execute(sql, tuple(params))
         rows = [s.dict_from_row(r) for r in cursor.fetchall()]
 
         results = []
         for st in rows:
             dist = haversine_km(lat, lng, float(st['lat']), float(st['lng']))
-            if dist <= MAX_STORE_RADIUS_KM:
+            if dist <= radius_km:
                 rel = float(st.get('reliability_score') or 80.0)
                 rat = float(st.get('rating') or 4.8)
                 rank_score = (rel * 0.65) + (rat * 7.0) - (dist * 3.0)
@@ -1690,18 +1795,22 @@ def _create_store_razorpay_order():
         return jsonify({'success': False, 'message': err}), 400
 
     amount_paise = int(round(quote['totalPaid'] * 100))
-    import razorpay
-    client = razorpay.Client(auth=(s.config.RAZORPAY_KEY_ID, s.config.RAZORPAY_KEY_SECRET))
-    rzp_order = client.order.create({
-        'amount': amount_paise,
-        'currency': 'INR',
-        'receipt': f'wm_store_{request.user_id}_{int(time.time())}',
-        'payment_capture': 1,
-    })
+    client, rzp_key_id = s.get_razorpay_client_and_key()
+    if not client:
+        return jsonify({'success': False, 'message': 'Payment gateway credentials not configured on server.'}), 503
+    try:
+        rzp_order = client.order.create({
+            'amount': amount_paise,
+            'currency': 'INR',
+            'receipt': f'wm_store_{request.user_id}_{int(time.time())}',
+            'payment_capture': 1,
+        })
+    except Exception as rzp_err:
+        return jsonify({'success': False, 'message': f'Razorpay error: {rzp_err}'}), 502
     return jsonify({
         'success': True,
         'razorpayOrderId': rzp_order['id'],
-        'razorpayKeyId': s.config.RAZORPAY_KEY_ID,
+        'razorpayKeyId': rzp_key_id,
         'amountPaise': amount_paise,
         'quote': quote,
     })

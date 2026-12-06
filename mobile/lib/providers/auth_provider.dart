@@ -182,8 +182,13 @@ class AuthProvider extends ChangeNotifier {
         _user = _user!.copyWithAvatar(_localAvatarUri);
       }
       await StorageService.saveUserJson(userJson); // keep cache fresh
+      final gatePending =
+          StorageService.getBool('poster_profile_gate_pending') == true;
       _googleAgeConsentRequired =
-          _user!.authProvider == 'google' && _user!.dob == null;
+          (_user!.authProvider == 'google' && _user!.dob == null) ||
+          (!AppConfig.isPartnerApp &&
+              gatePending &&
+              isPosterProfileIncomplete(_user));
       _status = AuthStatus.authenticated;
       _registerFcmToken();
     } on ApiException catch (e) {
@@ -255,12 +260,23 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  static bool isPosterProfileIncomplete(User? user) {
+    if (user == null || AppConfig.isPartnerApp) return false;
+    final digits = (user.phone ?? '').replaceAll(RegExp(r'\D'), '');
+    final gender = (user.gender ?? '').trim().toLowerCase();
+    return user.name.trim().length < 2 ||
+        digits.length < 10 ||
+        (gender != 'male' && gender != 'female' && gender != 'other') ||
+        user.dob == null;
+  }
+
   Future<bool> register({
     required String name,
     required String email,
     required String password,
     String? phone,
     String? dob,
+    String? gender,
     String? referralCode,
     String? termsAcceptedAt,
   }) async {
@@ -298,6 +314,8 @@ class AuthProvider extends ChangeNotifier {
       'appType': AppConfig.appType,
       if (phone != null) 'phone': phone,
       if (dob != null && dob.isNotEmpty) 'dob': dob,
+      if (gender != null && gender.trim().isNotEmpty)
+        'gender': gender.trim().toLowerCase(),
       if (referralCode != null && referralCode.isNotEmpty)
         'referral_code': referralCode.trim(),
       if (termsAcceptedAt != null) 'terms_accepted_at': termsAcceptedAt,
@@ -330,11 +348,22 @@ class AuthProvider extends ChangeNotifier {
           }
           await PartnerApiService.clearLocalPartnerState();
           await StorageService.saveToken(token);
-          _user = parsedUser;
+          if (gender != null && gender.trim().isNotEmpty) {
+            await StorageService.saveGender(gender.trim().toLowerCase());
+            _user = parsedUser.gender == null || parsedUser.gender!.isEmpty
+                ? parsedUser.copyWith(gender: gender.trim().toLowerCase())
+                : parsedUser;
+          } else {
+            _user = parsedUser;
+          }
           await StorageService.saveUserId(_user!.id);
           await StorageService.saveUserJson(_user!.toJson());
           await StorageService.touchSessionActivity();
           _status = AuthStatus.authenticated;
+          _googleAgeConsentRequired =
+              !AppConfig.isPartnerApp && isPosterProfileIncomplete(_user);
+          await StorageService.setBool(
+              'poster_profile_gate_pending', _googleAgeConsentRequired);
           _pendingSuccessScreen = true;
         }
 
@@ -1037,7 +1066,11 @@ class AuthProvider extends ChangeNotifier {
         _status = AuthStatus.authenticated;
 
         final isNewUser = data['isNewUser'] == true;
-        _googleAgeConsentRequired = isNewUser || _user!.dob == null;
+        _googleAgeConsentRequired = isNewUser ||
+            _user!.dob == null ||
+            (!AppConfig.isPartnerApp && isPosterProfileIncomplete(_user));
+        await StorageService.setBool(
+            'poster_profile_gate_pending', _googleAgeConsentRequired);
         _pendingSuccessScreen = _googleAgeConsentRequired;
 
         _googleAuthPending = false;
@@ -1084,11 +1117,14 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  /// Saves mandatory 18+ Date of Birth and Terms/Privacy/Location consent
-  /// after Google account creation.
+  /// Saves mandatory profile fields (Name, Mobile, Gender on Poster) + 18+ DOB
+  /// and Terms/Privacy/Location consent after account creation.
   Future<bool> submitGoogleAgeAndConsent({
     required DateTime dob,
     required String termsAcceptedAt,
+    String? name,
+    String? phone,
+    String? gender,
   }) async {
     _error = null;
     if (!isEligibleAdultDob(dob)) {
@@ -1097,7 +1133,14 @@ class AuthProvider extends ChangeNotifier {
       return false;
     }
     try {
+      final cleanName = name?.trim();
+      final cleanPhone = phone?.trim();
+      final cleanGender = gender?.trim().toLowerCase();
       final body = <String, dynamic>{
+        if (cleanName != null && cleanName.isNotEmpty) 'name': cleanName,
+        if (cleanPhone != null && cleanPhone.isNotEmpty) 'phone': cleanPhone,
+        if (cleanGender != null && cleanGender.isNotEmpty)
+          'gender': cleanGender,
         'dob':
             '${dob.year}-${dob.month.toString().padLeft(2, '0')}-${dob.day.toString().padLeft(2, '0')}',
         'terms_accepted_at': termsAcceptedAt,
@@ -1105,18 +1148,33 @@ class AuthProvider extends ChangeNotifier {
         'location_tracking_consent': true,
       };
 
+      if (cleanGender != null && cleanGender.isNotEmpty) {
+        await StorageService.saveGender(cleanGender);
+      }
+
       final data = await ApiService.put('/user/profile', body: body);
       if (data['user'] != null) {
-        _user = User.fromJson(data['user']);
+        final merged = Map<String, dynamic>.from(data['user'] as Map);
+        if ((merged['gender'] == null || merged['gender'].toString().isEmpty) &&
+            cleanGender != null &&
+            cleanGender.isNotEmpty) {
+          merged['gender'] = cleanGender;
+        }
+        _user = User.fromJson(merged);
         await StorageService.saveUserJson(_user!.toJson());
       } else if (_user != null) {
         _user = User.fromJson({
           ..._user!.toJson(),
+          if (cleanName != null && cleanName.isNotEmpty) 'name': cleanName,
+          if (cleanPhone != null && cleanPhone.isNotEmpty) 'phone': cleanPhone,
+          if (cleanGender != null && cleanGender.isNotEmpty)
+            'gender': cleanGender,
           'dob': body['dob'],
           'locationTrackingConsent': true,
         });
         await StorageService.saveUserJson(_user!.toJson());
       }
+      await StorageService.setBool('poster_profile_gate_pending', false);
       _googleAgeConsentRequired = false;
       _pendingSuccessScreen = false;
       notifyListeners();

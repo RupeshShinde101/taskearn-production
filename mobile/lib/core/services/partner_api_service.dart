@@ -452,7 +452,7 @@ class PartnerApiService {
   static Future<List<Map<String, dynamic>>> getPartnerEligibleTasks({
     double? lat,
     double? lng,
-    double radiusKm = 15.0,
+    double radiusKm = 30.0,
   }) async {
     final res = await ApiService.get('/partner/tasks', queryParams: {
       if (lat != null) 'lat': lat.toString(),
@@ -665,11 +665,13 @@ class PartnerApiService {
     required double lat,
     required double lng,
     String category = 'all',
+    double? radiusKm,
   }) async {
     final res = await ApiService.get('/poster/stores/nearby', queryParams: {
       'lat': lat.toString(),
       'lng': lng.toString(),
       'category': category,
+      if (radiusKm != null) 'radius': radiusKm.toString(),
     });
     final list = (res['stores'] as List?) ?? const [];
     return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();

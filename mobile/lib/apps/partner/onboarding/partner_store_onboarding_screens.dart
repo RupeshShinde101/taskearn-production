@@ -552,6 +552,8 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
   bool _loading = true;
   bool _submitting = false;
   List<Map<String, dynamic>> _items = [];
+  String _searchQuery = '';
+  String _selectedCat = 'All';
   final Map<int, bool> _selected = {};
   final Map<int, TextEditingController> _priceCtrls = {};
 
@@ -861,114 +863,200 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
                   ? const Center(
                       child: CircularProgressIndicator(
                           color: OnboardingPalette.black))
-                  : ListView.builder(
-                      padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
-                      itemCount: _items.length,
-                      itemBuilder: (_, i) {
-                        final item = _items[i];
-                        final checked = _selected[i] == true;
-                        final ctrl = _priceCtrls[i]!;
-                        final baseVal =
-                            double.tryParse(ctrl.text.trim()) ?? 0;
-                        final withGst = widget.gstEnabled
-                            ? baseVal * (1 + widget.gstRate / 100.0)
-                            : baseVal;
+                  : Builder(
+                      builder: (context) {
+                        final cats = <String>{'All'};
+                        for (final it in _items) {
+                          cats.add(storeProductCategoryLabel(
+                              it, widget.storeCategory));
+                        }
+                        final activeCat =
+                            cats.contains(_selectedCat) ? _selectedCat : 'All';
+                        final q = _searchQuery.trim().toLowerCase();
+                        final visibleIndices = <int>[
+                          for (var i = 0; i < _items.length; i++)
+                            if ((activeCat == 'All' ||
+                                    storeProductCategoryLabel(_items[i],
+                                            widget.storeCategory) ==
+                                        activeCat) &&
+                                (q.isEmpty ||
+                                    _items[i]['name']
+                                        .toString()
+                                        .toLowerCase()
+                                        .contains(q)))
+                              i,
+                        ];
 
-                        final assetPath = productAssetForStoreCategory(
-                          widget.storeCategory,
-                          item,
-                        );
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 10),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: OnboardingPalette.card,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: checked
-                                  ? OnboardingPalette.black
-                                  : OnboardingPalette.border,
-                              width: checked ? 1.8 : 1.1,
+                        return Column(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(18, 4, 18, 6),
+                              child: TextField(
+                                onChanged: (v) =>
+                                    setState(() => _searchQuery = v),
+                                decoration: InputDecoration(
+                                  hintText: 'Search $catTitle items...',
+                                  prefixIcon:
+                                      const Icon(Icons.search_rounded, size: 20),
+                                  filled: true,
+                                  fillColor: OnboardingPalette.card,
+                                  isDense: true,
+                                  contentPadding:
+                                      const EdgeInsets.symmetric(vertical: 10),
+                                ),
+                              ),
                             ),
-                          ),
-                          child: Row(
-                            children: [
-                              Checkbox(
-                                value: checked,
-                                activeColor: OnboardingPalette.black,
-                                onChanged: (v) => setState(
-                                    () => _selected[i] = v == true),
-                              ),
-                              if (assetPath != null) ...[
-                                Container(
-                                  width: 44,
-                                  height: 44,
-                                  decoration: BoxDecoration(
-                                    color: OnboardingPalette.bg,
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(
-                                        color: OnboardingPalette.border),
-                                  ),
-                                  child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(9),
-                                    child: Image.asset(
-                                      assetPath,
-                                      fit: BoxFit.cover,
-                                      errorBuilder: (_, __, ___) => const Icon(
-                                        Icons.inventory_2_outlined,
-                                        color: OnboardingPalette.black,
-                                        size: 22,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                              ],
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      item['name'].toString(),
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 13.5,
-                                        fontWeight: FontWeight.w800,
-                                        color: OnboardingPalette.ink,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      'Unit: ${item['unit']}${widget.gstEnabled ? ' • Incl. GST: ₹${withGst.toStringAsFixed(2)}' : ''}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 11.5,
-                                        color: OnboardingPalette.subInk,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
+                            if (cats.length > 2)
                               SizedBox(
-                                width: 84,
-                                child: TextField(
-                                  controller: ctrl,
-                                  keyboardType: TextInputType.number,
-                                  onChanged: (_) => setState(() {}),
-                                  decoration: const InputDecoration(
-                                    prefixText: '₹',
-                                    isDense: true,
-                                    contentPadding: EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 8),
-                                  ),
+                                height: 38,
+                                child: ListView(
+                                  scrollDirection: Axis.horizontal,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 18),
+                                  children: cats.map((c) {
+                                    final sel = c == activeCat;
+                                    return Padding(
+                                      padding: const EdgeInsets.only(right: 8),
+                                      child: ChoiceChip(
+                                        label: Text(
+                                          c,
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: sel
+                                                ? Colors.white
+                                                : OnboardingPalette.ink,
+                                          ),
+                                        ),
+                                        selected: sel,
+                                        selectedColor: OnboardingPalette.black,
+                                        backgroundColor: OnboardingPalette.card,
+                                        onSelected: (_) =>
+                                            setState(() => _selectedCat = c),
+                                      ),
+                                    );
+                                  }).toList(),
                                 ),
                               ),
-                            ],
-                          ),
+                            Expanded(
+                              child: visibleIndices.isEmpty
+                                  ? const Center(
+                                      child: Text(
+                                        'No matching catalog items.',
+                                        style: TextStyle(
+                                            color: OnboardingPalette.subInk),
+                                      ),
+                                    )
+                                  : ListView.builder(
+                                      padding: const EdgeInsets.fromLTRB(
+                                          18, 8, 18, 24),
+                                      itemCount: visibleIndices.length,
+                                      itemBuilder: (_, idx) {
+                                        final i = visibleIndices[idx];
+                                        final item = _items[i];
+                                        final checked = _selected[i] == true;
+                                        final ctrl = _priceCtrls[i]!;
+                                        final baseVal =
+                                            double.tryParse(ctrl.text.trim()) ??
+                                                0;
+                                        final withGst = widget.gstEnabled
+                                            ? baseVal *
+                                                (1 + widget.gstRate / 100.0)
+                                            : baseVal;
+
+                                        return Container(
+                                          margin:
+                                              const EdgeInsets.only(bottom: 10),
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 10, vertical: 10),
+                                          decoration: BoxDecoration(
+                                            color: OnboardingPalette.card,
+                                            borderRadius:
+                                                BorderRadius.circular(14),
+                                            border: Border.all(
+                                              color: checked
+                                                  ? OnboardingPalette.black
+                                                  : OnboardingPalette.border,
+                                              width: checked ? 1.8 : 1.1,
+                                            ),
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Checkbox(
+                                                value: checked,
+                                                activeColor:
+                                                    OnboardingPalette.black,
+                                                onChanged: (v) => setState(() =>
+                                                    _selected[i] = v == true),
+                                              ),
+                                              StoreProductThumbnail(
+                                                storeCategory:
+                                                    widget.storeCategory,
+                                                item: item,
+                                                size: 46,
+                                                borderRadius: 10,
+                                              ),
+                                              const SizedBox(width: 10),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      item['name'].toString(),
+                                                      maxLines: 2,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        fontSize: 13.5,
+                                                        fontWeight:
+                                                            FontWeight.w800,
+                                                        color: OnboardingPalette
+                                                            .ink,
+                                                      ),
+                                                    ),
+                                                    const SizedBox(height: 2),
+                                                    Text(
+                                                      'Unit: ${item['unit']}${widget.gstEnabled ? ' • Incl. GST: ₹${withGst.toStringAsFixed(2)}' : ''}',
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        fontSize: 11.5,
+                                                        color: OnboardingPalette
+                                                            .subInk,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              const SizedBox(width: 8),
+                                              SizedBox(
+                                                width: 84,
+                                                child: TextField(
+                                                  controller: ctrl,
+                                                  keyboardType:
+                                                      TextInputType.number,
+                                                  onChanged: (_) =>
+                                                      setState(() {}),
+                                                  decoration:
+                                                      const InputDecoration(
+                                                    prefixText: '₹',
+                                                    isDense: true,
+                                                    contentPadding:
+                                                        EdgeInsets.symmetric(
+                                                            horizontal: 8,
+                                                            vertical: 8),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                      },
+                                    ),
+                            ),
+                          ],
                         );
                       },
                     ),

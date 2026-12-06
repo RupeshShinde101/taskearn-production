@@ -185,6 +185,38 @@ class PartnerMarketplaceTests(unittest.TestCase):
         self.assertIn('def connect(sid, environ, auth=None):', srv_src)
         self.assertIn('def disconnect(sid):', srv_src)
 
+    def test_verified_vehicles_accept_grocery_shopping_delivery_and_human_labels(self):
+        # 1. Human-readable vehicle_category ('Two-Wheeler') + 'Grocery & Shopping' / 'Delivery & Pickup'
+        def handler_human(sql, params):
+            if 'FROM users' in sql:
+                return [{'kyc_status': 'verified', 'physical_verification_status': 'none', 'vehicle_verification_status': 'verified'}]
+            if 'FROM partner_vehicles' in sql:
+                return [{'vehicle_category': 'Two-Wheeler'}]
+            return []
+
+        cur = FakeCursor(handler_human)
+        fake_srv = MagicMock()
+        fake_srv.PH = '%s'
+        fake_srv.dict_from_row.side_effect = lambda r: r
+        with patch.object(pm, '_srv', return_value=fake_srv):
+            for cat in ('Grocery & Shopping', 'Shopping & Errands', 'Delivery & Pickup', 'grocery', 'shopping', 'delivery'):
+                ok, _, code = pm.partner_can_accept_category(cur, 'P_BIKE', cat)
+                self.assertTrue(ok, f'Expected {cat} allowed for Two-Wheeler, got code={code}')
+
+        # 2. Legacy Admin approval: users.vehicle_verification_status == 'verified', empty partner_vehicles & kyc_status == 'none'
+        def handler_legacy(sql, params):
+            if 'FROM users' in sql:
+                return [{'kyc_status': 'none', 'physical_verification_status': 'none', 'vehicle_verification_status': 'verified', 'partner_subcategory': 'auto'}]
+            if 'FROM vehicle_verification_requests' in sql:
+                return [{'skills': 'Delivery, Moving & Packing'}]
+            return []
+
+        cur2 = FakeCursor(handler_legacy)
+        with patch.object(pm, '_srv', return_value=fake_srv):
+            for cat in ('Grocery & Shopping', 'Shopping', 'Delivery', 'Moving & Packing'):
+                ok, _, code = pm.partner_can_accept_category(cur2, 'P_AUTO', cat)
+                self.assertTrue(ok, f'Expected {cat} allowed for legacy verified Auto, got code={code}')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

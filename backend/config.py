@@ -11,6 +11,18 @@ from dotenv import load_dotenv, find_dotenv
 # so running from backend/ still picks up the root-level .env.
 load_dotenv(find_dotenv(usecwd=True), override=False)
 
+
+def clean_env_secret(key_name: str) -> str:
+    """Return stripped, unquoted env value, ignoring unreplaced placeholders."""
+    val = (os.environ.get(key_name, '') or '').strip().strip('"').strip("'").strip()
+    if not val:
+        return ''
+    upper = val.upper()
+    if upper.startswith('REPLACE_') or upper.endswith('_HERE') or 'XXXXXXXX' in upper:
+        return ''
+    return val
+
+
 class Config:
     """Base configuration"""
     
@@ -73,14 +85,14 @@ class Config:
         'http://localhost:8080'
     )).split(',')
     
-    # Razorpay Settings
-    RAZORPAY_KEY_ID = os.environ.get('RAZORPAY_KEY_ID', '')
-    RAZORPAY_KEY_SECRET = os.environ.get('RAZORPAY_KEY_SECRET', '')
-    RAZORPAYX_ACCOUNT_NUMBER = os.environ.get('RAZORPAYX_ACCOUNT_NUMBER', '')  # RazorpayX business account number
-    
+    # Razorpay Settings (strip whitespace/quotes and ignore unreplaced placeholders)
+    RAZORPAY_KEY_ID = clean_env_secret('RAZORPAY_KEY_ID')
+    RAZORPAY_KEY_SECRET = clean_env_secret('RAZORPAY_KEY_SECRET')
+    RAZORPAYX_ACCOUNT_NUMBER = clean_env_secret('RAZORPAYX_ACCOUNT_NUMBER')  # RazorpayX business account number
+
     # Validate Razorpay keys in production
     if DATABASE_URL and (not RAZORPAY_KEY_ID or not RAZORPAY_KEY_SECRET):
-        print('⚠️  WARNING: RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET not set — payments will fail!')
+        print('⚠️  WARNING: RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET not set or using placeholder — payments will fail!')
     
     # Email Settings (SendGrid)
     SENDGRID_API_KEY = os.environ.get('SENDGRID_API_KEY', '')

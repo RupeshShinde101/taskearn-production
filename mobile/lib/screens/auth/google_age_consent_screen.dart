@@ -10,11 +10,13 @@ import '../legal/privacy_screen.dart';
 import '../legal/terms_screen.dart';
 
 /// Mandatory full-screen verification gate shown right after creating an
-/// account via Google Sign-In. Collects ONLY:
-///  1. Date of Birth (strictly 18+ years old in India)
-///  2. Mandatory acceptance of Terms & Conditions (18+ confirmation)
-///  3. Mandatory acceptance of Privacy Policy
-///  4. Mandatory GPS location tracking consent
+/// account (Google Sign-In or incomplete Poster profile).
+/// On Poster app (`!AppConfig.isPartnerApp`), enforces mandatory:
+///  1. Full Name
+///  2. Mobile Number (10+ digits)
+///  3. Gender (Male / Female / Other)
+///  4. Date of Birth (strictly 18+ years old in India)
+///  5. Mandatory legal & GPS consents
 class GoogleAgeConsentScreen extends StatefulWidget {
   const GoogleAgeConsentScreen({super.key});
 
@@ -23,11 +25,46 @@ class GoogleAgeConsentScreen extends StatefulWidget {
 }
 
 class _GoogleAgeConsentScreenState extends State<GoogleAgeConsentScreen> {
+  final _nameCtrl = TextEditingController();
+  final _phoneCtrl = TextEditingController();
+  String? _gender;
   DateTime? _dob;
   bool _agreeTerms = false;
   bool _agreePrivacy = false;
   bool _agreeLocationConsent = false;
   bool _submitting = false;
+
+  bool get _requirePosterProfileFields => !AppConfig.isPartnerApp;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final user = context.read<AuthProvider>().user;
+      if (user == null) return;
+      if (user.name.trim().isNotEmpty && _nameCtrl.text.isEmpty) {
+        _nameCtrl.text = user.name.trim();
+      }
+      if ((user.phone ?? '').trim().isNotEmpty && _phoneCtrl.text.isEmpty) {
+        _phoneCtrl.text = user.phone!.trim();
+      }
+      final g = (user.gender ?? '').trim().toLowerCase();
+      if ((g == 'male' || g == 'female' || g == 'other') && _gender == null) {
+        setState(() => _gender = g);
+      }
+      if (user.dob != null && _dob == null && isEligibleAdultDob(user.dob!)) {
+        setState(() => _dob = user.dob);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _phoneCtrl.dispose();
+    super.dispose();
+  }
 
   void _showError(String msg) {
     if (!mounted) return;
@@ -54,6 +91,21 @@ class _GoogleAgeConsentScreenState extends State<GoogleAgeConsentScreen> {
   }
 
   Future<void> _submit() async {
+    if (_requirePosterProfileFields) {
+      if (_nameCtrl.text.trim().length < 2) {
+        _showError('Please enter your full name (at least 2 characters).');
+        return;
+      }
+      final phoneDigits = _phoneCtrl.text.replaceAll(RegExp(r'\D'), '');
+      if (phoneDigits.length < 10) {
+        _showError('Please enter a valid 10-digit mobile number.');
+        return;
+      }
+      if (_gender == null || _gender!.isEmpty) {
+        _showError('Please select your gender to continue.');
+        return;
+      }
+    }
     if (_dob == null) {
       _showError('Please select your Date of Birth (must be 18+ years old).');
       return;
@@ -77,6 +129,9 @@ class _GoogleAgeConsentScreenState extends State<GoogleAgeConsentScreen> {
     final ok = await auth.submitGoogleAgeAndConsent(
       dob: _dob!,
       termsAcceptedAt: DateTime.now().toUtc().toIso8601String(),
+      name: _requirePosterProfileFields ? _nameCtrl.text.trim() : null,
+      phone: _requirePosterProfileFields ? _phoneCtrl.text.trim() : null,
+      gender: _requirePosterProfileFields ? _gender : null,
     );
     if (!mounted) return;
     setState(() => _submitting = false);
@@ -153,9 +208,11 @@ class _GoogleAgeConsentScreenState extends State<GoogleAgeConsentScreen> {
                     color: Colors.black,
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: const Text(
-                    '18+ ELIGIBILITY & MANDATORY CONSENT',
-                    style: TextStyle(
+                  child: Text(
+                    _requirePosterProfileFields
+                        ? 'MANDATORY PROFILE & 18+ CONSENT'
+                        : '18+ ELIGIBILITY & MANDATORY CONSENT',
+                    style: const TextStyle(
                       color: Color(0xFFF2F0EF),
                       fontSize: 10.5,
                       fontWeight: FontWeight.w800,
@@ -164,9 +221,11 @@ class _GoogleAgeConsentScreenState extends State<GoogleAgeConsentScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                const Text(
-                  'Confirm Age & Legal Consent',
-                  style: TextStyle(
+                Text(
+                  _requirePosterProfileFields
+                      ? 'Complete Your Profile & Consent'
+                      : 'Confirm Age & Legal Consent',
+                  style: const TextStyle(
                     fontSize: 24,
                     fontWeight: FontWeight.w800,
                     color: Colors.black,
@@ -175,9 +234,13 @@ class _GoogleAgeConsentScreenState extends State<GoogleAgeConsentScreen> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  email != null && email.isNotEmpty
-                      ? 'Before continuing with $email, confirm your Date of Birth (18+ years old) and accept all mandatory terms.'
-                      : 'Confirm your Date of Birth (18+ years old) and accept all mandatory terms to continue.',
+                  _requirePosterProfileFields
+                      ? (email != null && email.isNotEmpty
+                          ? 'Before continuing with $email, enter your name, mobile number, gender, 18+ Date of Birth, and accept all mandatory terms.'
+                          : 'Enter your name, mobile number, gender, 18+ Date of Birth, and accept all mandatory terms to continue.')
+                      : (email != null && email.isNotEmpty
+                          ? 'Before continuing with $email, confirm your Date of Birth (18+ years old) and accept all mandatory terms.'
+                          : 'Confirm your Date of Birth (18+ years old) and accept all mandatory terms to continue.'),
                   style: const TextStyle(
                     fontSize: 13.5,
                     color: Color(0xFF3F3D3B),
@@ -185,6 +248,145 @@ class _GoogleAgeConsentScreenState extends State<GoogleAgeConsentScreen> {
                   ),
                 ),
                 const SizedBox(height: 22),
+
+                if (_requirePosterProfileFields) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Colors.black26, width: 1.4),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Profile Details (All Mandatory) *',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.black,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Full Name *',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF3F3D3B),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        TextField(
+                          controller: _nameCtrl,
+                          enabled: !_submitting,
+                          textCapitalization: TextCapitalization.words,
+                          decoration: InputDecoration(
+                            hintText: 'Enter your full name',
+                            prefixIcon: const Icon(Icons.person_outline_rounded, size: 19),
+                            filled: true,
+                            fillColor: const Color(0xFFF2F0EF),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: const BorderSide(color: Colors.black26),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: const BorderSide(color: Colors.black26),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Mobile Number *',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF3F3D3B),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        TextField(
+                          controller: _phoneCtrl,
+                          enabled: !_submitting,
+                          keyboardType: TextInputType.phone,
+                          decoration: InputDecoration(
+                            hintText: 'Enter 10-digit mobile number',
+                            prefixIcon: const Icon(Icons.phone_outlined, size: 19),
+                            filled: true,
+                            fillColor: const Color(0xFFF2F0EF),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: const BorderSide(color: Colors.black26),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: const BorderSide(color: Colors.black26),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Gender *',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF3F3D3B),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            for (final opt in const [
+                              ('male', 'Male'),
+                              ('female', 'Female'),
+                              ('other', 'Other'),
+                            ])
+                              Expanded(
+                                child: Padding(
+                                  padding: EdgeInsets.only(right: opt.$1 == 'other' ? 0 : 8),
+                                  child: InkWell(
+                                    onTap: _submitting ? null : () => setState(() => _gender = opt.$1),
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(vertical: 11),
+                                      decoration: BoxDecoration(
+                                        color: _gender == opt.$1
+                                            ? Colors.black
+                                            : const Color(0xFFF2F0EF),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: _gender == opt.$1 ? Colors.black : Colors.black26,
+                                        ),
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: Text(
+                                        opt.$2,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: _gender == opt.$1
+                                              ? const Color(0xFFF2F0EF)
+                                              : Colors.black87,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
 
                 // ── Date of Birth (18+ Mandatory) Card ───────────────────
                 Container(

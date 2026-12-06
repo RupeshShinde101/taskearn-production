@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../core/services/partner_api_service.dart';
+import '../../models/task.dart';
 import '../../models/user.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
@@ -47,32 +48,85 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
       return;
     }
     setState(() => _loadingTasks = true);
+    List<Map<String, dynamic>> tasks = [];
     try {
-      final tasks = await PartnerApiService.getPartnerEligibleTasks();
-      if (mounted) {
-        setState(() {
-          _eligibleTasks = tasks;
-          _loadingTasks = false;
-        });
-      }
-    } catch (_) {
-      if (mounted) setState(() => _loadingTasks = false);
+      tasks = await PartnerApiService.getPartnerEligibleTasks(radiusKm: 30.0);
+    } catch (_) {}
+
+    if (tasks.isEmpty && mounted) {
+      try {
+        final tp = context.read<TaskProvider>();
+        await tp.fetchBrowseTasks(refresh: true);
+        final myId = user?.id ?? '';
+        tasks = tp.browseTasks
+            .where((t) =>
+                t.status == 'active' &&
+                t.posterId != myId &&
+                _matchesPartnerCategory(user, t.category))
+            .take(30)
+            .map((t) => <String, dynamic>{
+                  'id': t.id,
+                  'title': t.title,
+                  'category': t.category,
+                  'price': t.budget % 1 == 0
+                      ? t.budget.toInt()
+                      : t.budget.toStringAsFixed(0),
+                  'location_address': t.pickupAddress ?? t.address,
+                  'drop_location_address': t.dropAddress,
+                  'order_type': t.orderType,
+                })
+            .toList();
+      } catch (_) {}
     }
+
+    if (mounted) {
+      setState(() {
+        _eligibleTasks = tasks;
+        _loadingTasks = false;
+      });
+    }
+  }
+
+  bool _matchesPartnerCategory(User? user, String rawCat) {
+    if (user == null) return true;
+    final norm = Task.normalizeCategoryKey(rawCat);
+    if (user.isDeliveryPartner) {
+      return const {
+        'delivery',
+        'grocery',
+        'shopping',
+        'moving',
+        'driving',
+        'errands',
+        'other',
+      }.contains(norm);
+    }
+    if (user.isHomePartner || user.isRepairPartner) {
+      final sub = (user.partnerSubcategory ?? '').trim().toLowerCase();
+      if (sub.isEmpty) return true;
+      return norm.contains(sub) ||
+          user.skills.any((s) => s.toLowerCase().contains(norm));
+    }
+    return true;
   }
 
   bool _canPartnerAccept(User? user) {
     if (user == null) return false;
-    if (!user.hasSelectedPartnerCategory) return false;
+    final vehVerified =
+        (user.vehicleVerificationStatus ?? '').toLowerCase() == 'verified';
+    final phyVerified =
+        (user.physicalVerificationStatus ?? '').toLowerCase() == 'verified';
+    if (!user.hasSelectedPartnerCategory && !vehVerified && !phyVerified) {
+      return false;
+    }
     if (user.isPartnerOnboardingPending || user.isPartnerOnboardingRejected) {
+      if (!(user.isDeliveryPartner && vehVerified)) return false;
+    }
+    if (!user.isKycVerified && !vehVerified) return false;
+    if (user.isDeliveryPartner && !vehVerified) {
       return false;
     }
-    if (!user.isKycVerified) return false;
-    if (user.isDeliveryPartner &&
-        (user.vehicleVerificationStatus ?? '').toLowerCase() != 'verified') {
-      return false;
-    }
-    if ((user.isHomePartner || user.isRepairPartner) &&
-        (user.physicalVerificationStatus ?? '').toLowerCase() != 'verified') {
+    if ((user.isHomePartner || user.isRepairPartner) && !phyVerified) {
       return false;
     }
     return true;
@@ -288,26 +342,35 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                         Expanded(
                           child: Text(
                             user?.isDeliveryPartner == true
-                                ? 'Live Delivery, Grocery & Shopping Tasks'
+                                ? 'Live Delivery & Grocery Tasks'
                                 : user?.isHomePartner == true
                                     ? 'Live ${subTitle.isNotEmpty ? subTitle : "Home Service"} Tasks'
                                     : 'Live ${subTitle.isNotEmpty ? subTitle : "Repair"} Requests',
-                            maxLines: 1,
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                              fontSize: 15.5,
+                              fontSize: 15,
                               fontWeight: FontWeight.w800,
                               color: OnboardingPalette.ink,
+                              height: 1.25,
                             ),
                           ),
                         ),
+                        const SizedBox(width: 8),
                         TextButton.icon(
                           onPressed: _loadEligibleTasks,
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 6),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
                           icon: const Icon(Icons.refresh_rounded,
-                              size: 17, color: OnboardingPalette.black),
+                              size: 16, color: OnboardingPalette.black),
                           label: const Text(
                             'Refresh',
                             style: TextStyle(
+                              fontSize: 12.5,
                               color: OnboardingPalette.black,
                               fontWeight: FontWeight.w700,
                             ),
@@ -426,11 +489,11 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
-                              if (t['location_address'] != null)
+                              if ((t['location_address'] ?? t['locationAddress'] ?? t['location']) != null)
                                 Padding(
                                   padding: const EdgeInsets.only(top: 6),
                                   child: Text(
-                                    'Pickup: ${t['location_address']}',
+                                    'Pickup: ${t['location_address'] ?? t['locationAddress'] ?? t['location']}',
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
@@ -439,11 +502,11 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                                     ),
                                   ),
                                 ),
-                              if (t['drop_location_address'] != null)
+                              if ((t['drop_location_address'] ?? t['dropLocationAddress']) != null)
                                 Padding(
                                   padding: const EdgeInsets.only(top: 2),
                                   child: Text(
-                                    'Drop: ${t['drop_location_address']}',
+                                    'Drop: ${t['drop_location_address'] ?? t['dropLocationAddress']}',
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
@@ -560,6 +623,18 @@ class _CategoryHeroBanner extends StatelessWidget {
     required this.onVerificationTap,
   });
 
+  static Widget _heroLabel(String text, {required FontWeight weight}) {
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(
+        text,
+        maxLines: 1,
+        softWrap: false,
+        style: TextStyle(fontSize: 13.5, fontWeight: weight),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final firstName = user.name.trim().isEmpty
@@ -644,14 +719,14 @@ class _CategoryHeroBanner extends StatelessWidget {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.white,
                       foregroundColor: OnboardingPalette.ink,
-                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 11),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
                       ),
                     ),
-                    icon: const Icon(Icons.explore_outlined, size: 18),
-                    label: const Text('Explore Tasks',
-                        style: TextStyle(fontWeight: FontWeight.w800)),
+                    icon: const Icon(Icons.explore_outlined, size: 17),
+                    label: _heroLabel('Explore Tasks', weight: FontWeight.w800),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -661,14 +736,14 @@ class _CategoryHeroBanner extends StatelessWidget {
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Colors.white,
                       side: const BorderSide(color: Colors.white54),
-                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 11),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
                       ),
                     ),
-                    icon: const Icon(Icons.two_wheeler_outlined, size: 18),
-                    label: const Text('Vehicle Info',
-                        style: TextStyle(fontWeight: FontWeight.w700)),
+                    icon: const Icon(Icons.two_wheeler_outlined, size: 17),
+                    label: _heroLabel('Vehicle Info', weight: FontWeight.w700),
                   ),
                 ),
               ],
@@ -771,16 +846,24 @@ class _CategoryHeroBanner extends StatelessWidget {
                 Expanded(
                   child: ElevatedButton.icon(
                     onPressed: onBrowseTasks,
+                    style: ElevatedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 11),
+                    ),
                     icon: const Icon(Icons.work_outline_rounded, size: 17),
-                    label: const Text('Home Tasks'),
+                    label: _heroLabel('Home Tasks', weight: FontWeight.w800),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: OutlinedButton.icon(
                     onPressed: onVerificationTap,
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 11),
+                    ),
                     icon: const Icon(Icons.add_task_rounded, size: 17),
-                    label: const Text('Add Home Skill'),
+                    label: _heroLabel('Add Skill', weight: FontWeight.w700),
                   ),
                 ),
               ],
@@ -851,16 +934,24 @@ class _CategoryHeroBanner extends StatelessWidget {
               Expanded(
                 child: ElevatedButton.icon(
                   onPressed: onBrowseTasks,
+                  style: ElevatedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 11),
+                  ),
                   icon: const Icon(Icons.build_outlined, size: 17),
-                  label: const Text('Repair Jobs'),
+                  label: _heroLabel('Repair Jobs', weight: FontWeight.w800),
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
                 child: OutlinedButton.icon(
                   onPressed: onVerificationTap,
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 11),
+                  ),
                   icon: const Icon(Icons.verified_user_outlined, size: 17),
-                  label: const Text('Verification'),
+                  label: _heroLabel('Verification', weight: FontWeight.w700),
                 ),
               ),
             ],

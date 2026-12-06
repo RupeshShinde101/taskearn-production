@@ -316,6 +316,145 @@ String? productAssetForStoreCategory(
   return null;
 }
 
+/// Canonical display category label for grouping & filtering store catalog items.
+String storeProductCategoryLabel(
+  Map<String, dynamic> item, [
+  String? storeCategory,
+]) {
+  final name = (item['name'] ?? '').toString().toLowerCase();
+  if (name.contains('tomato') ||
+      name.contains('onion') ||
+      name.contains('potato') ||
+      name.contains('spinach') ||
+      name.contains('palak') ||
+      name.contains('banana') ||
+      name.contains('apple') ||
+      name.contains('pomegranate') ||
+      name.contains('anar') ||
+      name.contains('fruit') ||
+      name.contains('vegetable')) {
+    return 'Vegetables & Fruits';
+  }
+  if (name.contains('milk') ||
+      name.contains('paneer') ||
+      name.contains('curd') ||
+      name.contains('dahi') ||
+      name.contains('butter') ||
+      name.contains('ghee') ||
+      name.contains('cheese') ||
+      name.contains('chaas') ||
+      name.contains('lassi')) {
+    return 'Dairy & Fresh';
+  }
+  if (name.contains('atta') ||
+      name.contains('wheat') ||
+      name.contains('rice') ||
+      name.contains('dal') ||
+      name.contains('lentil') ||
+      name.contains('sugar')) {
+    return 'Atta, Rice & Staples';
+  }
+  if (name.contains('oil') ||
+      name.contains('salt') ||
+      name.contains('spice') ||
+      name.contains('turmeric') ||
+      name.contains('chilli') ||
+      name.contains('masala')) {
+    return 'Masala, Oil & Salt';
+  }
+  if (name.contains('shirt') ||
+      name.contains('kurti') ||
+      name.contains('dupatta') ||
+      name.contains('jeans') ||
+      name.contains('hoodie') ||
+      name.contains('track') ||
+      name.contains('sock')) {
+    return 'Clothing & Apparel';
+  }
+  if ((storeCategory ?? '').toLowerCase() == 'garage' ||
+      name.contains('service') ||
+      name.contains('tyre') ||
+      name.contains('brake') ||
+      name.contains('battery') ||
+      name.contains('wash')) {
+    return 'Auto Service';
+  }
+  return 'Other Items';
+}
+
+/// Shared visual product thumbnail widget supporting network imageUrl,
+/// local catalog asset images, and clean icon fallback.
+class StoreProductThumbnail extends StatelessWidget {
+  final String? storeCategory;
+  final Map<String, dynamic> item;
+  final double size;
+  final double borderRadius;
+
+  const StoreProductThumbnail({
+    super.key,
+    required this.storeCategory,
+    required this.item,
+    this.size = 64,
+    this.borderRadius = 12,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final imageUrl =
+        (item['image_url'] ?? item['imageUrl'] ?? '').toString().trim();
+    final assetPath = productAssetForStoreCategory(storeCategory, item);
+
+    Widget fallbackIcon() => Container(
+          color: OnboardingPalette.bg,
+          alignment: Alignment.center,
+          child: Icon(
+            (storeCategory ?? '').toLowerCase() == 'garage'
+                ? Icons.build_circle_outlined
+                : Icons.shopping_bag_outlined,
+            color: OnboardingPalette.black,
+            size: size * 0.44,
+          ),
+        );
+
+    Widget inner;
+    if (imageUrl.isNotEmpty) {
+      inner = Image.network(
+        imageUrl,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => assetPath != null
+            ? Image.asset(
+                assetPath,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => fallbackIcon(),
+              )
+            : fallbackIcon(),
+      );
+    } else if (assetPath != null) {
+      inner = Image.asset(
+        assetPath,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => fallbackIcon(),
+      );
+    } else {
+      inner = fallbackIcon();
+    }
+
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: OnboardingPalette.bg,
+        borderRadius: BorderRadius.circular(borderRadius),
+        border: Border.all(color: OnboardingPalette.border),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular((borderRadius - 1).clamp(0, 24)),
+        child: inner,
+      ),
+    );
+  }
+}
+
 String formatPartnerSubcategoryLabel(String? sub) {
   if (sub == null || sub.isEmpty) return '';
   for (final list in [

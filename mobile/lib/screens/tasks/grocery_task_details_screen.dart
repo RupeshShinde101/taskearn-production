@@ -6,6 +6,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
 
+import '../../core/services/partner_api_service.dart';
 import '../../models/task.dart';
 import '../../models/grocery_item.dart';
 import '../../providers/auth_provider.dart';
@@ -216,6 +217,20 @@ class _GroceryTaskDetailsScreenState extends State<GroceryTaskDetailsScreen> {
     }
   }
 
+  bool _getIsShoppingMode() {
+    final t = widget.taskTitle.toLowerCase();
+    return t.contains('shopping') || t.contains('errand');
+  }
+
+  double _partnerRankScore(Map<String, dynamic> s) {
+    final rank = double.tryParse((s['rankScore'] ?? '').toString());
+    if (rank != null) return rank;
+    final rel = double.tryParse((s['reliability_score'] ?? 80).toString()) ?? 80.0;
+    final rat = double.tryParse((s['rating'] ?? 4.8).toString()) ?? 4.8;
+    final dist = double.tryParse((s['distanceKm'] ?? 2.0).toString()) ?? 2.0;
+    return (rel * 0.7) + (rat * 10.0) - (dist * 2.0);
+  }
+
   void _fetchStoresForLocation(String address, LatLng loc) {
     final seq = ++_storeFetchSeq;
     setState(() {
@@ -225,22 +240,32 @@ class _GroceryTaskDetailsScreenState extends State<GroceryTaskDetailsScreen> {
       _calculatedDistanceKm = null;
     });
 
-    LocationSearchService.searchNearbyGroceryStores(
-      loc,
+    PartnerApiService.getNearbyPartnerStores(
+      lat: loc.latitude,
+      lng: loc.longitude,
+      category: _getIsShoppingMode() ? 'shopping' : 'grocery',
       radiusKm: 10.0,
-      areaFallback: address,
     ).then((stores) {
       if (!mounted || seq != _storeFetchSeq) return;
+      final normalized = stores.map((st) {
+        final name = (st['store_name'] ?? st['name'] ?? 'Partner Store').toString();
+        final lat = (st['lat'] as num?)?.toDouble();
+        final lng = (st['lng'] as num?)?.toDouble();
+        return <String, dynamic>{
+          ...st,
+          'name': name,
+          'lat': lat,
+          'lon': lng,
+          'lng': lng,
+          'isPartnerStore': true,
+          'rankScore': _partnerRankScore(st),
+        };
+      }).toList()
+        ..sort((a, b) => _partnerRankScore(b).compareTo(_partnerRankScore(a)));
+
       setState(() {
         _loadingNearbyStores = false;
-        _suggestedStores = stores.where((s) =>
-          s['hasAllItems'] == true ||
-          LocationSearchService.isAllItemsStore(
-            s['name'] as String? ?? '',
-            s['shopType'] as String? ?? '',
-            s['amenity'] as String? ?? '',
-          )
-        ).toList();
+        _suggestedStores = normalized;
       });
     }).catchError((_) {
       if (mounted && seq == _storeFetchSeq) {
@@ -251,7 +276,7 @@ class _GroceryTaskDetailsScreenState extends State<GroceryTaskDetailsScreen> {
 
   void _onStoreSearchChanged(String raw) {
     _storeSearchDebounce?.cancel();
-    final q = raw.trim();
+    final q = raw.trim().toLowerCase();
     if (q.isEmpty) {
       if (_storeSearchResults.isNotEmpty || _searchingStoresByName) {
         setState(() {
@@ -264,35 +289,14 @@ class _GroceryTaskDetailsScreenState extends State<GroceryTaskDetailsScreen> {
     final inMem = _suggestedStores.where((s) {
       final name = (s['name'] as String? ?? '').toLowerCase();
       final addr = (s['address'] as String? ?? '').toLowerCase();
-      final qLower = q.toLowerCase();
-      return name.contains(qLower) || addr.contains(qLower);
-    }).toList();
+      final cat = (s['category'] as String? ?? '').toLowerCase();
+      return name.contains(q) || addr.contains(q) || cat.contains(q);
+    }).toList()
+      ..sort((a, b) => _partnerRankScore(b).compareTo(_partnerRankScore(a)));
 
     setState(() {
       _storeSearchResults = inMem;
-      _searchingStoresByName = true;
-    });
-
-    final center = _dropLocation ?? LocationSearchService.defaultPuneCenter;
-    _storeSearchDebounce = Timer(const Duration(milliseconds: 200), () async {
-      final matches = await LocationSearchService.searchStoresByName(
-        q,
-        center,
-        radiusKm: 10.0,
-        areaFallback: _dropAddrCtrl.text,
-      );
-      if (!mounted || _storeSearchCtrl.text.trim() != q) return;
-
-      final merged = <Map<String, dynamic>>[...inMem];
-      for (final m in matches) {
-        if (!merged.any((ex) => (ex['name'] as String).toLowerCase() == (m['name'] as String).toLowerCase())) {
-          merged.add(m);
-        }
-      }
-      setState(() {
-        _storeSearchResults = merged;
-        _searchingStoresByName = false;
-      });
+      _searchingStoresByName = false;
     });
   }
 
@@ -1524,14 +1528,14 @@ class _GroceryTaskDetailsScreenState extends State<GroceryTaskDetailsScreen> {
                           ),
                           child: Text(
                             _storeSearchCtrl.text.isNotEmpty
-                                ? 'No store named "${_storeSearchCtrl.text}" found nearby. You can pick directly on map.'
-                                : 'Set delivery address to see stores within 10 km.',
+                                ? 'No verified Partner store named "${_storeSearchCtrl.text}" found near this delivery location.'
+                                : 'Set delivery address to view top-ranked verified Partner Stores within 10 km.',
                             style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                           ),
                         );
                       }
                       return Container(
-                        constraints: const BoxConstraints(maxHeight: 200),
+                        constraints: const BoxConstraints(maxHeight: 240),
                         decoration: BoxDecoration(
                           color: const Color(0xFFF8FAFC),
                           borderRadius: BorderRadius.circular(12),
@@ -1540,17 +1544,20 @@ class _GroceryTaskDetailsScreenState extends State<GroceryTaskDetailsScreen> {
                         child: ListView.separated(
                           shrinkWrap: true,
                           padding: const EdgeInsets.symmetric(vertical: 4),
-                          itemCount: stores.length > 5 ? 5 : stores.length,
+                          itemCount: stores.length > 8 ? 8 : stores.length,
                           separatorBuilder: (_, __) => const Divider(height: 1, color: Color(0xFFE2E8F0)),
                           itemBuilder: (_, index) {
                             final s = stores[index];
-                            final name = s['name'] as String? ?? 'Store';
+                            final name = s['name'] as String? ?? 'Partner Store';
                             final sDist = (s['distanceKm'] as num?)?.toDouble() ?? 1.2;
+                            final rating = (s['rating'] as num?)?.toDouble() ?? 4.8;
+                            final reliability = (s['reliability_score'] as num?)?.round() ?? 90;
                             final isSel = _selectedGroceryStoreName == name;
+                            final isTopRanked = index == 0;
                             return InkWell(
                               onTap: () => _selectGroceryStore(s),
                               child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                                 child: Row(
                                   children: [
                                     Icon(
@@ -1560,17 +1567,50 @@ class _GroceryTaskDetailsScreenState extends State<GroceryTaskDetailsScreen> {
                                     ),
                                     const SizedBox(width: 10),
                                     Expanded(
-                                      child: Text(
-                                        name,
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: isSel ? FontWeight.w800 : FontWeight.w600,
-                                          color: isSel ? const Color(0xFF15803D) : const Color(0xFF1E293B),
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Flexible(
+                                                child: Text(
+                                                  name,
+                                                  style: TextStyle(
+                                                    fontSize: 13,
+                                                    fontWeight: isSel ? FontWeight.w800 : FontWeight.w700,
+                                                    color: isSel ? const Color(0xFF15803D) : const Color(0xFF1E293B),
+                                                  ),
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                ),
+                                              ),
+                                              if (isTopRanked) ...[
+                                                const SizedBox(width: 6),
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(0xFFFEF3C7),
+                                                    borderRadius: BorderRadius.circular(6),
+                                                  ),
+                                                  child: const Text(
+                                                    'Top Ranked',
+                                                    style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Color(0xFF92400E)),
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            'Verified Partner • ★ ${rating.toStringAsFixed(1)} • Score $reliability%',
+                                            style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ],
                                       ),
                                     ),
+                                    const SizedBox(width: 8),
                                     Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                       decoration: BoxDecoration(

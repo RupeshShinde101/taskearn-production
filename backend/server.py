@@ -2112,6 +2112,8 @@ def register():
         if not dob_ok:
             return jsonify({'success': False, 'message': dob_err}), 400
         dob = normalized_dob
+        gender_raw = (data.get('gender') or '').strip().lower()
+        gender_val = gender_raw if gender_raw in ('male', 'female', 'other') else None
 
         # Prevent duplicate accounts using the same mobile number across Poster & Partner
         if phone:
@@ -2128,12 +2130,13 @@ def register():
         with get_db() as (cursor, conn):
             try:
                 _ensure_terms_columns()
+                _ensure_gender_column()
                 terms_at = data.get('terms_accepted_at') or joined_at
                 terms_ver = (data.get('terms_version') or TERMS_VERSION).strip() or TERMS_VERSION
                 cursor.execute(f'''
-                    INSERT INTO users (id, name, email, password_hash, phone, dob, joined_at, terms_accepted_at, terms_version)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
-                ''', (user_id, name, email, password_hash, phone, dob, joined_at, terms_at, terms_ver))
+                    INSERT INTO users (id, name, email, password_hash, phone, dob, gender, joined_at, terms_accepted_at, terms_version)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                ''', (user_id, name, email, password_hash, phone, dob, gender_val, joined_at, terms_at, terms_ver))
                 conn.commit()  # Explicitly commit the transaction
             except Exception as e:
                 conn.rollback()  # Rollback on error
@@ -3701,8 +3704,9 @@ def accept_task(task_id):
                 }), 400
 
             # ── 3. KYC check ─────────────────────────────────────────────────
-            kyc_status_acc = u.get('kyc_status') or 'none'
-            if kyc_status_acc not in ('approved', 'verified'):
+            kyc_status_acc = (u.get('kyc_status') or 'none').lower()
+            veh_status_acc = (u.get('vehicle_verification_status') or 'none').lower()
+            if kyc_status_acc not in ('approved', 'verified') and veh_status_acc != 'verified':
                 return jsonify({
                     'success': False,
                     'message': 'KYC verification is required before accepting tasks. Please complete KYC in your Profile.',
@@ -5221,9 +5225,10 @@ def create_payment_order(task_id):
             
             # Create Razorpay order
             try:
-                import razorpay
-                client = razorpay.Client(auth=(config.RAZORPAY_KEY_ID, config.RAZORPAY_KEY_SECRET))
-                
+                client, rzp_key_id = get_razorpay_client_and_key()
+                if not client:
+                    return jsonify({'success': False, 'message': 'Payment gateway credentials not configured'}), 503
+
                 order_data = {
                     'amount': int(amount * 100),  # Convert to paise
                     'currency': 'INR',
@@ -5242,7 +5247,7 @@ def create_payment_order(task_id):
                 return jsonify({
                     'success': True,
                     'razorpay_order_id': order['id'],
-                    'razorpay_key_id': config.RAZORPAY_KEY_ID,
+                    'razorpay_key_id': rzp_key_id,
                     'amount': amount,
                     'message': 'Order created successfully'
                 }), 200
@@ -5251,8 +5256,8 @@ def create_payment_order(task_id):
                 print(f"❌ Razorpay error: {razorpay_error}")
                 return jsonify({
                     'success': False,
-                    'message': 'Payment service temporarily unavailable. Please try again later.'
-                }), 503
+                    'message': f'Failed to create payment order: {razorpay_error}'
+                }), 502
     
     except Exception as e:
         print(f"❌ Error creating payment order: {e}")
@@ -8442,7 +8447,18 @@ except ImportError:
     RAZORPAY_AVAILABLE = False
     print("⚠️ Razorpay library not available")
 
-# Initialize Razorpay client
+# Initialize Razorpay client + dynamic credential helper
+def get_razorpay_client_and_key():
+    """Return a clean Razorpay Client and Key ID using stripped environment/config secrets."""
+    key_id = config.clean_env_secret('RAZORPAY_KEY_ID') or (config.RAZORPAY_KEY_ID or '').strip().strip('"').strip("'")
+    key_secret = config.clean_env_secret('RAZORPAY_KEY_SECRET') or (config.RAZORPAY_KEY_SECRET or '').strip().strip('"').strip("'")
+    config.RAZORPAY_KEY_ID = key_id
+    config.RAZORPAY_KEY_SECRET = key_secret
+    if not RAZORPAY_AVAILABLE or not key_id or not key_secret:
+        return None, key_id
+    return razorpay.Client(auth=(key_id, key_secret)), key_id
+
+
 if RAZORPAY_AVAILABLE and config.RAZORPAY_KEY_ID and config.RAZORPAY_KEY_SECRET:
     razorpay_client = razorpay.Client(auth=(config.RAZORPAY_KEY_ID, config.RAZORPAY_KEY_SECRET))
 else:
@@ -8831,15 +8847,19 @@ def wallet_payment():
 def create_wallet_topup_order():
     """Create Razorpay order for wallet top-up (real money)"""
     try:
+        client, rzp_key_id = get_razorpay_client_and_key()
         print(f"\n[WALLET] Wallet top-up order request")
-        print(f"  Razorpay client initialized: {razorpay_client is not None}")
-        print(f"  Razorpay key available: {bool(config.RAZORPAY_KEY_ID)}")
-        
-        if not razorpay_client:
+        print(f"  Razorpay client initialized: {client is not None}")
+        print(f"  Razorpay key prefix: {rzp_key_id[:8] if rzp_key_id else 'MISSING'} (len={len(rzp_key_id)})")
+
+        if not client:
             print("❌ [WALLET] Razorpay client not available")
-            return jsonify({'success': False, 'message': 'Payment gateway not configured'}), 503
-        
-        data = request.get_json()
+            return jsonify({
+                'success': False,
+                'message': 'Payment gateway is not configured on the server (missing/placeholder RAZORPAY_KEY_ID or RAZORPAY_KEY_SECRET).'
+            }), 503
+
+        data = request.get_json(silent=True) or {}
         # Frontend sends amount in RUPEES. Convert to paise for Razorpay.
         amount_rupees = int(data.get('amount', 0))
         
@@ -8866,7 +8886,6 @@ def create_wallet_topup_order():
             'amount': amount,
             'currency': 'INR',
             'receipt': f'wallet-{request.user_id}-{int(time.time())}',
-            'description': f'Wallet Top-up - ₹{amount/100}',
             'notes': {
                 'userId': str(request.user_id),
                 'walletRole': topup_role,
@@ -8878,26 +8897,26 @@ def create_wallet_topup_order():
         print(f"[WALLET] Order data prepared: {order_data}")
         
         try:
-            order = razorpay_client.order.create(data=order_data)
+            order = client.order.create(data=order_data)
             print(f"✅ [WALLET] Order created: {order['id']}")
         except Exception as razorpay_error:
-            print(f"❌ [WALLET] Razorpay API error: {razorpay_error}")
-            print(f"⚠️ [WALLET] Error detail: {str(razorpay_error)}")
-            
-            # For wallet topup, we cannot create a fallback order
-            # The main issue is likely Razorpay credentials on Railway
-            print(f"❌ [WALLET] Cannot proceed without Razorpay. Please verify:")
-            print(f"   - RAZORPAY_KEY_ID is set on Railway")
-            print(f"   - RAZORPAY_KEY_SECRET is set on Railway")
-            print(f"   - Keys are valid and in LIVE mode")
-            raise razorpay_error
+            err_msg = str(razorpay_error)
+            print(f"❌ [WALLET] Razorpay API error: {err_msg}")
+            if 'authentication failed' in err_msg.lower():
+                key_mode = 'LIVE' if rzp_key_id.startswith('rzp_live_') else ('TEST' if rzp_key_id.startswith('rzp_test_') else 'UNKNOWN')
+                print(f"❌ [WALLET] Razorpay rejected API credentials ({key_mode} prefix={rzp_key_id[:10]}). Regenerate/verify RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET in Railway.")
+                return jsonify({
+                    'success': False,
+                    'message': f'Razorpay authentication failed for server {key_mode} key ({rzp_key_id[:10]}...). Please verify active RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Railway environment variables.'
+                }), 502
+            return jsonify({'success': False, 'message': f'Failed to create order: {err_msg}'}), 502
         
         response_data = {
             'success': True,
             'orderId': order['id'],
             'amount': amount,
             'currency': 'INR',
-            'key': config.RAZORPAY_KEY_ID
+            'key': rzp_key_id
         }
         
         print(f"✅ [WALLET] Returning response with order: {response_data}")
@@ -8973,11 +8992,13 @@ def verify_wallet_topup():
         
         # SECURITY: Verify amount from the Razorpay order, not client-supplied amount
         try:
-            rzp_order = razorpay_client.order.fetch(order_id)
-            verified_amount = rzp_order.get('amount', 0)  # in paise
-            if verified_amount != amount:
-                print(f"⚠️ [WALLET] Client amount ({amount}) != Razorpay order amount ({verified_amount}), using Razorpay amount")
-                amount = verified_amount
+            client, _ = get_razorpay_client_and_key()
+            if client:
+                rzp_order = client.order.fetch(order_id)
+                verified_amount = rzp_order.get('amount', 0)  # in paise
+                if verified_amount != amount:
+                    print(f"⚠️ [WALLET] Client amount ({amount}) != Razorpay order amount ({verified_amount}), using Razorpay amount")
+                    amount = verified_amount
         except Exception as order_err:
             print(f"⚠️ [WALLET] Could not fetch order from Razorpay: {order_err}, using client amount")
         
@@ -14484,9 +14505,20 @@ def admin_approve_vehicle_verification(request_id=None):
 
                 cursor.execute(f'''
                     UPDATE users
-                    SET skills = {PH}, vehicle_verification_status = 'verified'
+                    SET skills = {PH},
+                        vehicle_verification_status = 'verified',
+                        partner_onboarding_status = 'verified',
+                        partner_category = COALESCE(NULLIF(partner_category, ''), 'delivery'),
+                        kyc_status = CASE WHEN LOWER(COALESCE(kyc_status, 'none')) IN ('approved', 'verified') THEN kyc_status ELSE 'verified' END
                     WHERE id = {PH}
                 ''', (_json_vv.dumps(merged_skills), user_id))
+                try:
+                    cursor.execute(
+                        f"UPDATE partner_vehicles SET status = 'verified', verified_at = {PH}, updated_at = {PH} WHERE CAST(partner_id AS VARCHAR) = {PH} AND status = 'pending'",
+                        (now, now, user_id),
+                    )
+                except Exception:
+                    pass
 
             notif_title = 'Vehicle Verification Approved! 🚗'
             notif_body = (

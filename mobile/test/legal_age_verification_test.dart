@@ -141,7 +141,7 @@ void main() {
       );
     });
 
-    testWidgets('GoogleAgeConsentScreen enforces 18+ DOB & all consents without profile popup',
+    testWidgets('GoogleAgeConsentScreen enforces mandatory Name, Phone, Gender & 18+ DOB on Poster app',
         (tester) async {
       final auth = AuthProvider();
       await tester.pumpWidget(
@@ -151,10 +151,13 @@ void main() {
         ),
       );
       expect(find.textContaining('18+'), findsWidgets);
+      expect(find.text('Profile Details (All Mandatory) *'), findsOneWidget);
+      expect(find.text('Full Name *'), findsOneWidget);
+      expect(find.text('Mobile Number *'), findsOneWidget);
+      expect(find.text('Gender *'), findsOneWidget);
       expect(find.text('Date of Birth (Must be 18+) *'), findsOneWidget);
       expect(find.text('Terms & Conditions'), findsOneWidget);
       expect(find.text('Privacy Policy'), findsOneWidget);
-      expect(find.text('Complete your profile'), findsNothing);
       expect(find.text('Skip for now'), findsNothing);
     });
 

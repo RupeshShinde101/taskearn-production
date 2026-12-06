@@ -45,6 +45,7 @@ import 'screens/tutorial/tutorial_screen.dart';
 import 'screens/legal/terms_screen.dart';
 import 'screens/legal/privacy_screen.dart';
 import 'screens/auth/auth_success_screen.dart';
+import 'screens/auth/google_age_consent_screen.dart';
 import 'navigation/app_back_button_dispatcher.dart';
 
 class Workmate4uApp extends StatefulWidget {
@@ -110,6 +111,12 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
         if (status == AuthStatus.unauthenticated && !isAuthFlowRoute && !isPublicRoute) return '/login';
 
         if (status == AuthStatus.authenticated) {
+          if (auth.requiresGoogleAgeConsent) {
+            final allowedConsentRoutes = loc == '/google-consent' ||
+                loc.startsWith('/terms') ||
+                loc.startsWith('/privacy');
+            return allowedConsentRoutes ? null : '/google-consent';
+          }
           if (isAuthFlowRoute || loc == '/splash') {
             return auth.pendingSuccessScreen ? '/auth-success' : '/home';
           }
@@ -144,6 +151,10 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
         GoRoute(
           path: '/auth-success',
           builder: (_, __) => const AuthSuccessScreen(),
+        ),
+        GoRoute(
+          path: '/google-consent',
+          builder: (_, __) => const GoogleAgeConsentScreen(),
         ),
 
         // Auth routes (no shell)

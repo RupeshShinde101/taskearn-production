@@ -20,7 +20,7 @@ class AuthProvider extends ChangeNotifier {
   bool _loading = false;
   String? _error;
   String? _kycSubmitMessage;
-  bool _googleProfileCompletionRequired = false;
+  bool _googleAgeConsentRequired = false;
   bool _pendingSuccessScreen = false;
   bool _googleAuthPending = false;
   /// Locally-uploaded avatar (data: URI). Persisted to a dedicated storage key
@@ -38,8 +38,7 @@ class AuthProvider extends ChangeNotifier {
   bool get isLoggedIn => _status == AuthStatus.authenticated;
   bool get isLoading => _loading;
   String? get error => _error;
-  bool get requiresGoogleProfileCompletion =>
-      _googleProfileCompletionRequired;
+  bool get requiresGoogleAgeConsent => _googleAgeConsentRequired;
   bool get pendingSuccessScreen => _pendingSuccessScreen;
   bool get googleAuthPending => _googleAuthPending;
   String get profileMode => AppConfig.appType;
@@ -69,7 +68,7 @@ class AuthProvider extends ChangeNotifier {
     _user = null;
     _status = AuthStatus.unauthenticated;
     _pendingSuccessScreen = false;
-    _googleProfileCompletionRequired = false;
+    _googleAgeConsentRequired = false;
     _googleAuthPending = false;
     notifyListeners();
     // Background cleanup — best-effort, failures don't matter here.
@@ -183,6 +182,8 @@ class AuthProvider extends ChangeNotifier {
         _user = _user!.copyWithAvatar(_localAvatarUri);
       }
       await StorageService.saveUserJson(userJson); // keep cache fresh
+      _googleAgeConsentRequired =
+          _user!.authProvider == 'google' && _user!.dob == null;
       _status = AuthStatus.authenticated;
       _registerFcmToken();
     } on ApiException catch (e) {
@@ -363,7 +364,6 @@ class AuthProvider extends ChangeNotifier {
 
   void clearPendingSuccessScreen() {
     _pendingSuccessScreen = false;
-    _googleProfileCompletionRequired = false;
     notifyListeners();
   }
 
@@ -371,7 +371,7 @@ class AuthProvider extends ChangeNotifier {
     _user = null;
     _localAvatarUri = null;
     _pendingSuccessScreen = false;
-    _googleProfileCompletionRequired = false;
+    _googleAgeConsentRequired = false;
     _googleAuthPending = false;
     _status = AuthStatus.unauthenticated;
     await PartnerApiService.clearLocalPartnerState();
@@ -417,7 +417,7 @@ class AuthProvider extends ChangeNotifier {
         _user = null;
         _localAvatarUri = null;
         _pendingSuccessScreen = false;
-        _googleProfileCompletionRequired = false;
+        _googleAgeConsentRequired = false;
         _googleAuthPending = false;
         _status = AuthStatus.unauthenticated;
         notifyListeners();
@@ -953,7 +953,7 @@ class AuthProvider extends ChangeNotifier {
   }) async {
     _loading = true;
     _error = null;
-    _googleProfileCompletionRequired = false;
+    _googleAgeConsentRequired = false;
     notifyListeners();
 
     if (dob != null && !isEligibleAdultDob(dob)) {
@@ -1024,7 +1024,7 @@ class AuthProvider extends ChangeNotifier {
           _user = null;
           _status = AuthStatus.unauthenticated;
           _googleAuthPending = false;
-          _googleProfileCompletionRequired = false;
+          _googleAgeConsentRequired = false;
           _pendingSuccessScreen = false;
           _error = kMinAgeErrorMessage;
           _loading = false;
@@ -1036,22 +1036,9 @@ class AuthProvider extends ChangeNotifier {
         await StorageService.touchSessionActivity();
         _status = AuthStatus.authenticated;
 
-        final email = _user!.email.trim().toLowerCase();
-        final currentCreatedAt = _user!.createdAt.toUtc().toIso8601String();
-        final storedCreatedAt = StorageService.getGoogleProfileCreatedAt(email);
-        if (storedCreatedAt != null && storedCreatedAt != currentCreatedAt) {
-          await StorageService.clearGoogleProfileState(email);
-        }
-
-        final profileLooksIncomplete =
-            _user!.name.trim().isEmpty || (_user!.phone?.trim().isEmpty ?? true);
-        final profileAlreadyCompleted =
-            StorageService.getGoogleProfileCompleted(email);
-        _googleProfileCompletionRequired =
-            !profileAlreadyCompleted &&
-            (profileLooksIncomplete ||
-                (storedCreatedAt != null && storedCreatedAt != currentCreatedAt));
-        _pendingSuccessScreen = _googleProfileCompletionRequired;
+        final isNewUser = data['isNewUser'] == true;
+        _googleAgeConsentRequired = isNewUser || _user!.dob == null;
+        _pendingSuccessScreen = _googleAgeConsentRequired;
 
         _googleAuthPending = false;
         _loading = false;
@@ -1097,45 +1084,51 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  /// Updates a Google-signed-in user's profile after the onboarding wizard
-  /// collects name, phone, DOB and terms acceptance.
-  Future<bool> updateGoogleProfile({
-    String? name,
-    String? phone,
-    DateTime? dob,
-    String? termsAcceptedAt,
+  /// Saves mandatory 18+ Date of Birth and Terms/Privacy/Location consent
+  /// after Google account creation.
+  Future<bool> submitGoogleAgeAndConsent({
+    required DateTime dob,
+    required String termsAcceptedAt,
   }) async {
     _error = null;
-    if (dob != null && !isEligibleAdultDob(dob)) {
+    if (!isEligibleAdultDob(dob)) {
       _error = kMinAgeErrorMessage;
       notifyListeners();
       return false;
     }
     try {
-      final body = <String, dynamic>{'terms_version': kTermsVersion};
-      if (name != null && name.isNotEmpty) body['name'] = name;
-      if (phone != null && phone.isNotEmpty) body['phone'] = phone;
-      if (dob != null) {
-        body['dob'] =
-            '${dob.year}-${dob.month.toString().padLeft(2, '0')}-${dob.day.toString().padLeft(2, '0')}';
-      }
-      if (termsAcceptedAt != null) body['terms_accepted_at'] = termsAcceptedAt;
+      final body = <String, dynamic>{
+        'dob':
+            '${dob.year}-${dob.month.toString().padLeft(2, '0')}-${dob.day.toString().padLeft(2, '0')}',
+        'terms_accepted_at': termsAcceptedAt,
+        'terms_version': kTermsVersion,
+        'location_tracking_consent': true,
+      };
 
       final data = await ApiService.put('/user/profile', body: body);
       if (data['user'] != null) {
         _user = User.fromJson(data['user']);
         await StorageService.saveUserJson(_user!.toJson());
-        notifyListeners();
+      } else if (_user != null) {
+        _user = User.fromJson({
+          ..._user!.toJson(),
+          'dob': body['dob'],
+          'locationTrackingConsent': true,
+        });
+        await StorageService.saveUserJson(_user!.toJson());
       }
+      _googleAgeConsentRequired = false;
+      _pendingSuccessScreen = false;
+      notifyListeners();
       return true;
     } on ApiException catch (e) {
-      debugPrint('[updateGoogleProfile] ApiException: ${e.message}');
+      debugPrint('[submitGoogleAgeAndConsent] ApiException: ${e.message}');
       _error = e.message;
       notifyListeners();
       return false;
     } catch (e) {
-      debugPrint('[updateGoogleProfile] error: $e');
-      _error = 'Failed to update profile. Please try again.';
+      debugPrint('[submitGoogleAgeAndConsent] error: $e');
+      _error = 'Failed to save age and consent verification. Please try again.';
       notifyListeners();
       return false;
     }
@@ -1144,19 +1137,6 @@ class AuthProvider extends ChangeNotifier {
   void clearError() {
     _error = null;
     _kycSubmitMessage = null;
-    notifyListeners();
-  }
-
-  Future<void> markGoogleProfileCompleted() async {
-    final user = _user;
-    if (user == null || user.email.trim().isEmpty) return;
-
-    await StorageService.saveGoogleProfileState(
-      email: user.email,
-      completed: true,
-      createdAt: user.createdAt.toUtc().toIso8601String(),
-    );
-    _googleProfileCompletionRequired = false;
     notifyListeners();
   }
 

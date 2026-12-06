@@ -4,7 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmate4u/models/user.dart';
 import 'package:workmate4u/providers/auth_provider.dart';
-import 'package:workmate4u/screens/auth/google_profile_popup.dart' as alt_popup;
+import 'package:workmate4u/screens/auth/google_age_consent_screen.dart';
 import 'package:workmate4u/screens/auth/login_screen.dart';
 import 'package:workmate4u/screens/auth/register_screen.dart';
 import 'package:workmate4u/screens/legal/privacy_screen.dart';
@@ -14,7 +14,6 @@ import 'package:workmate4u/screens/profile/physical_onboarding_screen.dart';
 import 'package:workmate4u/screens/tutorial/tutorial_screen.dart';
 import 'package:workmate4u/services/storage_service.dart';
 import 'package:workmate4u/utils/legal_constants.dart';
-import 'package:workmate4u/widgets/google_profile_popup.dart';
 
 void main() {
   group('Indian 18+ Legal Age Helpers', () {
@@ -142,29 +141,20 @@ void main() {
       );
     });
 
-    testWidgets('GoogleProfilePopup enforces 18+ and duplicate popup removes Skip bypass',
+    testWidgets('GoogleAgeConsentScreen enforces 18+ DOB & all consents without profile popup',
         (tester) async {
       final auth = AuthProvider();
       await tester.pumpWidget(
         ChangeNotifierProvider.value(
           value: auth,
-          child: const MaterialApp(home: Scaffold(body: GoogleProfilePopup())),
+          child: const MaterialApp(home: GoogleAgeConsentScreen()),
         ),
       );
       expect(find.textContaining('18+'), findsWidgets);
-      expect(find.text('Date of Birth (Must be 18+)'), findsOneWidget);
-      expect(find.text('Skip for now'), findsNothing);
-
-      await tester.pumpWidget(
-        ChangeNotifierProvider.value(
-          value: auth,
-          child: const MaterialApp(
-            home: Scaffold(body: alt_popup.GoogleProfilePopup()),
-          ),
-        ),
-      );
-      expect(find.textContaining('18+'), findsWidgets);
-      expect(find.text('Date of Birth (Must be 18+)'), findsOneWidget);
+      expect(find.text('Date of Birth (Must be 18+) *'), findsOneWidget);
+      expect(find.text('Terms & Conditions'), findsOneWidget);
+      expect(find.text('Privacy Policy'), findsOneWidget);
+      expect(find.text('Complete your profile'), findsNothing);
       expect(find.text('Skip for now'), findsNothing);
     });
 

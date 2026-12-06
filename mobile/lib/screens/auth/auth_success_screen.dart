@@ -5,11 +5,10 @@ import 'package:provider/provider.dart';
 import '../../core/app_config.dart';
 import '../../providers/auth_provider.dart';
 import '../../theme/app_theme.dart';
-import '../../widgets/google_profile_popup.dart';
 
 /// Bridge screen after any new account creation.
-/// Shows a loading animation, then the Google profile popup if required,
-/// then navigates to home.
+/// Shows a brief loading animation and routes either to the mandatory
+/// 18+ DOB & legal consent screen (after Google signup) or home/onboarding.
 class AuthSuccessScreen extends StatefulWidget {
   const AuthSuccessScreen({super.key});
 
@@ -65,23 +64,15 @@ class _AuthSuccessScreenState extends State<AuthSuccessScreen>
     }
 
     // Brief pause so the fade-in animation is visible.
-    await Future.delayed(const Duration(milliseconds: 800));
+    await Future.delayed(const Duration(milliseconds: 600));
     if (!mounted) return;
-
-    if (auth.requiresGoogleProfileCompletion) {
-      final completed = await GoogleProfilePopup.show(
-        context,
-        googleName: auth.user?.name,
-        photoUrl: auth.user?.avatar,
-        email: auth.user?.email,
-      );
-      if (!mounted) return;
-      if (completed == true) await auth.markGoogleProfileCompleted();
-      if (!mounted) return;
-    }
 
     auth.clearPendingSuccessScreen();
     if (!mounted) return;
+    if (auth.requiresGoogleAgeConsent) {
+      context.go('/google-consent');
+      return;
+    }
     if (AppConfig.isPartnerApp && auth.user != null) {
       if (auth.user!.isPartnerOnboardingPending ||
           auth.user!.isPartnerOnboardingRejected) {

@@ -1665,6 +1665,7 @@ def user_to_response(user, app_type=None):
         'email': user['email'],
         'phone': user.get('phone'),
         'dob': user.get('dob'),
+        'termsAcceptedAt': user.get('terms_accepted_at').isoformat() if hasattr(user.get('terms_accepted_at'), 'isoformat') else user.get('terms_accepted_at'),
         'profilePhoto': user.get('profile_photo'),
         'avatar': user.get('profile_photo'),
         'bio': user.get('bio'),
@@ -2923,7 +2924,7 @@ def update_profile():
 
     _ensure_gender_column()
     allowed_fields = ['name', 'phone', 'email', 'profile_photo', 'dob', 'bio', 'gender',
-                      'terms_accepted_at', 'terms_version']
+                      'terms_accepted_at', 'terms_version', 'location_tracking_consent']
     updates = {k: v for k, v in data.items() if k in allowed_fields}
 
     # Skills: stored as JSON string in the DB

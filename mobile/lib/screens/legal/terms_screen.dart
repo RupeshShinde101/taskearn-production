@@ -58,8 +58,8 @@ class TermsScreen extends StatelessWidget {
                 'You may register via Email + Password or Google Sign-In, followed by mandatory DOB (18+), phone number, and explicit acceptance of these Terms and the Privacy Policy. Only one account per adult individual is permitted. Creating duplicate accounts to evade bans, penalties, negative balances, or farm referral bonuses is prohibited and results in immediate suspension and forfeiture of promotional credits. You are solely responsible for all activity occurring under your login session.',
               ),
               const _SubSection(
-                '3.2 Mandatory Identity KYC & Email OTP Verification',
-                'Posting tasks, accepting restricted tasks, and requesting bank withdrawals require a verified email address (6-digit OTP) and approved KYC Verification (Aadhaar 12-digit, PAN 10-character, or Voter ID number plus front/back document photos). Submitting altered, borrowed, stolen, or fraudulent KYC documents leads to immediate permanent ban, payout block, and potential reporting to law enforcement.',
+                '3.2 Mandatory Identity KYC, Vehicle Docs & Email OTP Verification',
+                'Posting tasks, accepting restricted tasks, and requesting bank withdrawals require a verified email address (6-digit OTP) and approved KYC Verification (Aadhaar 12-digit, PAN 10-character, or Voter ID number plus front/back document photos; plus Driving License & Vehicle RC for vehicle-based categories), captured via our standard ID card aspect-ratio (1.59:1) camera frame or aligned upload. Submitting altered, borrowed, stolen, or fraudulent KYC documents leads to immediate permanent ban, payout block, and potential reporting to law enforcement.',
               ),
               const _SubSection(
                 '3.3 Physical Onboarding for Sensitive Skills (Helper Mode)',
@@ -88,23 +88,25 @@ class TermsScreen extends StatelessWidget {
 
             _section('5. Task Categories, Transit Risks, Pricing & Category Disclaimers', null, subsections: [
               const _SubSection(
-                '5.1 Category Minimums, Distance Rates & Freelancer Quotes',
+                '5.1 Category Flows, Hourly Home Rates, Distance Pricing & Task Boosts',
                 null,
                 bullets: [
-                  'Delivery, Pickup, Transport & Moving: Minimum quotes scale dynamically by vehicle and route/Haversine distance — e.g., Bike Delivery (₹12/km, min ₹24), Rikshaw Delivery / Auto Pickup (₹18/km, min ₹30), Transport (₹18/km, min ₹50), and Moving & Packing (₹400 base + ₹35/km). Road tolls, parking, and statutory levies are excluded unless expressly included.',
-                  'Home, Care, Errands & Local Services: Subject to dynamic category-based minimums (starting from ₹50 for Groceries/Errands up to ₹1,500 for Photography) and platform budget caps shown before posting.',
-                  'Freelancer & Digital Tasks (Web/App & Tech, Design & Creative, Video & Audio, Content & Marketing, Business & Admin): Support Dual Pricing — Per Project / Package / Unit OR Hourly Rate (capped at platform limits displayed in-app).',
-                  'Separate Client-Paid Third-Party Costs (Freelance & Errands): Domain names, hosting/cloud servers, paid APIs, SaaS subscriptions, stock media/font/music licences, commercial printing, paid ad wallet spend, government portal fees, and physical purchases/groceries requested by the Poster are paid separately by the Poster and are excluded from base budget and platform fees unless otherwise stated.',
+                  'Category Selection & Auto-Generated Titles: The Post Task flow automatically generates clear task titles from your chosen category and location/store details without requiring manual title entry; Tasks may be posted only with explicit adult and location-consent compliance.',
+                  'Delivery, Pickup, Transport & Moving: Uses dedicated Pickup/Drop Location → Vehicle Selection → Price Breakdown steps. Fares are computed automatically by selected vehicle and route distance. Posters may add an optional Task Value Boost (+₹10 to +₹50 via slider) at breakdown or in Edit Task; if no partner accepts a delivery/moving task within 59 seconds, an automated prompt invites the poster to boost task value. Tolls and parking are excluded unless expressly stated.',
+                  'Home Services (Cleaning, Cooking, Laundry, Gardening, Beauty): Uses a dedicated 2-step flow (Service Location → Pricing). Home Cleaning offers hourly options (1RK ₹99/hr, 1BHK ₹129/hr, Kitchen Cleaning ₹149/hr, 2BHK ₹169/hr, 3BHK ₹219/hr, 4BHK ₹269/hr, Deep Cleaning ₹299/hr); Cooking offers meal prep tiers including Family Meal (4 People); Beauty offers market-aligned hourly salon rates (₹350–₹1,250/hr); and Laundry is priced by weight (₹40–₹110/kg, up to 20 kg, without hourly time slots). Options, hours/kg, and value boosts (+₹10–₹50) remain editable in Edit Task prior to acceptance.',
+                  'Repair Services (Electrician, Plumbing, Carpentry, Painting, Vehicle): Uses a dedicated 2-step flow (Service Location → Standard Inspection & Visit Pricing: ₹120 Electrician/Plumbing/Painting, ₹149 Carpentry, ₹179 Vehicle), covering on-site inspection and an upfront quote before additional work. Spare parts and materials are billed separately on actuals. Both Repair and Home tasks show a live "Task is posting..." progress modal followed by a slide-up confirmation sheet.',
+                  'Grocery & Shopping: Separate flows apply to Grocery pickups (supermarkets/kirana stores) and non-grocery Shopping errands (apparel, electronics, books, pharmacy, homeware & gifts). Item/product purchase costs are paid separately by the Poster directly to the helper/store on actual receipt.',
+                  'Freelancer & Digital Tasks (Web/App & Tech, Design & Creative, Video & Audio, Digital Marketing, Business & Admin): Remote tasks support Package/Unit or Hourly quotes (capped at displayed limits), with third-party domain, hosting, API, stock-media, and ad-spend costs paid separately by the client.',
                 ],
               ),
               const _SubSection(
                 '5.2 Category-Specific Non-Liability Disclaimers',
                 'Users acknowledge and agree that WORKMATE4U PRIVATE LIMITED disclaims all liability across all service categories and child categories:',
                 bullets: [
-                  'Delivery, Transport, Moving & Pickup (all child categories): WORKMATE4U PRIVATE LIMITED is not a common carrier, courier, or transport contractor under the Carriage by Road Act, 2007. The Company is NOT liable if any parcel, document, luggage, fragile item, or furniture gets damaged, broken, scratched, lost, delayed, stolen, spilled, or confiscated during transit, loading, or unloading. Transit risk rests entirely between Poster and Helper. Helpers solely warrant vehicle roadworthiness, valid commercial/private licence, insurance, and compliance with the Motor Vehicles Act, 1988;',
-                  'Grocery & Shopping (all child categories: Groceries, Shopping, Errands, Queue Standing): WORKMATE4U PRIVATE LIMITED is not a retailer, grocer, or merchant. The Company is NOT liable for damaged, expired, defective, rotten, or incorrect goods, store pricing variances, receipt mismatches, or cash-handling errors. Helpers are independent shoppers;',
-                  'Repair (all child categories: Electrician, Plumbing, Carpentry, Painting, Vehicle Repair, Tech Support): WORKMATE4U PRIVATE LIMITED does not perform or inspect trade work. The Company is NOT liable for property damage, short circuits, electrical fires, appliance breakdowns, water leaks, structural damage, substandard workmanship, or use of defective spare parts. Posters must verify technician competence before authorizing repairs;',
-                  'Home (all child categories: Cleaning, Household, Cooking, Laundry, Gardening, Beauty): The Company is NOT liable for theft, loss of domestic items, stain/shrinkage of fabrics/clothes, allergic reactions or food-borne illness from cooked meals, cosmetic reactions, or domestic accidents;',
+                  'Delivery, Transport, Moving & Pickup: WORKMATE4U PRIVATE LIMITED is not a common carrier, courier, or transport contractor under the Carriage by Road Act, 2007. The Company is NOT liable if any parcel, document, luggage, fragile item, or furniture gets damaged, broken, scratched, lost, delayed, stolen, spilled, or confiscated during transit, loading, or unloading. Transit risk rests entirely between Poster and Helper. Helpers solely warrant vehicle roadworthiness, valid licence, insurance, and compliance with the Motor Vehicles Act, 1988;',
+                  'Grocery & Shopping: WORKMATE4U PRIVATE LIMITED is not a retailer, grocer, or merchant. The Company is NOT liable for damaged, expired, defective, rotten, or incorrect goods, store pricing variances, receipt mismatches, or cash-handling errors. Helpers act as independent shoppers;',
+                  'Repair (Electrician, Plumbing, Carpentry, Painting, Vehicle Repair): WORKMATE4U PRIVATE LIMITED does not perform or inspect trade work. The Company is NOT liable for property damage, short circuits, electrical fires, appliance breakdowns, water leaks, structural damage, substandard workmanship, or use of defective spare parts. Posters must verify technician competence before authorizing repairs beyond the inspection visit;',
+                  'Home (Cleaning, Cooking, Laundry, Gardening, Beauty): Hourly estimates reflect user-selected scope and time windows; actual job duration depends on site conditions. The Company is NOT liable for theft, loss of domestic items, stain/shrinkage of fabrics/clothes, allergic reactions or food-borne illness from cooked meals, cosmetic reactions, or domestic accidents;',
                   'Professional, Creative & Care (Freelancer, Tech Support, Photography, Tutoring, Drawing, Event Help, Care Services): The Company is NOT liable for IP disputes, event mishaps, animal bites/escapes, personal injuries, or emergency care outcomes.',
                 ],
               ),
@@ -130,6 +132,16 @@ class TermsScreen extends StatelessWidget {
                   'Task Abandonment Penalty & Daily Limit: Releasing or abandoning an accepted task may incur an automatic 10% release penalty debited from the Helper\'s wallet. Exceeding three (3) task releases within a rolling 24-hour window triggers an automatic 48-hour account suspension; repeated abuse causes permanent termination.',
                 ],
               ),
+              const _SubSection(
+                '5.5 Real-Time 10-Second Helper Offer Popups, Ignore Throttling & Time-Slot Reminders',
+                null,
+                bullets: [
+                  'Skill-Verified Proximity Dispatch (10 km / 30 km): When a Repair, Home, or Grocery & Shopping task is posted, Helpers with KYC and matching skills verified on their account within 10 km (or within 30 km for Delivery, Moving & Transport) receive a top drop-down task card with a 10-second live countdown and device alarm tone until accepted, dismissed, or the timer ends.',
+                  'First-Come Acceptance ("Task Missed"): Offers broadcast concurrently to nearby eligible Helpers. Once any Helper accepts a task, pending popups for others are cancelled or updated in place ("You missed this task — someone already accepted it").',
+                  'Stacked Queue & Non-Reversible Swipe / Ignore: Subsequent offers appear stacked over older popups; swiping away a popup permanently dismisses it without undo to reveal any older card beneath, and tapping Cross ("X") ignores it. Helpers who repeatedly ignore or time out on offers automatically receive reduced popup frequency until they accept tasks promptly again.',
+                  'Scheduled Time Slots & Reminders: Home services display their scheduled time slot (e.g., 9-11 AM) on task cards and offer popups. Accepted Helpers receive in-app time-slot reminder popups and FCM alerts (including task_updated and time_slot_reminder notifications).',
+                ],
+              ),
             ]),
 
             _section('6. Wallet, Verify-Then-Pay Flow, Fees & Withdrawals', null, subsections: [
@@ -139,7 +151,7 @@ class TermsScreen extends StatelessWidget {
               ),
               const _SubSection(
                 '6.2 Transparent Platform Fees (Inclusive of GST)',
-                'Displayed upfront before posting or accepting every task:\n'
+                'Displayed upfront inside every itemized Price Breakdown & Confirm modal before posting (action buttons such as "Post Task" remain price-free for clarity):\n'
                 '• Poster Platform Fee: Flat ₹12 per task (inclusive of applicable GST), plus any shown category/service charge (currently ₹0 where displayed).\n'
                 '• Helper Platform Fee: 12% of the agreed task budget (inclusive of applicable GST), deducted from the gross payout upon settlement.',
               ),

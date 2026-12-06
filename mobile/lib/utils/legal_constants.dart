@@ -11,8 +11,8 @@ library;
 
 const String kCorporateEntityName = 'WORKMATE4U PRIVATE LIMITED';
 const int kMinimumLegalAge = 18;
-const String kTermsVersion = '2026-11-23';
-const String kLegalEffectiveDate = 'November 23, 2026';
+const String kTermsVersion = '2026-12-03';
+const String kLegalEffectiveDate = 'December 3, 2026';
 
 const String kMinAgeErrorMessage =
     'You must be at least 18 years old (legal adult age in India) to use Workmate4u.';

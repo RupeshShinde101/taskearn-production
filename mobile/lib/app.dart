@@ -2,11 +2,21 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'core/app_config.dart';
+import 'apps/partner/partner_dashboard_screen.dart';
+import 'apps/partner/partner_verification_hub_screen.dart';
+import 'apps/partner/store_partner_hub_screen.dart';
+import 'apps/poster/partner_store_order_screen.dart';
 import 'theme/app_theme.dart';
 import 'providers/auth_provider.dart';
 import 'providers/notification_provider.dart';
 import 'providers/task_provider.dart';
+import 'services/delivery_acceptance_monitor.dart';
 import 'services/notification_service.dart';
+import 'services/storage_service.dart';
+import 'services/task_offer_queue_service.dart';
+import 'services/time_slot_reminder_service.dart';
+import 'widgets/task_offer_overlay.dart';
 import 'screens/splash/splash_screen.dart';
 import 'screens/auth/login_screen.dart';
 import 'screens/auth/register_screen.dart';
@@ -25,6 +35,7 @@ import 'screens/wallet/wallet_screen.dart';
 import 'screens/profile/profile_screen.dart';
 import 'screens/profile/kyc_screen.dart';
 import 'screens/profile/physical_onboarding_screen.dart';
+import 'screens/profile/vehicle_verification_screen.dart';
 import 'screens/notifications/notifications_screen.dart';
 import 'screens/referral/referral_screen.dart';
 import 'screens/shell/main_shell.dart';
@@ -46,11 +57,16 @@ class Workmate4uApp extends StatefulWidget {
 class _Workmate4uAppState extends State<Workmate4uApp> {
   late final GoRouter _router;
   late final AppBackButtonDispatcher _backButtonDispatcher;
+  final GlobalKey<ScaffoldMessengerState> _scaffoldMessengerKey =
+      GlobalKey<ScaffoldMessengerState>();
   AuthProvider? _authProvider;
+  TaskProvider? _taskProvider;
   StreamSubscription<Map<String, dynamic>>? _notifSub;
   StreamSubscription<Map<String, dynamic>>? _taskCompletedSub;
   StreamSubscription<Map<String, dynamic>>? _taskAcceptedSub;
   StreamSubscription<Map<String, dynamic>>? _taskCancelledSub;
+  StreamSubscription<Map<String, dynamic>>? _taskUpdatedSub;
+  StreamSubscription<Map<String, dynamic>>? _verificationSub;
   /// Navigation path deferred until the user is authenticated.
   /// Set when a notification tap arrives before auth is established.
   String? _pendingNavPath;
@@ -137,11 +153,19 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
           routes: [
             GoRoute(
               path: '/home',
-              builder: (_, __) => const HomeScreen(),
+              builder: (_, __) => AppConfig.isPartnerApp
+                  ? const PartnerDashboardScreen()
+                  : const HomeScreen(),
             ),
             GoRoute(
               path: '/browse',
               builder: (_, __) => const BrowseScreen(),
+            ),
+            GoRoute(
+              path: '/partner-stores',
+              builder: (_, state) => PartnerStoreOrderScreen(
+                category: state.uri.queryParameters['category'] ?? 'grocery',
+              ),
             ),
             GoRoute(
               path: '/my-tasks',
@@ -152,6 +176,17 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
               builder: (_, __) => const ProfileScreen(),
             ),
           ],
+        ),
+        GoRoute(
+          path: '/partner-verifications',
+          builder: (_, __) => const PartnerVerificationHubScreen(),
+        ),
+        GoRoute(
+          path: '/store-hub',
+          builder: (_, __) => Scaffold(
+            appBar: AppBar(title: const Text('Store Partner Hub')),
+            body: const StorePartnerHubScreen(),
+          ),
         ),
 
         // Full-screen routes
@@ -200,7 +235,9 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
         ),
         GoRoute(
           path: '/wallet',
-          builder: (_, __) => const WalletScreen(),
+          builder: (_, state) => WalletScreen(
+            initialRole: state.uri.queryParameters['role'],
+          ),
         ),
         GoRoute(
           path: '/notifications',
@@ -247,9 +284,28 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
             );
           },
         ),
+        GoRoute(
+          path: '/vehicle-verification',
+          builder: (_, state) {
+            final extra = state.extra as Map<String, dynamic>?;
+            return VehicleVerificationScreen(
+              initialSkills: (extra?['skills'] as List?)?.map((e) => e.toString()).toList(),
+            );
+          },
+        ),
+        GoRoute(
+          path: '/vehicle-registration',
+          builder: (_, state) {
+            final extra = state.extra as Map<String, dynamic>?;
+            return VehicleVerificationScreen(
+              initialSkills: (extra?['skills'] as List?)?.map((e) => e.toString()).toList(),
+            );
+          },
+        ),
       ],
     );
     _backButtonDispatcher = AppBackButtonDispatcher(_router);
+    DeliveryAcceptanceMonitor.instance.attachRouter(_router);
   }
 
   @override
@@ -283,9 +339,39 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
 
     // Listen to task cancellation events so task cache is immediately purged.
     final taskProvider = context.read<TaskProvider>();
+    if (_taskProvider != taskProvider) {
+      _taskProvider?.removeListener(_onTasksChanged);
+      _taskProvider = taskProvider;
+      _taskProvider!.addListener(_onTasksChanged);
+    }
+
+    _syncServicesWithAuth();
+
+    TimeSlotReminderService.instance.attach(
+      router: _router,
+      acceptedTasks: taskProvider.myAcceptedTasks,
+    );
+
+    _taskUpdatedSub ??= NotificationService.onTaskUpdated.stream.listen((data) {
+      final tid = data['task_id']?.toString() ?? '';
+      if (tid.isNotEmpty) {
+        unawaited(taskProvider.getTaskDetail(tid));
+      }
+      unawaited(taskProvider.fetchBrowseTasks(refresh: true));
+      unawaited(taskProvider.fetchMyTasks());
+    });
+
+    _verificationSub ??=
+        NotificationService.onVerificationUpdated.stream.listen((_) {
+      if (_authProvider?.status == AuthStatus.authenticated) {
+        unawaited(_authProvider!.refreshUser());
+      }
+    });
+
     _taskCancelledSub ??= NotificationService.onTaskCancelled.stream.listen((data) {
       final taskId = data['task_id']?.toString() ?? '';
       if (taskId.isNotEmpty) {
+        DeliveryAcceptanceMonitor.instance.cancelTask(taskId);
         try {
           taskProvider.clearTaskFromCache(taskId);
         } catch (_) {}
@@ -296,6 +382,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
     _taskAcceptedSub ??= NotificationService.onTaskAccepted.stream.listen((data) {
       final taskId = data['task_id']?.toString() ?? '';
       if (taskId.isEmpty) return;
+      DeliveryAcceptanceMonitor.instance.cancelTask(taskId);
       if (_authProvider?.status == AuthStatus.authenticated) {
         _router.push('/poster-task-in-progress/$taskId');
       }
@@ -336,8 +423,8 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
             ],
           ),
           content: const Text(
-            'Your task has been completed by the helper.\n'
-            'Please verify the work and complete payment.',
+            'Your task has been completed by the Partner.\n'
+            'Please verify the work and complete confirmation/payment.',
           ),
           actions: [
             TextButton(
@@ -382,9 +469,16 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
       'task_verify_sent',
       'payment_released',
       'payment_received',
+      'time_slot_reminder',
     };
     // Notification types that map to the browse / detail view.
-    const matchedTypes = {'task_matched', 'matched_task', 'skill_matched', 'nearby_task'};
+    const matchedTypes = {
+      'task_matched',
+      'matched_task',
+      'skill_matched',
+      'nearby_task',
+      'task_updated',
+    };
     // Wallet-specific notification types that should open the wallet screen.
     const walletTypes = {
       'wallet_topup', 'wallet_credited',
@@ -426,11 +520,27 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
     };
     // Shell tab routes must use go() not push() — push() on an already-mounted
     // ShellRoute child throws '!keyReservation.contains(key)'.
-    const shellTabRoutes = {'/my-tasks', '/home', '/browse', '/profile'};
+    const shellTabRoutes = {'/my-tasks', '/home', '/browse', '/partner-stores', '/profile'};
+
+    if (type == 'new_store_order' && AppConfig.isPartnerApp) {
+      if (_authProvider?.status == AuthStatus.authenticated) {
+        _router.push('/store-hub');
+      } else {
+        _pendingNavPath = '/store-hub';
+      }
+      return;
+    }
+
+    final verificationRoute = NotificationService.resolveVerificationRoute(type);
+    if (verificationRoute != null && _authProvider?.status == AuthStatus.authenticated) {
+      unawaited(_authProvider!.refreshUser());
+    }
 
     const chatTypes = {'chat', 'chat_message'};
     String destination;
-    if (deletedTaskTypes.contains(type)) {
+    if (verificationRoute != null) {
+      destination = verificationRoute;
+    } else if (deletedTaskTypes.contains(type)) {
       destination = '/home';
     } else if (chatTypes.contains(type) && taskId != null && taskId.isNotEmpty) {
       destination = '/chat/$taskId';
@@ -479,8 +589,45 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
     }
   }
 
+  void _syncServicesWithAuth() {
+    final auth = _authProvider;
+    final tp = _taskProvider;
+    if (auth == null || tp == null) return;
+    TaskOfferQueueService.instance.attach(
+      user: auth.status == AuthStatus.authenticated ? auth.user : null,
+      isHelperMode: AppConfig.isPartnerApp,
+      authToken: StorageService.getToken(),
+      fetchTaskDetail: tp.getTaskDetail,
+      acceptTask: tp.acceptTask,
+      syncLocation: auth.updateUserLocation,
+      hasActiveAcceptedTask: () => tp.hasActiveAcceptedTask,
+      getAcceptError: () => tp.error,
+      onBlockedMessage: (msg) {
+        _scaffoldMessengerKey.currentState
+          ?..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(msg),
+              backgroundColor: const Color(0xFFDC2626),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+      },
+      onAcceptedNavigate: (taskId) {
+        if (mounted) _router.push('/task-in-progress/$taskId');
+      },
+    );
+  }
+
+  void _onTasksChanged() {
+    final tp = _taskProvider;
+    if (tp == null) return;
+    TimeSlotReminderService.instance.updateAcceptedTasks(tp.myAcceptedTasks);
+  }
+
   void _onAuthChanged() {
     _router.refresh();
+    _syncServicesWithAuth();
     // Navigate to a deferred notification destination now that auth is ready.
     if (_authProvider?.status == AuthStatus.authenticated &&
         _pendingNavPath != null) {
@@ -495,17 +642,21 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
   @override
   void dispose() {
     _authProvider?.removeListener(_onAuthChanged);
+    _taskProvider?.removeListener(_onTasksChanged);
     _notifSub?.cancel();
     _taskCompletedSub?.cancel();
     _taskAcceptedSub?.cancel();
     _taskCancelledSub?.cancel();
+    _taskUpdatedSub?.cancel();
+    _verificationSub?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp.router(
-      title: 'Workmate4u',
+      title: AppConfig.appDisplayName,
+      scaffoldMessengerKey: _scaffoldMessengerKey,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
       themeMode: ThemeMode.light,
@@ -520,7 +671,26 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
             if (didPop) return;
             await AppNavigationHandler.handleBackPress();
           },
-          child: child ?? const SizedBox.shrink(),
+          child: Stack(
+            children: [
+              if (child != null) child,
+              ListenableBuilder(
+                listenable: TaskOfferQueueService.instance,
+                builder: (context, _) {
+                  if (TaskOfferQueueService.instance.visibleStack.isEmpty) {
+                    return const SizedBox.shrink();
+                  }
+                  return Overlay(
+                    initialEntries: [
+                      OverlayEntry(
+                        builder: (_) => const TaskOfferOverlay(),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
         );
       },
     );

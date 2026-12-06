@@ -220,8 +220,8 @@ def init_postgres_db():
             CREATE TABLE IF NOT EXISTS payments (
                 id SERIAL PRIMARY KEY,
                 task_id INTEGER REFERENCES tasks(id),
-                poster_id INTEGER REFERENCES users(id),
-                helper_id INTEGER REFERENCES users(id),
+                poster_id VARCHAR(50) REFERENCES users(id),
+                helper_id VARCHAR(50) REFERENCES users(id),
                 razorpay_order_id VARCHAR(255),
                 razorpay_payment_id VARCHAR(255),
                 razorpay_signature VARCHAR(255),
@@ -597,6 +597,219 @@ def init_postgres_db():
             CREATE INDEX IF NOT EXISTS idx_deleted_accounts_google_id
             ON deleted_accounts (google_id) WHERE google_id IS NOT NULL
         ''')
+
+        # Separate role profiles under shared users auth identity
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS poster_profiles (
+                user_id VARCHAR(50) PRIMARY KEY REFERENCES users(id),
+                display_name VARCHAR(255),
+                rating DECIMAL(3,2) DEFAULT 5.0,
+                tasks_posted INTEGER DEFAULT 0,
+                is_suspended BOOLEAN DEFAULT FALSE,
+                suspension_reason VARCHAR(255),
+                suspended_until TIMESTAMP,
+                created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMP
+            )
+        ''')
+
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS partner_profiles (
+                user_id VARCHAR(50) PRIMARY KEY REFERENCES users(id),
+                display_name VARCHAR(255),
+                partner_types TEXT DEFAULT '["delivery"]',
+                rating DECIMAL(3,2) DEFAULT 5.0,
+                tasks_completed INTEGER DEFAULT 0,
+                rank VARCHAR(30) DEFAULT 'New',
+                is_suspended BOOLEAN DEFAULT FALSE,
+                suspension_reason VARCHAR(255),
+                suspended_until TIMESTAMP,
+                created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMP
+            )
+        ''')
+
+        # Vehicle verifications (unlocks delivery / grocery / shopping / moving)
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS partner_vehicles (
+                id SERIAL PRIMARY KEY,
+                partner_id VARCHAR(50) NOT NULL REFERENCES users(id),
+                vehicle_type VARCHAR(80) NOT NULL,
+                vehicle_category VARCHAR(30) NOT NULL,
+                dl_number VARCHAR(50) NOT NULL,
+                rc_number VARCHAR(50) NOT NULL,
+                dl_image TEXT,
+                rc_image TEXT,
+                notes TEXT,
+                status VARCHAR(20) DEFAULT 'pending',
+                reject_reason TEXT,
+                rejected_at TIMESTAMP,
+                verified_by VARCHAR(50),
+                verified_at TIMESTAMP,
+                created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMP
+            )
+        ''')
+        cursor.execute('''
+            CREATE INDEX IF NOT EXISTS idx_partner_vehicles_partner
+            ON partner_vehicles(partner_id, status)
+        ''')
+
+        # Per-skill physical verification (each Home & Repair skill verified individually)
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS partner_skill_verifications (
+                id SERIAL PRIMARY KEY,
+                partner_id VARCHAR(50) NOT NULL REFERENCES users(id),
+                category_slug VARCHAR(50) NOT NULL,
+                skill_slug VARCHAR(60) NOT NULL,
+                skill_label VARCHAR(100),
+                status VARCHAR(20) DEFAULT 'pending',
+                reject_reason TEXT,
+                notes TEXT,
+                verified_by VARCHAR(50),
+                verified_at TIMESTAMP,
+                created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMP,
+                UNIQUE(partner_id, skill_slug)
+            )
+        ''')
+        cursor.execute('''
+            CREATE INDEX IF NOT EXISTS idx_partner_skills_partner
+            ON partner_skill_verifications(partner_id, status)
+        ''')
+
+        # Partner stores (grocery, supermarket, clothing, etc.)
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS partner_stores (
+                id SERIAL PRIMARY KEY,
+                owner_partner_id VARCHAR(50) NOT NULL REFERENCES users(id),
+                store_name VARCHAR(255) NOT NULL,
+                category VARCHAR(50) NOT NULL,
+                address TEXT NOT NULL,
+                lat DECIMAL(10,8) NOT NULL,
+                lng DECIMAL(11,8) NOT NULL,
+                open_time VARCHAR(20) DEFAULT '08:00',
+                close_time VARCHAR(20) DEFAULT '22:00',
+                is_open BOOLEAN DEFAULT TRUE,
+                is_verified BOOLEAN DEFAULT FALSE,
+                kyc_doc_url TEXT,
+                reliability_score DECIMAL(5,2) DEFAULT 80.0,
+                consecutive_accepts INTEGER DEFAULT 0,
+                accepted_count INTEGER DEFAULT 0,
+                rejected_count INTEGER DEFAULT 0,
+                timeout_count INTEGER DEFAULT 0,
+                rating DECIMAL(3,2) DEFAULT 4.8,
+                created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMP
+            )
+        ''')
+        cursor.execute('''
+            CREATE INDEX IF NOT EXISTS idx_partner_stores_geo
+            ON partner_stores(is_verified, is_open, category, lat, lng)
+        ''')
+
+        # Master catalog template for quick store onboarding
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS master_products (
+                id SERIAL PRIMARY KEY,
+                category VARCHAR(50) NOT NULL,
+                name VARCHAR(255) NOT NULL,
+                unit VARCHAR(50) NOT NULL,
+                default_price DECIMAL(10,2) NOT NULL,
+                default_image_url TEXT,
+                is_active BOOLEAN DEFAULT TRUE
+            )
+        ''')
+
+        # Store-specific inventory & pricing
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS store_products (
+                id SERIAL PRIMARY KEY,
+                store_id INTEGER NOT NULL REFERENCES partner_stores(id) ON DELETE CASCADE,
+                master_product_id INTEGER REFERENCES master_products(id),
+                name VARCHAR(255) NOT NULL,
+                category VARCHAR(50) NOT NULL,
+                unit VARCHAR(50) NOT NULL,
+                price DECIMAL(10,2) NOT NULL,
+                in_stock BOOLEAN DEFAULT TRUE,
+                image_url TEXT,
+                created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMP
+            )
+        ''')
+        cursor.execute('''
+            CREATE INDEX IF NOT EXISTS idx_store_products_store
+            ON store_products(store_id, in_stock)
+        ''')
+
+        # Store orders with 120s alarm offer & 4-digit pickup OTP
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS store_orders (
+                id SERIAL PRIMARY KEY,
+                task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                store_id INTEGER NOT NULL REFERENCES partner_stores(id),
+                items_json TEXT NOT NULL,
+                items_total DECIMAL(10,2) NOT NULL,
+                pickup_otp VARCHAR(6),
+                status VARCHAR(40) NOT NULL DEFAULT 'pending_store_acceptance',
+                offer_expires_at TIMESTAMP,
+                fallback_attempt INTEGER DEFAULT 0,
+                tried_store_ids_json TEXT DEFAULT '[]',
+                accepted_at TIMESTAMP,
+                picked_up_at TIMESTAMP,
+                created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMP
+            )
+        ''')
+        cursor.execute('''
+            CREATE INDEX IF NOT EXISTS idx_store_orders_store_status
+            ON store_orders(store_id, status, offer_expires_at)
+        ''')
+
+        # Track unserved 5 km searches for merchant expansion
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS unserved_store_searches (
+                id SERIAL PRIMARY KEY,
+                user_id VARCHAR(50),
+                lat DECIMAL(10,8) NOT NULL,
+                lng DECIMAL(11,8) NOT NULL,
+                category VARCHAR(50),
+                created_at TIMESTAMP NOT NULL DEFAULT NOW()
+            )
+        ''')
+
+        # Two-stage prepaid escrow ledger
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS task_escrow (
+                id SERIAL PRIMARY KEY,
+                task_id INTEGER UNIQUE NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                poster_id VARCHAR(50) NOT NULL REFERENCES users(id),
+                store_id INTEGER REFERENCES partner_stores(id),
+                partner_id VARCHAR(50) REFERENCES users(id),
+                razorpay_order_id VARCHAR(255),
+                razorpay_payment_id VARCHAR(255),
+                total_paid DECIMAL(10,2) NOT NULL,
+                items_amount DECIMAL(10,2) DEFAULT 0,
+                delivery_fee DECIMAL(10,2) DEFAULT 0,
+                poster_platform_fee DECIMAL(10,2) DEFAULT 0,
+                partner_commission_pct DECIMAL(5,2) DEFAULT 12.00,
+                items_status VARCHAR(30) DEFAULT 'held',
+                delivery_status VARCHAR(30) DEFAULT 'held',
+                proof_uploaded_at TIMESTAMP,
+                auto_release_at TIMESTAMP,
+                disputed_at TIMESTAMP,
+                dispute_reason TEXT,
+                items_released_at TIMESTAMP,
+                delivery_released_at TIMESTAMP,
+                created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMP
+            )
+        ''')
+        cursor.execute('''
+            CREATE INDEX IF NOT EXISTS idx_task_escrow_autorelease
+            ON task_escrow(delivery_status, auto_release_at)
+            WHERE delivery_status = 'held' AND disputed_at IS NULL
+        ''')
         
         # Commit CREATE TABLEs and ensure clean transaction state for ALTER TABLEs
         conn.commit()
@@ -759,6 +972,104 @@ def init_postgres_db():
             except Exception as e:
                 print(f"[DB] \u26a0\ufe0f  {col_sql} error: {e}")
         
+        # Commit base table creations before running idempotent per-statement migrations
+        conn.commit()
+
+        # Drop any legacy single-column UNIQUE constraints/indexes on wallets(user_id)
+        # or push_subscriptions(user_id) regardless of PostgreSQL's auto-generated name.
+        for _tbl in ('wallets', 'push_subscriptions'):
+            try:
+                cursor.execute(
+                    """
+                    SELECT con.conname
+                    FROM pg_constraint con
+                    JOIN pg_class rel ON rel.oid = con.conrelid
+                    JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+                    WHERE nsp.nspname = 'public'
+                      AND rel.relname = %s
+                      AND con.contype = 'u'
+                      AND array_length(con.conkey, 1) = 1
+                      AND EXISTS (
+                          SELECT 1 FROM pg_attribute att
+                          WHERE att.attrelid = rel.oid
+                            AND att.attnum = con.conkey[1]
+                            AND att.attname = 'user_id'
+                      )
+                    """,
+                    (_tbl,),
+                )
+                for _row in list(cursor.fetchall() or []):
+                    _conname = _row[0] if not isinstance(_row, dict) else _row.get('conname')
+                    if _conname:
+                        cursor.execute(f'ALTER TABLE {_tbl} DROP CONSTRAINT IF EXISTS "{_conname}"')
+                conn.commit()
+            except Exception as _con_err:
+                conn.rollback()
+                print(f"[DB] ⚠️  Legacy constraint check skipped ({_tbl}): {_con_err}")
+
+        # Role-scoped wallets, app-scoped push_subscriptions, payments type fix, and tasks store columns
+        # Execute each statement in its own committed transaction so a non-fatal skip
+        # never rolls back earlier schema migrations (e.g. wallets.wallet_role).
+        for mig_sql in [
+            "ALTER TABLE wallets ADD COLUMN IF NOT EXISTS wallet_role VARCHAR(20) NOT NULL DEFAULT 'poster'",
+            "ALTER TABLE wallets DROP CONSTRAINT IF EXISTS wallets_user_id_key",
+            "DROP INDEX IF EXISTS wallets_user_id_key",
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_wallets_user_role ON wallets(user_id, wallet_role)",
+            "ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS app_type VARCHAR(20) NOT NULL DEFAULT 'poster'",
+            "ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS fcm_token TEXT",
+            "ALTER TABLE push_subscriptions DROP CONSTRAINT IF EXISTS push_subscriptions_user_id_key",
+            "DROP INDEX IF EXISTS push_subscriptions_user_id_key",
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_push_subs_user_app ON push_subscriptions(user_id, app_type)",
+            "ALTER TABLE payments ADD COLUMN IF NOT EXISTS poster_id VARCHAR(50)",
+            "ALTER TABLE payments ADD COLUMN IF NOT EXISTS helper_id VARCHAR(50)",
+            "ALTER TABLE payments ALTER COLUMN poster_id TYPE VARCHAR(50) USING poster_id::text",
+            "ALTER TABLE payments ALTER COLUMN helper_id TYPE VARCHAR(50) USING helper_id::text",
+            "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS store_id INTEGER",
+            "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS order_type VARCHAR(30) DEFAULT 'standard'",
+            "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS is_prepaid BOOLEAN DEFAULT FALSE",
+            "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS partner_id VARCHAR(50)",
+        ]:
+            try:
+                cursor.execute(mig_sql)
+                conn.commit()
+            except Exception as e:
+                conn.rollback()
+                print(f"[DB] ⚠️  Migration skipped ({mig_sql[:45]}...): {e}")
+
+        # Seed master_products catalog if empty
+        try:
+            cursor.execute("SELECT COUNT(*) FROM master_products")
+            cnt_row = cursor.fetchone()
+            cnt_val = cnt_row[0] if isinstance(cnt_row, (tuple, list)) else cnt_row.get('count', 0)
+            if int(cnt_val or 0) == 0:
+                seed_items = [
+                    ('grocery', 'Amul Taaza Toned Milk', '500 ml', 27.0),
+                    ('grocery', 'Aashirvaad Whole Wheat Atta', '5 kg', 245.0),
+                    ('grocery', 'Fortune Sunlite Refined Sunflower Oil', '1 L', 140.0),
+                    ('grocery', 'Tata Salt Iodized', '1 kg', 28.0),
+                    ('grocery', 'India Gate Basmati Rice', '1 kg', 120.0),
+                    ('grocery', 'Toor Dal (Arhar)', '1 kg', 165.0),
+                    ('grocery', 'Fresh Farm Tomatoes', '1 kg', 45.0),
+                    ('grocery', 'Fresh Red Onions', '1 kg', 40.0),
+                    ('grocery', 'Fresh Potatoes', '1 kg', 35.0),
+                    ('grocery', 'Brown Bread Loaf', '400 g', 48.0),
+                    ('grocery', 'Farm Fresh Eggs', '6 pcs', 48.0),
+                    ('grocery', 'Amul Butter', '100 g', 58.0),
+                    ('shopping', 'Men Cotton T-Shirt (Basic)', '1 pc', 399.0),
+                    ('shopping', 'Women Cotton Kurti', '1 pc', 599.0),
+                    ('shopping', 'Kids Casual Wear Set', '1 set', 499.0),
+                    ('shopping', 'USB-C Fast Charging Cable', '1 pc', 249.0),
+                    ('shopping', 'Notebook Pack (Ruled)', 'Set of 3', 150.0),
+                ]
+                for cat, nm, unit, pr in seed_items:
+                    cursor.execute(
+                        'INSERT INTO master_products (category, name, unit, default_price) VALUES (%s, %s, %s, %s)',
+                        (cat, nm, unit, pr),
+                    )
+                print(f"[DB] ✅ Seeded {len(seed_items)} master_products")
+        except Exception as e:
+            print(f"[DB] ⚠️  master_products seed warning: {e}")
+
         # ========================================
         # CREATE SYSTEM/COMPANY USER
         # ========================================

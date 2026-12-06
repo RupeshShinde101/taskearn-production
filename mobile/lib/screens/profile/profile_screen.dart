@@ -6,6 +6,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/app_config.dart';
 import '../../models/user.dart';
 import '../../providers/auth_provider.dart';
 import '../../theme/app_theme.dart';
@@ -261,46 +262,40 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
             const SizedBox(height: 18),
 
-            // â”€â”€ Profile Role Switcher (Poster vs Helper) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-            _ProfileRoleSwitcher(
-              currentMode: auth.profileMode,
-              onModeChanged: (newMode) async {
-                if (newMode == auth.profileMode) return;
-                await auth.setProfileMode(newMode);
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Row(
-                        children: [
-                          Icon(
-                            newMode == 'poster'
-                                ? Icons.assignment_turned_in
-                                : Icons.handshake,
-                            color: Colors.white,
-                            size: 18,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              newMode == 'poster'
-                                  ? 'Switched to Poster Mode: You can now post tasks.'
-                                  : 'Switched to Helper Mode: You can now accept tasks & receive task alerts.',
-                            ),
-                          ),
-                        ],
-                      ),
-                      behavior: SnackBarBehavior.floating,
-                      backgroundColor: newMode == 'poster'
-                          ? AppColors.primary
-                          : const Color(0xFF10B981),
-                      duration: const Duration(seconds: 3),
+            // ── Partner Hub Links (Partner App only) ──────────────────────
+            if (AppConfig.isPartnerApp) ...[
+              Card(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Column(
+                  children: [
+                    ListTile(
+                      leading: const Icon(Icons.verified_user_outlined,
+                          color: AppColors.primary),
+                      title: const Text('Partner Verification Hub',
+                          style: TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: const Text(
+                          'KYC, Vehicle (Bike/Car) & Per-Skill Physical Verification'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => context.push('/partner-verifications'),
                     ),
-                  );
-                }
-              },
-            ),
-
-            const SizedBox(height: 16),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.storefront_rounded,
+                          color: Color(0xFF059669)),
+                      title: const Text('Store Partner Hub',
+                          style: TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: const Text(
+                          'Manage store catalog, orders & 120s alarm offers'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => context.push('/store-hub'),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
 
             // â”€â”€ Stats card (Tasks Completed | Tasks Posted) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
             Container(
@@ -1121,93 +1116,138 @@ class _ProfileScreenState extends State<ProfileScreen> {
       pageBuilder: (dialogCtx, _, __) => StatefulBuilder(
         builder: (ctx, setDialogState) => Center(
           child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              24,
+              24,
+              24,
+              MediaQuery.of(ctx).viewInsets.bottom + 24,
+            ),
             child: Material(
               color: Colors.transparent,
               child: Container(
-                margin: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+                constraints: const BoxConstraints(maxWidth: 400),
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(24),
                   boxShadow: [
                     BoxShadow(
-                      color: AppColors.danger.withValues(alpha: 0.18),
-                      blurRadius: 32,
-                      offset: const Offset(0, 8),
+                      color: const Color(0xFF0F172A).withValues(alpha: 0.20),
+                      blurRadius: 28,
+                      offset: const Offset(0, 12),
                     ),
                   ],
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                  // Red header
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(vertical: 24),
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [Color(0xFFDC2626), Color(0xFFEF4444)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-                    ),
-                    child: Column(
-                      children: [
-                        Container(
-                          width: 60, height: 60,
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.2),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(Icons.delete_forever_rounded,
-                              color: Colors.white, size: 30),
+                    // Red header
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 20, vertical: 20),
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [Color(0xFFDC2626), Color(0xFFEF4444)],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
                         ),
-                        const SizedBox(height: 10),
-                        const Text('Delete Account',
-                            style: TextStyle(
-                                color: Colors.white, fontSize: 18,
-                                fontWeight: FontWeight.w800)),
-                        const SizedBox(height: 4),
-                        const Text('This action is permanent',
-                            style: TextStyle(color: Colors.white70, fontSize: 12)),
-                      ],
-                    ),
-                  ),
-                  // Body
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('The following will be permanently removed:',
-                            style: TextStyle(
-                                fontSize: 13, fontWeight: FontWeight.w600,
-                                color: Color(0xFF1E293B))),
-                        const SizedBox(height: 12),
-                        ...[
-                          'ðŸ“‹ Your profile & personal details',
-                          'ðŸ’° Wallet balance & transaction history',
-                          'ðŸ“Œ Posted & accepted tasks',
-                          'â­ Ratings & reviews',
-                        ].map((item) => Padding(
-                          padding: const EdgeInsets.only(bottom: 6),
-                          child: Text(item, style: const TextStyle(
-                              fontSize: 13, color: Color(0xFF475569))),
-                        )),
-                        if (!isGoogleUser) ...[
-                          const SizedBox(height: 16),
-                          const Divider(),
+                        borderRadius:
+                            BorderRadius.vertical(top: Radius.circular(24)),
+                      ),
+                      child: Column(
+                        children: [
+                          Container(
+                            width: 56,
+                            height: 56,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.2),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.delete_forever_rounded,
+                                color: Colors.white, size: 28),
+                          ),
                           const SizedBox(height: 10),
-                          const Text('Enter your password to confirm:',
+                          const Text('Delete Your Account?',
                               style: TextStyle(
-                                  fontSize: 13, fontWeight: FontWeight.w600,
+                                  color: Colors.white,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800)),
+                          const SizedBox(height: 4),
+                          const Text(
+                              'This action is permanent and cannot be undone.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                  color: Colors.white70, fontSize: 12.5)),
+                        ],
+                      ),
+                    ),
+                    // Body
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                        const Text('What happens when you delete your account:',
+                            style: TextStyle(
+                                fontSize: 13.5, fontWeight: FontWeight.w700,
+                                color: Color(0xFF0F172A))),
+                        const SizedBox(height: 12),
+                        const _DeleteAccountInfoRow(
+                          icon: Icons.person_off_outlined,
+                          text: 'Your profile, KYC documents, saved addresses, and ratings are permanently erased.',
+                        ),
+                        const _DeleteAccountInfoRow(
+                          icon: Icons.account_balance_wallet_outlined,
+                          text: 'Any remaining wallet balance and transaction history are closed permanently.',
+                        ),
+                        const _DeleteAccountInfoRow(
+                          icon: Icons.assignment_turned_in_outlined,
+                          text: 'Complete or cancel active tasks and clear pending withdrawals first.',
+                        ),
+                        if (isGoogleUser) ...[
+                          const SizedBox(height: 4),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(12),
+                              border:
+                                  Border.all(color: const Color(0xFFE2E8F0)),
+                            ),
+                            child: const Row(
+                              children: [
+                                Icon(Icons.verified_user_outlined,
+                                    size: 16, color: Color(0xFF475569)),
+                                SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Signed in via Google — no password required to confirm.',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF475569),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ] else ...[
+                          const SizedBox(height: 12),
+                          const Divider(height: 1),
+                          const SizedBox(height: 12),
+                          const Text('Confirm with your password:',
+                              style: TextStyle(
+                                  fontSize: 13, fontWeight: FontWeight.w700,
                                   color: Color(0xFF1E293B))),
-                          const SizedBox(height: 10),
+                          const SizedBox(height: 8),
                           TextField(
                             controller: passwordCtrl,
                             obscureText: obscure,
                             decoration: InputDecoration(
-                              hintText: 'Your password',
+                              hintText: 'Enter account password',
                               prefixIcon: const Icon(Icons.lock_outline,
                                   color: AppColors.danger),
                               suffixIcon: IconButton(
@@ -1297,6 +1337,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 ),
                                 child: ElevatedButton(
                                   onPressed: deleting ? null : () async {
+                                    if (!isGoogleUser &&
+                                        passwordCtrl.text.trim().isEmpty) {
+                                      setDialogState(() {
+                                        errorMsg =
+                                            'Please enter your password to confirm deletion.';
+                                      });
+                                      return;
+                                    }
                                     setDialogState(() {
                                       deleting = true;
                                       errorMsg = null;
@@ -1330,7 +1378,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                           width: 18, height: 18,
                                           child: CircularProgressIndicator(
                                               strokeWidth: 2, color: Colors.white))
-                                      : const Text('Delete',
+                                      : const Text('Delete Forever',
                                           style: TextStyle(
                                               color: Colors.white,
                                               fontWeight: FontWeight.w700,
@@ -1348,9 +1396,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
         ),
+        ),
       ),
-    ),
-  );
+    );
   }
 
   // â”€â”€ Change Password dialog â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -1366,103 +1414,171 @@ class _ProfileScreenState extends State<ProfileScreen> {
     showDialog(
       context: context,
       builder: (dialogCtx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Change Password'),
-          content: SingleChildScrollView(
-            child: Form(
-            key: formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextFormField(
-                  controller: currentCtrl,
-                  obscureText: obscureCurrent,
-                  decoration: InputDecoration(
-                    labelText: 'Current Password',
-                    prefixIcon: const Icon(Icons.lock_outline),
-                    suffixIcon: IconButton(
-                      icon: Icon(obscureCurrent
-                          ? Icons.visibility_off_outlined
-                          : Icons.visibility_outlined),
-                      onPressed: () =>
-                          setDialogState(() => obscureCurrent = !obscureCurrent),
-                    ),
-                  ),
-                  validator: (v) =>
-                      (v == null || v.isEmpty) ? 'Enter current password' : null,
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: newCtrl,
-                  obscureText: obscureNew,
-                  decoration: InputDecoration(
-                    labelText: 'New Password',
-                    prefixIcon: const Icon(Icons.lock_reset_outlined),
-                    suffixIcon: IconButton(
-                      icon: Icon(obscureNew
-                          ? Icons.visibility_off_outlined
-                          : Icons.visibility_outlined),
-                      onPressed: () =>
-                          setDialogState(() => obscureNew = !obscureNew),
-                    ),
-                  ),
-                  validator: (v) {
-                    if (v == null || v.length < 6) {
-                      return 'Min 6 characters';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: confirmCtrl,
-                  obscureText: obscureConfirm,
-                  decoration: InputDecoration(
-                    labelText: 'Confirm New Password',
-                    prefixIcon: const Icon(Icons.lock_outline),
-                    suffixIcon: IconButton(
-                      icon: Icon(obscureConfirm
-                          ? Icons.visibility_off_outlined
-                          : Icons.visibility_outlined),
-                      onPressed: () =>
-                          setDialogState(() => obscureConfirm = !obscureConfirm),
-                    ),
-                  ),
-                  validator: (v) =>
-                      v != newCtrl.text ? 'Passwords do not match' : null,
-                ),
-              ],
+        builder: (ctx, setDialogState) => Dialog(
+          backgroundColor: Colors.transparent,
+          child: Container(
+            padding: const EdgeInsets.all(22),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
             ),
-          ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogCtx),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () async {
-                if (!formKey.currentState!.validate()) return;
-                Navigator.pop(dialogCtx);
-                final ok = await auth.changePassword(
-                  currentPassword: currentCtrl.text,
-                  newPassword: newCtrl.text,
-                );
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                  content: Text(ok
-                      ? 'Password changed successfully!'
-                      : (auth.error ?? 'Failed to change password')),
-                  backgroundColor: ok ? AppColors.success : AppColors.danger,
-                ));
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: Colors.white,
+            child: SingleChildScrollView(
+              child: Form(
+                key: formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 50,
+                      height: 50,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEEF2FF),
+                        borderRadius: BorderRadius.circular(15),
+                      ),
+                      child: const Icon(Icons.lock_reset_rounded,
+                          color: Color(0xFF2563EB), size: 26),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Change Password',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Choose a strong password (min 6 characters)',
+                      style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                    ),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: currentCtrl,
+                      obscureText: obscureCurrent,
+                      decoration: InputDecoration(
+                        labelText: 'Current Password',
+                        filled: true,
+                        fillColor: const Color(0xFFF8FAFC),
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12)),
+                        prefixIcon: const Icon(Icons.lock_outline),
+                        suffixIcon: IconButton(
+                          icon: Icon(obscureCurrent
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined),
+                          onPressed: () => setDialogState(
+                              () => obscureCurrent = !obscureCurrent),
+                        ),
+                      ),
+                      validator: (v) => (v == null || v.isEmpty)
+                          ? 'Enter current password'
+                          : null,
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: newCtrl,
+                      obscureText: obscureNew,
+                      decoration: InputDecoration(
+                        labelText: 'New Password',
+                        filled: true,
+                        fillColor: const Color(0xFFF8FAFC),
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12)),
+                        prefixIcon: const Icon(Icons.lock_reset_outlined),
+                        suffixIcon: IconButton(
+                          icon: Icon(obscureNew
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined),
+                          onPressed: () =>
+                              setDialogState(() => obscureNew = !obscureNew),
+                        ),
+                      ),
+                      validator: (v) {
+                        if (v == null || v.length < 6) {
+                          return 'Min 6 characters';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: confirmCtrl,
+                      obscureText: obscureConfirm,
+                      decoration: InputDecoration(
+                        labelText: 'Confirm New Password',
+                        filled: true,
+                        fillColor: const Color(0xFFF8FAFC),
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12)),
+                        prefixIcon: const Icon(Icons.lock_outline),
+                        suffixIcon: IconButton(
+                          icon: Icon(obscureConfirm
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined),
+                          onPressed: () => setDialogState(
+                              () => obscureConfirm = !obscureConfirm),
+                        ),
+                      ),
+                      validator: (v) =>
+                          v != newCtrl.text ? 'Passwords do not match' : null,
+                    ),
+                    const SizedBox(height: 20),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () => Navigator.pop(dialogCtx),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 13),
+                              side: const BorderSide(color: Color(0xFFCBD5E1)),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14)),
+                            ),
+                            child: const Text('Cancel'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: ElevatedButton(
+                            onPressed: () async {
+                              if (!formKey.currentState!.validate()) return;
+                              Navigator.pop(dialogCtx);
+                              final ok = await auth.changePassword(
+                                currentPassword: currentCtrl.text,
+                                newPassword: newCtrl.text,
+                              );
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context)
+                                  .showSnackBar(SnackBar(
+                                content: Text(ok
+                                    ? 'Password changed successfully!'
+                                    : (auth.error ??
+                                        'Failed to change password')),
+                                backgroundColor:
+                                    ok ? AppColors.success : AppColors.danger,
+                              ));
+                            },
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.primary,
+                              foregroundColor: Colors.white,
+                              elevation: 0,
+                              padding: const EdgeInsets.symmetric(vertical: 13),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14)),
+                            ),
+                            child: const Text('Update',
+                                style: TextStyle(fontWeight: FontWeight.w700)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
-              child: const Text('Update'),
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -2856,248 +2972,7 @@ class _KycCard extends StatelessWidget {
   }
 }
 
-// â”€â”€ Profile Role Switcher (Poster vs Helper) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-class _ProfileRoleSwitcher extends StatelessWidget {
-  final String currentMode;
-  final ValueChanged<String> onModeChanged;
-
-  const _ProfileRoleSwitcher({
-    required this.currentMode,
-    required this.onModeChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final isPoster = currentMode == 'poster';
-
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Row(
-                children: [
-                  Icon(Icons.swap_horiz_rounded, size: 20, color: Color(0xFF0F172A)),
-                  SizedBox(width: 8),
-                  Text(
-                    'Profile Mode',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF0F172A),
-                    ),
-                  ),
-                ],
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: isPoster ? const Color(0xFFEFF6FF) : const Color(0xFFECFDF5),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: isPoster ? const Color(0xFFBFDBFE) : const Color(0xFFA7F3D0),
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        color: isPoster ? const Color(0xFF2563EB) : const Color(0xFF10B981),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      isPoster ? 'Poster Active' : 'Helper Active',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: isPoster ? const Color(0xFF2563EB) : const Color(0xFF10B981),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: _RoleCard(
-                  title: 'Poster Profile',
-                  subtitle: 'Post tasks & hire',
-                  icon: Icons.post_add_rounded,
-                  isSelected: isPoster,
-                  onTap: () => onModeChanged('poster'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _RoleCard(
-                  title: 'Helper Profile',
-                  subtitle: 'Accept tasks & earn',
-                  icon: Icons.handshake_rounded,
-                  isSelected: !isPoster,
-                  onTap: () => onModeChanged('helper'),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: const Color(0xFFEFF6FF),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(
-                  Icons.info_outline_rounded,
-                  size: 16,
-                  color: Color(0xFF2563EB),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    isPoster
-                        ? 'Poster Mode: You can post tasks. Helper task alerts are paused.'
-                        : 'Helper Mode: You can accept tasks and receive real-time task alerts.',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Color(0xFF1E40AF),
-                      height: 1.35,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _RoleCard extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  final IconData icon;
-  final bool isSelected;
-  final VoidCallback onTap;
-
-  const _RoleCard({
-    required this.title,
-    required this.subtitle,
-    required this.icon,
-    required this.isSelected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    const selectedColor = Color(0xFF2563EB);
-
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFFEFF6FF) : Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isSelected ? selectedColor : const Color(0xFFE2E8F0),
-            width: isSelected ? 1.5 : 1,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    color: isSelected
-                        ? const Color(0xFFDBEAFE)
-                        : const Color(0xFFEFF6FF),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(
-                    icon,
-                    size: 18,
-                    color: selectedColor,
-                  ),
-                ),
-                if (isSelected)
-                  const Icon(
-                    Icons.check_circle_rounded,
-                    size: 19,
-                    color: selectedColor,
-                  )
-                else
-                  Container(
-                    width: 17,
-                    height: 17,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: const Color(0xFFCBD5E1), width: 1.5),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Text(
-              title,
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w700,
-                color: isSelected ? const Color(0xFF1D4ED8) : const Color(0xFF0F172A),
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              subtitle,
-              style: const TextStyle(
-                fontSize: 11.5,
-                color: Color(0xFF64748B),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// â”€â”€ Section header â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Section header ───────────────────────────────────────────────────────────
 class _SectionHeader extends StatelessWidget {
   final String text;
   const _SectionHeader(this.text);
@@ -3269,6 +3144,47 @@ class _MenuItem extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _DeleteAccountInfoRow extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  const _DeleteAccountInfoRow({required this.icon, required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              color: const Color(0xFFFEF2F2),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(icon, size: 16, color: const Color(0xFFDC2626)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Text(
+                text,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  height: 1.38,
+                  color: Color(0xFF475569),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

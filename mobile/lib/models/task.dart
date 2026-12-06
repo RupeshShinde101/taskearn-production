@@ -64,6 +64,10 @@ class Task {
   final int dailyReleasesUsed;
   /// Structured list of grocery items for grocery delivery tasks.
   final List<SelectedGroceryItem>? groceryItems;
+  final String? orderType;
+  final bool isPrepaid;
+  final int? storeId;
+  final int? storeOrderId;
 
   Task({
     required this.id,
@@ -103,6 +107,10 @@ class Task {
     this.releasePenalty = 0.0,
     this.dailyReleasesUsed = 0,
     this.groceryItems,
+    this.orderType,
+    this.isPrepaid = false,
+    this.storeId,
+    this.storeOrderId,
   });
 
   // ── Timestamp parsing ────────────────────────────────────────────────────
@@ -182,6 +190,36 @@ class Task {
     return _parseRfc1123(s)?.toUtc();
   }
 
+  /// Decodes HTML entities applied by backend sanitization (`html_escape()`),
+  /// handling single or repeatedly escaped entities like `&amp;amp;`.
+  static String unescapeHtml(String s) {
+    if (!s.contains('&')) return s;
+    var result = s;
+    for (var i = 0; i < 3 && result.contains('&'); i++) {
+      final decoded = result
+          .replaceAll('&quot;', '"')
+          .replaceAll('&#34;', '"')
+          .replaceAll('&#x27;', "'")
+          .replaceAll('&#39;', "'")
+          .replaceAll('&apos;', "'")
+          .replaceAll('&lt;', '<')
+          .replaceAll('&gt;', '>')
+          .replaceAll('&nbsp;', ' ')
+          .replaceAll('&#38;', '&')
+          .replaceAll('&#x26;', '&')
+          .replaceAll('&amp;', '&');
+      if (decoded == result) break;
+      result = decoded;
+    }
+    return result;
+  }
+
+  static String? _unescapeNullable(String? s) {
+    if (s == null) return null;
+    final clean = unescapeHtml(s);
+    return clean;
+  }
+
   /// Returns the first non-empty string value found in [map] for any of [keys].
   static String _firstNonEmpty(Map<String, dynamic>? map, List<String> keys) {
     if (map == null) return '';
@@ -258,21 +296,23 @@ class Task {
     // API uses 'active' for open/browse tasks; normalise to 'posted'
     final rawStatus = (json['status'] ?? 'active').toString();
     final status = rawStatus == 'active' ? 'posted' : rawStatus;
+    final parsedCategory = unescapeHtml((json['category'] ?? '').toString());
+    final rawBudget = double.tryParse(
+        (json['budget'] ?? json['price'] ?? json['amount'] ?? 0).toString(),
+    ) ?? 0.0;
 
     return Task(
       id: json['id']?.toString() ?? json['_id']?.toString() ?? '',
-      title: (json['title'] ?? '').toString(),
-      description: (json['description'] ?? '').toString(),
-      category: (json['category'] ?? '').toString(),
-      budget: double.tryParse(
-          (json['budget'] ?? json['price'] ?? json['amount'] ?? 0).toString()
-      ) ?? 0.0,
+      title: unescapeHtml((json['title'] ?? '').toString()),
+      description: unescapeHtml((json['description'] ?? '').toString()),
+      category: parsedCategory,
+      budget: normalizeRepairBudget(parsedCategory, rawBudget),
       serviceCharge: json['service_charge'] != null
           ? double.tryParse(json['service_charge'].toString()) ?? 0.0
           : null,
       status: status,
       posterId: posterId,
-      posterName: posterName.isNotEmpty ? posterName : 'Anonymous',
+      posterName: posterName.isNotEmpty ? unescapeHtml(posterName) : 'Anonymous',
       posterAvatar: json['poster_avatar']?.toString() ?? (() {
             final a = _firstNonEmpty(postedBy, const [
               'avatar', 'profilePicture', 'profile_picture', 'photo', 'image',
@@ -281,7 +321,7 @@ class Task {
           })(),
       posterRating: posterRating,
       helperId: (helperIdRaw?.isEmpty ?? true) ? null : helperIdRaw,
-      helperName: helperName,
+      helperName: _unescapeNullable(helperName),
       helperPhone: (helperPhone?.isEmpty ?? true) ? null : helperPhone,
       latitude: double.tryParse(
           (locLat ?? (pickup is Map ? pickup['lat'] : null) ?? json['latitude'] ?? json['lat'] ?? json['location_lat'] ?? 0).toString()
@@ -289,11 +329,11 @@ class Task {
       longitude: double.tryParse(
           (locLng ?? (pickup is Map ? pickup['lng'] : null) ?? json['longitude'] ?? json['lng'] ?? json['location_lng'] ?? 0).toString()
       ) ?? 0.0,
-      address: locAddr?.toString()
+      address: _unescapeNullable(locAddr?.toString()
           ?? (pickup is Map ? pickup['address'] : null)?.toString()
           ?? json['address']?.toString()
-          ?? json['location_address']?.toString(),
-      city: json['city']?.toString(),
+          ?? json['location_address']?.toString()),
+      city: _unescapeNullable(json['city']?.toString()),
       distanceKm: (json['distance_km'] ?? json['distanceKm']) != null
           ? double.tryParse(
               (json['distance_km'] ?? json['distanceKm']).toString()
@@ -328,9 +368,13 @@ class Task {
           })(),
       isPaid: json['is_paid'] == true || json['status'] == 'paid' || json['status'] == 'payment_released' || json['status'] == 'done',
       isHidden: json['is_hidden'] == true,
+      orderType: json['order_type']?.toString() ?? json['orderType']?.toString(),
+      isPrepaid: json['is_prepaid'] == true || json['isPrepaid'] == true,
+      storeId: int.tryParse((json['store_id'] ?? json['storeId'] ?? '').toString()),
+      storeOrderId: int.tryParse((json['store_order_id'] ?? json['storeOrderId'] ?? '').toString()),
       posterHasRatedHelper: json['poster_has_rated_helper'] == true,
       helperHasRatedPoster: json['helper_has_rated_poster'] == true,
-      pickupAddress: (() {
+      pickupAddress: _unescapeNullable((() {
         final direct = (pickup is Map ? pickup['address'] : null)?.toString()
             ?? json['pickup_address']?.toString()
             ?? json['pickupAddress']?.toString()
@@ -340,8 +384,8 @@ class Task {
         final rawAddr = locAddr?.toString() ?? json['address']?.toString() ?? json['location_address']?.toString() ?? '';
         final m = RegExp(r'Pickup:\s*(.+?)(?:\n|$)', caseSensitive: false).firstMatch(rawAddr);
         return m?.group(1)?.trim();
-      })(),
-      dropAddress: (() {
+      })()),
+      dropAddress: _unescapeNullable((() {
         final direct = (dropLoc is Map ? dropLoc['address'] : null)?.toString()
             ?? (destination is Map ? destination['address'] : null)?.toString()
             ?? json['drop_location_address']?.toString()
@@ -355,7 +399,7 @@ class Task {
         final rawAddr = locAddr?.toString() ?? json['address']?.toString() ?? json['location_address']?.toString() ?? '';
         final m = RegExp(r'Drop:\s*(.+?)(?:\n|$)', caseSensitive: false).firstMatch(rawAddr);
         return m?.group(1)?.trim();
-      })(),
+      })()),
       dropLatitude: (() {
         // Primary: drop_location nested object (browse/user-tasks API)
         if (dropLoc is Map && dropLoc['lat'] != null) {
@@ -385,7 +429,7 @@ class Task {
       dailyReleasesUsed: int.tryParse(
           (json['daily_releases_used'] ?? json['dailyReleasesUsed'] ?? json['dailyReleaseCount'] ?? 0).toString()
       ) ?? 0,
-      groceryItems: Task.isGroceryCategory((json['category'] ?? '').toString())
+      groceryItems: Task.isGroceryOrShoppingCategory((json['category'] ?? '').toString())
           ? GroceryCatalog.parseGroceryItems(
               json['grocery_items'] ?? json['groceryItems'],
               json['description']?.toString(),
@@ -400,7 +444,7 @@ class Task {
 
   /// Whether this task belongs to delivery / pickup / transport / moving categories.
   bool get isDeliveryCategory =>
-      const {'delivery', 'pickup', 'transport', 'moving', 'groceries', 'grocery'}.contains(category.toLowerCase());
+      const {'delivery', 'pickup', 'transport', 'moving', 'groceries', 'grocery', 'shopping', 'errands'}.contains(category.toLowerCase());
 
   /// True for categories under Repair (where service materials/parts are paid separately by the poster).
   static bool isRepairCategory(String categoryId) {
@@ -408,20 +452,40 @@ class Task {
     return repairCats.contains(_normalizeCategoryKey(categoryId));
   }
 
-  /// Current market visiting charge (fixed inspection & diagnosis fee) for repair child categories.
+  /// Current market visiting charge (fixed inspection & diagnosis fee, min ₹120) for repair child categories.
   static double fixedVisitPriceForRepairCategory(String category) {
     switch (_normalizeCategoryKey(category)) {
       case 'electrician':
       case 'plumbing':
       case 'painting':
-        return 199.0;
+        return 120.0;
       case 'carpentry':
-        return 249.0;
+        return 149.0;
       case 'vehicle':
-        return 299.0;
+        return 179.0;
       default:
-        return 199.0;
+        return 120.0;
     }
+  }
+
+  /// Normalizes legacy fixed visit prices (₹199/₹249/₹299 or ₹150/₹200) returned
+  /// by existing records to the current market visit price for display/checkout.
+  static double normalizeRepairBudget(String category, double rawBudget) {
+    final cat = _normalizeCategoryKey(category);
+    if (!isRepairCategory(cat)) return rawBudget;
+    const legacyByCategory = <String, List<double>>{
+      'electrician': [199.0, 150.0],
+      'plumbing': [199.0, 150.0],
+      'painting': [199.0, 150.0],
+      'carpentry': [249.0, 200.0],
+      'vehicle': [299.0, 200.0],
+    };
+    final legacy = legacyByCategory[cat];
+    if (legacy != null &&
+        legacy.any((old) => (rawBudget - old).abs() < 0.01)) {
+      return fixedVisitPriceForRepairCategory(cat);
+    }
+    return rawBudget;
   }
 
   /// Display title for the repair visiting fee.
@@ -445,9 +509,54 @@ class Task {
   /// Whether this task is in the repair category hierarchy.
   bool get isRepairCategoryType => isRepairCategory(category);
 
+  /// True for categories under Home (Cleaning, Cooking, Laundry, Gardening, Beauty).
+  static bool isHomeServiceCategory(String categoryId) {
+    const homeCats = {'cleaning', 'cooking', 'laundry', 'gardening', 'beauty'};
+    return homeCats.contains(_normalizeCategoryKey(categoryId));
+  }
+
+  /// Standard fixed price for Home parent child categories.
+  static double fixedPriceForHomeCategory(String category) {
+    switch (_normalizeCategoryKey(category)) {
+      case 'laundry':
+        return 60.0;
+      case 'cooking':
+      case 'gardening':
+        return 250.0;
+      case 'beauty':
+        return 350.0;
+      case 'cleaning':
+      default:
+        return 129.0;
+    }
+  }
+
+  /// Display title for Home child category booking.
+  static String homeServiceTitle(String category) {
+    switch (_normalizeCategoryKey(category)) {
+      case 'cleaning':
+        return 'Home Cleaning Service';
+      case 'cooking':
+        return 'Home Cooking Service';
+      case 'laundry':
+        return 'Laundry & Ironing Service';
+      case 'gardening':
+        return 'Gardening & Lawn Care';
+      case 'beauty':
+        return 'Beauty & Salon at Home';
+      default:
+        return 'Home Service';
+    }
+  }
+
   static bool isGroceryCategory(String categoryId) {
     final c = _normalizeCategoryKey(categoryId);
     return c == 'groceries' || c == 'grocery';
+  }
+
+  static bool isGroceryOrShoppingCategory(String categoryId) {
+    final c = _normalizeCategoryKey(categoryId);
+    return c == 'groceries' || c == 'grocery' || c == 'shopping';
   }
 
   /// Whether this task is a grocery delivery task.
@@ -561,11 +670,10 @@ class Task {
       case 'tech_support':
         return 250.0;
 
-      // 2. Home & Household
+      // 2. Home Services
       case 'laundry':
       case 'waste':
         return 100.0;
-      case 'household':
       case 'tailoring':
         return 150.0;
       case 'cooking':
@@ -575,12 +683,11 @@ class Task {
       case 'cleaning':
         return 300.0;
 
-      // 3. Shopping & Groceries
+      // 3. Grocery & Shopping
       case 'groceries':
       case 'grocery':
-        return 50.0;
       case 'shopping':
-        return 150.0;
+        return 50.0;
       case 'event_help':
         return 400.0;
       case 'catering':
@@ -617,11 +724,11 @@ class Task {
 
       // Delivery & Moving - distance-based pricing with vehicle/category base minimums
       case 'delivery':
-        return vehicle.toLowerCase() == 'rikshaw' ? 30.0 : 24.0; // Vehicle base min
+        return vehicle.toLowerCase() == 'rikshaw' ? 60.0 : 40.0; // Grocery-aligned base min
       case 'pickup':
-        return 30.0; // Auto pick & drop base min
+        return 60.0; // Auto pick & drop base min
       case 'transport':
-        return 50.0; // Vehicle transport base min
+        return 60.0; // Vehicle transport base min
       case 'moving':
         return vehicle.toLowerCase() == 'truck' ? 950.0 : 400.0; // Moving truck ₹950 vs tempo ₹400 base min
 
@@ -664,22 +771,22 @@ class Task {
     switch (cat) {
       case 'delivery':
         if (vehicle.toLowerCase() == 'rikshaw') {
-          // Rikshaw delivery: ₹18/km, base min ₹30
-          final raw = distanceKm * 18.0;
-          return (raw < 30.0 ? 30.0 : raw).roundToDouble();
+          // Matches grocery model scaled for Rikshaw: <=1km flat ₹60, >1km ₹45 base + ₹18/km
+          return distanceKm > 1.0
+              ? (45.0 + (distanceKm * 18.0).roundToDouble())
+              : 60.0;
         } else {
-          // Bike delivery: ₹12/km, base min ₹24
-          final raw = distanceKm * 12.0;
-          return (raw < 24.0 ? 24.0 : raw).roundToDouble();
+          // Matches grocery model for 2 Wheeler: <=1km flat ₹40, >1km ₹30 base + ₹12/km
+          return distanceKm > 1.0
+              ? (30.0 + (distanceKm * 12.0).roundToDouble())
+              : 40.0;
         }
       case 'pickup':
-        // Auto pick & drop: ₹18/km, base min ₹30
-        final raw = distanceKm * 18.0;
-        return (raw < 30.0 ? 30.0 : raw).roundToDouble();
       case 'transport':
-        // Cab/Vehicle transport: ₹18/km, base min ₹50
-        final raw = distanceKm * 18.0;
-        return (raw < 50.0 ? 50.0 : raw).roundToDouble();
+        // Rikshaw / Transport uses scaled grocery distance model
+        return distanceKm > 1.0
+            ? (45.0 + (distanceKm * 18.0).roundToDouble())
+            : 60.0;
       case 'moving':
         final isTruck = vehicle.toLowerCase() == 'truck';
         final base = isTruck ? 950.0 : 400.0;
@@ -699,49 +806,37 @@ class Task {
     final cat = _normalizeCategoryKey(category);
     if (cat == 'moving') {
       final isTruck = vehicle.toLowerCase() == 'truck';
-      final baseFare = isTruck ? 950 : 400;
-      final rate = isTruck ? 55 : 35;
-      final distPart = (distanceKm * rate).round();
       final vehName = isTruck ? 'Truck' : 'Tempo';
-      return 'Min fare: ₹$total (₹$baseFare base + ₹$distPart for ${distanceKm.toStringAsFixed(1)} km @ ₹$rate/km · $vehName)';
+      return 'Estimated fare: ₹$total (${distanceKm.toStringAsFixed(1)} km · $vehName)';
     }
     if (cat == 'groceries' || cat == 'grocery') {
-      final distPart = (distanceKm * 12.0).round();
-      return 'Min fare: ₹$total (₹50 base + ₹$distPart for ${distanceKm.toStringAsFixed(1)} km @ ₹12/km · Bike/Scooty)';
+      return 'Estimated fare: ₹$total (${distanceKm.toStringAsFixed(1)} km · Bike/Scooty)';
     }
-    final rate = ratePerKmForCategory(cat, vehicle: vehicle).toInt();
-    final baseMin = minBudgetForCategory(cat, vehicle: vehicle).toInt();
-    final raw = distanceKm * rate;
     final vehSuffix = cat == 'delivery'
         ? (vehicle.toLowerCase() == 'rikshaw' ? ' (Rikshaw)' : ' (Bike)')
         : (cat == 'pickup' ? ' (Rikshaw)' : '');
-    if (raw < baseMin) {
-      return 'Min fare: ₹$total (${distanceKm.toStringAsFixed(1)} km @ ₹$rate/km — ₹$baseMin min$vehSuffix)';
-    }
-    return 'Min fare: ₹$total (${distanceKm.toStringAsFixed(1)} km @ ₹$rate/km$vehSuffix)';
+    return 'Estimated fare: ₹$total (${distanceKm.toStringAsFixed(1)} km$vehSuffix)';
   }
 
-  /// Returns user-facing rate and pricing description.
+  /// Returns user-facing vehicle/service fare label without formulas.
   static String distancePriceDescription(double distanceKm, String category, {String vehicle = 'bike'}) {
     final cat = _normalizeCategoryKey(category);
     switch (cat) {
       case 'delivery':
         return vehicle.toLowerCase() == 'rikshaw'
-            ? '₹18 per km (Rikshaw)'
-            : '₹12 per km (Bike)';
+            ? 'Rikshaw Delivery'
+            : '2 Wheeler Bike';
       case 'pickup':
-        return '₹18 per km (Rikshaw)';
+        return 'Rikshaw Pickup';
       case 'transport':
-        return '₹18 per km';
+        return 'Vehicle Transport';
       case 'moving':
-        return vehicle.toLowerCase() == 'truck'
-            ? '₹950 base + ₹55 per km (Truck)'
-            : '₹400 base + ₹35 per km (Tempo)';
+        return vehicle.toLowerCase() == 'truck' ? 'Mini Truck' : 'Tempo';
       case 'groceries':
       case 'grocery':
-        return '₹12 per km (Bike / Scooty · Min ₹100)';
+        return 'Bike / Scooty Delivery';
       default:
-        return '₹12 per km';
+        return 'Distance Delivery';
     }
   }
 
@@ -1170,7 +1265,7 @@ class Task {
       final hrsLabel = effHours == 1 ? '1 hr' : '$effHours hrs';
       return FreelancerPriceQuote(
         pricingMode: 'hourly',
-        scopeSummary: 'Hourly (₹${effRate.toInt()}/hr × $hrsLabel)',
+        scopeSummary: 'Hourly ($hrsLabel)',
         minBudget: minB,
         suggestedBudget: sugB,
         maxBudget: maxB,
@@ -1933,10 +2028,6 @@ class Task {
         baseSuggested = 150.0;
         baseMax = 350.0;
         break;
-      case 'household':
-        baseSuggested = 200.0;
-        baseMax = 400.0;
-        break;
       case 'tailoring':
         baseSuggested = 250.0;
         baseMax = 600.0;
@@ -1949,9 +2040,10 @@ class Task {
         baseSuggested = 400.0;
         baseMax = 900.0;
         break;
+      case 'groceries':
       case 'shopping':
-        baseSuggested = 200.0;
-        baseMax = 400.0;
+        baseSuggested = 150.0;
+        baseMax = 250.0;
         break;
       case 'event_help':
         baseSuggested = 550.0;
@@ -2238,7 +2330,6 @@ class TaskCategory {
     TaskCategory(id: 'cooking', label: 'Cooking', icon: '🍳'),
     TaskCategory(id: 'cleaning', label: 'Cleaning', icon: '🧹'),
     TaskCategory(id: 'laundry', label: 'Laundry', icon: '👕'),
-    TaskCategory(id: 'household', label: 'Household', icon: '🏡'),
     TaskCategory(id: 'shopping', label: 'Shopping', icon: '🛍️'),
     TaskCategory(id: 'electrician', label: 'Electrician', icon: '⚡'),
     TaskCategory(id: 'plumbing', label: 'Plumbing', icon: '🔧'),
@@ -2283,7 +2374,6 @@ class TaskCategory {
     'gardening',
     'graphic_design',
     'groceries',
-    'household',
     'laundry',
     'moving',
     'other',
@@ -2309,10 +2399,28 @@ class TaskCategory {
 
   /// Returns the icon emoji for [category], falling back to '📋' if not found.
   static String iconFor(String category) {
+    final norm = category.trim().toLowerCase();
     return all.firstWhere(
-      (c) => c.id == category,
+      (c) => c.id == norm,
       orElse: () => const TaskCategory(id: '', label: '', icon: '📋'),
     ).icon;
+  }
+
+  /// Returns the human-readable category name for [category].
+  static String labelFor(String category) {
+    final clean = Task.unescapeHtml(category.trim());
+    if (clean.isEmpty) return 'General';
+    final norm = clean.toLowerCase();
+    for (final c in all) {
+      if (c.id == norm || c.label.toLowerCase() == norm) {
+        return c.label;
+      }
+    }
+    return clean
+        .split(RegExp(r'[_\s]+'))
+        .where((w) => w.isNotEmpty)
+        .map((w) => w[0].toUpperCase() + w.substring(1).toLowerCase())
+        .join(' ');
   }
 }
 
@@ -2489,7 +2597,7 @@ class TaskCategoryGroup {
     TaskCategoryGroup(
       label: 'Home',
       icon: '🏠',
-      categoryIds: ['cleaning', 'household', 'cooking', 'laundry', 'gardening', 'beauty'],
+      categoryIds: ['cleaning', 'cooking', 'laundry', 'gardening', 'beauty'],
     ),
     TaskCategoryGroup(
       label: 'Delivery and Transport',

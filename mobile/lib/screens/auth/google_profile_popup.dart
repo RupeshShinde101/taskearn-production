@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../screens/legal/privacy_screen.dart';
 import '../../screens/legal/terms_screen.dart';
+import '../../services/storage_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/legal_constants.dart';
 import '../../widgets/gradient_button.dart';
@@ -57,6 +58,7 @@ class _GoogleProfilePopupState extends State<GoogleProfilePopup> {
   DateTime? _dob;
   bool _agreeTerms = false;
   bool _agreePrivacy = false;
+  bool _agreeLocationConsent = false;
   bool _submitting = false;
 
   @override
@@ -95,10 +97,15 @@ class _GoogleProfilePopupState extends State<GoogleProfilePopup> {
       _msg(kMinAgeErrorMessage);
       return;
     }
-    if (!_agreeTerms || !_agreePrivacy) {
-      _msg('Please confirm you are 18+ and accept both the Terms & Conditions and Privacy Policy.');
+    if (!_agreeTerms || !_agreePrivacy || !_agreeLocationConsent) {
+      _msg(
+        'Please confirm you are 18+, accept Terms & Conditions and Privacy Policy, and consent to location tracking.',
+      );
       return;
     }
+
+    await StorageService.setBool('location_tracking_consent', true);
+    if (!mounted) return;
 
     setState(() => _submitting = true);
     final auth = context.read<AuthProvider>();
@@ -299,6 +306,16 @@ class _GoogleProfilePopupState extends State<GoogleProfilePopup> {
                 onLinkTap: () => Navigator.of(context, rootNavigator: true).push(
                   MaterialPageRoute(builder: (_) => const PrivacyScreen()),
                 ),
+              ),
+              const SizedBox(height: 10),
+              _CheckRow(
+                value: _agreeLocationConsent,
+                onTap: () => setState(
+                    () => _agreeLocationConsent = !_agreeLocationConsent),
+                label:
+                    'I consent to GPS location tracing (10 km general / 30 km delivery radius matching & active-task tracking).',
+                linkText: '',
+                onLinkTap: () {},
               ),
               const SizedBox(height: 24),
 

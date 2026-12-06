@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'proof_camera_screen.dart';
+import '../../core/services/partner_api_service.dart';
 import '../../providers/task_provider.dart';
 import '../../models/task.dart';
 import '../../models/grocery_item.dart';
@@ -17,6 +18,7 @@ import '../../services/notification_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/task_released_dialog.dart';
+import '../../widgets/task_structured_info_card.dart';
 
 class TaskInProgressScreen extends StatefulWidget {
   final String taskId;
@@ -708,6 +710,54 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     }
   }
 
+  Future<void> _promptPickupOtp(int storeOrderId) async {
+    final otpCtrl = TextEditingController();
+    final submitted = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Store Pickup OTP'),
+        content: TextField(
+          controller: otpCtrl,
+          keyboardType: TextInputType.number,
+          maxLength: 4,
+          decoration: const InputDecoration(
+            labelText: 'Enter 4-digit OTP from Store Owner',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, otpCtrl.text.trim()),
+            child: const Text('Confirm Pickup'),
+          ),
+        ],
+      ),
+    );
+    otpCtrl.dispose();
+    if (submitted == null || submitted.isEmpty || !mounted) return;
+    try {
+      final res = await PartnerApiService.markOrderPickedUp(storeOrderId, submitted);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Order picked up! ₹${res["storeCredited"]} released to Store Owner.',
+          ),
+          backgroundColor: const Color(0xFF16A34A),
+        ),
+      );
+      _load();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -797,6 +847,28 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          if (task.orderType == 'store_delivery' && task.storeOrderId != null) ...[
+                            SizedBox(
+                              width: double.infinity,
+                              height: 46,
+                              child: ElevatedButton.icon(
+                                onPressed: busy ? null : () => _promptPickupOtp(task.storeOrderId!),
+                                icon: const Icon(Icons.qr_code_2_rounded, size: 19),
+                                label: const Text(
+                                  'Mark Order Picked (Enter Store OTP)',
+                                  style: TextStyle(fontWeight: FontWeight.w700),
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF059669),
+                                  foregroundColor: Colors.white,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(24),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                          ],
                           SizedBox(
                             width: double.infinity,
                             height: 48,
@@ -1135,7 +1207,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
               // ── Concept A Connected Route Timeline Card ──────────────
               if (!_isVerifyPending && !_isDone)
                 Builder(builder: (context) {
-                  final isGrocery = Task.isGroceryCategory(task.category);
+                  final isGrocery = Task.isGroceryOrShoppingCategory(task.category);
                   final pickupAddr = GroceryCatalog.unescapeHtml(
                     task.effectivePickupAddress.isNotEmpty
                         ? task.effectivePickupAddress
@@ -1415,8 +1487,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
 
               if (!_isVerifyPending && !_isDone) const SizedBox(height: 12),
 
-              // ── Concept A Interactive Grocery Items Card ─────────────
-              if (Task.isGroceryCategory(task.category))
+              // ── Concept A Interactive Grocery / Shopping Items Card ─────────
+              if (Task.isGroceryOrShoppingCategory(task.category))
                 Builder(builder: (context) {
                   final groceryItems = (task.groceryItems != null &&
                           task.groceryItems!.isNotEmpty)
@@ -1424,6 +1496,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                       : GroceryCatalog.parseGroceryItems(
                           null, task.description);
                   if (groceryItems.isEmpty) return const SizedBox.shrink();
+                  final isShoppingOnly =
+                      Task.normalizeCategoryKey(task.category) == 'shopping';
                   final pickedCount = _pickedItemIndices
                       .where((i) => i >= 0 && i < groceryItems.length)
                       .length;
@@ -1452,10 +1526,10 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                             const Icon(Icons.shopping_bag_outlined,
                                 size: 20, color: Color(0xFF0F172A)),
                             const SizedBox(width: 8),
-                            const Expanded(
+                            Expanded(
                               child: Text(
-                                'Grocery Items',
-                                style: TextStyle(
+                                isShoppingOnly ? 'Shopping Items' : 'Grocery Items',
+                                style: const TextStyle(
                                   fontWeight: FontWeight.w800,
                                   fontSize: 16,
                                   color: Color(0xFF0F172A),
@@ -1504,33 +1578,28 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                   );
                 })
               else
-                // ── Task Details (non-grocery tasks) ─────────────────────
-                _SectionCard(
-                  title: 'Task Details',
-                  icon: Icons.description_outlined,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _DetailRow('Category', task.category),
-                      const Divider(height: 14),
-                      _DetailRow(
-                          'Earning', '₹${task.budget.toStringAsFixed(0)}'),
-                      const Divider(height: 14),
-                      _DetailRow('Status', task.statusLabel),
-                      const Divider(height: 14),
-                      const Text('Description',
-                          style: TextStyle(
-                              color: AppColors.gray, fontSize: 12)),
-                      const SizedBox(height: 4),
-                      Text(
-                        task.description,
-                        style: const TextStyle(
-                            color: AppColors.dark,
-                            fontSize: 13,
-                            height: 1.5),
+                // ── Task Overview (non-grocery tasks) ────────────────────
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _SectionCard(
+                      title: 'Task Summary',
+                      icon: Icons.fact_check_outlined,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _DetailRow('Category', TaskCategory.labelFor(task.category)),
+                          const Divider(height: 14),
+                          _DetailRow(
+                              'Earning', '₹${task.budget.toStringAsFixed(0)}'),
+                          const Divider(height: 14),
+                          _DetailRow('Status', task.statusLabel),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(height: 12),
+                    TaskStructuredInfoCard(task: task),
+                  ],
                 ),
 
               const SizedBox(height: 14),

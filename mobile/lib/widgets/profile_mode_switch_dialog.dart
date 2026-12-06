@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../providers/task_provider.dart';
 import '../theme/app_theme.dart';
 
 Future<bool> showProfileModeSwitchDialog(
@@ -11,6 +13,56 @@ Future<bool> showProfileModeSwitchDialog(
   String? actionLabel,
 }) async {
   final isPoster = targetMode == 'poster';
+  final auth = context.read<AuthProvider>();
+  final taskProvider = context.read<TaskProvider>();
+
+  if (isPoster && auth.isHelperMode && taskProvider.hasActiveAcceptedTask) {
+    final activeTask = taskProvider.activeAcceptedTask;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Row(
+          children: [
+            Icon(Icons.lock_clock_rounded, color: Color(0xFFEA580C)),
+            SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Active Task in Progress',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ],
+        ),
+        content: const Text(
+          'You cannot switch to Poster mode while you have an active accepted task. Complete your current task first.',
+          style: TextStyle(fontSize: 13.5, color: Color(0xFF475569), height: 1.45),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(),
+            child: const Text('OK'),
+          ),
+          if (activeTask != null)
+            ElevatedButton(
+              onPressed: () {
+                Navigator.of(dialogCtx).pop();
+                if (context.mounted) {
+                  context.push('/task-in-progress/${activeTask.id}');
+                }
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Go to Active Task'),
+            ),
+        ],
+      ),
+    );
+    return false;
+  }
+
   final defaultTitle =
       isPoster ? 'Switch to Poster Profile' : 'Switch to Helper Profile';
   final defaultMessage = isPoster

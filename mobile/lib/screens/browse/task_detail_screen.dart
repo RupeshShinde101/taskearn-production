@@ -14,6 +14,7 @@ import '../../widgets/gradient_button.dart';
 import '../../widgets/confirm_payment_dialog.dart';
 import '../../widgets/profile_mode_switch_dialog.dart';
 import '../../widgets/hero_map_background.dart';
+import '../../widgets/task_structured_info_card.dart';
 import '../tasks/edit_task_screen.dart';
 
 class TaskDetailScreen extends StatefulWidget {
@@ -788,7 +789,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                     ),
                                     if (activeTask != null)
                                       Text(
-                                        activeTask.title,
+                                        Task.unescapeHtml(activeTask.title),
                                         style: const TextStyle(color: Colors.white70, fontSize: 12),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
@@ -847,7 +848,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                 const SizedBox(height: 10),
                                 // Task Title
                                 Text(
-                                  task.title,
+                                  Task.unescapeHtml(task.title),
                                   style: const TextStyle(
                                     fontSize: 24,
                                     fontWeight: FontWeight.w900,
@@ -874,7 +875,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                       ),
                                       const SizedBox(width: 6),
                                       Text(
-                                        task.category.toLowerCase(),
+                                        Task.unescapeHtml(task.category).toLowerCase(),
                                         style: const TextStyle(
                                           color: Color(0xFF2563EB),
                                           fontSize: 13,
@@ -923,222 +924,138 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                       ),
                     ),
 
-                    // ── Card 2: Description Card ──
-                    if (!Task.isGroceryCategory(task.category)) ...[
-                      Container(
-                        width: double.infinity,
-                        margin: const EdgeInsets.only(top: 14),
-                        padding: const EdgeInsets.all(18),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(24),
-                          border: Border.all(color: const Color(0xFFE2E8F0).withValues(alpha: 0.7)),
-                          boxShadow: [
-                            BoxShadow(
-                              color: const Color(0xFF0F172A).withValues(alpha: 0.04),
-                              blurRadius: 18,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            // Header
-                            Row(
-                              children: [
-                                Container(
-                                  width: 36,
-                                  height: 36,
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFEFF6FF),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: const Icon(
-                                    Icons.article_outlined,
-                                    size: 20,
-                                    color: Color(0xFF2563EB),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                const Text(
-                                  'Description',
-                                  style: TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w800,
-                                    color: Color(0xFF0F172A),
-                                    letterSpacing: -0.2,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 14),
-                            // Tinted Inner Container
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(16),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF8FAFC),
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(color: const Color(0xFFEDF2F7)),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  ..._buildDescriptionBullets(task.description, task.distanceKm),
-                                  const SizedBox(height: 12),
-                                  _buildBulletRow(
-                                    RichText(
-                                      text: TextSpan(
-                                        style: const TextStyle(
-                                          fontSize: 13.5,
-                                          color: Color(0xFF64748B),
-                                          height: 1.45,
-                                        ),
-                                        children: [
-                                          const TextSpan(
-                                            text: 'Posted: ',
-                                            style: TextStyle(
-                                              fontWeight: FontWeight.w500,
-                                              color: Color(0xFF64748B),
-                                            ),
-                                          ),
-                                          TextSpan(
-                                            text: _TimelineRow.format(task.createdAt),
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w700,
-                                              color: Color(0xFF0F172A),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  if (task.acceptedAt != null) ...[
-                                    const SizedBox(height: 12),
-                                    _buildBulletRow(
-                                      RichText(
-                                        text: TextSpan(
-                                          style: const TextStyle(
-                                            fontSize: 13.5,
-                                            color: Color(0xFF64748B),
-                                            height: 1.45,
-                                          ),
-                                          children: [
-                                            const TextSpan(
-                                              text: 'Accepted: ',
-                                              style: TextStyle(
-                                                fontWeight: FontWeight.w500,
-                                                color: Color(0xFF64748B),
-                                              ),
-                                            ),
-                                            TextSpan(
-                                              text: _TimelineRow.format(task.acceptedAt!),
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.w700,
-                                                color: Color(0xFF0F172A),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                  if (task.completedAt != null) ...[
-                                    const SizedBox(height: 12),
-                                    _buildBulletRow(
-                                      RichText(
-                                        text: TextSpan(
-                                          style: const TextStyle(
-                                            fontSize: 13.5,
-                                            color: Color(0xFF64748B),
-                                            height: 1.45,
-                                          ),
-                                          children: [
-                                            const TextSpan(
-                                              text: 'Completed: ',
-                                              style: TextStyle(
-                                                fontWeight: FontWeight.w500,
-                                                color: Color(0xFF64748B),
-                                              ),
-                                            ),
-                                            TextSpan(
-                                              text: _TimelineRow.format(task.completedAt!),
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.w700,
-                                                color: Color(0xFF0F172A),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                    // ── Card 2: Structured Task Overview (non-grocery/non-shopping) ──
+                    if (!Task.isGroceryOrShoppingCategory(task.category)) ...[
+                      const SizedBox(height: 14),
+                      TaskStructuredInfoCard(task: task),
                     ],
 
-                    // Grocery Items Card (if grocery task)
+                    // ── Card 2b: Grocery / Shopping Addresses & Items ──
                     Builder(builder: (context) {
-                      final isGrocery = Task.isGroceryCategory(task.category);
-                      if (!isGrocery) return const SizedBox.shrink();
+                      final isGroceryOrShopping =
+                          Task.isGroceryOrShoppingCategory(task.category);
+                      if (!isGroceryOrShopping) return const SizedBox.shrink();
                       final groceryItems = (task.groceryItems != null && task.groceryItems!.isNotEmpty)
                           ? task.groceryItems!
                           : GroceryCatalog.parseGroceryItems(null, task.description);
-                      if (groceryItems.isEmpty) return const SizedBox.shrink();
+                      final isShopping =
+                          Task.normalizeCategoryKey(task.category) == 'shopping';
+                      final pickupAddr = (task.pickupAddress ?? task.address ?? '').trim();
+                      final dropAddr = (task.dropAddress ?? '').trim();
                       return Padding(
                         padding: const EdgeInsets.only(top: 14),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
-                              children: [
-                                Container(
-                                  width: 34,
-                                  height: 34,
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFDCFCE7),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: const Icon(Icons.shopping_basket_rounded,
-                                      size: 19, color: Color(0xFF15803D)),
+                            if (pickupAddr.isNotEmpty || dropAddr.isNotEmpty) ...[
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(color: const Color(0xFFE2E8F0)),
                                 ),
-                                const SizedBox(width: 10),
-                                const Expanded(
-                                  child: Text(
-                                    'Grocery Items',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 19,
-                                      color: Color(0xFF102A56),
-                                      letterSpacing: -0.2,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    if (pickupAddr.isNotEmpty)
+                                      Row(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          const Icon(Icons.storefront_rounded,
+                                              size: 17, color: Color(0xFF15803D)),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              pickupAddr,
+                                              style: const TextStyle(
+                                                fontSize: 13.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: Color(0xFF0F172A),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    if (pickupAddr.isNotEmpty && dropAddr.isNotEmpty)
+                                      const SizedBox(height: 8),
+                                    if (dropAddr.isNotEmpty)
+                                      Row(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          const Icon(Icons.location_on_rounded,
+                                              size: 17, color: Color(0xFF2563EB)),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              dropAddr,
+                                              style: const TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600,
+                                                color: Color(0xFF475569),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+                            if (groceryItems.isEmpty)
+                              TaskStructuredInfoCard(task: task)
+                            else ...[
+                              Row(
+                                children: [
+                                  Container(
+                                    width: 34,
+                                    height: 34,
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFDCFCE7),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Icon(
+                                        isShopping
+                                            ? Icons.shopping_bag_rounded
+                                            : Icons.shopping_basket_rounded,
+                                        size: 19,
+                                        color: const Color(0xFF15803D)),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      isShopping ? 'Shopping Items' : 'Grocery Items',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 19,
+                                        color: Color(0xFF102A56),
+                                        letterSpacing: -0.2,
+                                      ),
                                     ),
                                   ),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFDCFCE7),
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(color: const Color(0xFF86EFAC)),
-                                  ),
-                                  child: Text(
-                                    '${groceryItems.length} ${groceryItems.length == 1 ? 'Item' : 'Items'}',
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w800,
-                                      color: Color(0xFF166534),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFDCFCE7),
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(color: const Color(0xFF86EFAC)),
+                                    ),
+                                    child: Text(
+                                      '${groceryItems.length} ${groceryItems.length == 1 ? 'Item' : 'Items'}',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
+                                        color: Color(0xFF166534),
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 12),
-                            _GroceryItemsCard(items: groceryItems),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                              _GroceryItemsCard(items: groceryItems),
+                            ],
                           ],
                         ),
                       );
@@ -1283,7 +1200,125 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                       ),
                     ],
 
-                    const SizedBox(height: 20),
+                    // Timeline Card
+                    if (!Task.isGroceryOrShoppingCategory(task.category) ||
+                        task.acceptedAt != null ||
+                        task.completedAt != null) ...[
+                      const SizedBox(height: 14),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(18),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Timeline',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 17,
+                                color: Color(0xFF102A56),
+                                letterSpacing: -0.2,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            _buildBulletRow(
+                              RichText(
+                                text: TextSpan(
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    color: Color(0xFF64748B),
+                                    height: 1.45,
+                                  ),
+                                  children: [
+                                    const TextSpan(
+                                      text: 'Posted: ',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w500,
+                                        color: Color(0xFF64748B),
+                                      ),
+                                    ),
+                                    TextSpan(
+                                      text: _TimelineRow.format(task.createdAt),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF0F172A),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (task.acceptedAt != null) ...[
+                              const SizedBox(height: 8),
+                              _buildBulletRow(
+                                RichText(
+                                  text: TextSpan(
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      color: Color(0xFF64748B),
+                                      height: 1.45,
+                                    ),
+                                    children: [
+                                      const TextSpan(
+                                        text: 'Accepted: ',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w500,
+                                          color: Color(0xFF64748B),
+                                        ),
+                                      ),
+                                      TextSpan(
+                                        text: _TimelineRow.format(task.acceptedAt!),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF0F172A),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                            if (task.completedAt != null) ...[
+                              const SizedBox(height: 8),
+                              _buildBulletRow(
+                                RichText(
+                                  text: TextSpan(
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      color: Color(0xFF64748B),
+                                      height: 1.45,
+                                    ),
+                                    children: [
+                                      const TextSpan(
+                                        text: 'Completed: ',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w500,
+                                          color: Color(0xFF64748B),
+                                        ),
+                                      ),
+                                      TextSpan(
+                                        text: _TimelineRow.format(task.completedAt!),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF0F172A),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+
+                    const SizedBox(height: 100),
                   ],
                 ),
               ),
@@ -1516,7 +1551,8 @@ class _GroceryItemsCard extends StatelessWidget {
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(11),
-                  child: item.imageUrl.isNotEmpty
+                  child: (item.imageUrl.startsWith('http://') ||
+                          item.imageUrl.startsWith('https://'))
                       ? Image.network(
                           item.imageUrl,
                           width: 60,
@@ -1546,21 +1582,7 @@ class _GroceryItemsCard extends StatelessWidget {
                         color: Color(0xFF102A56),
                         height: 1.25,
                       ),
-                      maxLines: 2,
-                      softWrap: true,
-                      overflow: TextOverflow.ellipsis,
                     ),
-                    if (item.category.trim().isNotEmpty) ...[
-                      const SizedBox(height: 3),
-                      Text(
-                        item.category.trim(),
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          color: Color(0xFF64748B),
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
                     if (tags.isNotEmpty) ...[
                       const SizedBox(height: 8),
                       Wrap(

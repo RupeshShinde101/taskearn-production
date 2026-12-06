@@ -43,41 +43,33 @@ Future<bool?> showAppExitDialog(BuildContext context) {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // Header with gradient
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: 24),
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: AppColors.gradient,
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-                ),
+              // Modern Combo-D Header
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 22, 22, 4),
                 child: Column(
                   children: [
                     Container(
                       width: 56,
                       height: 56,
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.2),
-                        shape: BoxShape.circle,
+                        color: const Color(0xFFEEF2FF),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: const Color(0xFFC7D2FE)),
                       ),
                       child: const Icon(
-                        Icons.exit_to_app_rounded,
-                        color: Colors.white,
+                        Icons.power_settings_new_rounded,
+                        color: Color(0xFF2563EB),
                         size: 28,
                       ),
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 14),
                     const Text(
-                      'Exit App',
+                      'Exit Workmate4u?',
                       style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.3,
+                        color: Color(0xFF0F172A),
+                        fontSize: 18.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.2,
                       ),
                     ),
                   ],

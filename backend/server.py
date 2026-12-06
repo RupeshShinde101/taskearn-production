@@ -15,7 +15,7 @@ if sys.platform == 'win32':
 
 from flask import Flask, request, jsonify
 from flask_cors import CORS
-from socketio import Server, ASGIApp
+from socketio import Server, WSGIApp
 from werkzeug.security import generate_password_hash, check_password_hash
 import jwt
 import datetime
@@ -92,8 +92,8 @@ socketio = Server(
 CORS(app, 
      resources={r"/api/*": {"origins": config.CORS_ORIGINS}},
      supports_credentials=True,
-     allow_headers=['Content-Type', 'Authorization', 'Accept'],
-     methods=['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+     allow_headers=['Content-Type', 'Authorization', 'Accept', 'X-App-Type'],
+     methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
      max_age=3600)
 
 app.config['SECRET_KEY'] = config.SECRET_KEY
@@ -127,8 +127,8 @@ def add_security_headers(response):
     allowed = [o.strip() for o in config.CORS_ORIGINS]
     if origin and origin in allowed:
         response.headers['Access-Control-Allow-Origin'] = origin
-    response.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, DELETE, OPTIONS'
-    response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, Accept'
+    response.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, PATCH, DELETE, OPTIONS'
+    response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, Accept, X-App-Type'
     response.headers['Access-Control-Max-Age'] = '3600'
     response.headers['Access-Control-Allow-Credentials'] = 'true'
     
@@ -159,8 +159,8 @@ def handle_preflight_and_csrf():
         allowed = [o.strip() for o in config.CORS_ORIGINS]
         if '*' in allowed or origin in allowed:
             response.headers['Access-Control-Allow-Origin'] = origin or '*'
-        response.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, DELETE, OPTIONS'
-        response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, Accept'
+        response.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, PATCH, DELETE, OPTIONS'
+        response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, Accept, X-App-Type'
         response.headers['Access-Control-Max-Age'] = '3600'
         response.status_code = 200
         return response
@@ -189,6 +189,9 @@ def handle_preflight_and_csrf():
         if origin and origin not in allowed:
             return jsonify({'success': False, 'message': 'Request blocked'}), 403
 
+# Placeholder for SQL queries (%s for PostgreSQL)
+PH = get_placeholder()
+
 # ========================================
 # DATABASE INITIALIZATION
 # ========================================
@@ -196,17 +199,6 @@ def handle_preflight_and_csrf():
 # requests (and passes Railway's health checks) immediately, even if the
 # database is slow to accept connections on cold start.
 import threading as _threading
-
-def _bg_init_db():
-    try:
-        print("🔄 Initializing database (background)...")
-        init_db()
-        print("✅ Database initialized successfully")
-    except Exception as e:
-        print(f"⚠️  Error initializing database: {e}")
-        print("   Database may already be initialized or connection issue")
-
-_threading.Thread(target=_bg_init_db, daemon=True, name="db-init").start()
 
 def ensure_platform_account():
     """Create the platform system account (user_id='1') if it doesn't exist.
@@ -220,6 +212,7 @@ def ensure_platform_account():
                 cursor.execute(f"""
                     INSERT INTO users (id, name, email, password_hash, joined_at)
                     VALUES ({PH}, {PH}, {PH}, {PH}, {PH})
+                    ON CONFLICT DO NOTHING
                 """, ('1', 'Platform Account', 'platform@internal.taskern', 'PLATFORM_NO_AUTH', now))
                 print("✅ Platform user account created (id='1')")
             cursor.execute(f"SELECT id FROM wallets WHERE user_id = {PH}", ('1',))
@@ -228,18 +221,28 @@ def ensure_platform_account():
                 cursor.execute(f"""
                     INSERT INTO wallets (user_id, balance, total_added, total_spent, total_earned, total_cashback, created_at)
                     VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                    ON CONFLICT DO NOTHING
                 """, ('1', 0, 0, 0, 0, 0, now))
                 print("✅ Platform wallet created (user_id='1')")
     except Exception as e:
         print(f"⚠️  Could not ensure platform account: {e}")
 
+def _bg_init_db():
+    try:
+        print("🔄 Initializing database (background)...")
+        init_db()
+        print("✅ Database initialized successfully")
+        ensure_platform_account()
+    except Exception as e:
+        print(f"⚠️  Error initializing database: {e}")
+        print("   Database may already be initialized or connection issue")
+
+_threading.Thread(target=_bg_init_db, daemon=True, name="db-init").start()
+
 try:
     ensure_platform_account()
 except Exception as e:
     print(f"⚠️  Platform account setup failed: {e}")
-
-# Placeholder for SQL queries (%s for PostgreSQL)
-PH = get_placeholder()
 
 # ========================================
 # VAPID / PUSH NOTIFICATION CONFIG
@@ -327,6 +330,47 @@ except Exception as _fcm_init_err:
 
 _fcm_columns_ensured = False
 _bio_skills_columns_ensured = False
+def _run_async_bg(fn, *args, **kwargs):
+    """Fire-and-forget helper so push/email I/O does not block HTTP responses."""
+    def _runner():
+        try:
+            fn(*args, **kwargs)
+        except Exception as _bg_err:
+            print(f'[AsyncBG] non-fatal error: {_bg_err}')
+    t = threading.Thread(target=_runner, daemon=True)
+    t.start()
+
+
+def _ensure_table_columns(cursor, conn, table_name, col_defs):
+    """Add missing columns safely without taking AccessExclusiveLock if they already exist."""
+    if PH == '%s':
+        cursor.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = %s",
+            (table_name,)
+        )
+        existing = {
+            (row['column_name'] if isinstance(row, dict) or hasattr(row, 'keys') else row[0])
+            for row in cursor.fetchall()
+        }
+        missing = [(col, pg_type) for col, pg_type in col_defs if col not in existing]
+        if not missing:
+            return
+        cursor.execute('SELECT pg_advisory_xact_lock(8429100)')
+        for col, pg_type in missing:
+            cursor.execute(f'ALTER TABLE {table_name} ADD COLUMN IF NOT EXISTS {col} {pg_type}')
+        conn.commit()
+    else:
+        cursor.execute(f'PRAGMA table_info({table_name})')
+        existing = {row[1] for row in cursor.fetchall()}
+        changed = False
+        for col, sqlite_type in col_defs:
+            if col not in existing:
+                cursor.execute(f'ALTER TABLE {table_name} ADD COLUMN {col} {sqlite_type}')
+                changed = True
+        if changed:
+            conn.commit()
+
+
 _user_location_columns_ensured = False
 _google_auth_schema_ensured = False
 _gender_column_ensured = False
@@ -338,17 +382,10 @@ def _ensure_user_location_columns():
         return
     try:
         with get_db() as (cursor, conn):
-            if PH == '%s':  # PostgreSQL
-                cursor.execute('ALTER TABLE users ADD COLUMN IF NOT EXISTS last_lat FLOAT')
-                cursor.execute('ALTER TABLE users ADD COLUMN IF NOT EXISTS last_lng FLOAT')
-            else:           # SQLite
-                cursor.execute('PRAGMA table_info(users)')
-                cols = [row[1] for row in cursor.fetchall()]
-                if 'last_lat' not in cols:
-                    cursor.execute('ALTER TABLE users ADD COLUMN last_lat FLOAT')
-                if 'last_lng' not in cols:
-                    cursor.execute('ALTER TABLE users ADD COLUMN last_lng FLOAT')
-            conn.commit()
+            _ensure_table_columns(cursor, conn, 'users', [
+                ('last_lat', 'FLOAT'),
+                ('last_lng', 'FLOAT'),
+            ])
         _user_location_columns_ensured = True
     except Exception as e:
         print(f'\u26a0\ufe0f _ensure_user_location_columns error: {e}')
@@ -361,17 +398,10 @@ def _ensure_terms_columns():
         return
     try:
         with get_db() as (cursor, conn):
-            if PH == '%s':   # PostgreSQL
-                cursor.execute('ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMPTZ')
-                cursor.execute('ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_version TEXT')
-            else:             # SQLite
-                cursor.execute('PRAGMA table_info(users)')
-                cols = [row[1] for row in cursor.fetchall()]
-                if 'terms_accepted_at' not in cols:
-                    cursor.execute('ALTER TABLE users ADD COLUMN terms_accepted_at TEXT')
-                if 'terms_version' not in cols:
-                    cursor.execute('ALTER TABLE users ADD COLUMN terms_version TEXT')
-            conn.commit()
+            _ensure_table_columns(cursor, conn, 'users', [
+                ('terms_accepted_at', 'TIMESTAMPTZ' if PH == '%s' else 'TEXT'),
+                ('terms_version', 'TEXT'),
+            ])
         _terms_columns_ensured = True
     except Exception as e:
         print(f'Warning: _ensure_terms_columns error: {e}')
@@ -383,14 +413,7 @@ def _ensure_gender_column():
         return
     try:
         with get_db() as (cursor, conn):
-            if PH == '%s':
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS gender VARCHAR(10)")
-            else:
-                cursor.execute("PRAGMA table_info(users)")
-                cols = [row[1] for row in cursor.fetchall()]
-                if 'gender' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN gender VARCHAR(10)")
-            conn.commit()
+            _ensure_table_columns(cursor, conn, 'users', [('gender', 'VARCHAR(10)')])
         _gender_column_ensured = True
     except Exception as e:
         print(f'⚠️ _ensure_gender_column error: {e}')
@@ -402,17 +425,7 @@ def _ensure_bio_skills_columns():
         return
     try:
         with get_db() as (cursor, conn):
-            if PH == '%s':
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS bio TEXT")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS skills TEXT")
-            else:
-                cursor.execute("PRAGMA table_info(users)")
-                cols = [row[1] for row in cursor.fetchall()]
-                if 'bio' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN bio TEXT")
-                if 'skills' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN skills TEXT")
-            conn.commit()
+            _ensure_table_columns(cursor, conn, 'users', [('bio', 'TEXT'), ('skills', 'TEXT')])
         _bio_skills_columns_ensured = True
     except Exception as e:
         print(f'⚠️ _ensure_bio_skills_columns error: {e}')
@@ -424,63 +437,65 @@ def _ensure_fcm_token_column():
         return
     try:
         with get_db() as (cursor, conn):
-            if PH == '%s':
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS fcm_token TEXT")
-            else:
-                cursor.execute("PRAGMA table_info(users)")
-                cols = [row[1] for row in cursor.fetchall()]
-                if 'fcm_token' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN fcm_token TEXT")
-            conn.commit()
+            _ensure_table_columns(cursor, conn, 'users', [('fcm_token', 'TEXT')])
         _fcm_columns_ensured = True
     except Exception as e:
         print(f'⚠️ _ensure_fcm_token_column error: {e}')
 
 
-def send_fcm_to_user(user_id, title, body, data=None, channel='workmate4u_main'):
+def send_fcm_to_user(user_id, title, body, data=None, channel='workmate4u_main', app_type=None):
     """Send an FCM push notification to the user's registered device.
-    Falls back silently if firebase-admin is not configured.
-
-    channel values:
-      workmate4u_main    — general task updates (high importance)
-      workmate4u_matched — nearby task matches  (max importance)
-      workmate4u_payment — payment events       (max importance)
-      workmate4u_chat    — chat messages        (max importance)
+    When app_type ('poster' | 'partner') is given, targets that app's token
+    in push_subscriptions first so Partner alarms never ring in the Poster app.
     """
     if not _has_fcm:
         print('[FCM] ⚠️ firebase-admin not initialized — skipping push')
         return False
     _ensure_fcm_token_column()
     try:
+        token = None
         with get_db() as (cursor, _):
-            if PH == '%s':
-                cursor.execute('SELECT fcm_token FROM users WHERE id::text = %s', (str(user_id),))
-            else:
-                cursor.execute(f'SELECT fcm_token FROM users WHERE id = {PH}', (str(user_id),))
-            row = cursor.fetchone()
-        if not row:
-            print(f'[FCM] ⚠️ No user row for user_id={user_id} — skipping push')
-            return False
-        token = dict_from_row(row).get('fcm_token') if hasattr(row, 'keys') else row[0]
+            if app_type in ('poster', 'partner'):
+                try:
+                    cursor.execute(
+                        f'SELECT fcm_token FROM push_subscriptions WHERE user_id = {PH} AND app_type = {PH}',
+                        (str(user_id), app_type),
+                    )
+                    sub_row = cursor.fetchone()
+                    if sub_row:
+                        token = dict_from_row(sub_row).get('fcm_token')
+                except Exception:
+                    token = None
+            if not token and app_type is None:
+                if PH == '%s':
+                    cursor.execute('SELECT fcm_token FROM users WHERE id::text = %s', (str(user_id),))
+                else:
+                    cursor.execute(f'SELECT fcm_token FROM users WHERE id = {PH}', (str(user_id),))
+                row = cursor.fetchone()
+                if row:
+                    token = dict_from_row(row).get('fcm_token') if hasattr(row, 'keys') else row[0]
         if not token:
-            print(f'[FCM] ⚠️ No FCM token registered for user_id={user_id} — skipping push')
+            print(f'[FCM] ⚠️ No FCM token registered for user_id={user_id} app_type={app_type} — skipping push')
             return False
 
         # All data values must be strings for FCM data messages
         payload = {'type': data.get('type', 'general') if data else 'general',
                    'title': title, 'body': body}
+        if app_type:
+            payload['app_type'] = app_type
         if data:
             for k, v in data.items():
                 if v is not None:
                     payload[str(k)] = str(v)
 
-        # For direct targeted alerts (chat, payments, assignment), also attach a
-        # Notification object so Android OS / iOS APNs displays the heads-up banner
-        # directly from Google Play Services even if background execution is restricted.
         notif_type = payload.get('type', '')
         include_native_notification = notif_type in (
             'chat', 'chat_message', 'task_accepted', 'task_completed',
-            'verify_and_pay', 'payment_released', 'payment_done'
+            'verify_and_pay', 'payment_released', 'payment_done',
+            'vehicle_verification_approved', 'vehicle_verification_rejected',
+            'physical_onboarding_approved', 'physical_onboarding_rejected',
+            'new_store_order', 'store_order_accepted', 'store_order_rejected',
+            'order_picked_up', 'delivery_proof_uploaded',
         )
 
         fcm_notif = None
@@ -491,7 +506,7 @@ def send_fcm_to_user(user_id, title, body, data=None, channel='workmate4u_main')
             is_chat_notif = notif_type in ('chat', 'chat_message')
             android_notif = fb_messaging.AndroidNotification(
                 channel_id=channel,
-                priority='max' if channel in ('workmate4u_chat', 'workmate4u_payment', 'workmate4u_matched') else 'high',
+                priority='max' if channel in ('workmate4u_chat', 'workmate4u_payment', 'workmate4u_matched', 'workmate4u_store_alarm') else 'high',
                 default_sound=True,
                 default_vibrate_timings=True,
                 click_action='FLUTTER_NOTIFICATION_CLICK',
@@ -550,6 +565,27 @@ def _safe_delete_tasks(cursor, task_ids):
     in_clause = f"({','.join(ids)})"
     history_types = "('task_posted','task_expired','task_cancelled_confirmation')"
 
+    if PH == '%s':
+        pg_statements = [
+            f"UPDATE notifications SET task_id = NULL WHERE task_id IN {in_clause} AND notification_type IN {history_types}",
+            f"DELETE FROM notifications WHERE task_id IN {in_clause}",
+            f"UPDATE wallet_transactions SET task_id = NULL WHERE task_id IN {in_clause}",
+            f"DELETE FROM task_releases WHERE task_id IN {in_clause}",
+            f"DELETE FROM reviews WHERE task_id IN {in_clause}",
+            f"DELETE FROM helper_ratings WHERE task_id IN {in_clause}",
+            f"DELETE FROM task_proofs WHERE task_id IN {in_clause}",
+            f"DELETE FROM chat_messages WHERE task_id IN {in_clause}",
+            f"DELETE FROM location_tracking WHERE task_id IN {in_clause}",
+            f"DELETE FROM sos_alerts WHERE task_id IN {in_clause}",
+            f"DELETE FROM payments WHERE task_id IN {in_clause}",
+        ]
+        blocks = "\n".join(
+            f"BEGIN {stmt}; EXCEPTION WHEN undefined_table OR undefined_column THEN NULL; END;"
+            for stmt in pg_statements
+        )
+        cursor.execute(f"DO $$ BEGIN\n{blocks}\nEND $$;")
+        return
+
     steps = [
         # Preserve history notifications — NULL the FK ref instead of deleting
         f'UPDATE notifications SET task_id = NULL WHERE task_id IN {in_clause} AND notification_type IN {history_types}',
@@ -595,28 +631,17 @@ def _ensure_suspension_columns():
         return
     try:
         with get_db() as (cursor, conn):
-            if PH == '%s':
-                # PostgreSQL
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_suspended BOOLEAN DEFAULT FALSE")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS suspension_reason VARCHAR(255)")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMP")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_until TIMESTAMP")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS daily_releases INTEGER DEFAULT 0")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS daily_release_date VARCHAR(20)")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned BOOLEAN DEFAULT FALSE")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_reason VARCHAR(255)")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_at TIMESTAMP")
-            else:
-                # SQLite
-                cursor.execute("PRAGMA table_info(users)")
-                cols = [row[1] for row in cursor.fetchall()]
-                for col, typ in [('is_suspended', 'BOOLEAN DEFAULT 0'), ('suspension_reason', 'TEXT'),
-                                 ('suspended_at', 'TEXT'), ('suspended_until', 'TEXT'),
-                                 ('daily_releases', 'INTEGER DEFAULT 0'), ('daily_release_date', 'TEXT'),
-                                 ('is_banned', 'BOOLEAN DEFAULT 0'), ('banned_reason', 'TEXT'),
-                                 ('banned_at', 'TEXT')]:
-                    if col not in cols:
-                        cursor.execute(f'ALTER TABLE users ADD COLUMN {col} {typ}')
+            _ensure_table_columns(cursor, conn, 'users', [
+                ('is_suspended', 'BOOLEAN DEFAULT FALSE' if PH == '%s' else 'BOOLEAN DEFAULT 0'),
+                ('suspension_reason', 'VARCHAR(255)' if PH == '%s' else 'TEXT'),
+                ('suspended_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
+                ('suspended_until', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
+                ('daily_releases', 'INTEGER DEFAULT 0'),
+                ('daily_release_date', 'VARCHAR(20)' if PH == '%s' else 'TEXT'),
+                ('is_banned', 'BOOLEAN DEFAULT FALSE' if PH == '%s' else 'BOOLEAN DEFAULT 0'),
+                ('banned_reason', 'VARCHAR(255)' if PH == '%s' else 'TEXT'),
+                ('banned_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
+            ])
         _suspension_columns_ensured = True
         print("✅ Suspension columns verified")
     except Exception as e:
@@ -634,22 +659,12 @@ def _ensure_verify_columns():
         return
     try:
         with get_db() as (cursor, conn):
-            if PH == '%s':
-                # PostgreSQL — DDL needs explicit commit
-                cursor.execute("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS verified_at TIMESTAMP")
-                cursor.execute("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS payment_released_at TIMESTAMP")
-                cursor.execute("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS helper_final_completed_at TIMESTAMP")
-                cursor.execute("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS is_hidden BOOLEAN DEFAULT FALSE")
-                conn.commit()
-            else:
-                # SQLite
-                cursor.execute("PRAGMA table_info(tasks)")
-                cols = [row[1] for row in cursor.fetchall()]
-                for col, typ in [('verified_at', 'TEXT'), ('payment_released_at', 'TEXT'),
-                                  ('helper_final_completed_at', 'TEXT'), ('is_hidden', 'INTEGER')]:
-                    if col not in cols:
-                        cursor.execute(f'ALTER TABLE tasks ADD COLUMN {col} {typ}')
-                conn.commit()
+            _ensure_table_columns(cursor, conn, 'tasks', [
+                ('verified_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
+                ('payment_released_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
+                ('helper_final_completed_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
+                ('is_hidden', 'BOOLEAN DEFAULT FALSE' if PH == '%s' else 'INTEGER'),
+            ])
         _verify_columns_ensured = True
         print("✅ Verify flow columns verified")
     except Exception as e:
@@ -667,17 +682,7 @@ def _ensure_helper_ratings_review():
     ]
     try:
         with get_db() as (cursor, conn):
-            if PH == '%s':
-                # PostgreSQL: ADD COLUMN IF NOT EXISTS is safe to run repeatedly
-                for col, typ in EXTRA_COLS:
-                    cursor.execute(f"ALTER TABLE helper_ratings ADD COLUMN IF NOT EXISTS {col} {typ}")
-            else:
-                # SQLite: check column list first
-                cursor.execute("PRAGMA table_info(helper_ratings)")
-                existing = {row[1] for row in cursor.fetchall()}
-                for col, typ in EXTRA_COLS:
-                    if col not in existing:
-                        cursor.execute(f"ALTER TABLE helper_ratings ADD COLUMN {col} {typ}")
+            _ensure_table_columns(cursor, conn, 'helper_ratings', EXTRA_COLS)
     except Exception as e:
         print(f"⚠️ _ensure_helper_ratings_review: {e}")
 
@@ -689,27 +694,13 @@ def _ensure_kyc_columns():
         return
     try:
         with get_db() as (cursor, conn):
-            if PH == '%s':
-                # PostgreSQL
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_document_image_back TEXT")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_document_image_hash TEXT")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_flag_reason TEXT")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_acknowledged_at TIMESTAMP")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_rejected_at TIMESTAMP")
-            else:
-                # SQLite
-                cursor.execute("PRAGMA table_info(users)")
-                cols = [row[1] for row in cursor.fetchall()]
-                if 'kyc_document_image_back' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN kyc_document_image_back TEXT")
-                if 'kyc_document_image_hash' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN kyc_document_image_hash TEXT")
-                if 'kyc_flag_reason' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN kyc_flag_reason TEXT")
-                if 'kyc_acknowledged_at' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN kyc_acknowledged_at TIMESTAMP")
-                if 'kyc_rejected_at' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN kyc_rejected_at TIMESTAMP")
+            _ensure_table_columns(cursor, conn, 'users', [
+                ('kyc_document_image_back', 'TEXT'),
+                ('kyc_document_image_hash', 'TEXT'),
+                ('kyc_flag_reason', 'TEXT'),
+                ('kyc_acknowledged_at', 'TIMESTAMP'),
+                ('kyc_rejected_at', 'TIMESTAMP'),
+            ])
         _kyc_columns_ensured = True
         print("✅ KYC columns verified")
     except Exception as e:
@@ -725,15 +716,7 @@ def _ensure_completion_proof_column():
         return
     try:
         with get_db() as (cursor, conn):
-            if PH == '%s':
-                # PostgreSQL
-                cursor.execute("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completion_proof TEXT")
-            else:
-                # SQLite
-                cursor.execute("PRAGMA table_info(tasks)")
-                cols = [row[1] for row in cursor.fetchall()]
-                if 'completion_proof' not in cols:
-                    cursor.execute("ALTER TABLE tasks ADD COLUMN completion_proof TEXT")
+            _ensure_table_columns(cursor, conn, 'tasks', [('completion_proof', 'TEXT')])
         _completion_proof_column_ensured = True
         print("✅ completion_proof column verified")
     except Exception as e:
@@ -886,11 +869,57 @@ def generate_user_id():
     return f"TE{timestamp}{random_part}"
 
 
-def generate_jwt_token(user_id, email):
-    """Generate JWT authentication token"""
+def _extract_app_type(data=None):
+    """Extract normalized app_type ('poster' | 'partner') from request body, header, or query."""
+    raw = None
+    if isinstance(data, dict):
+        raw = data.get('appType') or data.get('app_type')
+    if not raw:
+        raw = request.headers.get('X-App-Type') or request.args.get('app_type')
+    val = str(raw or 'poster').strip().lower()
+    return 'partner' if val == 'partner' else 'poster'
+
+
+def _ensure_role_profile(user_id, app_type, display_name=None):
+    """Ensure poster_profiles or partner_profiles + role-scoped wallet exist for user."""
+    wallet_role = 'partner' if app_type == 'partner' else 'poster'
+    try:
+        with get_db() as (cursor, conn):
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            if app_type == 'partner':
+                cursor.execute(
+                    f'''
+                    INSERT INTO partner_profiles (user_id, display_name, created_at)
+                    VALUES ({PH}, {PH}, {PH})
+                    ON CONFLICT (user_id) DO NOTHING
+                    ''',
+                    (str(user_id), display_name, now),
+                )
+            else:
+                cursor.execute(
+                    f'''
+                    INSERT INTO poster_profiles (user_id, display_name, created_at)
+                    VALUES ({PH}, {PH}, {PH})
+                    ON CONFLICT (user_id) DO NOTHING
+                    ''',
+                    (str(user_id), display_name, now),
+                )
+            conn.commit()
+    except Exception as e:
+        print(f'[Profile] _ensure_role_profile warning: {e}')
+    try:
+        get_or_create_wallet(user_id, wallet_role=wallet_role)
+    except Exception as e:
+        print(f'[Wallet] _ensure_role_profile wallet warning: {e}')
+
+
+def generate_jwt_token(user_id, email, app_type='poster'):
+    """Generate JWT authentication token scoped to app_type ('poster' | 'partner')."""
+    normalized_app = 'partner' if str(app_type).lower() == 'partner' else 'poster'
     payload = {
         'user_id': user_id,
         'email': email,
+        'app_type': normalized_app,
         'exp': datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=config.JWT_EXPIRATION_HOURS),
         'iat': datetime.datetime.now(datetime.timezone.utc)
     }
@@ -1182,13 +1211,13 @@ def get_service_charge(category):
 
 CATEGORY_MIN_PRICES = {
     # Engineering & Skilled Trades
-    'electrician': 150.0,
-    'plumbing': 150.0,
-    'carpentry': 200.0,
+    'electrician': 120.0,
+    'plumbing': 120.0,
+    'carpentry': 149.0,
     'tech_support': 250.0,
     'tech-support': 250.0,
-    'painting': 150.0,
-    'vehicle': 200.0,
+    'painting': 120.0,
+    'vehicle': 179.0,
 
     # Home & Household
     'laundry': 100.0,
@@ -1200,7 +1229,7 @@ CATEGORY_MIN_PRICES = {
     # Shopping, Errands & On-Demand
     'groceries': 50.0,
     'grocery': 50.0,
-    'shopping': 150.0,
+    'shopping': 50.0,
     'errands': 200.0,
     'errand': 200.0,
     'queue_standing': 200.0,
@@ -1253,12 +1282,35 @@ CATEGORY_MIN_PRICES = {
 
 
 REPAIR_FIXED_PRICES = {
-    'electrician': 199.0,
-    'plumbing': 199.0,
-    'painting': 199.0,
-    'carpentry': 249.0,
-    'vehicle': 299.0,
+    'electrician': 120.0,
+    'plumbing': 120.0,
+    'painting': 120.0,
+    'carpentry': 149.0,
+    'vehicle': 179.0,
 }
+
+
+_LEGACY_REPAIR_PRICES = {
+    'electrician': {199.0, 150.0},
+    'plumbing': {199.0, 150.0},
+    'painting': {199.0, 150.0},
+    'carpentry': {249.0, 200.0},
+    'vehicle': {299.0, 200.0},
+}
+
+
+def normalize_repair_visit_price(category, price):
+    """Map legacy active repair fixed visit prices to current market rates."""
+    try:
+        cat_lower = str(category or '').lower().strip()
+        p = float(price)
+        if cat_lower in REPAIR_FIXED_PRICES:
+            legacy_vals = _LEGACY_REPAIR_PRICES.get(cat_lower, set())
+            if any(abs(p - old) < 0.01 for old in legacy_vals):
+                return REPAIR_FIXED_PRICES[cat_lower]
+        return p
+    except (ValueError, TypeError):
+        return price
 
 
 def get_min_price_for_category(category):
@@ -1293,13 +1345,21 @@ def get_user_by_id(user_id):
         return dict_from_row(row)
 
 
-def user_to_response(user):
-    """Convert user dict to safe response (no password)"""
+def user_to_response(user, app_type=None):
+    """Convert user dict to safe response (no password), scoped to app_type."""
     if not user:
         return None
     _ensure_bio_skills_columns()
     _ensure_gender_column()
     import json as _json_u
+    if not app_type:
+        try:
+            app_type = getattr(request, 'app_type', None) or _extract_app_type()
+        except RuntimeError:
+            app_type = 'poster'
+    app_type = 'partner' if str(app_type).lower() == 'partner' else 'poster'
+    wallet_role = 'partner' if app_type == 'partner' else 'poster'
+
     _skills_raw = user.get('skills')
     if isinstance(_skills_raw, list):
         _skills = _skills_raw
@@ -1311,9 +1371,16 @@ def user_to_response(user):
     else:
         _skills = []
     
-    # Get wallet balance
-    wallet = get_or_create_wallet(user['id'])
+    # Get role-scoped wallet balance
+    wallet = get_or_create_wallet(user['id'], wallet_role=wallet_role)
     wallet_balance = float(wallet.get('balance', 0))
+    store_wallet_balance = 0.0
+    if app_type == 'partner':
+        try:
+            sw = get_or_create_wallet(user['id'], wallet_role='store')
+            store_wallet_balance = float(sw.get('balance', 0))
+        except Exception:
+            store_wallet_balance = 0.0
     wallet_low = wallet_balance < 100
     debt_suspended = wallet_balance < 0
     
@@ -1402,7 +1469,10 @@ def user_to_response(user):
         'physicalVerificationRejectedAt': user.get('physical_verification_rejected_at').isoformat() if hasattr(user.get('physical_verification_rejected_at'), 'isoformat') else (str(user.get('physical_verification_rejected_at')) if user.get('physical_verification_rejected_at') else None),
         'vehicleVerificationStatus': user.get('vehicle_verification_status', 'none'),
         'vehicleVerificationRejectReason': user.get('vehicle_verification_reject_reason'),
-        'vehicleVerificationRejectedAt': user.get('vehicle_verification_rejected_at').isoformat() if hasattr(user.get('vehicle_verification_rejected_at'), 'isoformat') else (str(user.get('vehicle_verification_rejected_at')) if user.get('vehicle_verification_rejected_at') else None)
+        'vehicleVerificationRejectedAt': user.get('vehicle_verification_rejected_at').isoformat() if hasattr(user.get('vehicle_verification_rejected_at'), 'isoformat') else (str(user.get('vehicle_verification_rejected_at')) if user.get('vehicle_verification_rejected_at') else None),
+        'appType': app_type,
+        'profileMode': app_type,
+        'storeWallet': store_wallet_balance,
     }
 
 
@@ -1438,8 +1508,30 @@ def require_auth(f):
         
         request.user_id = user_id
         request.user_email = payload['email']
+        request.app_type = 'partner' if str(payload.get('app_type', 'poster')).lower() == 'partner' else 'poster'
         return f(*args, **kwargs)
     return decorated
+
+
+def require_app(expected_app_type):
+    """Decorator to enforce that the JWT belongs to the specified app ('poster' or 'partner')."""
+    from functools import wraps
+    expected = 'partner' if str(expected_app_type).lower() == 'partner' else 'poster'
+    def decorator(f):
+        @wraps(f)
+        def wrapped(*args, **kwargs):
+            actual = getattr(request, 'app_type', 'poster')
+            if actual != expected:
+                app_label = 'Workmate4u Partner' if expected == 'partner' else 'Workmate4u'
+                return jsonify({
+                    'success': False,
+                    'message': f'This action is only available in the {app_label} app.',
+                    'wrongApp': True,
+                    'expectedAppType': expected,
+                }), 403
+            return f(*args, **kwargs)
+        return wrapped
+    return decorator
 
 
 def require_admin(f):
@@ -1482,63 +1574,64 @@ def require_admin(f):
 task_users = {}  # {task_id: {user_id: sid}}
 
 @socketio.event
-def connect(auth):
-    """User connected to chat"""
+def connect(sid, environ, auth=None):
+    """Client connected to Socket.IO (chat, task offers, or store live alarms)."""
     try:
-        # Verify user authentication
-        token = auth.get('token') if isinstance(auth, dict) else None
-        task_id = auth.get('taskId') if isinstance(auth, dict) else None
-        
-        if not token or not task_id:
-            return False  # Reject connection
-        
-        payload = verify_jwt_token(token)
-        if not payload:
-            return False
-        
-        user_id = payload['user_id']
-        
-        # Track user in task chat
-        if task_id not in task_users:
-            task_users[task_id] = {}
-        
-        task_users[task_id][user_id] = request.sid
-        
-        # Notify others that user joined
-        socketio.emit('user_joined', {
-            'userId': user_id,
-            'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat()
-        }, room=f'task_{task_id}')
-        
-        print(f"✅ User {user_id} connected to chat for task {task_id}")
+        auth_dict = auth if isinstance(auth, dict) else {}
+        token = auth_dict.get('token')
+        task_id = auth_dict.get('taskId')
+
+        if token:
+            payload = verify_jwt_token(token)
+            if not payload:
+                return False
+
+            user_id = str(payload['user_id'])
+            socketio.enter_room(sid, f'user_{user_id}')
+
+            if task_id:
+                task_users.setdefault(task_id, {})[user_id] = sid
+                room = f'task_{task_id}'
+                socketio.enter_room(sid, room)
+                socketio.emit('user_joined', {
+                    'userId': user_id,
+                    'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat()
+                }, room=room)
+                print(f"✅ User {user_id} connected to chat for task {task_id}")
+            else:
+                print(f"✅ User {user_id} connected to Socket.IO ({sid})")
+        else:
+            print(f"✅ Anonymous Socket.IO client connected ({sid})")
         return True
     except Exception as e:
         print(f"❌ Connection error: {e}")
         return False
 
 @socketio.event
-def join_task(data):
+def join_task(sid, data=None):
     """Join a task chat room"""
+    data = data if isinstance(data, dict) else {}
     task_id = data.get('taskId')
     token = data.get('token')
     
     payload = verify_jwt_token(token)
-    if not payload:
+    if not payload or not task_id:
         return
     
     user_id = payload['user_id']
     room = f'task_{task_id}'
-    socketio.enter_room(request.sid, room)
+    socketio.enter_room(sid, room)
     
     socketio.emit('notification', {
         'message': 'Connected to task chat',
         'type': 'connected'
-    }, to=request.sid)
+    }, to=sid)
 
 @socketio.event
-def send_message(data):
+def send_message(sid, data=None):
     """Send a chat message via Socket.IO"""
-    message = data.get('message', '').strip()
+    data = data if isinstance(data, dict) else {}
+    message = str(data.get('message') or '').strip()
     task_id = data.get('taskId')
     token = data.get('token')
     
@@ -1666,25 +1759,41 @@ def send_message(data):
     print(f"💬 Message from {user_name}: {message[:50]}...")
 
 @socketio.event
-def typing_indicator(data):
+def typing_indicator(sid, data=None):
     """Show when user is typing"""
+    data = data if isinstance(data, dict) else {}
     task_id = data.get('taskId')
     token = data.get('token')
     user_name = data.get('userName', 'User')
     
     payload = verify_jwt_token(token)
-    if not payload:
+    if not payload or not task_id:
         return
     
     room = f'task_{task_id}'
     socketio.emit('user_typing', {
         'userName': user_name
-    }, room=room, skip_sid=request.sid)
+    }, room=room, skip_sid=sid)
 
 @socketio.event
-def disconnect():
+def disconnect(sid):
     """User disconnected"""
-    print(f"❌ User {request.sid} disconnected")
+    for tid, members in list(task_users.items()):
+        for uid, tracked_sid in list(members.items()):
+            if tracked_sid == sid:
+                members.pop(uid, None)
+        if not members:
+            task_users.pop(tid, None)
+    print(f"❌ Socket.IO client {sid} disconnected")
+
+
+@socketio.event
+def join_store(sid, data=None):
+    """Store Partner joins room to receive real-time 120s order alarms."""
+    data = data if isinstance(data, dict) else {}
+    store_id = data.get('storeId') or data.get('store_id')
+    if store_id:
+        socketio.enter_room(sid, f'store_{store_id}')
 
 
 # ========================================
@@ -1722,9 +1831,31 @@ def register():
         if not is_valid:
             return jsonify({'success': False, 'message': message}), 400
 
-        # Check if email already exists
-        if get_user_by_email(email):
-            return jsonify({'success': False, 'message': 'Email already registered'}), 400
+        # Check if email already exists (activate separate app profile if password matches)
+        app_type = _extract_app_type(data)
+        existing_user = get_user_by_email(email)
+        if existing_user:
+            if existing_user.get('auth_provider') == 'google':
+                return jsonify({
+                    'success': False,
+                    'message': 'This email uses Google Sign-In. Please tap Continue with Google to access your separate app profile.'
+                }), 400
+            if check_password_hash(existing_user['password_hash'], password):
+                _ensure_role_profile(existing_user['id'], app_type, existing_user.get('name'))
+                token = generate_jwt_token(existing_user['id'], email, app_type=app_type)
+                refreshed = get_user_by_id(existing_user['id'])
+                return jsonify({
+                    'success': True,
+                    'message': f'Activated your separate {app_type.title()} profile.',
+                    'token': token,
+                    'appType': app_type,
+                    'user': user_to_response(refreshed, app_type=app_type),
+                    'requiresVerification': False
+                }), 200
+            return jsonify({
+                'success': False,
+                'message': 'This email is already registered on Workmate4u. Please sign in with your existing password to activate your separate app profile.'
+            }), 400
 
         # Validate age (must be 18+ legal adult in India)
         dob_ok, normalized_dob, dob_err = validate_adult_dob(dob)
@@ -1752,8 +1883,9 @@ def register():
                 print(f"[ERROR] Registration failed: {str(e)}")
                 return jsonify({'success': False, 'message': 'Email already registered'}), 400
 
-        # Generate token
-        token = generate_jwt_token(user_id, email)
+        # Generate token scoped to app_type
+        _ensure_role_profile(user_id, app_type, name)
+        token = generate_jwt_token(user_id, email, app_type=app_type)
         user = get_user_by_id(user_id)
 
         # Auto-send email verification OTP
@@ -1798,7 +1930,8 @@ def register():
             'success': True,
             'message': 'Registration successful. Please verify your email.',
             'token': token,
-            'user': user_to_response(user),
+            'appType': app_type,
+            'user': user_to_response(user, app_type=app_type),
             'requiresVerification': True
         }
         return jsonify(response), 201
@@ -1865,15 +1998,18 @@ def login():
                 UPDATE users SET last_login = {PH}, session_token = {PH} WHERE id = {PH}
             ''', (last_login, session_token, user['id']))
 
-        # Generate token
-        token = generate_jwt_token(user['id'], email)
+        # Generate token scoped to app_type & ensure role profile exists
+        app_type = _extract_app_type(data)
+        _ensure_role_profile(user['id'], app_type, user.get('name'))
+        token = generate_jwt_token(user['id'], email, app_type=app_type)
         user = get_user_by_id(user['id'])
 
         return jsonify({
             'success': True,
             'message': 'Login successful',
             'token': token,
-            'user': user_to_response(user)
+            'appType': app_type,
+            'user': user_to_response(user, app_type=app_type)
         })
 
     except Exception as e:
@@ -1896,7 +2032,7 @@ def get_current_user():
     if not user:
         return jsonify({'success': False, 'message': 'User not found'}), 404
     
-    resp = user_to_response(user)
+    resp = user_to_response(user, app_type=getattr(request, 'app_type', 'poster'))
     
     # Compute real-time stats from DB to ensure accuracy
     try:
@@ -2623,25 +2759,40 @@ def update_profile():
 @app.route('/api/user/device-token', methods=['POST'])
 @require_auth
 def save_device_token():
-    """Save or refresh the user's FCM device token for push notifications."""
+    """Save or refresh the user's FCM device token scoped by app_type ('poster' | 'partner')."""
     _ensure_fcm_token_column()
     body = request.get_json() or {}
     token = body.get('token', '').strip()
+    app_type = _extract_app_type(body) if (body.get('appType') or body.get('app_type') or request.headers.get('X-App-Type')) else getattr(request, 'app_type', 'poster')
     if not token:
         return jsonify({'success': False, 'message': 'token required'}), 400
     try:
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         with get_db() as (cursor, conn):
-            # Remove this token from any other user first (prevents cross-account notifications)
             cursor.execute(
-                f'UPDATE users SET fcm_token = NULL WHERE fcm_token = {PH} AND id != {PH}',
-                (token, request.user_id)
+                f'UPDATE push_subscriptions SET fcm_token = NULL WHERE fcm_token = {PH} AND app_type = {PH} AND user_id != {PH}',
+                (token, app_type, str(request.user_id)),
             )
             cursor.execute(
-                f'UPDATE users SET fcm_token = {PH} WHERE id = {PH}',
-                (token, request.user_id)
+                f'''
+                INSERT INTO push_subscriptions (user_id, app_type, subscription_json, fcm_token, created_at)
+                VALUES ({PH}, {PH}, {PH}, {PH}, {PH})
+                ON CONFLICT (user_id, app_type)
+                DO UPDATE SET fcm_token = EXCLUDED.fcm_token
+                ''',
+                (str(request.user_id), app_type, '{}', token, now),
             )
+            if app_type == 'poster':
+                cursor.execute(
+                    f'UPDATE users SET fcm_token = NULL WHERE fcm_token = {PH} AND id != {PH}',
+                    (token, request.user_id),
+                )
+                cursor.execute(
+                    f'UPDATE users SET fcm_token = {PH} WHERE id = {PH}',
+                    (token, request.user_id),
+                )
             conn.commit()
-        return jsonify({'success': True})
+        return jsonify({'success': True, 'appType': app_type})
     except Exception as e:
         print(f'[FCM] device-token save error: {e}')
         return jsonify({'success': False, 'message': str(e)}), 500
@@ -2765,159 +2916,164 @@ def get_tasks():
     except Exception:
         pass
     
-    try:
-        with get_db() as (cursor, conn):
-            # Build WHERE clause with optional filters
-            base_where = f"WHERE t.status = 'active' AND t.expires_at > {PH}"
-            base_params = [now]
+    for _dl_attempt in range(2):
+        try:
+            with get_db() as (cursor, conn):
+                # Build WHERE clause with optional filters
+                base_where = f"WHERE t.status = 'active' AND t.expires_at > {PH}"
+                base_params = [now]
 
-            if exclude_poster_id:
-                base_where += f" AND t.posted_by != {PH}"
-                base_params.append(exclude_poster_id)
+                if exclude_poster_id:
+                    base_where += f" AND t.posted_by != {PH}"
+                    base_params.append(exclude_poster_id)
 
-            if expiring_soon:
-                # Only tasks expiring within the next 5 hours
-                import datetime as _dt2
-                cutoff = (_dt2.datetime.now(_dt2.timezone.utc)
-                          + _dt2.timedelta(hours=5)).isoformat()
-                base_where += f" AND t.expires_at <= {PH}"
-                base_params.append(cutoff)
+                if expiring_soon:
+                    # Only tasks expiring within the next 5 hours
+                    import datetime as _dt2
+                    cutoff = (_dt2.datetime.now(_dt2.timezone.utc)
+                              + _dt2.timedelta(hours=5)).isoformat()
+                    base_where += f" AND t.expires_at <= {PH}"
+                    base_params.append(cutoff)
 
-            if category_filter and category_filter != 'all':
-                base_where += f" AND t.category = {PH}"
-                base_params.append(category_filter)
-            if max_budget is not None:
-                base_where += f" AND t.price <= {PH}"
-                base_params.append(max_budget)
-            if min_budget is not None:
-                base_where += f" AND t.price >= {PH}"
-                base_params.append(min_budget)
-            if lat is not None and lng is not None and radius_km is not None:
-                # Haversine formula — filter physical tasks within radius_km of user's location,
-                # while keeping remote freelancer tasks (which do not require a physical location).
-                base_where += f"""
-                    AND (
-                        (
-                            t.location_lat IS NOT NULL AND t.location_lng IS NOT NULL
-                            AND (6371 * acos(LEAST(1.0,
-                                cos(radians({PH})) * cos(radians(t.location_lat)) *
-                                cos(radians(t.location_lng) - radians({PH})) +
-                                sin(radians({PH})) * sin(radians(t.location_lat))
-                            ))) <= {PH}
-                        )
-                        OR (
-                            (t.location_lat IS NULL OR t.location_lng IS NULL)
-                            AND LOWER(COALESCE(t.category, '')) IN (
-                                'freelancer', 'freelance',
-                                'graphic_design', 'graphic-design',
-                                'web_app_tech', 'web-app-tech',
-                                'video_audio_editing', 'video-audio-editing',
-                                'digital_marketing', 'digital-marketing',
-                                'business_admin', 'business-admin'
+                if category_filter and category_filter != 'all':
+                    base_where += f" AND t.category = {PH}"
+                    base_params.append(category_filter)
+                if max_budget is not None:
+                    base_where += f" AND t.price <= {PH}"
+                    base_params.append(max_budget)
+                if min_budget is not None:
+                    base_where += f" AND t.price >= {PH}"
+                    base_params.append(min_budget)
+                if lat is not None and lng is not None and radius_km is not None:
+                    # Haversine formula — filter physical tasks within radius_km of user's location,
+                    # while keeping remote freelancer tasks (which do not require a physical location).
+                    base_where += f"""
+                        AND (
+                            (
+                                t.location_lat IS NOT NULL AND t.location_lng IS NOT NULL
+                                AND (6371 * acos(LEAST(1.0,
+                                    cos(radians({PH})) * cos(radians(t.location_lat)) *
+                                    cos(radians(t.location_lng) - radians({PH})) +
+                                    sin(radians({PH})) * sin(radians(t.location_lat))
+                                ))) <= {PH}
                             )
-                        )
-                    )"""
-                base_params.extend([lat, lng, lat, radius_km])
-            
-            if page is not None:
-                # Paginated mode
-                cursor.execute(f'SELECT COUNT(*) as total FROM tasks t {base_where}', tuple(base_params))
-                total = dict_from_row(cursor.fetchone())['total']
-                
-                offset = (page - 1) * limit
-                cursor.execute(f'''
-                    SELECT t.id, t.title, t.description, t.category,
-                           t.location_lat, t.location_lng, t.location_address,
-                           t.drop_location_lat, t.drop_location_lng, t.drop_location_address,
-                           t.price, t.service_charge, t.posted_by, t.posted_at, t.expires_at, t.status,
-                           COALESCE(u.name, 'Anonymous') AS poster_name,
-                           COALESCE(u.rating, 5.0)       AS poster_rating,
-                           COALESCE(u.tasks_posted, 0)   AS poster_tasks
-                    FROM tasks t
-                    LEFT JOIN users u ON u.id = t.posted_by
-                    {base_where}
-                    ORDER BY {'t.expires_at ASC' if sort_param == 'expiry' else 't.posted_at DESC'}
-                    LIMIT {PH} OFFSET {PH}
-                ''', tuple(base_params) + (limit, offset))
-            else:
-                # Legacy: return all active (with safety limit), single JOIN
-                total = None
-                cursor.execute(f'''
-                    SELECT t.id, t.title, t.description, t.category,
-                           t.location_lat, t.location_lng, t.location_address,
-                           t.drop_location_lat, t.drop_location_lng, t.drop_location_address,
-                           t.price, t.service_charge, t.posted_by, t.posted_at, t.expires_at, t.status,
-                           COALESCE(u.name, 'Anonymous') AS poster_name,
-                           COALESCE(u.rating, 5.0)       AS poster_rating,
-                           COALESCE(u.tasks_posted, 0)   AS poster_tasks
-                    FROM tasks t
-                    LEFT JOIN users u ON u.id = t.posted_by
-                    {base_where}
-                    ORDER BY {'t.expires_at ASC' if sort_param == 'expiry' else 't.posted_at DESC'}
-                    LIMIT 200
-                ''', tuple(base_params))
-            
-            rows = cursor.fetchall()
-            
-            task_list = []
-            for row in rows:
-                task = dict_from_row(row)
-                task_list.append({
-                    'id': task['id'],
-                    'title': task['title'],
-                    'description': task['description'],
-                    'category': task['category'],
-                    'location': {
-                        'lat': task['location_lat'],
-                        'lng': task['location_lng'],
-                        'address': task['location_address']
-                    },
-                    'drop_location': {
-                        'lat': task['drop_location_lat'],
-                        'lng': task['drop_location_lng'],
-                        'address': task.get('drop_location_address') or ''
-                    } if (task.get('drop_location_lat') or task.get('drop_location_address')) else None,
-                    'drop_address': task.get('drop_location_address') or '',
-                    'drop_location_address': task.get('drop_location_address') or '',
-                    'price': float(task['price']),
-                    'service_charge': float(task.get('service_charge') or 0),
-                    'postedBy': {
-                        'id': task.get('posted_by'),
-                        'name': task['poster_name'],
-                        'rating': float(task['poster_rating']),
-                        'tasksPosted': int(task['poster_tasks'])
-                    },
-                    'postedAt': task['posted_at'],
-                    'expiresAt': task['expires_at'],
-                    'status': task['status']
-                })
-        
-        response = {'success': True, 'tasks': task_list}
-        if total is not None:
-            response['pagination'] = {
-                'page': page,
-                'limit': limit,
-                'total': total,
-                'totalPages': (total + limit - 1) // limit if limit else 1
-            }
-        return jsonify(response)
-        
-    except Exception as e:
-        print(f"[GET /api/tasks] Error: {e}")
-        import traceback
-        traceback.print_exc()
-        err = str(e).lower()
-        if any(k in err for k in ['could not connect', 'connection', 'timeout', 'server closed', 'operationalerror', 'database']):
+                            OR (
+                                (t.location_lat IS NULL OR t.location_lng IS NULL)
+                                AND LOWER(COALESCE(t.category, '')) IN (
+                                    'freelancer', 'freelance',
+                                    'graphic_design', 'graphic-design',
+                                    'web_app_tech', 'web-app-tech',
+                                    'video_audio_editing', 'video-audio-editing',
+                                    'digital_marketing', 'digital-marketing',
+                                    'business_admin', 'business-admin'
+                                )
+                            )
+                        )"""
+                    base_params.extend([lat, lng, lat, radius_km])
+
+                if page is not None:
+                    # Paginated mode
+                    cursor.execute(f'SELECT COUNT(*) as total FROM tasks t {base_where}', tuple(base_params))
+                    total = dict_from_row(cursor.fetchone())['total']
+
+                    offset = (page - 1) * limit
+                    cursor.execute(f'''
+                        SELECT t.id, t.title, t.description, t.category,
+                               t.location_lat, t.location_lng, t.location_address,
+                               t.drop_location_lat, t.drop_location_lng, t.drop_location_address,
+                               t.price, t.service_charge, t.posted_by, t.posted_at, t.expires_at, t.status,
+                               COALESCE(u.name, 'Anonymous') AS poster_name,
+                               COALESCE(u.rating, 5.0)       AS poster_rating,
+                               COALESCE(u.tasks_posted, 0)   AS poster_tasks
+                        FROM tasks t
+                        LEFT JOIN users u ON u.id = t.posted_by
+                        {base_where}
+                        ORDER BY {'t.expires_at ASC' if sort_param == 'expiry' else 't.posted_at DESC'}
+                        LIMIT {PH} OFFSET {PH}
+                    ''', tuple(base_params) + (limit, offset))
+                else:
+                    # Legacy: return all active (with safety limit), single JOIN
+                    total = None
+                    cursor.execute(f'''
+                        SELECT t.id, t.title, t.description, t.category,
+                               t.location_lat, t.location_lng, t.location_address,
+                               t.drop_location_lat, t.drop_location_lng, t.drop_location_address,
+                               t.price, t.service_charge, t.posted_by, t.posted_at, t.expires_at, t.status,
+                               COALESCE(u.name, 'Anonymous') AS poster_name,
+                               COALESCE(u.rating, 5.0)       AS poster_rating,
+                               COALESCE(u.tasks_posted, 0)   AS poster_tasks
+                        FROM tasks t
+                        LEFT JOIN users u ON u.id = t.posted_by
+                        {base_where}
+                        ORDER BY {'t.expires_at ASC' if sort_param == 'expiry' else 't.posted_at DESC'}
+                        LIMIT 200
+                    ''', tuple(base_params))
+
+                rows = cursor.fetchall()
+
+                task_list = []
+                for row in rows:
+                    task = dict_from_row(row)
+                    task_list.append({
+                        'id': task['id'],
+                        'title': task['title'],
+                        'description': task['description'],
+                        'category': task['category'],
+                        'location': {
+                            'lat': task['location_lat'],
+                            'lng': task['location_lng'],
+                            'address': task['location_address']
+                        },
+                        'drop_location': {
+                            'lat': task['drop_location_lat'],
+                            'lng': task['drop_location_lng'],
+                            'address': task.get('drop_location_address') or ''
+                        } if (task.get('drop_location_lat') or task.get('drop_location_address')) else None,
+                        'drop_address': task.get('drop_location_address') or '',
+                        'drop_location_address': task.get('drop_location_address') or '',
+                        'price': normalize_repair_visit_price(task.get('category'), task['price']),
+                        'service_charge': float(task.get('service_charge') or 0),
+                        'postedBy': {
+                            'id': task.get('posted_by'),
+                            'name': task['poster_name'],
+                            'rating': float(task['poster_rating']),
+                            'tasksPosted': int(task['poster_tasks'])
+                        },
+                        'postedAt': task['posted_at'],
+                        'expiresAt': task['expires_at'],
+                        'status': task['status']
+                    })
+
+            response = {'success': True, 'tasks': task_list}
+            if total is not None:
+                response['pagination'] = {
+                    'page': page,
+                    'limit': limit,
+                    'total': total,
+                    'totalPages': (total + limit - 1) // limit if limit else 1
+                }
+            return jsonify(response)
+
+        except Exception as e:
+            err = str(e).lower()
+            if _dl_attempt == 0 and ('deadlock' in err or 'could not serialize' in err):
+                print(f"[GET /api/tasks] Transient lock retry after: {e}")
+                time.sleep(0.15)
+                continue
+            print(f"[GET /api/tasks] Error: {e}")
+            import traceback
+            traceback.print_exc()
+            if any(k in err for k in ['could not connect', 'connection', 'timeout', 'server closed', 'operationalerror', 'database']):
+                return jsonify({
+                    'success': True,
+                    'tasks': [],
+                    'stale': True,
+                    'message': 'Server is warming up. Showing empty task list temporarily.'
+                }), 200
             return jsonify({
-                'success': True,
-                'tasks': [],
-                'stale': True,
-                'message': 'Server is warming up. Showing empty task list temporarily.'
-            }), 200
-        return jsonify({
-            'success': False,
-            'message': 'Failed to load tasks. Please try again.'
-        }), 500
+                'success': False,
+                'message': 'Failed to load tasks. Please try again.'
+            }), 500
 
 
 @app.route('/api/tasks/category-counts', methods=['GET'])
@@ -3000,20 +3156,22 @@ def create_task():
         if len(str(data.get('description', ''))) > 5000:
             return jsonify({'success': False, 'message': 'Description max 5000 characters'}), 400
         
-        # Price validation
+        # Price validation (no arbitrary minimum/maximum budget cap)
         try:
             price = float(data['price'])
-            category = str(data.get('category', 'other')).lower()
-            min_allowed = get_min_price_for_category(category)
-            if category in REPAIR_FIXED_PRICES:
-                if price < min_allowed:
-                    cat_label = category.replace('_', ' ').replace('-', ' ').title()
-                    return jsonify({'success': False, 'message': f'Fixed visit price for {cat_label} is ₹{min_allowed:.0f}'}), 400
-            elif price < min_allowed or price > 50000:
-                cat_label = category.replace('_', ' ').replace('-', ' ').title()
-                return jsonify({'success': False, 'message': f'Minimum budget for {cat_label} is ₹{min_allowed:.0f} (max ₹50,000)'}), 400
+            if price <= 0:
+                return jsonify({'success': False, 'message': 'Price must be greater than ₹0'}), 400
         except (ValueError, TypeError):
             return jsonify({'success': False, 'message': 'Invalid price'}), 400
+
+        if poster_balance < price:
+            return jsonify({
+                'success': False,
+                'message': f'Minimum wallet balance of ₹{price:.0f} (your task value) is required to post this task. Current balance: ₹{poster_balance:.0f}. Please top up your wallet.',
+                'insufficientBalance': True,
+                'requiredBalance': price,
+                'currentBalance': poster_balance
+            }), 402
 
         # Spam / fraud content screening
         allowed, reason = screen_task_content(data.get('title', ''), data.get('description', ''), data.get('category', ''))
@@ -3253,13 +3411,13 @@ def accept_task(task_id):
         task = None
 
         with get_db() as (cursor, conn):
-            # ── 1. Fetch user + wallet balance in one query ──────────────────
+            # ── 1. Fetch user + partner wallet balance in one query ──────────
             cursor.execute(f'''
                 SELECT u.id, u.name, u.phone, u.kyc_status,
                        u.is_suspended, u.suspended_until, u.suspension_reason, u.is_banned,
                        COALESCE(w.balance, 0) AS wallet_balance
                 FROM users u
-                LEFT JOIN wallets w ON w.user_id = u.id
+                LEFT JOIN wallets w ON w.user_id = u.id AND w.wallet_role = 'partner'
                 WHERE u.id = {PH}
             ''', (request.user_id,))
             user_row = cursor.fetchone()
@@ -3334,6 +3492,34 @@ def accept_task(task_id):
             if task['posted_by'] == request.user_id:
                 return jsonify({'success': False, 'message': 'Cannot accept your own task'}), 400
 
+            # ── 6b. Enforce Partner Vehicle & Per-Skill Verification ─────────
+            from partner_marketplace import partner_can_accept_category
+            can_accept, gate_msg, gate_code = partner_can_accept_category(
+                cursor,
+                str(request.user_id),
+                task.get('category') or 'other',
+                task.get('title') or '',
+                task.get('description') or '',
+            )
+            if not can_accept:
+                return jsonify({
+                    'success': False,
+                    'message': gate_msg,
+                    'verificationRequired': gate_code,
+                }), 403
+
+            if task.get('order_type') == 'store_delivery':
+                cursor.execute(
+                    f'SELECT status FROM store_orders WHERE task_id = {PH}',
+                    (task_id,),
+                )
+                so_row = cursor.fetchone()
+                if not so_row or dict_from_row(so_row).get('status') != 'accepted_packing':
+                    return jsonify({
+                        'success': False,
+                        'message': 'This store order is awaiting store confirmation.',
+                    }), 409
+
             # ── 7. One-task-at-a-time check ──────────────────────────────────
             cursor.execute(f'SELECT id, title FROM tasks WHERE accepted_by = {PH} AND status = {PH}', (request.user_id, 'accepted'))
             existing_task = cursor.fetchone()
@@ -3351,9 +3537,14 @@ def accept_task(task_id):
             helper_name = u.get('name') or 'Someone'
             accepted_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
             cursor.execute(f'''
-                UPDATE tasks SET status = 'accepted', accepted_by = {PH}, accepted_at = {PH}
+                UPDATE tasks SET status = 'accepted', accepted_by = {PH}, partner_id = {PH}, accepted_at = {PH}
                 WHERE id = {PH}
-            ''', (request.user_id, accepted_at, task_id))
+            ''', (request.user_id, request.user_id, accepted_at, task_id))
+            if task.get('order_type') == 'store_delivery':
+                cursor.execute(
+                    f'UPDATE task_escrow SET partner_id = {PH}, updated_at = {PH} WHERE task_id = {PH}',
+                    (str(request.user_id), accepted_at, task_id),
+                )
 
             # Remove broadcast/posted task notifications so they disappear from helpers' screens upon acceptance
             try:
@@ -3430,6 +3621,53 @@ def accept_task(task_id):
         except Exception:
             pass
 
+        # Broadcast task_taken so helpers watching the 10s offer popup see "You missed it"
+        try:
+            socketio.emit('task_taken', {
+                'task_id': str(task_id),
+                'taskId': str(task_id),
+                'accepted_by': str(request.user_id),
+                'title': str(task.get('title') or ''),
+            })
+
+            def _notify_helpers_task_taken(_tid, _acc_uid, _poster_uid):
+                try:
+                    with get_db() as (_tc, _):
+                        _tc.execute(f'''
+                            SELECT DISTINCT user_id FROM notifications
+                            WHERE task_id = {PH}
+                              AND notification_type IN ('skill_matched', 'nearby_task')
+                              AND user_id != {PH}
+                              AND user_id != {PH}
+                        ''', (_tid, _acc_uid, _poster_uid))
+                        _other_uids = [r[0] for r in _tc.fetchall()]
+                    for _ouid in _other_uids:
+                        try:
+                            send_fcm_to_user(
+                                _ouid,
+                                'Task Taken',
+                                'You missed this task — someone already accepted it.',
+                                data={
+                                    'type': 'task_taken',
+                                    'task_id': str(_tid),
+                                    'accepted_by': str(_acc_uid),
+                                },
+                                channel='workmate4u_main',
+                            )
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+
+            import threading as _taken_thread
+            _taken_thread.Thread(
+                target=_notify_helpers_task_taken,
+                args=(task_id, request.user_id, poster_id),
+                daemon=True,
+            ).start()
+        except Exception:
+            pass
+
         return jsonify({
             'success': True,
             'message': 'Task accepted successfully'
@@ -3481,15 +3719,15 @@ def abandon_task(task_id):
             # actions until the helper tops up.
             release_penalty = round(total_task_value * 0.10, 2)
             if release_penalty > 0:
-                helper_wallet = get_or_create_wallet(request.user_id)
+                helper_wallet = get_or_create_wallet(request.user_id, wallet_role='partner')
                 helper_balance = float(helper_wallet.get('balance', 0) or 0)
                 helper_new_balance = helper_balance - release_penalty
                 penalty_now = datetime.datetime.now(datetime.timezone.utc).isoformat()
                 cursor.execute(f'''
                     UPDATE wallets
                     SET balance = {PH}, total_spent = total_spent + {PH}, updated_at = {PH}
-                    WHERE user_id = {PH}
-                ''', (helper_new_balance, release_penalty, penalty_now, request.user_id))
+                    WHERE id = {PH}
+                ''', (helper_new_balance, release_penalty, penalty_now, helper_wallet.get('id')))
                 cursor.execute(f'''
                     INSERT INTO wallet_transactions (
                         wallet_id, user_id, type, amount, balance_after,
@@ -3729,37 +3967,31 @@ def poster_cancel_accepted_task(task_id):
 
         print(f"✅ Poster {request.user_id} cancelled & deleted task {task_id} (helper {helper_id})")
 
-        # FCM push — tell helper their task was cancelled
+        # Async FCM pushes so cancel responds immediately
         if helper_id:
-            try:
-                _cancel_msg = f'The poster cancelled task "{task_title}".'
-                if reason:
-                    _cancel_msg += f' Reason: {reason}'
-                send_fcm_to_user(
-                    helper_id,
-                    'Task Cancelled ⚠️',
-                    _cancel_msg,
-                    data={'type': 'task_cancelled_by_poster', 'task_id': str(task_id)},
-                    channel='workmate4u_main',
-                )
-            except Exception as _fcm_h_err:
-                print(f'[FCM] ❌ Helper cancel notify failed: {_fcm_h_err}')
-
-        # FCM push — confirm to poster that the cancellation was processed
-        try:
-            _poster_cancel_msg = f'Your task "{task_title}" has been cancelled and removed.'
+            _cancel_msg = f'The poster cancelled task "{task_title}".'
             if reason:
-                _poster_cancel_msg += f' Reason: {reason}'
-            print(f'[FCM] Sending task_cancelled_confirmation to poster {request.user_id}')
-            send_fcm_to_user(
-                request.user_id,
-                'Task Cancelled ✅',
-                _poster_cancel_msg,
-                data={'type': 'task_cancelled_confirmation', 'task_id': str(task_id)},
+                _cancel_msg += f' Reason: {reason}'
+            _run_async_bg(
+                send_fcm_to_user,
+                helper_id,
+                'Task Cancelled ⚠️',
+                _cancel_msg,
+                data={'type': 'task_cancelled_by_poster', 'task_id': str(task_id)},
                 channel='workmate4u_main',
             )
-        except Exception as _fcm_p_err:
-            print(f'[FCM] ❌ Poster cancel notify failed: {_fcm_p_err}')
+
+        _poster_cancel_msg = f'Your task "{task_title}" has been cancelled and removed.'
+        if reason:
+            _poster_cancel_msg += f' Reason: {reason}'
+        _run_async_bg(
+            send_fcm_to_user,
+            request.user_id,
+            'Task Cancelled ✅',
+            _poster_cancel_msg,
+            data={'type': 'task_cancelled_confirmation', 'task_id': str(task_id)},
+            channel='workmate4u_main',
+        )
 
         return jsonify({
             'success': True,
@@ -3837,7 +4069,7 @@ def get_task(task_id):
                 'pickup_address': task.get('location_address') or '',
                 'drop_address': task.get('drop_location_address') or '',
                 'drop_location_address': task.get('drop_location_address') or '',
-                'price': float(task.get('price') or 0),
+                'price': normalize_repair_visit_price(task.get('category'), task.get('price') or 0),
                 'service_charge': float(task.get('service_charge') or 0),
                 'postedBy': {
                     'id': task.get('posted_by'),
@@ -3873,7 +4105,7 @@ def update_task(task_id):
     """Update a task (only poster can edit, only while active)"""
     try:
         with get_db() as (cursor, conn):
-            cursor.execute(f'SELECT posted_by, status FROM tasks WHERE id = {PH}', (task_id,))
+            cursor.execute(f'SELECT * FROM tasks WHERE id = {PH}', (task_id,))
             task = cursor.fetchone()
 
             if not task:
@@ -3887,48 +4119,61 @@ def update_task(task_id):
             if task['status'] != 'active':
                 return jsonify({'success': False, 'message': 'Only active tasks can be edited'}), 400
 
-            data = request.get_json()
+            data = request.get_json() or {}
 
-            required = ['title', 'description', 'category', 'price']
-            for field in required:
-                if field not in data or data[field] is None or (isinstance(data[field], str) and not data[field].strip()):
-                    return jsonify({'success': False, 'message': f'{field} is required'}), 400
+            raw_title = data.get('title')
+            title = str(raw_title).strip() if raw_title is not None else str(task.get('title') or '').strip()
+            raw_desc = data.get('description')
+            description = str(raw_desc).strip() if raw_desc is not None else str(task.get('description') or '').strip()
+            raw_cat = data.get('category')
+            category = str(raw_cat).strip().lower() if raw_cat is not None else str(task.get('category') or '').strip().lower()
+            raw_price = data.get('price', data.get('budget', task.get('price')))
 
-            if not isinstance(data.get('title'), str) or len(data['title']) > 200:
+            if not title:
+                return jsonify({'success': False, 'message': 'title is required'}), 400
+            if not description:
+                return jsonify({'success': False, 'message': 'description is required'}), 400
+            if not category:
+                return jsonify({'success': False, 'message': 'category is required'}), 400
+            if raw_price is None:
+                return jsonify({'success': False, 'message': 'price is required'}), 400
+
+            if len(title) > 200:
                 return jsonify({'success': False, 'message': 'Title max 200 characters'}), 400
-            if not isinstance(data.get('description'), str) or len(data['description']) > 5000:
+            if len(description) > 5000:
                 return jsonify({'success': False, 'message': 'Description max 5000 characters'}), 400
 
             try:
-                price = float(data['price'])
-                category = str(data.get('category', task.get('category', 'other'))).lower()
-                min_allowed = get_min_price_for_category(category)
-                if category in REPAIR_FIXED_PRICES:
-                    if price < min_allowed:
-                        cat_label = category.replace('_', ' ').replace('-', ' ').title()
-                        return jsonify({'success': False, 'message': f'Fixed visit price for {cat_label} is ₹{min_allowed:.0f}'}), 400
-                elif price < min_allowed or price > 50000:
-                    cat_label = category.replace('_', ' ').replace('-', ' ').title()
-                    return jsonify({'success': False, 'message': f'Minimum budget for {cat_label} is ₹{min_allowed:.0f} (max ₹50,000)'}), 400
+                price = float(raw_price)
+                if price <= 0:
+                    return jsonify({'success': False, 'message': 'Price must be greater than ₹0'}), 400
             except (ValueError, TypeError):
                 return jsonify({'success': False, 'message': 'Invalid price'}), 400
 
-            allowed, reason = screen_task_content(data.get('title', ''), data.get('description', ''), data.get('category', ''))
+            allowed, reason = screen_task_content(title, description, category)
             if not allowed:
                 return jsonify({'success': False, 'message': 'This task violates our content policy. ' + reason, 'policyViolation': True}), 422
 
-            location = data.get('location', {})
-            # Also accept flat latitude/longitude/address keys that the
-            # Flutter edit screen may send instead of the nested object.
-            location_lat = location.get('lat') or data.get('latitude') or data.get('location_lat')
-            location_lng = location.get('lng') or data.get('longitude') or data.get('location_lng')
+            location = data.get('location') or {}
+            if not isinstance(location, dict):
+                location = {}
+            location_lat = location.get('lat') if location.get('lat') is not None else (
+                data.get('latitude') if data.get('latitude') is not None else (
+                    data.get('location_lat') if data.get('location_lat') is not None else task.get('location_lat')
+                )
+            )
+            location_lng = location.get('lng') if location.get('lng') is not None else (
+                data.get('longitude') if data.get('longitude') is not None else (
+                    data.get('location_lng') if data.get('location_lng') is not None else task.get('location_lng')
+                )
+            )
             pickup_addr_val = (
                 data.get('pickup_address') or
                 data.get('pickupAddress') or
                 data.get('pickup_addr') or
                 data.get('from_address')
             )
-            location_address = pickup_addr_val or location.get('address') or data.get('address') or data.get('location_address') or ''
+            location_address = pickup_addr_val or location.get('address') or data.get('address') or data.get('location_address') or task.get('location_address') or ''
 
             drop_location = data.get('dropLocation') or data.get('drop_location') or {}
             if not isinstance(drop_location, dict):
@@ -3962,11 +4207,25 @@ def update_task(task_id):
                     drop_location_lat = {PH}, drop_location_lng = {PH}, drop_location_address = {PH},
                     price = {PH}, service_charge = {PH}
                 WHERE id = {PH}
-            ''', (data['title'], data['description'], data['category'],
+            ''', (title, description, category,
                   location_lat, location_lng, location_address,
                   drop_lat, drop_lng, drop_addr_val,
                   price, new_service_charge, task_id))
             conn.commit()
+
+        try:
+            old_price = float(task.get('price') or 0)
+            socketio.emit('task_updated', {
+                'task_id': task_id,
+                'title': title,
+                'category': category,
+                'price': price,
+                'previous_price': old_price,
+            })
+            if '_notify_task_updated_async' in globals():
+                _notify_task_updated_async(task_id, price, old_price)
+        except Exception as notify_err:
+            print(f"⚠️ task_updated notify error for {task_id}: {notify_err}")
 
         print(f"✅ Task {task_id} updated by user {request.user_id}")
         return jsonify({'success': True, 'message': 'Task updated successfully'})
@@ -4032,30 +4291,25 @@ def delete_task(task_id):
 
         print(f"✅ Task {task_id} deleted by user {request.user_id}")
 
-        # FCM push to helper if assigned
+        # Async FCM pushes so task deletion responds immediately
         if helper_id:
-            try:
-                send_fcm_to_user(
-                    helper_id,
-                    'Task Cancelled ⚠️',
-                    f'The poster has cancelled task "{task_title}".',
-                    data={'type': 'task_cancelled_by_poster', 'task_id': str(task_id)},
-                    channel='workmate4u_main',
-                )
-            except Exception as _fcm_h_err:
-                print(f'[FCM] \u274c delete_task helper notify failed: {_fcm_h_err}')
-
-        # FCM push — confirm to poster (same pattern as task_posted)
-        try:
-            send_fcm_to_user(
-                request.user_id,
-                'Task Cancelled \u2705',
-                f'Your task "{task_title}" has been cancelled and removed.',
-                data={'type': 'task_cancelled_confirmation', 'task_id': str(task_id)},
+            _run_async_bg(
+                send_fcm_to_user,
+                helper_id,
+                'Task Cancelled ⚠️',
+                f'The poster has cancelled task "{task_title}".',
+                data={'type': 'task_cancelled_by_poster', 'task_id': str(task_id)},
                 channel='workmate4u_main',
             )
-        except Exception as _fcm_del_err:
-            print(f'[FCM] \u274c delete_task cancel notify failed: {_fcm_del_err}')
+
+        _run_async_bg(
+            send_fcm_to_user,
+            request.user_id,
+            'Task Cancelled \u2705',
+            f'Your task "{task_title}" has been cancelled and removed.',
+            data={'type': 'task_cancelled_confirmation', 'task_id': str(task_id)},
+            channel='workmate4u_main',
+        )
 
         return jsonify({'success': True, 'message': 'Task deleted successfully'})
     except Exception as e:
@@ -4108,8 +4362,8 @@ def get_task_details(task_id):
                 'title': task['title'],
                 'description': task['description'],
                 'category': task['category'],
-                'amount': float(task['price']),
-                'price': float(task['price']),
+                'amount': normalize_repair_visit_price(task['category'], task['price']),
+                'price': normalize_repair_visit_price(task['category'], task['price']),
                 'service_charge': float(task.get('service_charge', 0)),
                 'location': {
                     'lat': task['location_lat'],
@@ -4239,6 +4493,18 @@ def complete_task(task_id):
                 SET status = 'completed', completed_at = {PH}, completion_proof = {PH}
                 WHERE id = {PH}
             ''', (now, proof_data_uri, task_id))
+
+            is_prepaid_store = bool(task.get('is_prepaid')) or task.get('order_type') == 'store_delivery'
+            if is_prepaid_store:
+                auto_rel = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=24)).isoformat()
+                cursor.execute(
+                    f'''
+                    UPDATE task_escrow
+                    SET proof_uploaded_at = {PH}, auto_release_at = {PH}, updated_at = {PH}
+                    WHERE task_id = {PH}
+                    ''',
+                    (now, auto_rel, now, task_id),
+                )
             
             print(f"   ✅ Task status updated to 'completed' (proof={'yes' if proof_data_uri else 'none'})")
             
@@ -4246,26 +4512,40 @@ def complete_task(task_id):
             cursor.execute(f'SELECT name FROM users WHERE id = {PH}', (helper_id,))
             helper_user_row = cursor.fetchone()
             helper_user = dict_from_row(helper_user_row) if helper_user_row else None
-            helper_name = helper_user['name'] if helper_user else 'A helper'
+            helper_name = helper_user['name'] if helper_user else 'A Partner'
             
             import json
-            action_data = json.dumps({
-                'type': 'payment',
-                'label': '💳 Pay Now',
-                'taskId': task_id,
-                'amount': total_poster_cost,
-                'timestamp': now
-            })
+            if is_prepaid_store:
+                action_data = json.dumps({
+                    'type': 'confirm_received',
+                    'label': '✅ Confirm Received',
+                    'taskId': task_id,
+                    'timestamp': now
+                })
+                poster_title = 'Delivery Proof Uploaded! 📦'
+                poster_msg = f'{helper_name} uploaded delivery proof for "{task["title"]}". Verify & tap Received (auto-releases in 24h).'
+                partner_msg = f'Delivery proof uploaded for "{task["title"]}". Payout of ₹{helper_net_receives:.2f} releases when poster taps Received (or auto-releases in 24h).'
+            else:
+                action_data = json.dumps({
+                    'type': 'payment',
+                    'label': '💳 Pay Now',
+                    'taskId': task_id,
+                    'amount': total_poster_cost,
+                    'timestamp': now
+                })
+                poster_title = 'Task Completed! 💰'
+                poster_msg = f'{helper_name} has completed your task "{task["title"]}". Please pay ₹{total_poster_cost:.2f} from your wallet.'
+                partner_msg = f'You completed "{task["title"]}". Waiting for poster to pay ₹{helper_net_receives:.2f}.'
             
             cursor.execute(f'''
                 INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, data, created_at)
                 VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
-            ''', (poster_id, task_id, 'task_completed', 
-                  'Task Completed! 💰',
-                  f'{helper_name} has completed your task "{task["title"]}". Please pay ₹{total_poster_cost:.2f} from your wallet.',
+            ''', (poster_id, task_id, 'delivery_proof_uploaded' if is_prepaid_store else 'task_completed', 
+                  poster_title,
+                  poster_msg,
                   'unread', action_data, now))
             
-            # Create confirmation notification for helper
+            # Create confirmation notification for partner
             helper_data = json.dumps({
                 'type': 'task',
                 'label': '👁️ View Task',
@@ -4276,7 +4556,7 @@ def complete_task(task_id):
                 VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
             ''', (helper_id, task_id, 'task_completed_helper',
                   'Task Done! ✅',
-                  f'You completed "{task["title"]}". Waiting for poster to pay ₹{helper_net_receives:.2f}.',
+                  partner_msg,
                   'unread', helper_data, now))
             
             conn.commit()
@@ -4814,8 +5094,8 @@ def pay_helper(task_id):
             cursor.execute(f'''
                 UPDATE wallets
                 SET balance = {PH}, total_spent = total_spent + {PH}, updated_at = {PH}
-                WHERE user_id = {PH}
-            ''', (poster_new_balance, total_poster_cost, now, request.user_id))
+                WHERE id = {PH}
+            ''', (poster_new_balance, total_task_value, now, poster_wallet.get('id')))
             
             # Record poster payment transaction (for the task value)
             cursor.execute(f'''
@@ -4845,7 +5125,7 @@ def pay_helper(task_id):
                 ))
             
             # ===== HELPER WALLET OPERATIONS (credit after poster deducted) =====
-            helper_wallet = get_or_create_wallet(helper_id)
+            helper_wallet = get_or_create_wallet(helper_id, wallet_role='partner')
             helper_balance = float(helper_wallet.get('balance', 0))
             
             helper_balance_after_credit = helper_balance + total_task_value
@@ -4861,8 +5141,8 @@ def pay_helper(task_id):
             cursor.execute(f'''
                 UPDATE wallets
                 SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH}
-                WHERE user_id = {PH}
-            ''', (helper_new_balance, total_task_value, now, helper_id))
+                WHERE id = {PH}
+            ''', (helper_new_balance, total_task_value, now, helper_wallet.get('id')))
             
             # Record helper earning transaction
             cursor.execute(f'''
@@ -4908,8 +5188,8 @@ def pay_helper(task_id):
             cursor.execute(f'''
                 UPDATE wallets
                 SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH}
-                WHERE user_id = {PH}
-            ''', (company_new_balance, total_platform_income, now, '1'))
+                WHERE id = {PH}
+            ''', (company_new_balance, total_platform_income, now, company_wallet.get('id')))
             
             # Record helper commission transaction
             cursor.execute(f'''
@@ -5330,7 +5610,7 @@ def get_user_active_task():
                     'task': {
                         'id': task['id'],
                         'title': task['title'],
-                        'price': float(task['price']),
+                        'price': normalize_repair_visit_price(task['category'], task['price']),
                         'category': task['category'],
                         'acceptedAt': task['accepted_at']
                     }
@@ -5838,52 +6118,426 @@ def clear_debt_suspension_if_needed(user_id, cursor):
 
 # ========================================
 
-def get_or_create_wallet(user_id):
-    """Get user wallet or create if not exists"""
+_WALLET_SCHEMA_READY = False
+_WALLET_SCHEMA_LOCK = threading.Lock()
+
+
+def _ensure_wallet_role_schema():
+    """Ensure wallets.wallet_role and composite unique index exist (idempotent)."""
+    global _WALLET_SCHEMA_READY
+    if _WALLET_SCHEMA_READY:
+        return True
+    with _WALLET_SCHEMA_LOCK:
+        if _WALLET_SCHEMA_READY:
+            return True
+        try:
+            with get_db() as (cursor, conn):
+                try:
+                    cursor.execute(
+                        """
+                        SELECT con.conname
+                        FROM pg_constraint con
+                        JOIN pg_class rel ON rel.oid = con.conrelid
+                        JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+                        WHERE nsp.nspname = 'public'
+                          AND rel.relname = 'wallets'
+                          AND con.contype = 'u'
+                          AND array_length(con.conkey, 1) = 1
+                          AND EXISTS (
+                              SELECT 1 FROM pg_attribute att
+                              WHERE att.attrelid = rel.oid
+                                AND att.attnum = con.conkey[1]
+                                AND att.attname = 'user_id'
+                          )
+                        """
+                    )
+                    for row in list(cursor.fetchall() or []):
+                        cname = row[0] if not isinstance(row, dict) else row.get('conname')
+                        if cname:
+                            cursor.execute(f'ALTER TABLE wallets DROP CONSTRAINT IF EXISTS "{cname}"')
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+
+                for stmt in (
+                    "ALTER TABLE wallets ADD COLUMN IF NOT EXISTS wallet_role VARCHAR(20) NOT NULL DEFAULT 'poster'",
+                    "ALTER TABLE wallets DROP CONSTRAINT IF EXISTS wallets_user_id_key",
+                    "DROP INDEX IF EXISTS wallets_user_id_key",
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_wallets_user_role ON wallets(user_id, wallet_role)",
+                ):
+                    try:
+                        cursor.execute(stmt)
+                        conn.commit()
+                    except Exception:
+                        conn.rollback()
+            _WALLET_SCHEMA_READY = True
+            return True
+        except Exception as _w_mig_err:
+            print(f"⚠️  [Wallet] On-demand wallet_role migration warning: {_w_mig_err}")
+            return False
+
+
+def _resolve_wallet_role_for_request(explicit_role=None, allow_cross_role_for_partner=False):
+    """Resolve role-scoped wallet role ('poster' | 'partner' | 'store') for current request."""
+    app_type = getattr(request, 'app_type', 'poster') if request else 'poster'
+    req_role = str(
+        explicit_role
+        or (request.args.get('role') if request and request.args else '')
+        or ''
+    ).strip().lower()
+    if app_type == 'partner':
+        allowed = ('partner', 'store', 'poster') if allow_cross_role_for_partner else ('partner', 'store')
+        return req_role if req_role in allowed else 'partner'
+    return 'poster'
+
+
+def _carry_over_legacy_partner_earnings(user_id, partner_wallet):
+    """If a pre-split account has untouched Partner wallet and earned Helper balance in 'poster',
+    carry over min(poster.balance, poster.total_earned) into 'partner' once cleanly."""
+    if not partner_wallet or str(user_id) == '1':
+        return partner_wallet
+    if (
+        float(partner_wallet.get('balance') or 0) != 0
+        or float(partner_wallet.get('total_added') or 0) != 0
+        or float(partner_wallet.get('total_spent') or 0) != 0
+        or float(partner_wallet.get('total_earned') or 0) != 0
+        or float(partner_wallet.get('total_cashback') or 0) != 0
+    ):
+        return partner_wallet
+    partner_id = partner_wallet.get('id')
+    if partner_id is None:
+        return partner_wallet
+    try:
+        with get_db() as (cursor, conn):
+            cursor.execute(
+                f'SELECT COUNT(*) AS cnt FROM wallet_transactions WHERE wallet_id = {PH}',
+                (partner_id,),
+            )
+            cnt_row = cursor.fetchone()
+            tx_count = int((dict_from_row(cnt_row) or {}).get('cnt') or 0)
+            if tx_count > 0:
+                return partner_wallet
+
+            cursor.execute(
+                f'SELECT * FROM wallets WHERE user_id = {PH} AND wallet_role = {PH}',
+                (str(user_id), 'poster'),
+            )
+            poster_row = cursor.fetchone()
+            if not poster_row:
+                return partner_wallet
+            poster = dict_from_row(poster_row)
+            poster_bal = float(poster.get('balance') or 0)
+            poster_earned = float(poster.get('total_earned') or 0)
+            carry = round(min(poster_bal, poster_earned), 2)
+            if carry <= 0:
+                return partner_wallet
+
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            new_poster_bal = round(poster_bal - carry, 2)
+            new_partner_bal = round(carry, 2)
+            cursor.execute(
+                f'''
+                UPDATE wallets
+                SET balance = {PH}, total_earned = GREATEST(0, total_earned - {PH}), updated_at = {PH}
+                WHERE id = {PH} AND balance >= {PH}
+                ''',
+                (new_poster_bal, carry, now, poster.get('id'), carry),
+            )
+            if cursor.rowcount == 0:
+                conn.rollback()
+                return partner_wallet
+
+            cursor.execute(
+                f'''
+                UPDATE wallets
+                SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH}
+                WHERE id = {PH}
+                ''',
+                (new_partner_bal, carry, now, partner_id),
+            )
+            cursor.execute(
+                f'''
+                INSERT INTO wallet_transactions
+                (wallet_id, user_id, type, amount, balance_after, description, reference_id, created_at)
+                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                ''',
+                (
+                    poster.get('id'), str(user_id), 'transfer_out', carry, new_poster_bal,
+                    'Moved prior partner earnings to Partner Wallet',
+                    f'legacy-partner-carryover-{user_id}', now,
+                ),
+            )
+            cursor.execute(
+                f'''
+                INSERT INTO wallet_transactions
+                (wallet_id, user_id, type, amount, balance_after, description, reference_id, created_at)
+                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                ''',
+                (
+                    partner_id, str(user_id), 'transfer_in', carry, new_partner_bal,
+                    'Carried over prior partner earnings',
+                    f'legacy-partner-carryover-{user_id}', now,
+                ),
+            )
+            conn.commit()
+            cursor.execute(f'SELECT * FROM wallets WHERE id = {PH}', (partner_id,))
+            refreshed = cursor.fetchone()
+            return dict_from_row(refreshed) if refreshed else partner_wallet
+    except Exception as _carry_err:
+        print(f"⚠️  [Wallet] Legacy partner carryover skipped: {_carry_err}")
+        return partner_wallet
+
+
+def _get_linked_wallet_balances(user_id):
+    """Return all role-scoped balances for the user so existing funds across roles stay visible."""
+    balances = {'poster': 0.0, 'partner': 0.0, 'store': 0.0}
+    try:
+        with get_db() as (cursor, conn):
+            cursor.execute(
+                f'SELECT wallet_role, balance FROM wallets WHERE user_id = {PH}',
+                (str(user_id),),
+            )
+            for row in cursor.fetchall() or []:
+                r = dict_from_row(row)
+                role_key = str(r.get('wallet_role') or 'poster').strip().lower()
+                if role_key in balances:
+                    balances[role_key] = round(float(r.get('balance') or 0), 2)
+    except Exception:
+        try:
+            with get_db() as (cursor, conn):
+                cursor.execute(
+                    f'SELECT balance FROM wallets WHERE user_id = {PH} ORDER BY id ASC LIMIT 1',
+                    (str(user_id),),
+                )
+                row = cursor.fetchone()
+                if row:
+                    balances['poster'] = round(float(dict_from_row(row).get('balance') or 0), 2)
+        except Exception:
+            pass
+    balances['totalAccountBalance'] = round(
+        balances['poster'] + balances['partner'] + balances['store'], 2
+    )
+    return balances
+
+
+def _get_or_create_legacy_wallet(user_id, role):
+    """Fallback query/insert when legacy DB lacks wallet_role column or composite index."""
     with get_db() as (cursor, conn):
-        cursor.execute(f'SELECT * FROM wallets WHERE user_id = {PH}', (user_id,))
+        cursor.execute(
+            f'SELECT * FROM wallets WHERE user_id = {PH} ORDER BY id ASC LIMIT 1',
+            (str(user_id),),
+        )
         wallet = cursor.fetchone()
-        
         if not wallet:
             now = datetime.datetime.now(datetime.timezone.utc).isoformat()
-            cursor.execute(f'''
+            cursor.execute(
+                f'''
                 INSERT INTO wallets (user_id, balance, total_added, total_spent, total_earned, total_cashback, created_at)
                 VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
-            ''', (user_id, 0, 0, 0, 0, 0, now))
+                ON CONFLICT DO NOTHING
+                ''',
+                (str(user_id), 0, 0, 0, 0, 0, now),
+            )
             conn.commit()
-            cursor.execute(f'SELECT * FROM wallets WHERE user_id = {PH}', (user_id,))
+            cursor.execute(
+                f'SELECT * FROM wallets WHERE user_id = {PH} ORDER BY id ASC LIMIT 1',
+                (str(user_id),),
+            )
             wallet = cursor.fetchone()
-        
-        wallet_dict = dict_from_row(wallet)
+        wallet_dict = dict_from_row(wallet) if wallet else {
+            'id': None,
+            'user_id': str(user_id),
+            'balance': 0,
+            'total_added': 0,
+            'total_spent': 0,
+            'total_earned': 0,
+            'total_cashback': 0,
+        }
+        wallet_dict.setdefault('wallet_role', role)
         return wallet_dict
+
+
+def get_or_create_wallet(user_id, wallet_role='poster'):
+    """Get user role-scoped wallet ('poster' | 'partner' | 'store') or create if missing."""
+    role = str(wallet_role or 'poster').strip().lower()
+    if role not in ('poster', 'partner', 'store'):
+        role = 'poster'
+
+    for attempt in range(2):
+        try:
+            with get_db() as (cursor, conn):
+                cursor.execute(
+                    f'SELECT * FROM wallets WHERE user_id = {PH} AND wallet_role = {PH}',
+                    (str(user_id), role),
+                )
+                wallet = cursor.fetchone()
+
+                if not wallet:
+                    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+                    cursor.execute(f'''
+                        INSERT INTO wallets (user_id, wallet_role, balance, total_added, total_spent, total_earned, total_cashback, created_at)
+                        VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                        ON CONFLICT (user_id, wallet_role) DO NOTHING
+                    ''', (str(user_id), role, 0, 0, 0, 0, 0, now))
+                    conn.commit()
+                    cursor.execute(
+                        f'SELECT * FROM wallets WHERE user_id = {PH} AND wallet_role = {PH}',
+                        (str(user_id), role),
+                    )
+                    wallet = cursor.fetchone()
+
+                # If an INSERT hit an older single-column unique constraint on user_id
+                # before migration completed, fetch existing user row cleanly.
+                if not wallet:
+                    return _get_or_create_legacy_wallet(user_id, role)
+
+                wallet_dict = dict_from_row(wallet)
+                if role == 'partner':
+                    wallet_dict = _carry_over_legacy_partner_earnings(user_id, wallet_dict)
+                return wallet_dict
+        except Exception as e:
+            err = str(e).lower()
+            is_schema_lag = any(
+                k in err
+                for k in (
+                    'wallet_role',
+                    'does not exist',
+                    'undefined column',
+                    'no such column',
+                    'no unique or exclusion constraint',
+                    'on conflict',
+                )
+            )
+            if is_schema_lag and attempt == 0:
+                _ensure_wallet_role_schema()
+                continue
+            if is_schema_lag:
+                return _get_or_create_legacy_wallet(user_id, role)
+            raise
 
 
 @app.route('/api/wallet', methods=['GET'])
 @require_auth
 def get_wallet():
-    """Get user wallet details"""
-    wallet = get_or_create_wallet(request.user_id)
-    
-    # Get recent transactions
-    with get_db() as (cursor, conn):
-        cursor.execute(f'''
-            SELECT * FROM wallet_transactions 
-            WHERE user_id = {PH} 
-            ORDER BY created_at DESC 
-            LIMIT 20
-        ''', (request.user_id,))
-        transactions = [dict_from_row(row) for row in cursor.fetchall()]
-    
+    """Get role-scoped user wallet details (plus linked role balances on the account)."""
+    wallet_role = _resolve_wallet_role_for_request(allow_cross_role_for_partner=True)
+    wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
+    wallet_id = wallet.get('id')
+    linked_wallets = _get_linked_wallet_balances(request.user_id)
+
+    transactions = []
+    if wallet_id is not None:
+        with get_db() as (cursor, conn):
+            cursor.execute(f'''
+                SELECT * FROM wallet_transactions 
+                WHERE wallet_id = {PH}
+                   OR (user_id = {PH} AND wallet_id IS NULL)
+                ORDER BY created_at DESC 
+                LIMIT 30
+            ''', (wallet_id, str(request.user_id)))
+            transactions = [dict_from_row(row) for row in cursor.fetchall()]
+
     return jsonify({
         'success': True,
+        'walletRole': wallet_role,
         'wallet': {
-            'balance': float(wallet['balance']),
-            'totalAdded': float(wallet['total_added']),
-            'totalSpent': float(wallet['total_spent']),
-            'totalEarned': float(wallet['total_earned']),
-            'totalCashback': float(wallet['total_cashback'])
+            'balance': float(wallet.get('balance') or 0),
+            'totalAdded': float(wallet.get('total_added') or 0),
+            'totalSpent': float(wallet.get('total_spent') or 0),
+            'totalEarned': float(wallet.get('total_earned') or 0),
+            'totalCashback': float(wallet.get('total_cashback') or 0),
+            'walletRole': wallet_role,
         },
+        'linkedWallets': linked_wallets,
         'transactions': transactions
+    })
+
+
+@app.route('/api/wallet/transfer-role', methods=['POST'])
+@require_auth
+def transfer_between_user_wallets():
+    """Atomically move balance between the same user's poster/partner/store wallets."""
+    data = request.get_json(silent=True) or {}
+    from_role = str(data.get('fromRole') or '').strip().lower()
+    to_role = str(data.get('toRole') or '').strip().lower()
+    valid_roles = ('poster', 'partner', 'store')
+    if from_role not in valid_roles or to_role not in valid_roles or from_role == to_role:
+        return jsonify({'success': False, 'message': 'Invalid wallet transfer roles'}), 400
+
+    try:
+        amount = round(float(data.get('amount') or 0), 2)
+    except Exception:
+        amount = 0.0
+    if amount <= 0:
+        return jsonify({'success': False, 'message': 'Transfer amount must be greater than ₹0'}), 400
+
+    src_wallet = get_or_create_wallet(request.user_id, wallet_role=from_role)
+    dst_wallet = get_or_create_wallet(request.user_id, wallet_role=to_role)
+    if float(src_wallet.get('balance') or 0) < amount:
+        return jsonify({
+            'success': False,
+            'message': f'Insufficient balance in {from_role} wallet',
+        }), 400
+
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    with get_db() as (cursor, conn):
+        cursor.execute(
+            f'''
+            UPDATE wallets
+            SET balance = balance - {PH}, updated_at = {PH}
+            WHERE id = {PH} AND balance >= {PH}
+            RETURNING balance
+            ''',
+            (amount, now, src_wallet.get('id'), amount),
+        )
+        src_row = cursor.fetchone()
+        if not src_row:
+            conn.rollback()
+            return jsonify({'success': False, 'message': f'Insufficient balance in {from_role} wallet'}), 400
+        src_after = float(dict_from_row(src_row).get('balance') or 0)
+
+        cursor.execute(
+            f'''
+            UPDATE wallets
+            SET balance = balance + {PH}, updated_at = {PH}
+            WHERE id = {PH}
+            RETURNING balance
+            ''',
+            (amount, now, dst_wallet.get('id')),
+        )
+        dst_row = cursor.fetchone()
+        dst_after = float(dict_from_row(dst_row).get('balance') or 0) if dst_row else float(dst_wallet.get('balance') or 0) + amount
+
+        cursor.execute(
+            f'''
+            INSERT INTO wallet_transactions
+            (wallet_id, user_id, type, amount, balance_after, description, created_at)
+            VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+            ''',
+            (
+                src_wallet.get('id'), str(request.user_id), 'transfer_out', amount, src_after,
+                f'Transferred to {to_role.title()} Wallet', now,
+            ),
+        )
+        cursor.execute(
+            f'''
+            INSERT INTO wallet_transactions
+            (wallet_id, user_id, type, amount, balance_after, description, created_at)
+            VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+            ''',
+            (
+                dst_wallet.get('id'), str(request.user_id), 'transfer_in', amount, dst_after,
+                f'Transferred from {from_role.title()} Wallet', now,
+            ),
+        )
+        conn.commit()
+
+    return jsonify({
+        'success': True,
+        'message': f'₹{amount:.2f} moved to {to_role.title()} Wallet',
+        'fromBalance': src_after,
+        'toBalance': dst_after,
+        'linkedWallets': _get_linked_wallet_balances(request.user_id),
     })
 
 
@@ -5902,7 +6556,8 @@ def add_money_to_wallet():
     cashback = amount * 0.02 if amount >= 500 else 0
     total_credit = amount + cashback
     
-    wallet = get_or_create_wallet(request.user_id)
+    wallet_role = _resolve_wallet_role_for_request(data.get('role') if isinstance(data, dict) else None)
+    wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
     old_balance = float(wallet['balance'])
     new_balance = old_balance + total_credit
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -5918,8 +6573,8 @@ def add_money_to_wallet():
         cursor.execute(f'''
             UPDATE wallets 
             SET balance = {PH}, total_added = total_added + {PH}, total_cashback = total_cashback + {PH}
-            WHERE user_id = {PH}
-        ''', (new_balance, amount, cashback, request.user_id))
+            WHERE id = {PH}
+        ''', (new_balance, amount, cashback, wallet_id))
         
         # Add transaction record
         cursor.execute(f'''
@@ -5943,8 +6598,8 @@ def add_money_to_wallet():
             cursor.execute(f'''
                 UPDATE wallets
                 SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH}
-                WHERE user_id = {PH}
-            ''', (company_new_balance, debt_recovered, now, '1'))
+                WHERE id = {PH}
+            ''', (company_new_balance, debt_recovered, now, company_wallet.get('id')))
             
             cursor.execute(f'''
                 INSERT INTO wallet_transactions (wallet_id, user_id, type, amount, balance_after, description, reference_id, created_at)
@@ -6010,7 +6665,8 @@ def pay_from_wallet():
     task_id = data.get('taskId')
     description = data.get('description', 'Task payment')
     
-    wallet = get_or_create_wallet(request.user_id)
+    wallet_role = _resolve_wallet_role_for_request(data.get('role') if isinstance(data, dict) else None)
+    wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
     
     if float(wallet['balance']) < amount:
         return jsonify({'success': False, 'message': 'Insufficient wallet balance'}), 400
@@ -6022,8 +6678,8 @@ def pay_from_wallet():
         cursor.execute(f'''
             UPDATE wallets 
             SET balance = {PH}, total_spent = total_spent + {PH}, updated_at = {PH}
-            WHERE user_id = {PH}
-        ''', (new_balance, amount, now, request.user_id))
+            WHERE id = {PH}
+        ''', (new_balance, amount, now, wallet['id']))
         
         cursor.execute(f'''
             INSERT INTO wallet_transactions (wallet_id, user_id, type, amount, balance_after, description, task_id, created_at)
@@ -6049,7 +6705,8 @@ def deduct_penalty():
     if amount <= 0:
         return jsonify({'success': False, 'message': 'Invalid penalty amount'}), 400
     
-    wallet = get_or_create_wallet(request.user_id)
+    wallet_role = _resolve_wallet_role_for_request(data.get('role') if isinstance(data, dict) else None)
+    wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
     new_balance = float(wallet['balance']) - amount
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     
@@ -6057,8 +6714,8 @@ def deduct_penalty():
         cursor.execute(f'''
             UPDATE wallets 
             SET balance = {PH}, total_spent = total_spent + {PH}, updated_at = {PH}
-            WHERE user_id = {PH}
-        ''', (new_balance, amount, now, request.user_id))
+            WHERE id = {PH}
+        ''', (new_balance, amount, now, wallet['id']))
         
         cursor.execute(f'''
             INSERT INTO wallet_transactions (wallet_id, user_id, type, amount, balance_after, description, task_id, created_at)
@@ -6093,7 +6750,8 @@ def earn_to_wallet():
     task_id = data.get('taskId')
     description = data.get('description', 'Task earnings')
     
-    wallet = get_or_create_wallet(request.user_id)
+    wallet_role = _resolve_wallet_role_for_request(data.get('role') if isinstance(data, dict) else None)
+    wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
     new_balance = float(wallet['balance']) + amount
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     
@@ -6101,8 +6759,8 @@ def earn_to_wallet():
         cursor.execute(f'''
             UPDATE wallets 
             SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH}
-            WHERE user_id = {PH}
-        ''', (new_balance, amount, now, request.user_id))
+            WHERE id = {PH}
+        ''', (new_balance, amount, now, wallet['id']))
         
         cursor.execute(f'''
             INSERT INTO wallet_transactions (wallet_id, user_id, type, amount, balance_after, description, task_id, created_at)
@@ -6128,17 +6786,23 @@ def get_transactions():
     page = int(request.args.get('page', 1))
     limit = min(int(request.args.get('limit', 20)), 100)  # Cap at 100
     offset = (page - 1) * limit
+    wallet_role = _resolve_wallet_role_for_request(allow_cross_role_for_partner=True)
+    wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
+    wallet_id = wallet.get('id')
     
     with get_db() as (cursor, conn):
         cursor.execute(f'''
             SELECT * FROM wallet_transactions 
-            WHERE user_id = {PH} 
+            WHERE (wallet_id = {PH} OR (user_id = {PH} AND wallet_id IS NULL))
             ORDER BY created_at DESC 
             LIMIT {PH} OFFSET {PH}
-        ''', (request.user_id, limit, offset))
+        ''', (wallet_id, str(request.user_id), limit, offset))
         transactions = [dict_from_row(row) for row in cursor.fetchall()]
         
-        cursor.execute(f'SELECT COUNT(*) as count FROM wallet_transactions WHERE user_id = {PH}', (request.user_id,))
+        cursor.execute(
+            f'SELECT COUNT(*) as count FROM wallet_transactions WHERE (wallet_id = {PH} OR (user_id = {PH} AND wallet_id IS NULL))',
+            (wallet_id, str(request.user_id)),
+        )
         total = dict_from_row(cursor.fetchone())['count']
     
     return jsonify({
@@ -6194,7 +6858,8 @@ def request_withdrawal():
         return jsonify({'success': False, 'message': 'Invalid IFSC code format'}), 400
     
     # Check wallet balance
-    wallet = get_or_create_wallet(request.user_id)
+    wallet_role = _resolve_wallet_role_for_request(data.get('role') if isinstance(data, dict) else None)
+    wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
     balance = float(wallet['balance'])
     if balance < amount:
         return jsonify({'success': False, 'message': f'Insufficient balance. Available: ₹{balance:.2f}'}), 400
@@ -6218,8 +6883,8 @@ def request_withdrawal():
         cursor.execute(f'''
             UPDATE wallets 
             SET balance = {PH}, total_spent = total_spent + {PH}, updated_at = {PH}
-            WHERE user_id = {PH}
-        ''', (new_balance, amount, now, request.user_id))
+            WHERE id = {PH}
+        ''', (new_balance, amount, now, wallet['id']))
         
         # Store full account number for admin processing
         # Masked version shown to users in API responses
@@ -6344,14 +7009,14 @@ def cancel_withdrawal(withdrawal_id):
         amount = float(withdrawal['amount'])
         
         # Refund to wallet
-        wallet = get_or_create_wallet(request.user_id)
+        wallet = get_or_create_wallet(request.user_id, wallet_role=_resolve_wallet_role_for_request())
         new_balance = float(wallet['balance']) + amount
         
         cursor.execute(f'''
             UPDATE wallets 
             SET balance = {PH}, updated_at = {PH}
-            WHERE user_id = {PH}
-        ''', (new_balance, now, request.user_id))
+            WHERE id = {PH}
+        ''', (new_balance, now, wallet['id']))
         
         # Mark withdrawal as cancelled
         cursor.execute(f'''
@@ -6467,8 +7132,8 @@ def admin_process_withdrawal():
             # Refund amount back to wallet
             wallet = get_or_create_wallet(user_id)
             new_bal = float(wallet['balance']) + amount
-            cursor.execute(f'UPDATE wallets SET balance = {PH}, updated_at = {PH} WHERE user_id = {PH}',
-                           (new_bal, now, user_id))
+            cursor.execute(f'UPDATE wallets SET balance = {PH}, updated_at = {PH} WHERE id = {PH}',
+                           (new_bal, now, wallet['id']))
             cursor.execute(f'''
                 INSERT INTO wallet_transactions
                 (wallet_id, user_id, type, amount, balance_after, description, created_at)
@@ -7206,13 +7871,13 @@ def apply_referral_code():
         cursor.execute(f'UPDATE users SET referred_by = {PH} WHERE id = {PH}', (referrer['id'], request.user_id))
         
         # Add reward to new user's wallet
-        wallet = get_or_create_wallet(request.user_id)
+        wallet = get_or_create_wallet(request.user_id, wallet_role=_resolve_wallet_role_for_request())
         new_balance = float(wallet['balance']) + reward
         
         cursor.execute(f'''
             UPDATE wallets SET balance = {PH}, total_cashback = total_cashback + {PH}, updated_at = {PH}
-            WHERE user_id = {PH}
-        ''', (new_balance, reward, now, request.user_id))
+            WHERE id = {PH}
+        ''', (new_balance, reward, now, wallet['id']))
         
         cursor.execute(f'''
             INSERT INTO wallet_transactions (wallet_id, user_id, type, amount, balance_after, description, created_at)
@@ -7605,8 +8270,8 @@ def verify_payment():
                 cursor.execute(f'''
                     UPDATE wallets
                     SET balance = {PH}
-                    WHERE user_id = {PH}
-                ''', (new_poster_balance, poster_id))
+                    WHERE id = {PH}
+                ''', (new_poster_balance, poster_wallet.get('id')))
                 
                 # Record payment deduction
                 now = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -7623,14 +8288,14 @@ def verify_payment():
                 ))
                 
                 # Credit helper's wallet
-                helper_wallet = get_or_create_wallet(helper_id)
+                helper_wallet = get_or_create_wallet(helper_id, wallet_role='partner')
                 helper_balance = float(helper_wallet.get('balance', 0)) + task_amount
                 
                 cursor.execute(f'''
                     UPDATE wallets
                     SET balance = {PH}, total_earned = total_earned + {PH}
-                    WHERE user_id = {PH}
-                ''', (helper_balance, task_amount, helper_id))
+                    WHERE id = {PH}
+                ''', (helper_balance, task_amount, helper_wallet.get('id')))
                 
                 # Record earned transaction for helper
                 cursor.execute(f'''
@@ -7715,14 +8380,14 @@ def verify_payment():
             ))
             
             # Credit helper's wallet (90%)
-            helper_wallet = get_or_create_wallet(helper_id)
+            helper_wallet = get_or_create_wallet(helper_id, wallet_role='partner')
             helper_balance = float(helper_wallet.get('balance', 0)) + helper_amount
             
             cursor.execute(f'''
                 UPDATE wallets
                 SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = NOW()
-                WHERE user_id = {PH}
-            ''', (helper_balance, helper_amount, helper_id))
+                WHERE id = {PH}
+            ''', (helper_balance, helper_amount, helper_wallet.get('id')))
             
             # Record earning transaction for helper
             cursor.execute(f'''
@@ -7744,8 +8409,8 @@ def verify_payment():
             cursor.execute(f'''
                 UPDATE wallets
                 SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = NOW()
-                WHERE user_id = {PH}
-            ''', (company_balance, platform_fee, 1))
+                WHERE id = {PH}
+            ''', (company_balance, platform_fee, company_wallet.get('id')))
             
             # Record commission transaction for company
             cursor.execute(f'''
@@ -7926,6 +8591,10 @@ def create_wallet_topup_order():
         print(f"[WALLET] Creating Razorpay order for wallet top-up: {amount} paise (₹{amount/100})")
         
         # Create Razorpay order
+        topup_role = _resolve_wallet_role_for_request(
+            data.get('role') if isinstance(data, dict) else None,
+            allow_cross_role_for_partner=True,
+        )
         order_data = {
             'amount': amount,
             'currency': 'INR',
@@ -7933,6 +8602,7 @@ def create_wallet_topup_order():
             'description': f'Wallet Top-up - ₹{amount/100}',
             'notes': {
                 'userId': str(request.user_id),
+                'walletRole': topup_role,
                 'type': 'wallet_topup',
                 'platform': 'Workmate4u'
             }
@@ -8054,7 +8724,7 @@ def verify_wallet_topup():
             
             if existing:
                 print(f"⚠️ [WALLET] Already credited for {payment_id}, returning current balance")
-                wallet = get_or_create_wallet(request.user_id)
+                wallet = get_or_create_wallet(request.user_id, wallet_role=_resolve_wallet_role_for_request())
                 return jsonify({
                     'success': True,
                     'message': f'Wallet already credited',
@@ -8063,7 +8733,7 @@ def verify_wallet_topup():
                 }), 200
             
             # Get or create wallet for user
-            wallet = get_or_create_wallet(request.user_id)
+            wallet = get_or_create_wallet(request.user_id, wallet_role=_resolve_wallet_role_for_request())
             current_balance = float(wallet.get('balance', 0))
             credit_amount = amount / 100.0  # Convert from paise to rupees
             new_balance = current_balance + credit_amount
@@ -8083,8 +8753,8 @@ def verify_wallet_topup():
             cursor.execute(f'''
                 UPDATE wallets
                 SET balance = {PH}, total_added = total_added + {PH}
-                WHERE user_id = {PH}
-            ''', (new_balance, credit_amount, request.user_id))
+                WHERE id = {PH}
+            ''', (new_balance, credit_amount, wallet.get('id')))
             
             # Get wallet ID for transaction record
             wallet_id = wallet.get('id')
@@ -8120,8 +8790,8 @@ def verify_wallet_topup():
                 cursor.execute(f'''
                     UPDATE wallets
                     SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH}
-                    WHERE user_id = {PH}
-                ''', (company_new_balance, debt_recovered, now, '1'))
+                    WHERE id = {PH}
+                ''', (company_new_balance, debt_recovered, now, company_wallet.get('id')))
                 
                 cursor.execute(f'''
                     INSERT INTO wallet_transactions (
@@ -8371,7 +9041,11 @@ def payment_webhook():
                         print(f"⚠️ [WEBHOOK] Wallet already credited for {payment_id}, skipping")
                     else:
                         print(f"💳 [WEBHOOK] Crediting wallet for user {topup_user_id}: ₹{amount}")
-                        wallet = get_or_create_wallet(topup_user_id)
+                        notes_obj = payment_entity.get('notes') if 'payment_entity' in locals() and isinstance(payment_entity, dict) else {}
+                        wh_role = str((notes_obj or {}).get('walletRole') or 'poster').strip().lower()
+                        if wh_role not in ('poster', 'partner', 'store'):
+                            wh_role = 'poster'
+                        wallet = get_or_create_wallet(topup_user_id, wallet_role=wh_role)
                         current_balance = float(wallet.get('balance', 0))
                         new_balance = current_balance + amount
                         wallet_id = wallet.get('id')
@@ -8379,8 +9053,8 @@ def payment_webhook():
                         cursor.execute(f'''
                             UPDATE wallets
                             SET balance = {PH}, total_added = total_added + {PH}
-                            WHERE user_id = {PH}
-                        ''', (new_balance, amount, topup_user_id))
+                            WHERE id = {PH}
+                        ''', (new_balance, amount, wallet_id))
                         
                         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
                         cursor.execute(f'''
@@ -10142,11 +10816,14 @@ def admin_analytics():
             ''')
             tasks_by_status = [{'status': r[0], 'count': r[1]} for r in cursor.fetchall()]
             
-            # Top earners
+            # Top earners (aggregated across role wallets so users never appear twice)
             cursor.execute('''
-                SELECT u.id, u.name, w.total_earned, w.balance
+                SELECT u.id, u.name,
+                       COALESCE(SUM(w.total_earned), 0) AS total_earned,
+                       COALESCE(SUM(w.balance), 0) AS balance
                 FROM users u JOIN wallets w ON u.id = w.user_id
-                ORDER BY w.total_earned DESC
+                GROUP BY u.id, u.name
+                ORDER BY total_earned DESC
                 LIMIT 10
             ''')
             top_earners = [{'id': r[0], 'name': r[1], 'total_earned': float(r[2] or 0), 'balance': float(r[3] or 0)} for r in cursor.fetchall()]
@@ -10537,11 +11214,106 @@ import threading
 _notified_task_events = set()  # set of (int(task_id), str(user_id), notif_type)
 _notified_events_lock = threading.Lock()
 
+def _offer_radius_km_for_category(category):
+    """Return offer broadcast radius in km: 30km for Delivery/Transport/Moving, 10km otherwise."""
+    cat = str(category or '').lower().strip()
+    if cat in ('delivery', 'moving', 'transport', 'pickup'):
+        return 30.0
+    return 10.0
+
+
+def _extract_time_slot(description):
+    import re as _re_ts
+    if not description:
+        return ''
+    m = _re_ts.search(r'(?:•\s*)?Time Slot:\s*([^\n]+)', str(description), _re_ts.IGNORECASE)
+    return m.group(1).strip() if m else ''
+
+
+def _notify_task_updated_async(task_id, new_price, old_price):
+    """Send background task_updated FCM pushes to accepted helper & matched nearby candidates."""
+    import threading as _tu_thread
+
+    def _run():
+        try:
+            with get_db() as (_c, _):
+                _c.execute(
+                    f'SELECT id, posted_by, accepted_by, title, category, price, location_lat, location_lng '
+                    f'FROM tasks WHERE id = {PH}', (task_id,))
+                row = _c.fetchone()
+                t = dict_from_row(row) if row else None
+            if not t:
+                return
+            t_title = t.get('title') or 'Task'
+            cat_disp = t.get('category') or ''
+            radius_km = _offer_radius_km_for_category(cat_disp)
+            t_lat = t.get('location_lat')
+            t_lng = t.get('location_lng')
+            poster_id = t.get('posted_by')
+            accepted_id = t.get('accepted_by')
+
+            target_uids = set()
+            if accepted_id and str(accepted_id) != str(poster_id):
+                target_uids.add(str(accepted_id))
+
+            with get_db() as (_c, _):
+                _c.execute(f'''
+                    SELECT DISTINCT user_id FROM notifications
+                    WHERE task_id = {PH} AND notification_type IN ('skill_matched', 'nearby_task')
+                      AND user_id != {PH}
+                ''', (task_id, poster_id))
+                for r in _c.fetchall():
+                    target_uids.add(str(r[0]))
+
+                if t_lat is not None and t_lng is not None and len(target_uids) < 25:
+                    _c.execute(f'''
+                        SELECT id, last_lat, last_lng FROM users
+                        WHERE fcm_token IS NOT NULL
+                          AND kyc_status IN ('approved', 'verified')
+                          AND id != {PH}
+                          AND last_lat IS NOT NULL AND last_lng IS NOT NULL
+                    ''', (poster_id,))
+                    for u in _c.fetchall():
+                        ud = dict_from_row(u)
+                        try:
+                            if _haversine_km(float(t_lat), float(t_lng), float(ud['last_lat']), float(ud['last_lng'])) <= radius_km:
+                                target_uids.add(str(ud['id']))
+                        except Exception:
+                            pass
+
+            if float(new_price or 0) > float(old_price or 0):
+                n_title = 'Task Offer Increased! 📈'
+                n_body = f'"{t_title}" offer increased to ₹{int(float(new_price))}'
+            else:
+                n_title = 'Task Updated 🔔'
+                n_body = f'"{t_title}" details/offer updated (₹{int(float(new_price))})'
+
+            for uid in target_uids:
+                try:
+                    send_fcm_to_user(
+                        uid,
+                        n_title,
+                        n_body,
+                        data={
+                            'type': 'task_updated',
+                            'task_id': str(task_id),
+                            'title': str(t_title),
+                            'category': str(cat_disp),
+                            'price': str(new_price),
+                        },
+                        channel='workmate4u_main',
+                    )
+                except Exception:
+                    pass
+        except Exception as err:
+            print(f'[FCM] task_updated async error: {err}')
+
+    _tu_thread.Thread(target=_run, daemon=True).start()
+
+
 def _do_notify_skill_matched(task_id, poster_user_id):
-    """Send FCM skill_matched notifications for task_id to all users with matching
-    skills.  Runs in a daemon thread after task creation so notifications fire
-    regardless of client app version. Deduplicates against already-sent notifications
-    so users never receive duplicate FCM notifications. Returns count of users notified."""
+    """Send FCM + Socket.IO skill_matched notifications for task_id to verified helpers
+    whose skills match and who are within radius (10km general/repair/home/grocery, 30km delivery)."""
     import json as _nsj, datetime as _nsdt
 
     def _norm(v):
@@ -10610,7 +11382,8 @@ def _do_notify_skill_matched(task_id, poster_user_id):
     try:
         with get_db() as (cursor, _):
             cursor.execute(
-                f'SELECT id, posted_by, title, category, description, price '
+                f'SELECT id, posted_by, title, category, description, price, '
+                f'location_lat, location_lng, location_address '
                 f'FROM tasks WHERE id = {PH}', (task_id,))
             row = cursor.fetchone()
             task = dict_from_row(row) if row else None
@@ -10622,20 +11395,27 @@ def _do_notify_skill_matched(task_id, poster_user_id):
         cat_disp  = task.get('category', 'General')
         price     = task.get('price', 0)
         title_raw = task.get('title', '')
+        desc_raw  = task.get('description') or ''
+        t_lat     = task.get('location_lat')
+        t_lng     = task.get('location_lng')
+        t_addr    = task.get('location_address') or ''
+        radius_km = _offer_radius_km_for_category(cat)
+        time_slot = _extract_time_slot(desc_raw)
         search_text = ' '.join(filter(None, [
             _norm(cat), _norm(title_raw),
-            _norm(task.get('description') or ''),
+            _norm(desc_raw),
             _norm(cat_disp),
             ' '.join(sorted(_terms(cat))),
         ]))
 
         _ensure_bio_skills_columns()
+        _ensure_user_location_columns()
         _ensure_fcm_token_column()
         with get_db() as (cursor, _):
             cursor.execute(f'''
-                SELECT id, fcm_token, skills FROM users
-                WHERE fcm_token IS NOT NULL
-                  AND id != {PH}
+                SELECT id, fcm_token, skills, kyc_status, last_lat, last_lng FROM users
+                WHERE id != {PH}
+                  AND kyc_status IN ('approved', 'verified')
                   AND skills IS NOT NULL
                   AND skills NOT IN ({PH}, {PH}, {PH})
             ''', (poster_user_id, '[]', '', 'null'))
@@ -10652,15 +11432,36 @@ def _do_notify_skill_matched(task_id, poster_user_id):
         except Exception:
             _already_skill_notified = set()
 
-        print(f'[FCM] notify-skills task={task_id} cat={cat!r} '
+        print(f'[FCM] notify-skills task={task_id} cat={cat!r} radius={radius_km}km '
               f'search={search_text[:80]!r} candidates={len(candidates)}')
 
         notified = 0
+        matched_user_ids = []
         for user in candidates:
             try:
                 u_id_str = str(user['id'])
                 if u_id_str in _already_skill_notified:
                     continue
+
+                raw = user.get('skills', '[]')
+                user_skills = [s.lower() for s in (
+                    _nsj.loads(raw) if isinstance(raw, str) else (raw or []))]
+                matched = any(
+                    any(t and t in search_text for t in _terms(sk))
+                    for sk in user_skills
+                )
+                if not matched:
+                    continue
+
+                dist_km = None
+                if t_lat is not None and t_lng is not None:
+                    u_lat = user.get('last_lat')
+                    u_lng = user.get('last_lng')
+                    if u_lat is None or u_lng is None:
+                        continue
+                    dist_km = _haversine_km(float(t_lat), float(t_lng), float(u_lat), float(u_lng))
+                    if dist_km > radius_km:
+                        continue
 
                 # Thread-safe in-memory deduplication across concurrent threads/requests
                 evt_key = (int(task_id), u_id_str, 'skill_matched')
@@ -10671,18 +11472,8 @@ def _do_notify_skill_matched(task_id, poster_user_id):
                     if len(_notified_task_events) > 20000:
                         _notified_task_events.clear()
 
-                raw = user.get('skills', '[]')
-                user_skills = [s.lower() for s in (
-                    _nsj.loads(raw) if isinstance(raw, str) else (raw or []))]
-                matched = any(
-                    any(t and t in search_text for t in _terms(sk))
-                    for sk in user_skills
-                )
-                print(f'[FCM]   user={user["id"]} skills={user_skills} matched={matched}')
-                if not matched:
-                    continue
-
                 _already_skill_notified.add(u_id_str)
+                matched_user_ids.append(u_id_str)
                 n_title = '\U0001f4bc Task Matching Your Skills!'
                 n_body  = f'"{title_raw}" \u2014 \u20b9{price} \u2014 {cat_disp}'
                 _now = _nsdt.datetime.now(_nsdt.timezone.utc).isoformat()
@@ -10702,11 +11493,48 @@ def _do_notify_skill_matched(task_id, poster_user_id):
                 except Exception:
                     pass
                 if user.get('fcm_token'):
-                    send_fcm_to_user(user['id'], n_title, n_body,
-                                     data={'type': 'skill_matched',
-                                           'task_id': str(task_id)},
-                                     channel='workmate4u_matched')
+                    send_fcm_to_user(
+                        user['id'],
+                        n_title,
+                        n_body,
+                        data={
+                            'type': 'skill_matched',
+                            'task_id': str(task_id),
+                            'title': str(title_raw),
+                            'category': str(cat_disp),
+                            'description': str(desc_raw),
+                            'price': str(price),
+                            'address': str(t_addr),
+                            'lat': '' if t_lat is None else str(t_lat),
+                            'lng': '' if t_lng is None else str(t_lng),
+                            'time_slot': str(time_slot),
+                            'radius_km': str(radius_km),
+                            'posted_by': str(poster_user_id),
+                            'distance_km': '' if dist_km is None else f'{dist_km:.1f}',
+                        },
+                        channel='workmate4u_matched',
+                    )
                 notified += 1
+            except Exception:
+                pass
+
+        if matched_user_ids:
+            try:
+                socketio.emit('new_task_offer', {
+                    'task_id': str(task_id),
+                    'posted_by': str(poster_user_id),
+                    'title': str(title_raw),
+                    'category': str(cat_disp),
+                    'description': str(desc_raw),
+                    'price': float(price or 0),
+                    'address': str(t_addr),
+                    'lat': float(t_lat) if t_lat is not None else None,
+                    'lng': float(t_lng) if t_lng is not None else None,
+                    'time_slot': time_slot,
+                    'radius_km': radius_km,
+                    'target_user_ids': matched_user_ids,
+                    'require_verified_skill': True,
+                })
             except Exception:
                 pass
         print(f'[FCM] notify-skills task={task_id}: notified {notified} user(s)')
@@ -10717,15 +11545,15 @@ def _do_notify_skill_matched(task_id, poster_user_id):
 
 
 def _do_notify_nearby(task_id, poster_user_id):
-    """Send FCM nearby_task notifications for task_id to users within 2 km.
-    Skips users who already received a skill_matched or nearby_task push for the same task.
-    Returns count of users notified."""
+    """Send FCM nearby_task notifications for task_id to verified helpers within
+    radius (10km general/repair/home/grocery, 30km delivery).
+    Skips users who already received a skill_matched or nearby_task push for the same task."""
     import json as _nj, datetime as _dt
     try:
         with get_db() as (cursor, _):
             cursor.execute(
-                f'SELECT id, posted_by, title, category, price, '
-                f'location_lat, location_lng FROM tasks WHERE id = {PH}', (task_id,))
+                f'SELECT id, posted_by, title, category, description, price, '
+                f'location_lat, location_lng, location_address FROM tasks WHERE id = {PH}', (task_id,))
             row = cursor.fetchone()
             task = dict_from_row(row) if row else None
         if not task:
@@ -10741,15 +11569,19 @@ def _do_notify_nearby(task_id, poster_user_id):
 
         title_raw = task.get('title', '')
         cat_disp  = task.get('category', 'General')
+        desc_raw  = task.get('description') or ''
+        t_addr    = task.get('location_address') or ''
         price     = task.get('price', 0)
+        radius_km = _offer_radius_km_for_category(cat_disp)
+        time_slot = _extract_time_slot(desc_raw)
 
         _ensure_user_location_columns()
         _ensure_fcm_token_column()
         with get_db() as (cursor, _):
             cursor.execute(f'''
                 SELECT id, fcm_token, last_lat, last_lng FROM users
-                WHERE fcm_token IS NOT NULL
-                  AND id != {PH}
+                WHERE id != {PH}
+                  AND kyc_status IN ('approved', 'verified')
                   AND last_lat IS NOT NULL
                   AND last_lng IS NOT NULL
             ''', (poster_user_id,))
@@ -10766,6 +11598,7 @@ def _do_notify_nearby(task_id, poster_user_id):
             _already = set()
 
         notified = 0
+        nearby_uids = []
         for user in candidates:
             try:
                 u_id_str = str(user['id'])
@@ -10776,8 +11609,8 @@ def _do_notify_nearby(task_id, poster_user_id):
                 u_lng = user.get('last_lng')
                 if u_lat is None or u_lng is None:
                     continue
-                # Set 2 km radius for task near you notifications
-                if _haversine_km(t_lat, t_lng, float(u_lat), float(u_lng)) > 2.0:
+                dist_km = _haversine_km(t_lat, t_lng, float(u_lat), float(u_lng))
+                if dist_km > radius_km:
                     continue
 
                 # Thread-safe in-memory deduplication across concurrent threads/requests
@@ -10790,6 +11623,7 @@ def _do_notify_nearby(task_id, poster_user_id):
                         _notified_task_events.clear()
 
                 _already.add(u_id_str)
+                nearby_uids.append(u_id_str)
                 n_title = '\U0001f4cd New Task Near You!'
                 n_body  = f'"{title_raw}" \u2014 \u20b9{price} \u2014 {cat_disp}'
                 _now = _dt.datetime.now(_dt.timezone.utc).isoformat()
@@ -10808,10 +11642,48 @@ def _do_notify_nearby(task_id, poster_user_id):
                         _nconn.commit()
                 except Exception:
                     pass
-                send_fcm_to_user(user['id'], n_title, n_body,
-                                 data={'type': 'nearby_task', 'task_id': str(task_id)},
-                                 channel='workmate4u_matched')
+                if user.get('fcm_token'):
+                    send_fcm_to_user(
+                        user['id'],
+                        n_title,
+                        n_body,
+                        data={
+                            'type': 'nearby_task',
+                            'task_id': str(task_id),
+                            'title': str(title_raw),
+                            'category': str(cat_disp),
+                            'description': str(desc_raw),
+                            'price': str(price),
+                            'address': str(t_addr),
+                            'lat': str(t_lat),
+                            'lng': str(t_lng),
+                            'time_slot': str(time_slot),
+                            'radius_km': str(radius_km),
+                            'posted_by': str(poster_user_id),
+                            'distance_km': f'{dist_km:.1f}',
+                        },
+                        channel='workmate4u_matched',
+                    )
                 notified += 1
+            except Exception:
+                pass
+        if nearby_uids and str(cat_disp).lower() in ('delivery', 'moving', 'transport', 'pickup'):
+            try:
+                socketio.emit('new_task_offer', {
+                    'task_id': str(task_id),
+                    'posted_by': str(poster_user_id),
+                    'title': str(title_raw),
+                    'category': str(cat_disp),
+                    'description': str(desc_raw),
+                    'price': float(price or 0),
+                    'address': str(t_addr),
+                    'lat': float(t_lat),
+                    'lng': float(t_lng),
+                    'time_slot': time_slot,
+                    'radius_km': radius_km,
+                    'target_user_ids': nearby_uids,
+                    'require_verified_skill': False,
+                })
             except Exception:
                 pass
         print(f'[FCM] notify-nearby task={task_id}: notified {notified} user(s)')
@@ -11003,8 +11875,8 @@ def admin_resolve_dispute(dispute_id):
                 new_balance = float(wallet['balance']) + refund_amount
                 
                 cursor.execute(f'''
-                    UPDATE wallets SET balance = {PH}, total_earned = total_earned + {PH} WHERE user_id = {PH}
-                ''', (new_balance, refund_amount, filed_by))
+                    UPDATE wallets SET balance = {PH}, total_earned = total_earned + {PH} WHERE id = {PH}
+                ''', (new_balance, refund_amount, wallet['id']))
                 
                 cursor.execute(f'''
                     INSERT INTO wallet_transactions (wallet_id, user_id, type, amount, balance_after, description, task_id, created_at)
@@ -11247,7 +12119,7 @@ def get_recommended_tasks():
                         'lng': float(t['location_lng']) if t['location_lng'] else None,
                         'address': t['location_address'],
                     },
-                    'price': float(t['price']),
+                    'price': normalize_repair_visit_price(t['category'], t['price']),
                     'serviceCharge': float(t['service_charge'] or 0),
                     'postedAt': str(t['posted_at']),
                     'expiresAt': str(t['expires_at']),
@@ -11343,7 +12215,7 @@ def search_tasks():
                         'lng': task['location_lng'],
                         'address': task['location_address']
                     },
-                    'price': float(task['price']),
+                    'price': normalize_repair_visit_price(task['category'], task['price']),
                     'service_charge': float(task.get('service_charge', 0)),
                     'postedBy': {
                         'id': task.get('posted_by'),
@@ -12310,49 +13182,69 @@ def admin_verify_kyc(user_id):
 
 _physical_onboarding_ensured = False
 
+def _safe_insert_verification_notif(cursor, user_id, notif_type, title, message, now):
+    """Insert a helper verification notification inside a SAVEPOINT so FK/schema warnings never abort PostgreSQL tx."""
+    try:
+        if PH == '%s':
+            cursor.execute('SAVEPOINT sp_verif_notif')
+        cursor.execute(f'''
+            INSERT INTO notifications (user_id, notification_type, title, message, status, data, created_at)
+            VALUES ({PH}, {PH}, {PH}, {PH}, 'unread', {PH}, {PH})
+        ''', (user_id, notif_type, title, message, json.dumps({'type': notif_type}), now))
+        if PH == '%s':
+            cursor.execute('RELEASE SAVEPOINT sp_verif_notif')
+    except Exception as ne:
+        print(f"[Verification Notification Warning] {ne}")
+        if PH == '%s':
+            try:
+                cursor.execute('ROLLBACK TO SAVEPOINT sp_verif_notif')
+            except Exception:
+                pass
+
+
 def _ensure_physical_onboarding_table():
     global _physical_onboarding_ensured
     if _physical_onboarding_ensured:
         return
     try:
         with get_db() as (cursor, conn):
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS physical_onboarding_requests (
-                    id SERIAL PRIMARY KEY,
-                    user_id VARCHAR(50) NOT NULL,
-                    user_name VARCHAR(255) NOT NULL,
-                    address TEXT NOT NULL,
-                    primary_phone VARCHAR(20) NOT NULL,
-                    alternative_phone VARCHAR(20) NOT NULL,
-                    skills TEXT NOT NULL,
-                    govt_id_type VARCHAR(50),
-                    govt_id_number VARCHAR(100),
-                    preferred_slot VARCHAR(100),
-                    notes TEXT,
-                    status VARCHAR(50) NOT NULL DEFAULT 'pending',
-                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP
-                )
-            ''')
-            try:
-                cursor.execute('CREATE INDEX IF NOT EXISTS idx_phy_onboard_user_id ON physical_onboarding_requests(user_id)')
-                cursor.execute('CREATE INDEX IF NOT EXISTS idx_phy_onboard_status ON physical_onboarding_requests(status)')
-            except Exception:
-                pass
+            needs_create = True
             if PH == '%s':
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS physical_verification_status VARCHAR(50) DEFAULT 'none'")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS physical_verification_rejected_at TIMESTAMP")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS physical_verification_reject_reason TEXT")
-            else:
-                cursor.execute("PRAGMA table_info(users)")
-                cols = [row[1] for row in cursor.fetchall()]
-                if 'physical_verification_status' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN physical_verification_status VARCHAR(50) DEFAULT 'none'")
-                if 'physical_verification_rejected_at' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN physical_verification_rejected_at TIMESTAMP")
-                if 'physical_verification_reject_reason' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN physical_verification_reject_reason TEXT")
-            conn.commit()
+                cursor.execute("SELECT to_regclass('physical_onboarding_requests') AS tbl")
+                _reg_row = cursor.fetchone()
+                needs_create = ((dict_from_row(_reg_row).get('tbl') if (isinstance(_reg_row, dict) or hasattr(_reg_row, 'keys')) else _reg_row[0]) is None) if _reg_row else True
+            if needs_create:
+                if PH == '%s':
+                    cursor.execute('SELECT pg_advisory_xact_lock(8429101)')
+                cursor.execute('''
+                    CREATE TABLE IF NOT EXISTS physical_onboarding_requests (
+                        id SERIAL PRIMARY KEY,
+                        user_id VARCHAR(50) NOT NULL,
+                        user_name VARCHAR(255) NOT NULL,
+                        address TEXT NOT NULL,
+                        primary_phone VARCHAR(20) NOT NULL,
+                        alternative_phone VARCHAR(20) NOT NULL,
+                        skills TEXT NOT NULL,
+                        govt_id_type VARCHAR(50),
+                        govt_id_number VARCHAR(100),
+                        preferred_slot VARCHAR(100),
+                        notes TEXT,
+                        status VARCHAR(50) NOT NULL DEFAULT 'pending',
+                        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP
+                    )
+                ''')
+                try:
+                    cursor.execute('CREATE INDEX IF NOT EXISTS idx_phy_onboard_user_id ON physical_onboarding_requests(user_id)')
+                    cursor.execute('CREATE INDEX IF NOT EXISTS idx_phy_onboard_status ON physical_onboarding_requests(status)')
+                except Exception:
+                    pass
+                conn.commit()
+            _ensure_table_columns(cursor, conn, 'users', [
+                ('physical_verification_status', "VARCHAR(50) DEFAULT 'none'"),
+                ('physical_verification_rejected_at', 'TIMESTAMP'),
+                ('physical_verification_reject_reason', 'TEXT'),
+            ])
         _physical_onboarding_ensured = True
         print("[Onboarding] ✅ physical_onboarding_requests table & columns verified")
     except Exception as e:
@@ -12418,12 +13310,12 @@ def request_helper_physical_verification():
                     rej_at = lr['updated_at']
                     if isinstance(rej_at, str):
                         try:
-                            rej_at = datetime.fromisoformat(rej_at.replace('Z', '+00:00'))
+                            rej_at = datetime.datetime.fromisoformat(rej_at.replace('Z', '+00:00'))
                         except Exception:
                             rej_at = None
                     if rej_at:
-                        now_val = datetime.now(rej_at.tzinfo) if rej_at.tzinfo else datetime.now()
-                        diff = (rej_at + timedelta(hours=24)) - now_val
+                        now_val = datetime.datetime.now(rej_at.tzinfo) if rej_at.tzinfo else datetime.datetime.now()
+                        diff = (rej_at + datetime.timedelta(hours=24)) - now_val
                         if diff.total_seconds() > 0:
                             rem_secs = int(diff.total_seconds())
                             hrs = rem_secs // 3600
@@ -12441,7 +13333,7 @@ def request_helper_physical_verification():
     except Exception as ce:
         print(f"[Physical Onboarding Cooldown Check Warning] {ce}")
 
-    now = datetime.now()
+    now = datetime.datetime.now()
     try:
         with get_db() as (cursor, conn):
             cursor.execute(f'''
@@ -12451,34 +13343,22 @@ def request_helper_physical_verification():
                 RETURNING id
             ''', (uid, name, address, primary_phone, alternative_phone, skills_str, govt_id_type, govt_id_number, preferred_slot, notes, now))
             row = cursor.fetchone()
-            req_id = row[0] if row else None
+            req_id = (dict_from_row(row).get('id') if (isinstance(row, dict) or hasattr(row, 'keys')) else row[0]) if row else None
 
             # Update user profile verification status
             cursor.execute(f'''
                 UPDATE users SET physical_verification_status = 'pending' WHERE id = {PH}
             ''', (uid,))
 
-            # Notification to admin
-            try:
-                cursor.execute(f'''
-                    INSERT INTO notifications (user_id, type, title, message, status, created_at)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, 'unread', {PH})
-                ''', ('admin', 'physical_onboarding_request', f'Physical Onboarding: {name}',
-                      f'Helper {name} (Primary: {primary_phone}, Alt: {alternative_phone}) requested physical verification for sensitive skills ({skills_str}). Address: {address}. Slot: {preferred_slot}',
-                      now))
-            except Exception as ne:
-                print(f"[Onboarding Notification Warning] {ne}")
-
-            # Confirmation notification to helper
-            try:
-                cursor.execute(f'''
-                    INSERT INTO notifications (user_id, type, title, message, status, created_at)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, 'unread', {PH})
-                ''', (uid, 'physical_onboarding_received', 'Physical Verification Request Received',
-                      f'Your physical onboarding request for skills ({skills_str}) has been received. Verification review completes within 24 hours.',
-                      now))
-            except Exception as ne:
-                print(f"[Onboarding User Notification Warning] {ne}")
+            # Confirmation notification to helper (savepoint-protected, valid FK)
+            _safe_insert_verification_notif(
+                cursor,
+                uid,
+                'physical_onboarding_received',
+                'Physical Verification Request Received',
+                f'Your physical onboarding request for skills ({skills_str}) has been received. Verification review completes within 24 hours.',
+                now,
+            )
 
             conn.commit()
 
@@ -12524,12 +13404,12 @@ def get_helper_physical_verification_status():
         if r.get('status') == 'rejected' and rej_at:
             if isinstance(rej_at, str):
                 try:
-                    rej_at = datetime.fromisoformat(rej_at.replace('Z', '+00:00'))
+                    rej_at = datetime.datetime.fromisoformat(rej_at.replace('Z', '+00:00'))
                 except Exception:
                     rej_at = None
             if rej_at:
-                now_val = datetime.now(rej_at.tzinfo) if rej_at.tzinfo else datetime.now()
-                diff = (rej_at + timedelta(hours=24)) - now_val
+                now_val = datetime.datetime.now(rej_at.tzinfo) if rej_at.tzinfo else datetime.datetime.now()
+                diff = (rej_at + datetime.timedelta(hours=24)) - now_val
                 if diff.total_seconds() > 0:
                     can_reapply = False
                     remaining_seconds = int(diff.total_seconds())
@@ -12612,7 +13492,7 @@ def admin_approve_physical_verification(request_id=None):
     if not req_id:
         return jsonify({'success': False, 'message': 'Request ID is required'}), 400
 
-    now = datetime.now()
+    now = datetime.datetime.now()
     import json as _json_pv
     try:
         with get_db() as (cursor, conn):
@@ -12669,18 +13549,30 @@ def admin_approve_physical_verification(request_id=None):
                     WHERE id = {PH}
                 ''', (_json_pv.dumps(merged_skills), user_id))
 
-            # 3. Send notification to helper
-            try:
-                cursor.execute(f'''
-                    INSERT INTO notifications (user_id, type, title, message, status, created_at)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, 'unread', {PH})
-                ''', (user_id, 'physical_onboarding_approved', 'Skills Verification Approved! 🛡️',
-                      f'Congratulations {user_name}! Your onboarding verification has been approved by Admin. Your sensitive skills ({skills_str}) are now automatically activated on your profile.',
-                      now))
-            except Exception as ne:
-                print(f"[Onboarding Notification Warning] {ne}")
+            # 3. Send notification to helper (savepoint-protected)
+            notif_title = 'Skills Verification Approved! 🛡️'
+            notif_body = (
+                f'Congratulations {user_name}! Your onboarding verification has been approved by Admin. '
+                f'Your sensitive skills ({skills_str}) are now automatically activated on your profile.'
+            )
+            _safe_insert_verification_notif(
+                cursor,
+                user_id,
+                'physical_onboarding_approved',
+                notif_title,
+                notif_body,
+                now,
+            )
 
             conn.commit()
+
+        _run_async_bg(
+            send_fcm_to_user,
+            user_id,
+            notif_title,
+            notif_body,
+            {'type': 'physical_onboarding_approved', 'status': 'verified'},
+        )
 
         return jsonify({
             'success': True,
@@ -12706,7 +13598,7 @@ def admin_reject_physical_verification(request_id=None):
     if not req_id:
         return jsonify({'success': False, 'message': 'Request ID is required'}), 400
 
-    now = datetime.now()
+    now = datetime.datetime.now()
     try:
         with get_db() as (cursor, conn):
             cursor.execute(f'''
@@ -12735,17 +13627,29 @@ def admin_reject_physical_verification(request_id=None):
                 WHERE id = {PH}
             ''', (now, reason, user_id))
 
-            try:
-                cursor.execute(f'''
-                    INSERT INTO notifications (user_id, type, title, message, status, created_at)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, 'unread', {PH})
-                ''', (user_id, 'physical_onboarding_rejected', 'Onboarding Verification Rejected 🛡️',
-                      f'Your onboarding request for sensitive skills was not approved: {reason}. You can reapply with updated details after 24 hours.',
-                      now))
-            except Exception as ne:
-                print(f"[Onboarding Notification Warning] {ne}")
+            notif_title = 'Onboarding Verification Rejected 🛡️'
+            notif_body = (
+                f'Your onboarding request for sensitive skills was not approved: {reason}. '
+                'You can reapply with updated details after 24 hours.'
+            )
+            _safe_insert_verification_notif(
+                cursor,
+                user_id,
+                'physical_onboarding_rejected',
+                notif_title,
+                notif_body,
+                now,
+            )
 
             conn.commit()
+
+        _run_async_bg(
+            send_fcm_to_user,
+            user_id,
+            notif_title,
+            notif_body,
+            {'type': 'physical_onboarding_rejected', 'status': 'rejected'},
+        )
 
         return jsonify({
             'success': True,
@@ -12771,45 +13675,45 @@ def _ensure_vehicle_verification_table():
         return
     try:
         with get_db() as (cursor, conn):
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS vehicle_verification_requests (
-                    id SERIAL PRIMARY KEY,
-                    user_id VARCHAR(50) NOT NULL,
-                    user_name VARCHAR(255) NOT NULL,
-                    address TEXT NOT NULL,
-                    primary_phone VARCHAR(20) NOT NULL,
-                    alternative_phone VARCHAR(20) NOT NULL,
-                    skills TEXT NOT NULL,
-                    dl_number VARCHAR(100) NOT NULL,
-                    dl_image TEXT,
-                    rc_number VARCHAR(100) NOT NULL,
-                    rc_image TEXT,
-                    vehicle_type VARCHAR(100),
-                    notes TEXT,
-                    status VARCHAR(50) NOT NULL DEFAULT 'pending',
-                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP
-                )
-            ''')
-            try:
-                cursor.execute('CREATE INDEX IF NOT EXISTS idx_veh_verif_user_id ON vehicle_verification_requests(user_id)')
-                cursor.execute('CREATE INDEX IF NOT EXISTS idx_veh_verif_status ON vehicle_verification_requests(status)')
-            except Exception:
-                pass
+            needs_create = True
             if PH == '%s':
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS vehicle_verification_status VARCHAR(50) DEFAULT 'none'")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS vehicle_verification_rejected_at TIMESTAMP")
-                cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS vehicle_verification_reject_reason TEXT")
-            else:
-                cursor.execute("PRAGMA table_info(users)")
-                cols = [row[1] for row in cursor.fetchall()]
-                if 'vehicle_verification_status' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN vehicle_verification_status VARCHAR(50) DEFAULT 'none'")
-                if 'vehicle_verification_rejected_at' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN vehicle_verification_rejected_at TIMESTAMP")
-                if 'vehicle_verification_reject_reason' not in cols:
-                    cursor.execute("ALTER TABLE users ADD COLUMN vehicle_verification_reject_reason TEXT")
-            conn.commit()
+                cursor.execute("SELECT to_regclass('vehicle_verification_requests') AS tbl")
+                _reg_row = cursor.fetchone()
+                needs_create = ((dict_from_row(_reg_row).get('tbl') if (isinstance(_reg_row, dict) or hasattr(_reg_row, 'keys')) else _reg_row[0]) is None) if _reg_row else True
+            if needs_create:
+                if PH == '%s':
+                    cursor.execute('SELECT pg_advisory_xact_lock(8429102)')
+                cursor.execute('''
+                    CREATE TABLE IF NOT EXISTS vehicle_verification_requests (
+                        id SERIAL PRIMARY KEY,
+                        user_id VARCHAR(50) NOT NULL,
+                        user_name VARCHAR(255) NOT NULL,
+                        address TEXT NOT NULL,
+                        primary_phone VARCHAR(20) NOT NULL,
+                        alternative_phone VARCHAR(20) NOT NULL,
+                        skills TEXT NOT NULL,
+                        dl_number VARCHAR(100) NOT NULL,
+                        dl_image TEXT,
+                        rc_number VARCHAR(100) NOT NULL,
+                        rc_image TEXT,
+                        vehicle_type VARCHAR(100),
+                        notes TEXT,
+                        status VARCHAR(50) NOT NULL DEFAULT 'pending',
+                        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP
+                    )
+                ''')
+                try:
+                    cursor.execute('CREATE INDEX IF NOT EXISTS idx_veh_verif_user_id ON vehicle_verification_requests(user_id)')
+                    cursor.execute('CREATE INDEX IF NOT EXISTS idx_veh_verif_status ON vehicle_verification_requests(status)')
+                except Exception:
+                    pass
+                conn.commit()
+            _ensure_table_columns(cursor, conn, 'users', [
+                ('vehicle_verification_status', "VARCHAR(50) DEFAULT 'none'"),
+                ('vehicle_verification_rejected_at', 'TIMESTAMP'),
+                ('vehicle_verification_reject_reason', 'TEXT'),
+            ])
         _vehicle_verification_ensured = True
         print("[Vehicle Verification] ✅ vehicle_verification_requests table & columns verified")
     except Exception as e:
@@ -12823,7 +13727,7 @@ def request_helper_vehicle_verification():
     _ensure_vehicle_verification_table()
     import base64 as _b64
     uid = str(request.user_id)
-    now = datetime.now()
+    now = datetime.datetime.now(datetime.timezone.utc)
 
     def _file_to_data_uri(field_name):
         f = request.files.get(field_name)
@@ -12831,7 +13735,10 @@ def request_helper_vehicle_verification():
             return None, None, 0
         raw = f.read()
         size = len(raw)
-        mime = (f.content_type or 'image/jpeg').split(';')[0].strip().lower()
+        mime = (f.content_type or '').split(';')[0].strip().lower()
+        if not mime or mime == 'application/octet-stream':
+            fname = (f.filename or '').lower()
+            mime = 'image/png' if fname.endswith('.png') else 'image/jpeg'
         return f'data:{mime};base64,{_b64.b64encode(raw).decode()}', mime, size
 
     content_type = request.content_type or ''
@@ -12924,12 +13831,12 @@ def request_helper_vehicle_verification():
                     rej_at = lr['updated_at']
                     if isinstance(rej_at, str):
                         try:
-                            rej_at = datetime.fromisoformat(rej_at.replace('Z', '+00:00'))
+                            rej_at = datetime.datetime.fromisoformat(rej_at.replace('Z', '+00:00'))
                         except Exception:
                             rej_at = None
                     if rej_at:
-                        now_val = datetime.now(rej_at.tzinfo) if rej_at.tzinfo else datetime.now()
-                        diff = (rej_at + timedelta(hours=24)) - now_val
+                        now_val = datetime.datetime.now(rej_at.tzinfo) if rej_at.tzinfo else datetime.datetime.now()
+                        diff = (rej_at + datetime.timedelta(hours=24)) - now_val
                         if diff.total_seconds() > 0:
                             rem_secs = int(diff.total_seconds())
                             hrs = rem_secs // 3600
@@ -12956,43 +13863,33 @@ def request_helper_vehicle_verification():
                 RETURNING id
             ''', (uid, name, address, primary_phone, alternative_phone, skills_str, dl_number, dl_data_uri, rc_number, rc_data_uri, vehicle_type, notes, now))
             row = cursor.fetchone()
-            req_id = row[0] if row else None
+            req_id = (dict_from_row(row).get('id') if (isinstance(row, dict) or hasattr(row, 'keys')) else row[0]) if row else None
 
             cursor.execute(f'''
                 UPDATE users SET vehicle_verification_status = 'pending' WHERE id = {PH}
             ''', (uid,))
 
-            # Notification to admin
-            try:
-                cursor.execute(f'''
-                    INSERT INTO notifications (user_id, type, title, message, status, created_at)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, 'unread', {PH})
-                ''', ('admin', 'vehicle_verification_request', f'Vehical Verification: {name}',
-                      f'Helper {name} (DL: {dl_number}, RC: {rc_number}) requested vehicle verification for skills ({skills_str}). Primary: {primary_phone}, Alt: {alternative_phone}.',
-                      now))
-            except Exception as ne:
-                print(f"[Vehicle Notification Warning] {ne}")
-
-            # Notification to helper
-            try:
-                cursor.execute(f'''
-                    INSERT INTO notifications (user_id, type, title, message, status, created_at)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, 'unread', {PH})
-                ''', (uid, 'vehicle_verification_received', 'Vehical Verification Request Received',
-                      f'Your vehicle verification request (DL: {dl_number}, RC: {rc_number}) for skills ({skills_str}) has been received. Verification review completes within 24 hours.',
-                      now))
-            except Exception as ne:
-                print(f"[Vehicle User Notification Warning] {ne}")
+            # Confirmation notification to helper (savepoint-protected, valid FK)
+            _safe_insert_verification_notif(
+                cursor,
+                uid,
+                'vehicle_verification_received',
+                'Vehicle Verification Request Received',
+                f'Your vehicle verification request (DL: {dl_number}, RC: {rc_number}) for skills ({skills_str}) has been received. Verification review completes within 24 hours.',
+                now,
+            )
 
             conn.commit()
 
         return jsonify({
             'success': True,
-            'message': 'Vehical verification request submitted! Verification review completes within 24 hours.',
+            'message': 'Vehicle verification request submitted! Verification review completes within 24 hours.',
             'requestId': req_id,
             'status': 'pending'
         })
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         print(f"[Helper Vehicle Verification Error] {e}")
         return jsonify({'success': False, 'message': 'Failed to submit vehicle verification request. Please try again.'}), 500
 
@@ -13028,12 +13925,12 @@ def get_helper_vehicle_verification_status():
         if r.get('status') == 'rejected' and rej_at:
             if isinstance(rej_at, str):
                 try:
-                    rej_at = datetime.fromisoformat(rej_at.replace('Z', '+00:00'))
+                    rej_at = datetime.datetime.fromisoformat(rej_at.replace('Z', '+00:00'))
                 except Exception:
                     rej_at = None
             if rej_at:
-                now_val = datetime.now(rej_at.tzinfo) if rej_at.tzinfo else datetime.now()
-                diff = (rej_at + timedelta(hours=24)) - now_val
+                now_val = datetime.datetime.now(rej_at.tzinfo) if rej_at.tzinfo else datetime.datetime.now()
+                diff = (rej_at + datetime.timedelta(hours=24)) - now_val
                 if diff.total_seconds() > 0:
                     can_reapply = False
                     remaining_seconds = int(diff.total_seconds())
@@ -13077,7 +13974,7 @@ def admin_approve_vehicle_verification(request_id=None):
     if not req_id:
         return jsonify({'success': False, 'message': 'Request ID is required'}), 400
 
-    now = datetime.now()
+    now = datetime.datetime.now()
     import json as _json_vv
     try:
         with get_db() as (cursor, conn):
@@ -13131,17 +14028,29 @@ def admin_approve_vehicle_verification(request_id=None):
                     WHERE id = {PH}
                 ''', (_json_vv.dumps(merged_skills), user_id))
 
-            try:
-                cursor.execute(f'''
-                    INSERT INTO notifications (user_id, type, title, message, status, created_at)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, 'unread', {PH})
-                ''', (user_id, 'vehicle_verification_approved', 'Vehical Verification Approved! 🚗',
-                      f'Congratulations {user_name}! Your vehicle verification has been approved by Admin. Your vehicle skills ({skills_str}) are now active on your profile.',
-                      now))
-            except Exception as ne:
-                print(f"[Vehicle Notification Warning] {ne}")
+            notif_title = 'Vehicle Verification Approved! 🚗'
+            notif_body = (
+                f'Congratulations {user_name}! Your vehicle verification has been approved by Admin. '
+                f'Your vehicle skills ({skills_str}) are now active on your profile.'
+            )
+            _safe_insert_verification_notif(
+                cursor,
+                user_id,
+                'vehicle_verification_approved',
+                notif_title,
+                notif_body,
+                now,
+            )
 
             conn.commit()
+
+        _run_async_bg(
+            send_fcm_to_user,
+            user_id,
+            notif_title,
+            notif_body,
+            {'type': 'vehicle_verification_approved', 'status': 'verified'},
+        )
 
         return jsonify({'success': True, 'message': 'Vehical verification request approved successfully.'})
     except Exception as e:
@@ -13161,7 +14070,7 @@ def admin_reject_vehicle_verification(request_id=None):
     if not req_id:
         return jsonify({'success': False, 'message': 'Request ID is required'}), 400
 
-    now = datetime.now()
+    now = datetime.datetime.now()
     try:
         with get_db() as (cursor, conn):
             cursor.execute(f'''
@@ -13190,17 +14099,29 @@ def admin_reject_vehicle_verification(request_id=None):
                 WHERE id = {PH}
             ''', (now, reason, user_id))
 
-            try:
-                cursor.execute(f'''
-                    INSERT INTO notifications (user_id, type, title, message, status, created_at)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, 'unread', {PH})
-                ''', (user_id, 'vehicle_verification_rejected', 'Vehical Verification Rejected 🚗',
-                      f'Your vehicle verification request was not approved: {reason}. You can reapply with valid DL & RC documents after 24 hours.',
-                      now))
-            except Exception as ne:
-                print(f"[Vehicle Notification Warning] {ne}")
+            notif_title = 'Vehicle Verification Rejected 🚗'
+            notif_body = (
+                f'Your vehicle verification request was not approved: {reason}. '
+                'You can reapply with valid DL & RC documents after 24 hours.'
+            )
+            _safe_insert_verification_notif(
+                cursor,
+                user_id,
+                'vehicle_verification_rejected',
+                notif_title,
+                notif_body,
+                now,
+            )
 
             conn.commit()
+
+        _run_async_bg(
+            send_fcm_to_user,
+            user_id,
+            notif_title,
+            notif_body,
+            {'type': 'vehicle_verification_rejected', 'status': 'rejected'},
+        )
 
         return jsonify({'success': True, 'message': 'Vehical verification request rejected.'})
     except Exception as e:
@@ -13224,6 +14145,26 @@ def _require_ai_token(f):
             return jsonify({'success': False, 'message': 'Unauthorized'}), 401
         return f(*args, **kwargs)
     return _inner
+
+
+@app.route('/api/internal/send-fcm', methods=['POST'])
+@_require_ai_token
+def internal_send_fcm():
+    """Internal relay for WorkmateAdmin / internal services to dispatch FCM pushes."""
+    data = request.get_json(silent=True) or {}
+    user_id = data.get('user_id') or data.get('userId')
+    title = (data.get('title') or '').strip()
+    body = (data.get('body') or '').strip()
+    notif_type = (data.get('type') or 'general').strip()
+    channel = (data.get('channel') or 'workmate4u_main').strip()
+    extra_data = data.get('data') if isinstance(data.get('data'), dict) else {}
+
+    if not user_id or not title:
+        return jsonify({'success': False, 'message': 'user_id and title are required'}), 400
+
+    payload = {'type': notif_type, **{str(k): str(v) for k, v in extra_data.items() if v is not None}}
+    sent = send_fcm_to_user(str(user_id), title, body, data=payload, channel=channel)
+    return jsonify({'success': bool(sent)}), (200 if sent else 200)
 
 
 @app.route('/api/ai-team/actions', methods=['GET'])
@@ -13748,14 +14689,17 @@ def google_login():
                     continue
                 raise
 
-        token = generate_jwt_token(user_id, email)
+        app_type = _extract_app_type(data)
+        _ensure_role_profile(user_id, app_type, name)
+        token = generate_jwt_token(user_id, email, app_type=app_type)
         user = user or get_user_by_id(user_id)
 
         return jsonify({
             'success': True,
             'message': 'Google login successful',
             'token': token,
-            'user': user_to_response(user),
+            'appType': app_type,
+            'user': user_to_response(user, app_type=app_type),
             'isNewUser': is_new_user
         })
 
@@ -13798,15 +14742,15 @@ def push_subscribe():
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     try:
         with get_db() as (cursor, conn):
-            # Upsert: update subscription if user already has one
+            _p_app = _extract_app_type(data)
             cursor.execute(
-                f'''INSERT INTO push_subscriptions (user_id, subscription_json, created_at, lat, lng)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH})
-                    ON CONFLICT (user_id) DO UPDATE
+                f'''INSERT INTO push_subscriptions (user_id, app_type, subscription_json, created_at, lat, lng)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                    ON CONFLICT (user_id, app_type) DO UPDATE
                         SET subscription_json = EXCLUDED.subscription_json,
                             lat = EXCLUDED.lat,
                             lng = EXCLUDED.lng''',
-                (str(request.user_id), json.dumps(subscription), now, lat, lng)
+                (str(request.user_id), _p_app, json.dumps(subscription), now, lat, lng)
             )
         return jsonify({'success': True})
     except Exception as e:
@@ -13828,6 +14772,22 @@ def push_unsubscribe():
     except Exception as e:
         print(f'[push] unsubscribe error: {e}')
         return jsonify({'success': False, 'message': 'Error removing subscription'}), 500
+
+
+# Register Partner, Store & Escrow Blueprint + Background Sweeper
+try:
+    from partner_marketplace import partner_bp, start_marketplace_sweeper
+    app.register_blueprint(partner_bp)
+    start_marketplace_sweeper()
+    print("✅ Partner Marketplace & Escrow blueprint registered")
+except Exception as _bp_err:
+    print(f"⚠️  Could not register partner_marketplace blueprint: {_bp_err}")
+
+
+# Wrap Flask's wsgi_app with Socket.IO while keeping `app` a Flask instance so BOTH
+# `server:app` (including any dashboard Start Command) and `server:wsgi_app` serve /socket.io/!
+app.wsgi_app = WSGIApp(socketio, app.wsgi_app)
+wsgi_app = app
 
 
 # ========================================
@@ -13868,6 +14828,7 @@ if __name__ == '__main__':
     print("💾 Database: PostgreSQL")
     print("=" * 50)
     
-    # Run Flask server
-    app.run(host='0.0.0.0', port=port, debug=False, threaded=True)
+    # Run Werkzeug WSGI server with both Flask REST and /socket.io/ mounted
+    from werkzeug.serving import run_simple
+    run_simple('0.0.0.0', port, wsgi_app, use_reloader=False, threaded=True)
 

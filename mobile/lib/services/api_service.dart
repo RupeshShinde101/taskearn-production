@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
+import '../core/app_config.dart';
 import '../services/storage_service.dart';
 import 'doh_helper.dart';
 
@@ -38,6 +39,13 @@ class ApiService {
   static http.Client? _client;
   static http.Client get _httpClient =>
       _client ??= IOClient(_buildDartClient());
+
+  static void _resetHttpClient() {
+    try {
+      _client?.close();
+    } catch (_) {}
+    _client = null;
+  }
 
   static HttpClient _buildDartClient() {
     return HttpClient()..connectionFactory = _connectionFactory;
@@ -132,6 +140,7 @@ class ApiService {
     return {
       'Content-Type': 'application/json',
       'Accept': 'application/json',
+      'X-App-Type': AppConfig.appType,
       if (token != null) 'Authorization': 'Bearer $token',
     };
   }
@@ -139,32 +148,60 @@ class ApiService {
   // ─── NETWORK ERROR WRAPPER ────────────────────────────────────────────────
   static Future<dynamic> _safeRequest(
       Future<http.Response> Function() fn) async {
-    try {
-      return _handleResponse(await fn());
-    } on SocketException catch (e) {
-      final msg = e.message.toLowerCase();
-      if (msg.contains('failed host lookup') || msg.contains('network is unreachable')) {
-        throw ApiException('Cannot reach the server. Check your internet connection and try again.', statusCode: null);
+    for (int attempt = 0; attempt < 2; attempt++) {
+      try {
+        return _handleResponse(await fn());
+      } on SocketException catch (e) {
+        if (attempt == 0) {
+          _resetHttpClient();
+          continue;
+        }
+        final msg = e.message.toLowerCase();
+        if (msg.contains('failed host lookup') ||
+            msg.contains('network is unreachable')) {
+          throw ApiException(
+              'Cannot reach the server. Check your internet connection and try again.',
+              statusCode: null);
+        }
+        throw ApiException('No internet connection. Please check your network.',
+            statusCode: null);
+      } on TlsException {
+        if (attempt == 0) {
+          _resetHttpClient();
+          continue;
+        }
+        throw ApiException('Secure connection failed. Please try again.',
+            statusCode: null);
+      } on HttpException {
+        if (attempt == 0) {
+          _resetHttpClient();
+          continue;
+        }
+        throw ApiException('Network error. Please try again.', statusCode: null);
+      } on http.ClientException catch (e) {
+        if (attempt == 0) {
+          _resetHttpClient();
+          continue;
+        }
+        final msg = e.message.toLowerCase();
+        if (msg.contains('handshake') ||
+            msg.contains('tls') ||
+            msg.contains('certificate')) {
+          throw ApiException('Secure connection failed. Please try again.',
+              statusCode: null);
+        }
+        throw ApiException('Network error. Please try again.', statusCode: null);
+      } on TimeoutException {
+        throw ApiException('Request timed out. Please try again.',
+            statusCode: null);
+      } on ApiException {
+        // Never wrap our own exceptions — let the caller see the real message/statusCode.
+        rethrow;
+      } catch (e) {
+        // Catch-all safety net for unexpected platform errors (not ApiException).
+        throw ApiException('Connection error. Please try again.',
+            statusCode: null);
       }
-      throw ApiException('No internet connection. Please check your network.', statusCode: null);
-    } on TlsException {
-      throw ApiException('Secure connection failed. Please try again.', statusCode: null);
-    } on HttpException {
-      throw ApiException('Network error. Please try again.', statusCode: null);
-    } on http.ClientException catch (e) {
-      final msg = e.message.toLowerCase();
-      if (msg.contains('handshake') || msg.contains('tls') || msg.contains('certificate')) {
-        throw ApiException('Secure connection failed. Please try again.', statusCode: null);
-      }
-      throw ApiException('Network error. Please try again.', statusCode: null);
-    } on TimeoutException {
-      throw ApiException('Request timed out. Please try again.', statusCode: null);
-    } on ApiException {
-      // Never wrap our own exceptions — let the caller see the real message/statusCode.
-      rethrow;
-    } catch (e) {
-      // Catch-all safety net for unexpected platform errors (not ApiException).
-      throw ApiException('Connection error. Please try again.', statusCode: null);
     }
   }
 
@@ -200,6 +237,19 @@ class ApiService {
     return _safeRequest(
       () => _httpClient
           .put(
+            Uri.parse('$baseUrl$path'),
+            headers: _headers,
+            body: body != null ? jsonEncode(body) : null,
+          )
+          .timeout(const Duration(seconds: 30)),
+    );
+  }
+
+  // ─── PATCH ──────────────────────────────────────────────────────────────────
+  static Future<dynamic> patch(String path, {Map<String, dynamic>? body}) async {
+    return _safeRequest(
+      () => _httpClient
+          .patch(
             Uri.parse('$baseUrl$path'),
             headers: _headers,
             body: body != null ? jsonEncode(body) : null,
@@ -267,41 +317,70 @@ class ApiService {
     Duration timeout = const Duration(seconds: 120),
   }) async {
     final token = StorageService.getToken();
-    final request = http.MultipartRequest('POST', Uri.parse('$baseUrl$path'));
 
-    if (token != null) {
-      request.headers['Authorization'] = 'Bearer $token';
-    }
-    request.headers['Accept'] = 'application/json';
+    for (int attempt = 0; attempt < 2; attempt++) {
+      final request = http.MultipartRequest('POST', Uri.parse('$baseUrl$path'));
 
-    if (fields != null) request.fields.addAll(fields);
-
-    if (filePaths != null) {
-      for (final entry in filePaths.entries) {
-        request.files
-            .add(await http.MultipartFile.fromPath(entry.key, entry.value));
+      if (token != null) {
+        request.headers['Authorization'] = 'Bearer $token';
       }
-    }
+      request.headers['Accept'] = 'application/json';
 
-    try {
-      final streamed = await _httpClient.send(request).timeout(timeout);
-      final response = await http.Response.fromStream(streamed);
-      return _handleResponse(response);
-    } on SocketException {
-      throw ApiException(
-          'No internet connection. Please check your network.',
-          statusCode: null);
-    } on TlsException {
-      throw ApiException('Secure connection failed. Please try again.',
-          statusCode: null);
-    } on http.ClientException {
-      throw ApiException('Network error. Please try again.', statusCode: null);
-    } on TimeoutException {
-      throw ApiException('Request timed out. Please try again.',
-          statusCode: null);
-    } catch (e) {
-      throw ApiException('Connection error. Please try again.',
-          statusCode: null);
+      if (fields != null) request.fields.addAll(fields);
+
+      if (filePaths != null) {
+        for (final entry in filePaths.entries) {
+          request.files
+              .add(await http.MultipartFile.fromPath(entry.key, entry.value));
+        }
+      }
+
+      try {
+        final streamed = await _httpClient.send(request).timeout(timeout);
+        final response = await http.Response.fromStream(streamed);
+        return _handleResponse(response);
+      } on SocketException catch (e) {
+        debugPrint('[API] postMultipart SocketException (attempt $attempt): $e');
+        if (attempt == 0) {
+          _resetHttpClient();
+          continue;
+        }
+        throw ApiException(
+            'No internet connection. Please check your network.',
+            statusCode: null);
+      } on TlsException catch (e) {
+        debugPrint('[API] postMultipart TlsException (attempt $attempt): $e');
+        if (attempt == 0) {
+          _resetHttpClient();
+          continue;
+        }
+        throw ApiException('Secure connection failed. Please try again.',
+            statusCode: null);
+      } on HttpException catch (e) {
+        debugPrint('[API] postMultipart HttpException (attempt $attempt): $e');
+        if (attempt == 0) {
+          _resetHttpClient();
+          continue;
+        }
+        throw ApiException('Network error. Please try again.',
+            statusCode: null);
+      } on http.ClientException catch (e) {
+        debugPrint('[API] postMultipart ClientException (attempt $attempt): $e');
+        if (attempt == 0) {
+          _resetHttpClient();
+          continue;
+        }
+        throw ApiException('Network error. Please try again.', statusCode: null);
+      } on TimeoutException {
+        throw ApiException('Request timed out. Please try again.',
+            statusCode: null);
+      } on ApiException {
+        rethrow;
+      } catch (e) {
+        debugPrint('[API] postMultipart error: ${e.runtimeType}: $e');
+        throw ApiException('Connection error. Please try again.',
+            statusCode: null);
+      }
     }
   }
 

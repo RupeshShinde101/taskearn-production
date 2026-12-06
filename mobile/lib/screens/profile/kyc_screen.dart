@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/legal_constants.dart';
+import '../../widgets/document_camera_screen.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/verification_cooldown_banner.dart';
 
@@ -30,18 +31,90 @@ class _KycScreenState extends State<KycScreen> {
     super.dispose();
   }
 
+  String _docLabel({required bool isFront}) {
+    final docName = _docType == 'aadhaar'
+        ? 'Aadhaar Card'
+        : _docType == 'voter_id'
+            ? 'Voter ID'
+            : 'PAN Card';
+    return '${isFront ? 'Front' : 'Back'} of $docName';
+  }
+
   Future<void> _pickImage({required bool isFront}) async {
-    final picker = ImagePicker();
-    final file = await picker.pickImage(
-      source: ImageSource.gallery,
-      imageQuality: 80,
+    final label = _docLabel(isFront: isFront);
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (modalCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Capture $label',
+                style:
+                    const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Standard ID Card Frame (1.59:1)',
+                style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0xFFEFF6FF),
+                  child: Icon(Icons.camera_alt_outlined,
+                      color: AppColors.primary),
+                ),
+                title: const Text('Take Photo with ID Frame Camera'),
+                subtitle:
+                    const Text('Locked Aadhaar / PAN / ID card aspect ratio'),
+                onTap: () => Navigator.pop(modalCtx, ImageSource.camera),
+              ),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0xFFEFF6FF),
+                  child: Icon(Icons.photo_library_outlined,
+                      color: AppColors.primary),
+                ),
+                title: const Text('Choose from Gallery'),
+                subtitle: const Text('Auto-fitted to ID card frame'),
+                onTap: () => Navigator.pop(modalCtx, ImageSource.gallery),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
-    if (file != null && mounted) {
+    if (source == null || !mounted) return;
+
+    String? selectedPath;
+    if (source == ImageSource.camera) {
+      selectedPath = await DocumentCameraScreen.capture(
+        context,
+        documentTitle: label,
+      );
+    } else {
+      final picker = ImagePicker();
+      final file = await picker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 85,
+      );
+      if (file != null) {
+        selectedPath = await cropDocumentToCardRatio(file.path);
+      }
+    }
+
+    if (selectedPath != null && mounted) {
       setState(() {
         if (isFront) {
-          _frontImagePath = file.path;
+          _frontImagePath = selectedPath;
         } else {
-          _backImagePath = file.path;
+          _backImagePath = selectedPath;
         }
       });
     }
@@ -173,50 +246,111 @@ class _KycScreenState extends State<KycScreen> {
     final verified = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (dialogCtx) => AlertDialog(
-        title: const Text('Verify Your Email'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Enter the 6-digit OTP sent to ${auth.user?.email ?? "your email"} to continue KYC.',
-                style: const TextStyle(color: AppColors.gray, fontSize: 13, height: 1.4),
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: otpCtrl,
-                keyboardType: TextInputType.number,
-                maxLength: 6,
-                decoration: const InputDecoration(
-                  labelText: 'Enter OTP',
-                  prefixIcon: Icon(Icons.mark_email_read_outlined),
-                  counterText: '',
+      builder: (dialogCtx) => Dialog(
+        backgroundColor: Colors.transparent,
+        child: SingleChildScrollView(
+          child: Container(
+            padding: const EdgeInsets.all(22),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Container(
+                  width: 54,
+                  height: 54,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEEF2FF),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: const Icon(Icons.mark_email_read_rounded,
+                      color: Color(0xFF2563EB), size: 28),
                 ),
-              ),
-            ],
+                const SizedBox(height: 14),
+                const Text(
+                  'Verify Email OTP',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Enter the 6-digit code sent to ${auth.user?.email ?? "your email"}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                      color: AppColors.gray, fontSize: 13, height: 1.4),
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: otpCtrl,
+                  keyboardType: TextInputType.number,
+                  textAlign: TextAlign.center,
+                  maxLength: 6,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 6,
+                  ),
+                  decoration: InputDecoration(
+                    hintText: '• • • • • •',
+                    counterText: '',
+                    filled: true,
+                    fillColor: const Color(0xFFF8FAFC),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.pop(dialogCtx, false),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          side: const BorderSide(color: Color(0xFFCBD5E1)),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14)),
+                        ),
+                        child: const Text('Cancel'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: () async {
+                          if (otpCtrl.text.trim().length != 6) return;
+                          final ok =
+                              await auth.verifyEmailOtp(otpCtrl.text.trim());
+                          if (!dialogCtx.mounted) return;
+                          Navigator.pop(dialogCtx, ok);
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14)),
+                        ),
+                        child: const Text('Verify OTP',
+                            style: TextStyle(fontWeight: FontWeight.w700)),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogCtx, false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              if (otpCtrl.text.trim().length != 6) return;
-              final ok = await auth.verifyEmailOtp(otpCtrl.text.trim());
-              if (!dialogCtx.mounted) return;
-              Navigator.pop(dialogCtx, ok);
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('Verify'),
-          ),
-        ],
       ),
     );
 

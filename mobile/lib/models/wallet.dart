@@ -20,12 +20,14 @@ class WalletBalance {
 
   factory WalletBalance.fromJson(Map<String, dynamic> json) {
     return WalletBalance(
-      balance: _parseDouble(json['balance']),
-      totalEarned: _parseDouble(json['total_earned']),
-      totalSpent: _parseDouble(json['total_spent']),
-      totalAdded: _parseDouble(json['total_added']),
-      totalCashback: _parseDouble(json['total_cashback']),
-      pendingWithdrawal: _parseDouble(json['pending_withdrawal']),
+      balance: _parseDouble(json['balance'] ?? json['walletBalance']),
+      totalEarned: _parseDouble(json['total_earned'] ?? json['totalEarned']),
+      totalSpent: _parseDouble(json['total_spent'] ?? json['totalSpent']),
+      totalAdded: _parseDouble(json['total_added'] ?? json['totalAdded']),
+      totalCashback:
+          _parseDouble(json['total_cashback'] ?? json['totalCashback']),
+      pendingWithdrawal: _parseDouble(
+          json['pending_withdrawal'] ?? json['pendingWithdrawal']),
     );
   }
 

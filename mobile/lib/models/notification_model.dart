@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'task.dart';
 
 class AppNotification {
   final String id;
@@ -40,8 +41,8 @@ class AppNotification {
     }
     return AppNotification(
       id: json['id']?.toString() ?? '',
-      title: json['title'] ?? '',
-      body: json['body'] ?? json['message'] ?? '',
+      title: Task.unescapeHtml((json['title'] ?? '').toString()),
+      body: Task.unescapeHtml((json['body'] ?? json['message'] ?? '').toString()),
       type: json['notification_type'] ?? json['type'],
       taskId: taskId,
       taskStatus: taskStatus,

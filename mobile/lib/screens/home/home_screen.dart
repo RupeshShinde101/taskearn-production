@@ -330,7 +330,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final avatarProvider = avatarImage(auth.user?.avatar);
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF4F8FF),
+      backgroundColor: const Color(0xFFF8FAFC),
       body: RefreshIndicator(
         color: const Color(0xFF2563EB),
         onRefresh: _refreshHome,
@@ -368,133 +368,104 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ),
-            title: Center(
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: const Color(0xFFE5EDF7)),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF1B4073).withValues(alpha: 0.05),
-                      blurRadius: 10,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.location_on_rounded,
-                        size: 14, color: Color(0xFF2563EB)),
-                    const SizedBox(width: 4),
-                    Flexible(
-                      child: Text(
-                        _cityName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF102A56),
+            title: Padding(
+              padding: const EdgeInsets.only(left: 10, right: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 5,
+                    child: GestureDetector(
+                      onTap: () => context.push('/partner-stores'),
+                      child: Container(
+                        height: 40,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEFF6FF),
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(
+                            color: const Color(0xFF93C5FD),
+                            width: 1.4,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFF2563EB).withValues(alpha: 0.10),
+                              blurRadius: 6,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.storefront_rounded,
+                              size: 17,
+                              color: Color(0xFF2563EB),
+                            ),
+                            SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                'Stores ≤5 km',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF1E40AF),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                    const SizedBox(width: 2),
-                    const Icon(Icons.keyboard_arrow_down_rounded,
-                        size: 16, color: Color(0xFF71819A)),
-                  ],
-                ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 4,
+                    child: GestureDetector(
+                      onTap: () => context.push('/wallet'),
+                      child: Container(
+                        height: 40,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEAF2FF),
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(
+                            color: const Color(0xFF93C5FD),
+                            width: 1.4,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(
+                              Icons.account_balance_wallet_rounded,
+                              size: 17,
+                              color: Color(0xFF2563EB),
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                '₹${wallet.balance.balance.toStringAsFixed(0)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF102A56),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
             actions: [
-              // Profile mode indicator (Poster Profile vs Helper Profile)
-              GestureDetector(
-                onTap: () => showProfileModeSwitchDialog(
-                  context,
-                  targetMode: auth.isPosterMode ? 'helper' : 'poster',
-                ),
-                child: Container(
-                  margin: const EdgeInsets.symmetric(vertical: 10),
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: auth.isPosterMode
-                        ? const Color(0xFFEFF6FF)
-                        : const Color(0xFFECFDF5),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: auth.isPosterMode
-                          ? const Color(0xFFBFDBFE)
-                          : const Color(0xFFA7F3D0),
-                      width: 1.2,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: (auth.isPosterMode
-                                ? const Color(0xFF2563EB)
-                                : const Color(0xFF059669))
-                            .withValues(alpha: 0.08),
-                        blurRadius: 4,
-                        offset: const Offset(0, 1),
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        auth.isPosterMode
-                            ? Icons.campaign_rounded
-                            : Icons.handyman_rounded,
-                        size: 13,
-                        color: auth.isPosterMode
-                            ? const Color(0xFF2563EB)
-                            : const Color(0xFF059669),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        auth.isPosterMode ? 'Poster' : 'Helper',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: auth.isPosterMode
-                              ? const Color(0xFF1E40AF)
-                              : const Color(0xFF065F46),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 4),
-              GestureDetector(
-                onTap: () => context.push('/wallet'),
-                child: Container(
-                  margin: const EdgeInsets.symmetric(vertical: 10),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFEAF2FF),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: const Color(0xFFC5DCFF)),
-                  ),
-                  child: Row(children: [
-                    const Icon(
-                        Icons.account_balance_wallet_outlined,
-                        size: 14,
-                        color: Color(0xFF2563EB)),
-                    const SizedBox(width: 4),
-                    Text(
-                        '₹${wallet.balance.balance.toStringAsFixed(0)}',
-                        style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF102A56))),
-                  ]),
-                ),
-              ),
               Stack(children: [
                 IconButton(
                   icon: const Icon(Icons.notifications_outlined,
@@ -968,7 +939,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ('🛒', 'Groceries', Color(0xFFFDF0F6)),
       ('🍳', 'Cooking', Color(0xFFFFF8E1)),
       ('👕', 'Laundry', Color(0xFFEAF2FF)),
-      ('🏠', 'Household', Color(0xFFFFF2ED)),
+      ('🌱', 'Gardening', Color(0xFFEAF8EF)),
       ('🛍️', 'Shopping', Color(0xFFEAF8EF)),
       ('⚡', 'Electrician', Color(0xFFFEFCE8)),
     ];
@@ -2402,9 +2373,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        task.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        Task.unescapeHtml(task.title),
                         style: const TextStyle(
                           fontSize: 14.5,
                           fontWeight: FontWeight.w700,

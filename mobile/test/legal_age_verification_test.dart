@@ -76,7 +76,7 @@ void main() {
 
       expect(find.textContaining('18+'), findsWidgets);
       expect(find.textContaining('Child and Adolescent Labour'), findsWidgets);
-      expect(find.textContaining('November 12, 2026'), findsWidgets);
+      expect(find.textContaining(kLegalEffectiveDate), findsWidgets);
       expect(find.textContaining('Verify & Pay Now'), findsWidgets);
       expect(find.textContaining('Flat ₹12'), findsWidgets);
       expect(find.textContaining('12%'), findsWidgets);
@@ -98,7 +98,7 @@ void main() {
       expect(find.textContaining('18+'), findsWidgets);
       expect(find.textContaining('Aadhaar'), findsWidgets);
       expect(find.textContaining('IFSC'), findsWidgets);
-      expect(find.textContaining('November 12, 2026'), findsWidgets);
+      expect(find.textContaining(kLegalEffectiveDate), findsWidgets);
 
       expect(find.textContaining('under 16'), findsNothing);
       expect(find.textContaining('16+ age'), findsNothing);
@@ -114,7 +114,10 @@ void main() {
           child: const MaterialApp(home: LoginScreen()),
         ),
       );
-      expect(find.textContaining('18+ Adults Only'), findsOneWidget);
+      expect(
+        find.textContaining(RegExp(r'18\+ Adults Only', caseSensitive: false)),
+        findsOneWidget,
+      );
       expect(find.text('Terms & Conditions'), findsOneWidget);
       expect(find.text('Privacy Policy'), findsOneWidget);
 
@@ -124,7 +127,10 @@ void main() {
           child: const MaterialApp(home: RegisterScreen()),
         ),
       );
-      expect(find.textContaining('18+ Adults Only'), findsOneWidget);
+      expect(
+        find.textContaining(RegExp(r'18\+ Adults Only', caseSensitive: false)),
+        findsOneWidget,
+      );
 
       // Expand email form to verify 18+ DOB label and checkboxes
       await tester.tap(find.text('Register with email instead'));

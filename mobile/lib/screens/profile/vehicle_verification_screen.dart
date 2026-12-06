@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/document_camera_screen.dart';
 import '../../widgets/verification_cooldown_banner.dart';
 
 /// List of skills requiring vehicle verification (Driving License & Vehicle RC)
@@ -89,6 +90,11 @@ class _VehicleVerificationScreenState extends State<VehicleVerificationScreen> {
     _dlNumberCtrl = TextEditingController();
     _rcNumberCtrl = TextEditingController();
     _notesCtrl = TextEditingController();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        context.read<AuthProvider>().refreshUser();
+      }
+    });
   }
 
   @override
@@ -169,14 +175,26 @@ class _VehicleVerificationScreenState extends State<VehicleVerificationScreen> {
     required ImageSource source,
   }) async {
     try {
-      final picker = ImagePicker();
-      final picked = await picker.pickImage(
-        source: source,
-        imageQuality: 85,
-      );
-      if (picked == null) return;
+      final docLabel = isDrivingLicense ? 'Driving License' : 'Vehicle RC';
+      String? chosenPath;
+      if (source == ImageSource.camera) {
+        chosenPath = await DocumentCameraScreen.capture(
+          context,
+          documentTitle: docLabel,
+        );
+      } else {
+        final picker = ImagePicker();
+        final picked = await picker.pickImage(
+          source: source,
+          imageQuality: 85,
+        );
+        if (picked != null) {
+          chosenPath = await cropDocumentToCardRatio(picked.path);
+        }
+      }
+      if (chosenPath == null) return;
 
-      final path = picked.path.toLowerCase();
+      final path = chosenPath.toLowerCase();
       final isPngOrJpeg = path.endsWith('.png') ||
           path.endsWith('.jpg') ||
           path.endsWith('.jpeg');
@@ -192,7 +210,7 @@ class _VehicleVerificationScreenState extends State<VehicleVerificationScreen> {
         return;
       }
 
-      final bytes = await picked.length();
+      final bytes = await File(chosenPath).length();
       if (bytes > _maxFileSizeBytes) {
         final sizeMb = (bytes / (1024 * 1024)).toStringAsFixed(2);
         if (!mounted) return;
@@ -207,12 +225,13 @@ class _VehicleVerificationScreenState extends State<VehicleVerificationScreen> {
         return;
       }
 
+      if (!mounted) return;
       setState(() {
         if (isDrivingLicense) {
-          _dlImagePath = picked.path;
+          _dlImagePath = chosenPath;
           _dlImageSize = bytes;
         } else {
-          _rcImagePath = picked.path;
+          _rcImagePath = chosenPath;
           _rcImageSize = bytes;
         }
       });

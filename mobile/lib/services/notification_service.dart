@@ -277,6 +277,39 @@ Future<void> _bgMessageHandler(RemoteMessage message) async {
       importance = Importance.max;
       break;
 
+    // ── Vehicle & sensitive skill verification updates ───────────────────────
+    case 'vehicle_verification_approved':
+      title = data['title'] ?? 'Vehicle Verification Approved! 🚗';
+      body = data['body'] ??
+          'Your vehicle verification has been approved! Vehicle skills are now active on your profile.';
+      channelId = 'workmate4u_main';
+      importance = Importance.max;
+      break;
+
+    case 'vehicle_verification_rejected':
+      title = data['title'] ?? 'Vehicle Verification Rejected 🚗';
+      body = data['body'] ??
+          'Your vehicle verification request was not approved.';
+      channelId = 'workmate4u_main';
+      importance = Importance.max;
+      break;
+
+    case 'physical_onboarding_approved':
+      title = data['title'] ?? 'Skills Verification Approved! 🛡️';
+      body = data['body'] ??
+          'Your onboarding verification has been approved! Your sensitive skills are now active.';
+      channelId = 'workmate4u_main';
+      importance = Importance.max;
+      break;
+
+    case 'physical_onboarding_rejected':
+      title = data['title'] ?? 'Onboarding Verification Rejected 🛡️';
+      body = data['body'] ??
+          'Your onboarding verification request was not approved.';
+      channelId = 'workmate4u_main';
+      importance = Importance.max;
+      break;
+
     // ── Wallet / withdrawal ────────────────────────────────────────────────
     case 'wallet_topup':
     case 'wallet_credited':
@@ -476,6 +509,52 @@ class NotificationService {
   static final StreamController<Map<String, dynamic>> onTaskCancelled =
       StreamController.broadcast();
 
+  // Broadcast stream for foreground matched task offer popups (10s timer + alarm).
+  static final StreamController<Map<String, dynamic>> onTaskOffer =
+      StreamController.broadcast();
+
+  // Broadcast stream when a broadcasted task is accepted by another helper.
+  static final StreamController<Map<String, dynamic>> onTaskTaken =
+      StreamController.broadcast();
+
+  // Broadcast stream when task budget/details are updated via FCM.
+  static final StreamController<Map<String, dynamic>> onTaskUpdated =
+      StreamController.broadcast();
+
+  // Broadcast stream when a time slot reminder FCM arrives.
+  static final StreamController<Map<String, dynamic>> onTimeSlotReminder =
+      StreamController.broadcast();
+
+  // Broadcast stream when vehicle or physical verification status updates via FCM.
+  static final StreamController<Map<String, dynamic>> onVerificationUpdated =
+      StreamController.broadcast();
+
+  static const Set<String> _vehicleVerificationTypes = {
+    'vehicle_verification_approved',
+    'vehicle_verification_rejected',
+  };
+
+  static const Set<String> _physicalVerificationTypes = {
+    'physical_onboarding_approved',
+    'physical_onboarding_rejected',
+  };
+
+  static bool isVerificationNotification(String type) =>
+      _vehicleVerificationTypes.contains(type) ||
+      _physicalVerificationTypes.contains(type);
+
+  /// Resolves the GoRouter destination path for verification notifications,
+  /// returning null if [type] is not a verification notification.
+  static String? resolveVerificationRoute(String type) {
+    if (_vehicleVerificationTypes.contains(type)) {
+      return '/vehicle-verification';
+    }
+    if (_physicalVerificationTypes.contains(type)) {
+      return '/physical-onboarding';
+    }
+    return null;
+  }
+
   /// Holds the data from getInitialMessage() / getNotificationAppLaunchDetails()
   /// so it can be consumed AFTER the app widget has subscribed to [onNotificationTap].
   /// Using a static store prevents the race-condition where the initial message is
@@ -583,6 +662,20 @@ class NotificationService {
       debugPrint('[FCM] Foreground message: type=${message.data['type']} hasNotif=${message.notification != null}');
       final notification = message.notification;
       final type = message.data['type']?.toString() ?? '';
+
+      final String? msgTaskIdEarly = message.data['task_id']?.toString()
+          ?? message.data['taskId']?.toString();
+
+      // Always relay task_taken so any open 10s popup shows "You missed task".
+      if (type == 'task_taken') {
+        if ((msgTaskIdEarly ?? '').isNotEmpty) {
+          onTaskTaken.add({
+            ...message.data,
+            'task_id': msgTaskIdEarly,
+          });
+        }
+        return;
+      }
 
       if (_isHelperTaskNotification(type)) {
         final mode = StorageService.getString('profile_mode') ?? 'poster';
@@ -741,10 +834,37 @@ class NotificationService {
               msgTitle ??= 'Task Cancelled ✅';
               msgBody ??= 'Your task has been cancelled and removed.';
               break;
+            case 'task_updated':
+              msgTitle ??= 'Task Updated 🔔';
+              msgBody ??= 'A task offer or detail has been updated.';
+              break;
+            case 'time_slot_reminder':
+              msgTitle ??= 'Time Slot Reminder ⏰';
+              msgBody ??= 'Your scheduled home service time slot is starting soon.';
+              break;
             case 'wallet_topup':
             case 'wallet_credited':
               msgTitle ??= 'Wallet Topped Up! 💰';
               msgBody ??= 'Your wallet has been credited.';
+              break;
+            case 'vehicle_verification_approved':
+              msgTitle ??= 'Vehicle Verification Approved! 🚗';
+              msgBody ??=
+                  'Your vehicle verification has been approved! Vehicle skills are now active on your profile.';
+              break;
+            case 'vehicle_verification_rejected':
+              msgTitle ??= 'Vehicle Verification Rejected 🚗';
+              msgBody ??= 'Your vehicle verification request was not approved.';
+              break;
+            case 'physical_onboarding_approved':
+              msgTitle ??= 'Skills Verification Approved! 🛡️';
+              msgBody ??=
+                  'Your onboarding verification has been approved! Your sensitive skills are now active.';
+              break;
+            case 'physical_onboarding_rejected':
+              msgTitle ??= 'Onboarding Verification Rejected 🛡️';
+              msgBody ??=
+                  'Your onboarding verification request was not approved.';
               break;
             default:
               break;
@@ -801,6 +921,42 @@ class NotificationService {
           'task_id': taskId,
           'title': notification?.title ?? message.data['title'] ?? 'Poster Cancelled Task',
           'body': notification?.body ?? message.data['body'] ?? 'The task poster has cancelled this task.',
+        });
+      }
+
+      // Relay matched/nearby task alerts to the 10s top-drop offer popup queue.
+      if (isMatch && (msgTaskId ?? '').isNotEmpty) {
+        onTaskOffer.add({
+          ...message.data,
+          'type': type,
+          'task_id': msgTaskId,
+          'title': message.data['title'] ?? notification?.title ?? '',
+          'body': message.data['body'] ?? notification?.body ?? '',
+        });
+      }
+
+      if (type == 'task_updated' && (msgTaskId ?? '').isNotEmpty) {
+        onTaskUpdated.add({
+          ...message.data,
+          'task_id': msgTaskId,
+          'title': notification?.title ?? message.data['title'] ?? 'Task Updated',
+          'body': notification?.body ?? message.data['body'] ?? '',
+        });
+      }
+
+      if (type == 'time_slot_reminder') {
+        onTimeSlotReminder.add({
+          ...message.data,
+          'task_id': msgTaskId ?? '',
+          'title': notification?.title ?? message.data['title'] ?? 'Time Slot Reminder',
+          'body': notification?.body ?? message.data['body'] ?? '',
+        });
+      }
+
+      if (isVerificationNotification(type)) {
+        onVerificationUpdated.add({
+          ...message.data,
+          'type': type,
         });
       }
 
@@ -885,6 +1041,22 @@ class NotificationService {
       title: 'Task Expired ⏰',
       body: '"$taskTitle" has expired and been removed from the board.',
       notificationType: 'task_expired',
+    );
+  }
+
+  /// Shows an immediate local notification for an upcoming time-slot reminder
+  /// or task update triggered locally in-app.
+  static Future<void> showReminderNotification({
+    required String title,
+    required String body,
+    required String taskId,
+    String type = 'time_slot_reminder',
+  }) async {
+    await _showLocalNotification(
+      title: title,
+      body: body,
+      taskId: taskId,
+      notificationType: type,
     );
   }
 

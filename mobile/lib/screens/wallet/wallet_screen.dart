@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
+import '../../core/app_config.dart';
 import '../../providers/wallet_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../models/wallet.dart';
@@ -11,7 +12,8 @@ import '../../services/storage_service.dart';
 import '../../theme/app_theme.dart';
 
 class WalletScreen extends StatefulWidget {
-  const WalletScreen({super.key});
+  final String? initialRole;
+  const WalletScreen({super.key, this.initialRole});
 
   @override
   State<WalletScreen> createState() => _WalletScreenState();
@@ -21,6 +23,7 @@ class _WalletScreenState extends State<WalletScreen> {
   static const String _savedPaymentDetailsKey = 'taskearn_payment_details';
   late Razorpay _razorpay;
   bool _initialLoadComplete = false;
+  late String _selectedRole;
 
   void _openWalletPage(Widget page) {
     Navigator.push(
@@ -32,12 +35,18 @@ class _WalletScreenState extends State<WalletScreen> {
   @override
   void initState() {
     super.initState();
+    final defaultRole = AppConfig.isPartnerApp ? 'partner' : 'poster';
+    final requested = (widget.initialRole ?? '').trim().toLowerCase();
+    _selectedRole = (AppConfig.isPartnerApp &&
+            (requested == 'partner' || requested == 'store' || requested == 'poster'))
+        ? requested
+        : defaultRole;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final w = context.read<WalletProvider>();
       Future.wait([
-        w.fetchWallet(),
-        w.fetchTransactions(),
+        w.fetchWallet(role: _selectedRole),
+        w.fetchTransactions(role: _selectedRole),
         w.fetchWithdrawals(),
       ]).whenComplete(() {
         if (!mounted) return;
@@ -626,7 +635,7 @@ class _WalletScreenState extends State<WalletScreen> {
   Widget build(BuildContext context) {
     final sw = MediaQuery.of(context).size.width;
     return Scaffold(
-      backgroundColor: const Color(0xFFF1F5F9),
+      backgroundColor: const Color(0xFFF8FAFC),
       body: Consumer<WalletProvider>(
         builder: (_, wallet, __) {
           if (!_initialLoadComplete) {
@@ -721,9 +730,57 @@ class _WalletScreenState extends State<WalletScreen> {
                                     ],
                                   ),
                                   const SizedBox(height: 14),
-                                  const Text('Available Balance',
-                                      style: TextStyle(
-                                          color: Colors.white70, fontSize: 13)),
+                                  if (AppConfig.isPartnerApp) ...[
+                                    SingleChildScrollView(
+                                      scrollDirection: Axis.horizontal,
+                                      child: Row(
+                                        children: [
+                                          for (final entry in [
+                                            ('partner', 'Partner'),
+                                            ('store', 'Store'),
+                                            ('poster', 'Main (Poster)'),
+                                          ])
+                                            Padding(
+                                              padding: const EdgeInsets.only(right: 8),
+                                              child: ChoiceChip(
+                                                label: Text(
+                                                  '${entry.$2} · ₹${(wallet.linkedWallets[entry.$1] ?? 0).toStringAsFixed(0)}',
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: _selectedRole == entry.$1
+                                                        ? const Color(0xFF0B1630)
+                                                        : Colors.white,
+                                                  ),
+                                                ),
+                                                selected: _selectedRole == entry.$1,
+                                                selectedColor: Colors.white,
+                                                backgroundColor:
+                                                    Colors.white.withValues(alpha: 0.14),
+                                                side: BorderSide(
+                                                  color: Colors.white.withValues(alpha: 0.25),
+                                                ),
+                                                onSelected: (_) {
+                                                  setState(() => _selectedRole = entry.$1);
+                                                  wallet.fetchWallet(role: _selectedRole);
+                                                  wallet.fetchTransactions(role: _selectedRole);
+                                                },
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(height: 10),
+                                  ],
+                                  Text(
+                                    _selectedRole == 'store'
+                                        ? 'Store Wallet Balance'
+                                        : _selectedRole == 'poster' && AppConfig.isPartnerApp
+                                            ? 'Main (Poster) Balance'
+                                            : 'Available Balance',
+                                    style: const TextStyle(
+                                        color: Colors.white70, fontSize: 13),
+                                  ),
                                   const SizedBox(height: 4),
                                   FittedBox(
                                     fit: BoxFit.scaleDown,
@@ -737,6 +794,68 @@ class _WalletScreenState extends State<WalletScreen> {
                                           letterSpacing: -1),
                                     ),
                                   ),
+                                  if (AppConfig.isPartnerApp &&
+                                      _selectedRole != 'poster' &&
+                                      (wallet.linkedWallets['poster'] ?? 0) > 0) ...[
+                                    const SizedBox(height: 10),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 12, vertical: 8),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withValues(alpha: 0.12),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: Colors.white.withValues(alpha: 0.22),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          const Icon(Icons.account_balance_wallet_rounded,
+                                              color: Color(0xFF93C5FD), size: 18),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              'Existing ₹${(wallet.linkedWallets['poster'] ?? 0).toStringAsFixed(2)} in Main (Poster) Wallet',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                          TextButton(
+                                            style: TextButton.styleFrom(
+                                              foregroundColor: const Color(0xFF93C5FD),
+                                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                                              minimumSize: Size.zero,
+                                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                            ),
+                                            onPressed: wallet.isLoading
+                                                ? null
+                                                : () async {
+                                                    final amt = wallet.linkedWallets['poster'] ?? 0;
+                                                    if (amt <= 0) return;
+                                                    final ok = await wallet.transferBetweenWallets(
+                                                      fromRole: 'poster',
+                                                      toRole: _selectedRole,
+                                                      amount: amt,
+                                                    );
+                                                    if (!context.mounted) return;
+                                                    ScaffoldMessenger.of(context).showSnackBar(
+                                                      SnackBar(
+                                                        content: Text(ok
+                                                            ? 'Moved ₹${amt.toStringAsFixed(2)} to ${_selectedRole.toUpperCase()} wallet'
+                                                            : (wallet.error ?? 'Could not move balance')),
+                                                      ),
+                                                    );
+                                                  },
+                                            child: const Text('Move Here',
+                                                style: TextStyle(fontWeight: FontWeight.w700)),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),
@@ -752,6 +871,44 @@ class _WalletScreenState extends State<WalletScreen> {
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
+                              if (wallet.error != null && wallet.error!.isNotEmpty)
+                                Container(
+                                  width: double.infinity,
+                                  margin: const EdgeInsets.only(bottom: 12),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 14, vertical: 10),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFFEF2F2),
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                        color: const Color(0xFFFCA5A5)),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.error_outline_rounded,
+                                          color: Color(0xFFDC2626), size: 20),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          wallet.error!,
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            color: Color(0xFF991B1B),
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                      TextButton(
+                                        onPressed: () {
+                                          wallet.clearError();
+                                          wallet.fetchWallet(role: _selectedRole);
+                                          wallet.fetchTransactions(role: _selectedRole);
+                                        },
+                                        child: const Text('Retry'),
+                                      ),
+                                    ],
+                                  ),
+                                ),
                               // ── White action buttons card ─────────────────────
                               Container(
                                 width: double.infinity,
@@ -1314,7 +1471,7 @@ class _TransactionsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF1F5F9),
+      backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
         title: const Text('Transaction History'),
         backgroundColor: Colors.white,
@@ -1340,7 +1497,7 @@ class _WithdrawalsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF1F5F9),
+      backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
         title: const Text('Withdrawal Requests'),
         backgroundColor: Colors.white,
@@ -1366,7 +1523,7 @@ class _EarningsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF1F5F9),
+      backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
         title: const Text('My Earnings'),
         backgroundColor: Colors.white,
@@ -1393,7 +1550,7 @@ class _SpentPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF1F5F9),
+      backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
         title: const Text('Spent'),
         backgroundColor: Colors.white,
@@ -1419,7 +1576,7 @@ class _HistoryPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF1F5F9),
+      backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
         title: const Text('Wallet History'),
         backgroundColor: Colors.white,

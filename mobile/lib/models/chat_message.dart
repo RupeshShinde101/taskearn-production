@@ -1,4 +1,5 @@
 import '../services/chat_encryption_service.dart';
+import 'task.dart';
 
 class ChatMessage {
   final String id;
@@ -37,9 +38,9 @@ class ChatMessage {
       id: json['id']?.toString() ?? '',
       taskId: tId,
       senderId: (json['sender_id'] ?? json['user_id'] ?? json['userId'])?.toString() ?? '',
-      senderName: json['sender_name'] ?? json['user_name'] ?? json['userName'] ?? 'User',
+      senderName: Task.unescapeHtml((json['sender_name'] ?? json['user_name'] ?? json['userName'] ?? 'User').toString()),
       senderAvatar: json['sender_avatar'],
-      content: decryptedContent,
+      content: Task.unescapeHtml(decryptedContent),
       imageUrl: json['image_url'],
       isRead: json['is_read'] ?? false,
       sentAt: json['sent_at'] != null

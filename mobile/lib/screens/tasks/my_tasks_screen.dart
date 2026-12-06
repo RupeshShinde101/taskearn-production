@@ -3,9 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/app_config.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
 import '../../providers/wallet_provider.dart';
+import '../../models/home_service_option.dart';
 import '../../models/task.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/task_card.dart';
@@ -33,21 +35,21 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isHelper = context.watch<AuthProvider>().isHelperMode;
+    final isPartner = AppConfig.isPartnerApp;
 
     return DefaultTabController(
-      key: ValueKey(isHelper),
+      key: ValueKey(isPartner),
       length: 2,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('My Tasks'),
+          title: Text(isPartner ? 'My Partner Jobs' : 'My Tasks'),
           bottom: TabBar(
             labelColor: AppColors.primary,
             unselectedLabelColor: AppColors.gray,
             indicatorColor: AppColors.primary,
             tabs: [
-              if (!isHelper) const Tab(text: 'Posted'),
-              if (isHelper) const Tab(text: 'Accepted'),
+              if (!isPartner) const Tab(text: 'Posted'),
+              if (isPartner) const Tab(text: 'Accepted'),
               const Tab(text: 'Completed'),
             ],
           ),
@@ -73,12 +75,12 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
                 children: [
                   TabBarView(
                     children: [
-                      if (!isHelper)
+                      if (!isPartner)
                         _PostedTaskList(tasks: tasks.myPostedTasks),
-                      if (isHelper)
+                      if (isPartner)
                         _TaskList(
                           tasks: tasks.myAcceptedTasks,
-                          emptyMsg: 'No accepted tasks',
+                          emptyMsg: 'No accepted jobs',
                           onTap: (t) => context.push('/task-in-progress/${t.id}'),
                         ),
                       _CompletedTaskList(
@@ -170,7 +172,19 @@ class _PostedTaskList extends StatelessWidget {
           final canEdit = !hasHelper &&
               (t.status == 'posted' || t.status == 'open' || t.status == 'active');
 
+          final isEven = i.isEven;
+          final cardBg =
+              isEven ? const Color(0xFFEEF2FF) : const Color(0xFFFEF7EE);
+          final cardBorder =
+              isEven ? const Color(0xFFC7D2FE) : const Color(0xFFFDE2C4);
+
           return Card(
+            color: cardBg,
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(color: cardBorder, width: 1.2),
+            ),
             margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
             child: InkWell(
               onTap: () => hasHelper
@@ -213,17 +227,52 @@ class _PostedTaskList extends StatelessWidget {
                             ],
                           ),
                         ),
-                        Text('₹${t.budget.toStringAsFixed(0)}',
-                            style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 16,
-                                color: AppColors.success)),
                       ],
                     ),
 
-                    // ── Status badge ────────────────────────────────────
+                    // ── Status badge + Time Slot badge ───────────────────
                     const SizedBox(height: 8),
-                    _StatusBadge(status: t.status, needsVerify: needsVerify),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        _StatusBadge(status: t.status, needsVerify: needsVerify),
+                        if (HomeBookingDetails.tryParse(t.description, t.category)
+                                case final booking?
+                            when !booking.isWeightBased &&
+                                booking.timeRange.trim().isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 9, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEF7EE),
+                              borderRadius: BorderRadius.circular(8),
+                              border:
+                                  Border.all(color: const Color(0xFFFED7AA)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.schedule_rounded,
+                                  size: 13,
+                                  color: Color(0xFFEA580C),
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  booking.timeRange.trim(),
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF9A3412),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
 
                     // ── Helper info (shown when task is accepted) ───────
                     if (hasHelper) ...[
@@ -1203,12 +1252,20 @@ class _TaskList extends StatelessWidget {
     return RefreshIndicator(
       onRefresh: () => context.read<TaskProvider>().fetchMyTasks(),
       child: ListView.builder(
-        padding: EdgeInsets.only(
-            bottom: MediaQuery.of(context).viewPadding.bottom + 80),
+        padding: EdgeInsets.fromLTRB(
+            16, 10, 16, MediaQuery.of(context).viewPadding.bottom + 80),
         itemCount: tasks.length,
         itemBuilder: (_, i) {
           final t = tasks[i];
-          return TaskCard(task: t, onTap: () => onTap(t));
+          final isEven = i.isEven;
+          return TaskCard(
+            task: t,
+            cardColor:
+                isEven ? const Color(0xFFEEF2FF) : const Color(0xFFFEF7EE),
+            borderColor:
+                isEven ? const Color(0xFFC7D2FE) : const Color(0xFFFDE2C4),
+            onTap: () => onTap(t),
+          );
         },
       ),
     );

@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/services/partner_api_service.dart';
 import '../../models/grocery_item.dart';
 import '../../models/task.dart';
 import '../../providers/task_provider.dart';
@@ -78,7 +79,7 @@ class _PosterTaskInProgressScreenState
   String get _resolvedHelperName {
     if (!_isPlaceholderName(_helperName)) return _helperName!.trim();
     if (!_isPlaceholderName(_task?.helperName)) return _task!.helperName!.trim();
-    return 'Assigned Helper';
+    return 'Assigned Partner';
   }
 
   String? get _resolvedHelperPhone {
@@ -722,6 +723,32 @@ class _PosterTaskInProgressScreenState
   Future<void> _verifyAndPay() async {
     final t = _task;
     if (t == null || _paying) return;
+
+    // Prepaid store delivery escrow: release held delivery fee (88% Partner / 12% fee)
+    if (t.isPrepaid || t.orderType == 'store_delivery') {
+      setState(() => _paying = true);
+      try {
+        await PartnerApiService.confirmOrderReceived(int.parse(t.id));
+        if (!mounted) return;
+        setState(() => _paying = false);
+        context.read<TaskProvider>().fetchMyTasks();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Order confirmed received! Escrow released to Delivery Partner.'),
+            backgroundColor: AppColors.success,
+          ),
+        );
+        context.go('/home');
+      } catch (e) {
+        if (!mounted) return;
+        setState(() => _paying = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+        );
+      }
+      return;
+    }
+
     setState(() => _paying = true);
     final wallet = context.read<WalletProvider>();
     await wallet.fetchWallet();
@@ -991,9 +1018,11 @@ class _PosterTaskInProgressScreenState
                         ),
                       )
                     : const Icon(Icons.verified_user_rounded, size: 19),
-                label: const Text(
-                  'Verify & Release Payment',
-                  style: TextStyle(
+                label: Text(
+                  (task.isPrepaid || task.orderType == 'store_delivery')
+                      ? 'Confirm Received & Release Payout'
+                      : 'Verify & Release Payment',
+                  style: const TextStyle(
                     fontWeight: FontWeight.w700,
                     fontSize: 14.5,
                   ),
@@ -1008,6 +1037,35 @@ class _PosterTaskInProgressScreenState
                 ),
               ),
             ),
+            if (task.isPrepaid || task.orderType == 'store_delivery') ...[
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.report_problem_outlined, size: 18),
+                  label: const Text('Report Issue (Pause 24h Auto-Release)'),
+                  onPressed: () async {
+                    try {
+                      await PartnerApiService.disputeOrderEscrow(
+                        int.parse(task.id),
+                        'Poster reported delivery issue',
+                      );
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('24h auto-release paused. Support will review.'),
+                        ),
+                      );
+                    } catch (e) {
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+                      );
+                    }
+                  },
+                ),
+              ),
+            ],
           ],
         ),
       );
@@ -1288,7 +1346,7 @@ class _PosterTaskInProgressScreenState
   Widget build(BuildContext context) {
     if (_loading) {
       return const Scaffold(
-        backgroundColor: Color(0xFFF4F6FA),
+        backgroundColor: Color(0xFFF8FAFC),
         body: Center(child: CircularProgressIndicator()),
       );
     }
@@ -1315,7 +1373,7 @@ class _PosterTaskInProgressScreenState
     final helperRating = _resolvedHelperRating;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF4F6FA),
+      backgroundColor: const Color(0xFFF8FAFC),
       body: RefreshIndicator(
         onRefresh: _loadAll,
         child: SingleChildScrollView(

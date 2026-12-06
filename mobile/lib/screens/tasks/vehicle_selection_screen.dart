@@ -485,9 +485,9 @@ class _VehicleSelectionScreenState extends State<VehicleSelectionScreen> {
                         ),
                       )
                     else
-                      Text(
-                        vehicle.category == 'moving' ? 'Base + dist' : 'Fare',
-                        style: const TextStyle(
+                      const Text(
+                        'Estimated Fare',
+                        style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w500,
                           color: Color(0xFF94A3B8),

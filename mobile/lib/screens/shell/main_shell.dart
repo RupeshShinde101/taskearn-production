@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:provider/provider.dart';
-import '../../providers/auth_provider.dart';
-import '../../widgets/profile_mode_switch_dialog.dart';
+import '../../core/app_config.dart';
 import '../../navigation/app_back_button_dispatcher.dart';
 
 class MainShell extends StatefulWidget {
@@ -14,19 +12,15 @@ class MainShell extends StatefulWidget {
 }
 
 class _MainShellState extends State<MainShell> with TickerProviderStateMixin {
-  static const _tabs = [
-    '/home',
-    '/browse',
-    '/my-tasks',
-    '/profile',
-  ];
-
+  static List<String> get _tabs => AppConfig.isPartnerApp
+      ? const ['/home', '/browse', '/my-tasks', '/profile']
+      : const ['/home', '/partner-stores', '/my-tasks', '/profile'];
   void _onTap(int index) {
     context.go(_tabs[index]);
   }
 
   int _indexForPath(String location) {
-    if (location.startsWith('/browse')) return 1;
+    if (location.startsWith('/browse') || location.startsWith('/partner-stores')) return 1;
     if (location.startsWith('/my-tasks')) return 2;
     if (location.startsWith('/profile')) return 3;
     return 0;
@@ -50,19 +44,10 @@ class _MainShellState extends State<MainShell> with TickerProviderStateMixin {
           selectedIndex: idx,
           onTabTap: _onTap,
           onPostTap: () async {
-            final auth = context.read<AuthProvider>();
-            if (!auth.isPosterMode) {
-              final switched = await showProfileModeSwitchDialog(
-                context,
-                targetMode: 'poster',
-                title: 'Switch to Poster Profile',
-                message:
-                    'Posting tasks requires a Poster profile. Would you like to switch to Poster mode to post this task?',
-                actionLabel: 'Switch to Poster & Continue',
-              );
-              if (switched != true) return;
-            }
-            if (context.mounted) {
+            if (!context.mounted) return;
+            if (AppConfig.isPartnerApp) {
+              context.push('/store-hub');
+            } else {
               context.push('/post-task');
             }
           },
@@ -85,12 +70,19 @@ class _FloatingNavBar extends StatelessWidget {
     required this.onPostTap,
   });
 
-  static const _tabs = [
-    (Icons.home_rounded,       'Home'),
-    (Icons.explore_rounded,    'Search'),
-    (Icons.checklist_rounded,  'Tasks'),
-    (Icons.person_rounded,     'Profile'),
-  ];
+  static List<(IconData, String)> get _tabs => AppConfig.isPartnerApp
+      ? const [
+          (Icons.home_rounded, 'Home'),
+          (Icons.explore_rounded, 'Feed'),
+          (Icons.checklist_rounded, 'Jobs'),
+          (Icons.person_rounded, 'Profile'),
+        ]
+      : const [
+          (Icons.home_rounded, 'Home'),
+          (Icons.storefront_rounded, 'Stores'),
+          (Icons.checklist_rounded, 'Tasks'),
+          (Icons.person_rounded, 'Profile'),
+        ];
 
   // ── Geometry (dp) ──────────────────────────────────────────────────────────
   static const _barH   = 70.0;

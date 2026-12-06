@@ -96,7 +96,7 @@ class _AuthSuccessScreenState extends State<AuthSuccessScreen>
     final auth = context.watch<AuthProvider>();
     final firstName = auth.user?.name.trim().split(' ').first ?? '';
     return Scaffold(
-      backgroundColor: const Color(0xFFF0F5FF),
+      backgroundColor: const Color(0xFFF8FAFC),
       body: FadeTransition(
         opacity: _fade,
         child: Center(

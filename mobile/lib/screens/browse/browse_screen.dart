@@ -60,10 +60,9 @@ class BrowseCategoryConfig {
     ),
     BrowseCategoryConfig(
       label: 'Home',
-      subtitle: 'Painting, cleaning, home help',
+      subtitle: 'Cleaning, cooking, laundry & care',
       categoryIds: [
         'cleaning',
-        'household',
         'cooking',
         'laundry',
         'gardening',
@@ -78,7 +77,7 @@ class BrowseCategoryConfig {
     ),
     BrowseCategoryConfig(
       label: 'Grocery & Shopping',
-      subtitle: 'Purchase, pickup, daily errands',
+      subtitle: 'Groceries & shopping delivery',
       categoryIds: [
         'shopping',
         'groceries',
@@ -634,7 +633,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(22),
         border: Border.all(
-          color: const Color(0xFFF1F5F9),
+          color: const Color(0xFFE2E8F0),
           width: 1.2,
         ),
         boxShadow: [
@@ -867,7 +866,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: const Color(0xFFF1F5F9), width: 1.2),
+            border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
             boxShadow: [
               BoxShadow(
                 color: const Color(0xFF0F172A).withValues(alpha: 0.035),
@@ -1067,11 +1066,22 @@ class _BrowseScreenState extends State<BrowseScreen> {
                       MediaQuery.of(context).viewPadding.bottom + 85,
                     ),
                     itemCount: effectiveTasks.length,
-                    itemBuilder: (_, i) => TaskCard(
-                      task: effectiveTasks[i],
-                      onTap: () =>
-                          context.push('/task/${effectiveTasks[i].id}'),
-                    ),
+                    itemBuilder: (_, i) {
+                      final isEven = i.isEven;
+                      return TaskCard(
+                        task: effectiveTasks[i],
+                        userLat: _userLat,
+                        userLng: _userLng,
+                        cardColor: isEven
+                            ? const Color(0xFFEEF2FF)
+                            : const Color(0xFFFEF7EE),
+                        borderColor: isEven
+                            ? const Color(0xFFC7D2FE)
+                            : const Color(0xFFFDE2C4),
+                        onTap: () =>
+                            context.push('/task/${effectiveTasks[i].id}'),
+                      );
+                    },
                   ),
           ),
         ),

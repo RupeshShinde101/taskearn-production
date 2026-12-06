@@ -12,6 +12,7 @@ import '../../models/task.dart';
 import '../../models/grocery_item.dart';
 import 'grocery_item_picker_screen.dart';
 import 'package:geolocator/geolocator.dart';
+import '../../services/delivery_acceptance_monitor.dart';
 import '../../services/location_service.dart';
 import '../../services/storage_service.dart';
 import '../../theme/app_theme.dart';
@@ -23,10 +24,14 @@ import '../../widgets/profile_mode_switch_dialog.dart';
 import '../../widgets/task_price_breakdown_card.dart';
 import '../../widgets/task_posted_success_dialog.dart';
 import '../../widgets/vehicle_task_posting_dialog.dart';
+import '../../widgets/wallet_balance_guard.dart';
+import '../../utils/task_validation.dart';
 import 'delivery_location_sheet.dart';
 import 'category_location_sheet.dart';
 import 'category_price_breakdown_screen.dart';
 import 'grocery_task_details_screen.dart';
+import 'grocery_shopping_location_screen.dart';
+import 'repair_location_screen.dart';
 
 class PostTaskScreen extends StatefulWidget {
   final String? initialCategory;
@@ -54,19 +59,43 @@ class PostTaskScreen extends StatefulWidget {
 
 class _PostTaskScreenState extends State<PostTaskScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _titleCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
   final _budgetCtrl = TextEditingController();
   final _budgetFieldKey = GlobalKey<FormFieldState<String>>();
 
   // FocusNodes so we can jump cursor to the first invalid field
-  final _titleFocus   = FocusNode();
   final _descFocus    = FocusNode();
   final _budgetFocus  = FocusNode();
   final _pickupFocus  = FocusNode();
   final _dropFocus    = FocusNode();
   final _addressFocus = FocusNode();
   final _addressCtrl = TextEditingController();
+
+  String _buildAutoTaskTitle() {
+    final label = TaskCategory.labelFor(_selectedCategory);
+    if (Task.isRepairCategory(_selectedCategory)) {
+      return Task.repairVisitTitle(_selectedCategory);
+    }
+    if ((_selectedCategory == 'groceries' || _selectedCategory == 'grocery') &&
+        (_selectedGroceryStoreName ?? '').trim().isNotEmpty) {
+      return '$label from ${_selectedGroceryStoreName!.trim()}';
+    }
+    if (_isDelivery) {
+      final drop = _dropAreaCtrl.text.trim().isNotEmpty
+          ? _dropAreaCtrl.text.trim()
+          : _dropAddrCtrl.text.trim();
+      if (drop.isNotEmpty) {
+        final shortDrop = drop.split(',').first.trim();
+        if (shortDrop.isNotEmpty) return '$label to $shortDrop';
+      }
+      return '$label Task';
+    }
+    final area = _areaCtrl.text.trim();
+    if (area.isNotEmpty) {
+      return '$label in $area';
+    }
+    return '$label Service';
+  }
 
   // Search autocomplete state
   Timer? _pickupDebounce;
@@ -156,7 +185,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     if (!mounted || !_isFreelancer) return;
     final det = Task.suggestFreelancerFromDetails(
       _selectedCategory,
-      title: _titleCtrl.text,
+      title: _buildAutoTaskTitle(),
       description: _descCtrl.text,
     );
     final wasAutoOrEmpty = _budgetCtrl.text.trim().isEmpty ||
@@ -176,40 +205,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         _syncAutoBudget(det.quote.suggestedBudget);
       }
     });
-  }
-
-  double _currentMinBudget() {
-    if (_isDelivery) {
-      if (_calculatedDistanceKm != null) {
-        return Task.calculateDistancePrice(
-          _calculatedDistanceKm!,
-          _selectedCategory,
-          vehicle: _deliveryVehicle,
-        );
-      }
-      return Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle);
-    }
-    if (_isFreelancer) {
-      return _freelancerQuote!.minBudget;
-    }
-    return Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle);
-  }
-
-  String _currentMinBudgetMessage() {
-    if (_isDelivery && _calculatedDistanceKm != null) {
-      final distMin = Task.calculateDistancePrice(
-        _calculatedDistanceKm!,
-        _selectedCategory,
-        vehicle: _deliveryVehicle,
-      );
-      return 'Minimum ₹${distMin.toInt()} for ${_calculatedDistanceKm!.toStringAsFixed(1)} km (${Task.distancePriceDescription(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle)})';
-    }
-    if (_isFreelancer) {
-      final q = _freelancerQuote!;
-      return 'Minimum budget for ${_selectedCategory.replaceAll('_', ' ')} (${q.scopeSummary}) is ₹${q.minBudget.toInt()}';
-    }
-    final catMin = Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle);
-    return 'Minimum budget for ${_selectedCategory.replaceAll('_', ' ')} is ₹${catMin.toInt()}';
   }
 
   String _currentAreaCandidate() {
@@ -313,7 +308,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       _freelancerManualScope = false;
       final det = Task.suggestFreelancerFromDetails(
         categoryId,
-        title: _titleCtrl.text,
+        title: _buildAutoTaskTitle(),
         description: _descCtrl.text,
       );
       _freelancerPricingMode = det.mode;
@@ -793,13 +788,12 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
           footerNote: 'Trusted home helpers • Flexible time slots',
         );
       case 'Grocery & Shopping':
-      case 'Shopping & Errands':
         return (
           bgAsset: 'assets/images/cat_shopping.jpg',
           badgeAsset: 'assets/images/cat_3d_shopping.png',
           c1: const Color(0xFF4338CA),
           c2: const Color(0xFF6366F1),
-          footerNote: 'Fast local errands & deliveries around you',
+          footerNote: 'Fast local grocery & shopping deliveries around you',
         );
       case 'Professional':
         return (
@@ -891,7 +885,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         initialPickupLocation: _pickupLocation,
         initialDropAddress: _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
         initialDropLocation: _dropLocation,
-        initialTitle: _titleCtrl.text.isNotEmpty ? _titleCtrl.text : null,
+        initialTitle: null,
       );
       return;
     }
@@ -1359,12 +1353,19 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       if (_budgetCtrl.text.trim().isNotEmpty) {
         _budgetFieldKey.currentState?.validate();
       }
-
-      // Groceries: Revert CategoryLocationSheet, open Grocery flow directly
-      if (Task.isGroceryCategory(selectedCat.id)) {
-        await Future.delayed(const Duration(milliseconds: 250));
+      if (Task.isRepairCategory(selectedCat.id) ||
+          Task.isHomeServiceCategory(selectedCat.id)) {
+        // Wait for showGeneralDialog exit transition (230ms) to completely finish
+        // before pushing the dedicated Service Location page.
+        await Future.delayed(const Duration(milliseconds: 280));
         if (mounted) {
-          await _openGroceryItemPicker();
+          await _openRepairFlow(selectedCat);
+        }
+        return;
+      } else if (Task.isGroceryOrShoppingCategory(selectedCat.id)) {
+        await Future.delayed(const Duration(milliseconds: 280));
+        if (mounted) {
+          await _openGroceryShoppingFlow(selectedCat);
         }
         return;
       }
@@ -1377,7 +1378,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
           subCategory: selectedCat,
           initialAddress: _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
           initialLocation: _dropLocation ?? _location,
-          initialTitle: _titleCtrl.text.isNotEmpty ? _titleCtrl.text : null,
+          initialTitle: null,
           onLocationConfirmed: (data) {
             setState(() {
               final addr = data['address'] as String? ?? '';
@@ -1440,7 +1441,55 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
           landmark: landmark,
           flat: flat,
           area: area,
-          initialTitle: _titleCtrl.text.isNotEmpty ? _titleCtrl.text : null,
+          initialTitle: null,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openGroceryShoppingFlow(TaskCategory category) async {
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        settings: const RouteSettings(
+          name: GroceryShoppingLocationScreen.routeName,
+        ),
+        builder: (_) => GroceryShoppingLocationScreen(
+          category: category,
+          initialTitle: null,
+          initialDropAddress: _dropAddrCtrl.text.trim().isNotEmpty
+              ? _dropAddrCtrl.text.trim()
+              : null,
+          initialDropLocation: _dropLocation,
+          initialStoreName: _selectedGroceryStoreName,
+          initialPickupAddress: _pickupAddrCtrl.text.trim().isNotEmpty
+              ? _pickupAddrCtrl.text.trim()
+              : null,
+          initialPickupLocation: _pickupLocation,
+          initialDistanceKm: _calculatedDistanceKm,
+          initialItems: _selectedGroceryItems,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openRepairFlow(TaskCategory category) async {
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => RepairLocationScreen(
+          category: category,
+          initialTitle: null,
+          initialAddress: _addressCtrl.text.trim().isNotEmpty
+              ? _addressCtrl.text.trim()
+              : null,
+          initialFlat: _flatNameCtrl.text.trim().isNotEmpty
+              ? _flatNameCtrl.text.trim()
+              : null,
+          initialArea:
+              _areaCtrl.text.trim().isNotEmpty ? _areaCtrl.text.trim() : null,
+          initialLocation: _location,
+          initialLocationLabel: _locationLabel,
         ),
       ),
     );
@@ -1456,7 +1505,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
   void initState() {
     super.initState();
     _savedLocations = StorageService.getSavedLocations();
-    _titleCtrl.addListener(_onFreelancerDetailsChanged);
     _additionalNotesCtrl.addListener(_compileDescriptionFromForm);
     _additionalNotesCtrl.addListener(_onFreelancerDetailsChanged);
     _areaCtrl.addListener(_onLocationAreaChanged);
@@ -1586,7 +1634,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
               initialPickupLocation: _pickupLocation,
               initialDropAddress: _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
               initialDropLocation: _dropLocation,
-              initialTitle: _titleCtrl.text.isNotEmpty ? _titleCtrl.text : null,
+              initialTitle: null,
             );
           } else {
             final parentGroup = (targetGroup == TaskCategoryGroup.freelancerGroup)
@@ -1599,15 +1647,38 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
             );
           }
         }
-      } else if (!shouldOpenPopup &&
-          widget.initialCategory != null &&
-          Task.isGroceryCategory(widget.initialCategory!) &&
+      } else if (widget.initialCategory != null &&
+          (Task.isRepairCategory(widget.initialCategory!) ||
+              Task.isHomeServiceCategory(widget.initialCategory!)) &&
+          mounted) {
+        await Future.delayed(const Duration(milliseconds: 280));
+        if (mounted) {
+          final cat = TaskCategory.all.firstWhere(
+            (c) => c.id == widget.initialCategory!,
+            orElse: () => TaskCategory(
+              id: widget.initialCategory!,
+              label: widget.initialCategory!,
+              icon: '🔧',
+            ),
+          );
+          await _openRepairFlow(cat);
+        }
+      } else if (widget.initialCategory != null &&
+          Task.isGroceryOrShoppingCategory(widget.initialCategory!) &&
           _selectedGroceryItems.isEmpty &&
           (widget.initialGroceryItems == null || widget.initialGroceryItems!.isEmpty) &&
           mounted) {
-        await Future.delayed(const Duration(milliseconds: 350));
-        if (mounted && _selectedGroceryItems.isEmpty) {
-          await _openGroceryItemPicker();
+        await Future.delayed(const Duration(milliseconds: 280));
+        if (mounted) {
+          final cat = TaskCategory.all.firstWhere(
+            (c) => c.id == widget.initialCategory!,
+            orElse: () => TaskCategory(
+              id: widget.initialCategory!,
+              label: widget.initialCategory!,
+              icon: '🛒',
+            ),
+          );
+          await _openGroceryShoppingFlow(cat);
         }
       } else if (_selectedGroceryItems.isNotEmpty) {
         _safeScrollTo(320.0);
@@ -1617,7 +1688,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
 
   @override
   void dispose() {
-    _titleCtrl.removeListener(_onFreelancerDetailsChanged);
     _additionalNotesCtrl.removeListener(_compileDescriptionFromForm);
     _additionalNotesCtrl.removeListener(_onFreelancerDetailsChanged);
     _areaCtrl.removeListener(_onLocationAreaChanged);
@@ -1634,10 +1704,8 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     }
     _additionalNotesCtrl.dispose();
     _additionalNotesFocus.dispose();
-    _titleCtrl.dispose();
     _descCtrl.dispose();
     _budgetCtrl.dispose();
-    _titleFocus.dispose();
     _descFocus.dispose();
     _budgetFocus.dispose();
     _pickupDebounce?.cancel();
@@ -3183,181 +3251,8 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
   }
 
   /// Returns a rejection reason string if content is flagged, or null if OK.
-  // ─── Task title validation: ban gibberish + bad/illegal words ──────────────
-  static String? _validateTaskTitle(String? value) {
-    if (value == null) return 'Min 5 characters';
-    final v = value.trim();
-    if (v.length < 5) return 'Min 5 characters';
-
-    final lower = v.toLowerCase();
-
-    // 1. Bad / illegal / offensive words
-    const badWords = [
-      'fuck', 'shit', 'bitch', 'bastard', 'asshole', 'dick', 'pussy',
-      'cunt', 'whore', 'slut', 'nigger', 'faggot', 'retard', 'sex',
-      'porn', 'nude', 'rape', 'kill', 'murder', 'bomb', 'drug',
-      'cocaine', 'heroin', 'weed', 'ganja', 'terrorist', 'jihad',
-      'chutiya', 'madarchod', 'bhenchod', 'bhosdike', 'randi',
-      'gaandu', 'harami', 'saala', 'kamina', 'kutte',
-    ];
-    for (final word in badWords) {
-      if (lower.contains(word)) {
-        return 'Task name contains inappropriate words. Please use a proper title.';
-      }
-    }
-
-    // 1b. Scam / fraud / crypto / loan keywords — not allowed as task titles
-    const scamWords = [
-      // Cryptocurrency & Bitcoin scams
-      'crypto', 'bitcoin', 'btc', 'usdt', 'ethereum', 'eth',
-      'litecoin', 'dogecoin', 'doge', 'nft', 'binance', 'tether',
-      'xrp', 'bnb', 'shiba', 'solana', 'altcoin', 'defi', 'web3',
-      'blockchain invest', 'coin invest', 'token invest',
-      'rug pull', 'crypto doubler', 'recovery agent',
-      'airdrop claim', 'airdrop', 'pump and dump', 'pump dump',
-      'wallet validation', 'seed phrase', 'mining pool',
-      'crypto recovery', 'bitcoin recovery', 'wallet recovery',
-      // Loans & financial scams
-      'loan', 'earn', 'earning', 'loans', 'instant loan', 'quick loan', 'easy loan',
-      'personal loan', 'business loan', 'money lend', 'lending money',
-      'no credit check', 'guaranteed approval', 'upfront deposit',
-      'payday relief', 'debt erasure', 'pre-approved offer',
-      'processing fee', 'pre approved',
-      // Fraud / scam indicators
-      'fraud', 'scam', 'phishing', 'phishing link', 'ponzi', 'pyramid scheme',
-      'mlm', 'cheat', 'cheating', 'black money', 'money double',
-      'double money', 'invest now', 'guaranteed return', 'guaranteed profit',
-      'guaranteed returns', 'get rich quick', 'easy money', 'fast money',
-      'make money fast', 'earn money fast', 'money mule', 'money transfer fraud',
-      'advance fee', 'lottery win', 'prize money',
-      'spoofed website', 'identity theft', 'impersonation',
-      'social engineering', 'malware attachment', 'credential stuffing',
-      'account takeover', 'unauthorized charge',
-      // High-urgency & manipulation
-      'act immediately', 'account suspended', 'legal action',
-      'arrest warrant', 'irs penalty', 'compromised ssn', 'secure vault',
-      // Cyber scams & hacking
-      'hack', 'hacking', 'hacker', 'ddos', 'ransomware', 'spyware',
-      'keylogger', 'trojan', 'botnet', 'dark web', 'darkweb',
-      'deepweb', 'deep web', 'tor browser', 'exploit kit',
-      'zero day', 'remote access tool', 'rat tool',
-      'sim swap', 'sim swapping', 'vishing', 'smishing',
-      'fake invoice', 'invoice scam', 'business email compromise',
-      'tech support scam', 'remote desktop scam',
-      // Network marketing & MLM
-      'network marketing', 'direct selling', 'downline', 'upline',
-      'referral income', 'passive income scheme', 'matrix plan',
-      'binary plan', 'chain letter', 'referral chain',
-      'join my team', 'work from home scheme', 'be your own boss scheme',
-      'unlimited earning', 'residual income scheme',
-      // Drugs & narcotics
-      'marijuana', 'cannabis', 'hash', 'hashish', 'ganja', 'charas',
-      'smack', 'brown sugar', 'opium', 'afeem', 'meth', 'methamphetamine',
-      'amphetamine', 'ecstasy', 'mdma', 'lsd', 'acid trip',
-      'coke', 'crack cocaine', 'crystal meth', 'ice drug',
-      'tramadol', 'ketamine', 'fentanyl', 'xanax dealer',
-      'weed dealer', 'drug dealer', 'narcotic', 'narcotics',
-      'substance abuse', 'buy weed', 'sell weed', 'buy drugs', 'sell drugs',
-    ];
-    for (final word in scamWords) {
-      if (lower.contains(word)) {
-        return 'Task titles related to crypto, loans, fraud, or financial scams are not allowed.';
-      }
-    }
-
-    // 2. Keyboard gibberish patterns
-    const gibberishPatterns = [
-      'qwerty', 'asdf', 'zxcv', 'qwer', 'asdfgh', 'zxcvbn',
-      'qazwsx', 'aaaa', 'bbbb', 'cccc', 'dddd', 'eeee', 'ffff',
-      'gggg', 'hhhh', 'iiii', 'jjjj', 'kkkk', 'llll', 'mmmm',
-      'nnnn', 'oooo', 'pppp', 'rrrr', 'ssss', 'tttt', 'uuuu',
-      'vvvv', 'wwww', 'xxxx', 'yyyy', 'zzzz', 'abcd', 'abcde',
-      '1234', '12345', '123456',
-    ];
-    for (final p in gibberishPatterns) {
-      if (lower.contains(p)) {
-        return 'Task name looks like gibberish. Please enter a meaningful title.';
-      }
-    }
-
-    // 3. Excessive repeated single character (≥4 in a row)
-    if (RegExp(r'(.)\1{3,}').hasMatch(lower)) {
-      return 'Task name contains repeated characters. Please enter a meaningful title.';
-    }
-
-    // 4. Must contain at least one vowel (real words have vowels)
-    final lettersOnly = lower.replaceAll(RegExp(r'[^a-z]'), '');
-    if (lettersOnly.length >= 5) {
-      final vowelCount = lettersOnly.split('').where((c) => 'aeiou'.contains(c)).length;
-      final vowelRatio = vowelCount / lettersOnly.length;
-      if (vowelRatio < 0.10) {
-        return 'Task name does not look like a valid title. Please use real words.';
-      }
-    }
-
-    return null;
-  }
-
-  static String? _checkBannedContent(String title, String description) {
-    final descClean = description.replaceAll(
-      RegExp(r'\[GROCERY_ITEMS\].*?\[/GROCERY_ITEMS\]', dotAll: true, caseSensitive: false),
-      ' ',
-    );
-    final text = '${title.toLowerCase()} ${descClean.toLowerCase()}';
-    if (text.trim().isEmpty) return null;
-
-    final patterns = <(RegExp, String)>[
-      (RegExp(r'\b(create|make|open|register|sign[- ]?up|generate|bulk)\b.{0,40}\b(email|emails|gmail|yahoo|outlook|hotmail|account|accounts|id|ids|profile|profiles)\b', caseSensitive: false), 'Bulk account or email creation tasks are not allowed (anti-spam policy).'),
-      (RegExp(r'\b(per|each|/)\s*(email|account|id|signup|sign[- ]?up|profile)\b', caseSensitive: false), 'Tasks paying per account/email creation are not allowed.'),
-      (RegExp(r'\b(sell|buy|rent|hire)\b.{0,30}\b(account|accounts|gmail|whatsapp|instagram|facebook|telegram|otp|sim|number)\b', caseSensitive: false), 'Buying or selling accounts/credentials is prohibited.'),
-      (RegExp(r'\b(receive|share|forward|read|provide|give|sell)\b.{0,30}\b(otp|otps|one[- ]time[- ]password|verification\s*code|sms\s*code)\b', caseSensitive: false), 'OTP/verification-code sharing tasks are prohibited.'),
-      (RegExp(r'\botp\s*(work|task|job|earn)\b', caseSensitive: false), 'OTP-based earning tasks are prohibited.'),
-      (RegExp(r'\b(use|share|rent|sell)\b.{0,30}\b(aadhaar|aadhar|pan\s*card|kyc|bank\s*account|upi\s*id)\b', caseSensitive: false), 'Sharing or renting personal KYC documents is prohibited.'),
-      (RegExp(r'\b(fake|paid|bulk)\b.{0,20}\b(reviews?|ratings?|likes?|followers?|subscribers?|comments?|votes?)\b', caseSensitive: false), 'Fake review/engagement/follower tasks are prohibited.'),
-      (RegExp(r'\b(click|watch)\s*(ads|advertisements|videos)\s*(bot|farm|loop)\b', caseSensitive: false), 'Click-fraud tasks are prohibited.'),
-      (RegExp(r'\b(usdt|btc|bitcoin|crypto|forex)\b.{0,30}\b(investment|trade|trading|deposit|recharge|profit|earn)\b', caseSensitive: false), 'Crypto/forex investment tasks are not permitted on Workmate4u.'),
-      (RegExp(r'\b(money\s*mule|transfer\s*money|launder|cash[- ]out)\b', caseSensitive: false), 'Money transfer/mule activity is strictly prohibited.'),
-      (RegExp(r'\b(hack|crack|bypass|unlock)\b.{0,30}\b(password|account|server|whatsapp|instagram|facebook|gmail|wifi|otp)\b', caseSensitive: false), 'Hacking or unauthorized access tasks are prohibited.'),
-      (RegExp(r'\b(escort|webcam\s*model|adult\s*content|nude|sex\s*chat|drugs?|weed|cocaine|heroin)\b', caseSensitive: false), 'Adult/illicit-content tasks are not allowed.'),
-      (RegExp(r'\b(captcha\s*solving|typing\s*captcha)\b', caseSensitive: false), 'Captcha-solving/spam tasks are not allowed.'),
-      (RegExp(r'\b(spam|spamming)\b.{0,20}\b(email|sms|whatsapp|message)\b', caseSensitive: false), 'Spam/bulk messaging tasks are not allowed.'),
-      (RegExp(r'\b(registration|joining|training|security|refundable)\s*(fee|deposit|amount|charge)\b', caseSensitive: false), 'Charging registration/security/joining fees from helpers is prohibited.'),
-      (RegExp(r'\b(pay|deposit|send|transfer)\b.{0,30}\b(first|upfront|in\s*advance|before\s*start)\b', caseSensitive: false), 'Tasks requiring upfront payment from the helper are not allowed.'),
-      (RegExp(r'\b(gift\s*card|itunes\s*card|amazon\s*voucher|paytm\s*voucher|google\s*play\s*card)\b', caseSensitive: false), 'Gift-card/voucher purchase tasks are not allowed (common scam vector).'),
-      (RegExp(r'\b(western\s*union|moneygram|wire\s*transfer)\b', caseSensitive: false), 'Wire-transfer/money-remittance tasks are not allowed.'),
-      (RegExp(r'\b(double|2x|triple)\s*your\s*(money|investment|amount)\b', caseSensitive: false), 'Investment doubling/get-rich-quick tasks are prohibited.'),
-      (RegExp(r'\b(guaranteed)\s*(returns?|profit|income|earning)\b', caseSensitive: false), 'Guaranteed-return investment tasks are prohibited.'),
-      (RegExp(r'\b(mlm|multi[- ]level|pyramid|ponzi|chain\s*scheme|matrix\s*scheme)\b', caseSensitive: false), 'MLM/pyramid/chain schemes are prohibited.'),
-      (RegExp(r'\b(recharge|deposit)\b.{0,20}\b(usdt|btc|trx|binance|crypto)\b', caseSensitive: false), 'Crypto recharge/deposit tasks are prohibited.'),
-      (RegExp(r'\bshare\s*(your\s*)?(otp|cvv|pin|password|net[- ]?banking|atm\s*pin)\b', caseSensitive: false), 'Sharing of OTP/PIN/CVV/banking credentials is strictly prohibited.'),
-      (RegExp(r'\b(give|tell|send)\s*(me\s*)?(your\s*)?(aadhaar|pan|bank|otp|cvv|pin)\b', caseSensitive: false), 'Asking helpers for Aadhaar/PAN/bank/OTP details is prohibited.'),
-      (RegExp(r'\b(fake|duplicate|forged?)\s*(aadhaar|pan|certificate|degree|marksheet|id|licence|license|passport)\b', caseSensitive: false), 'Fake/forged document tasks are illegal and prohibited.'),
-      (RegExp(r'\b(buy|sell)\s*(fake|stolen)\b', caseSensitive: false), 'Sale of fake/stolen goods is prohibited.'),
-      (RegExp(r'\b(get\s*rich\s*quick|easy\s*money|no\s*work\s*required)\b', caseSensitive: false), 'Misleading earnings claims are not allowed.'),
-      (RegExp(r'\b(pay|paid|payment)\b.{0,15}\b(outside|off)\b.{0,15}\b(app|platform|workmate)\b', caseSensitive: false), 'Tasks asking to pay outside the platform are not allowed.'),
-      (RegExp(r'\b(skip|bypass|avoid)\b.{0,15}\b(commission|platform|service\s*charge)\b', caseSensitive: false), 'Bypassing platform commission is not allowed.'),
-      (RegExp(r'\bcash\s*only\b.{0,30}\b(outside|hand|direct)\b', caseSensitive: false), 'Cash-only/off-platform payment tasks are not allowed.'),
-      (RegExp(r'\b(gun|pistol|firearm|ammunition|country\s*made)\b', caseSensitive: false), 'Weapons-related tasks are prohibited.'),
-      (RegExp(r'\b(mdma|lsd|ganja|hashish|opium|brown\s*sugar)\b', caseSensitive: false), 'Drug-related tasks are prohibited.'),
-    ];
-
-    for (final (rx, reason) in patterns) {
-      if (rx.hasMatch(text)) return reason;
-    }
-
-    final scanText = text.replaceAll(RegExp(r'https?://\S+'), ' ');
-
-    // Phone number in task content
-    if (RegExp(r'(?<!\d)(?:\+?91[\s\-]?)?[6-9]\d{9}(?!\d)').hasMatch(scanText)) {
-      return 'Sharing phone numbers in the task is not allowed. Helpers can contact you through in-app chat.';
-    }
-    // Email address in task content
-    if (RegExp(r'\b[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}\b', caseSensitive: false).hasMatch(scanText)) {
-      return 'Sharing email addresses in the task is not allowed. Helpers can contact you through in-app chat.';
-    }
-
-    return null;
-  }
+  static String? _checkBannedContent(String title, String description) =>
+      TaskValidation.checkBannedContent(title, description);
 
   Future<void> _submit() async {
     if (Task.isGroceryCategory(_selectedCategory)) {
@@ -3366,31 +3261,13 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       _syncAutoBudget(autoGroceryBudget);
     }
     _compileDescriptionFromForm();
+    final autoTitle = _buildAutoTaskTitle();
     if (Task.isRepairCategory(_selectedCategory)) {
       _syncAutoBudget(Task.fixedVisitPriceForRepairCategory(_selectedCategory));
       if (_descCtrl.text.trim().isEmpty || _descCtrl.text.trim().length < 10) {
         final visitTitle = Task.repairVisitTitle(_selectedCategory);
-        final titleText = _titleCtrl.text.trim().isNotEmpty
-            ? _titleCtrl.text.trim()
-            : '$visitTitle service requested';
-        _descCtrl.text = '• Service: $visitTitle\n• Details: $titleText\n• Materials/Parts: Paid separately by task poster on actual bill';
+        _descCtrl.text = '• Service: $visitTitle\n• Details: $visitTitle service requested\n• Materials/Parts: Paid separately by task poster on actual bill';
       }
-    }
-
-    // Always re-check title on every submit click (not relying on form cache)
-    final titleErr = _validateTaskTitle(_titleCtrl.text);
-    if (titleErr != null) {
-      _safeScrollToTop();
-      WidgetsBinding.instance
-          .addPostFrameCallback((_) => _titleFocus.requestFocus());
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(titleErr),
-        backgroundColor: AppColors.danger,
-        duration: const Duration(seconds: 3),
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ));
-      return;
     }
 
     if (!_formKey.currentState!.validate()) {
@@ -3398,20 +3275,8 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       _safeScrollToTop();
       final missing = <String>[];
       FocusNode? firstInvalidFocus;
-      if (_titleCtrl.text.trim().length < 5) {
-        missing.add('Task Title');
-        firstInvalidFocus ??= _titleFocus;
-      }
       if (!Task.isRepairCategory(_selectedCategory) && _descCtrl.text.trim().length < 10) {
-        missing.add('Task Details (min 10 characters)');
-        final prompts = _prompts[_selectedCategory] ?? _prompts['other']!;
-        for (final p in prompts) {
-          final ctrl = _descFormControllers[p];
-          if (ctrl == null || ctrl.text.trim().isEmpty) {
-            firstInvalidFocus ??= _getDescQuestionFocus(p);
-            break;
-          }
-        }
+        _descCtrl.text = '$autoTitle (${TaskCategory.labelFor(_selectedCategory)} task)';
       }
       final budget = double.tryParse(_budgetCtrl.text);
       if (budget == null || budget <= 0) {
@@ -3461,7 +3326,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     }
 
     // ── Client-side banned keyword check ────────────────────────────────────
-    final bannedResult = _checkBannedContent(_titleCtrl.text, _descCtrl.text);
+    final bannedResult = _checkBannedContent(autoTitle, _descCtrl.text);
     if (bannedResult != null) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -3592,35 +3457,11 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     final double budget = isRepair
         ? Task.fixedVisitPriceForRepairCategory(_selectedCategory)
         : (double.tryParse(_budgetCtrl.text) ?? 0);
-    final isGrocery = Task.isGroceryCategory(_selectedCategory);
-    if (!isGrocery && !isRepair) {
-      if (_isDelivery) {
-        if (_calculatedDistanceKm != null) {
-          final distMin = Task.calculateDistancePrice(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle);
-          if (budget < distMin) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('Minimum budget for ${_calculatedDistanceKm!.toStringAsFixed(1)} km is ₹${distMin.toInt()}')),
-            );
-            return;
-          }
-        } else {
-          final catMin = Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle);
-          if (catMin > 0 && budget < catMin) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('Minimum budget for ${_selectedCategory.replaceAll('_', ' ')} is ₹${catMin.toInt()}')),
-            );
-            return;
-          }
-        }
-      } else {
-        final minAllowed = _currentMinBudget();
-        if (budget < minAllowed) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(_currentMinBudgetMessage())),
-          );
-          return;
-        }
-      }
+    if (!isRepair && budget <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter a budget greater than ₹0')),
+      );
+      return;
     }
     final isDelivery = const {'delivery', 'pickup', 'transport', 'moving'}.contains(_selectedCategory);
     final charge = isDelivery ? Task.serviceChargeForCategory(_selectedCategory).toDouble() : 0.0;
@@ -3791,6 +3632,15 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     );
     if (confirm != true || !mounted) return;
 
+    final taskBudgetForWalletCheck = double.tryParse(_budgetCtrl.text) ?? 0.0;
+    if (!await ensureSufficientWalletBalance(
+      context,
+      taskValue: taskBudgetForWalletCheck,
+    )) {
+      return;
+    }
+    if (!mounted) return;
+
     setState(() => _loading = true);
 
     // Build the address field: for freelancer tasks remote/online; for delivery combine pickup + drop.
@@ -3816,7 +3666,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     }
 
     final taskData = {
-      'title': _titleCtrl.text.trim(),
+      'title': autoTitle,
       'description': _descCtrl.text.trim(),
       'category': _selectedCategory,
       'price': double.tryParse(_budgetCtrl.text) ?? 0,
@@ -3899,14 +3749,25 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         vehicleType = _deliveryVehicle.isNotEmpty ? _deliveryVehicle : 'bike';
       }
 
+      final taskProvider = context.read<TaskProvider>();
       final postedOk = await VehicleTaskPostingDialog.show(
         context: context,
         category: _selectedCategory,
         vehicleType: vehicleType,
         budget: postedBudget,
         distanceKm: _calculatedDistanceKm,
-        customTitle: _titleCtrl.text.trim(),
-        onPostTask: () => context.read<TaskProvider>().postTask(taskData),
+        customTitle: autoTitle,
+        onPostTask: () async {
+          final ok = await taskProvider.postTask(taskData);
+          if (ok) {
+            DeliveryAcceptanceMonitor.instance.trackPostedTask(
+              taskId: taskProvider.lastCreatedTaskId,
+              category: _selectedCategory,
+              currentBudget: postedBudget,
+            );
+          }
+          return ok;
+        },
         onTrackInMyTasks: () {
           if (mounted) context.go('/my-tasks');
         },
@@ -3942,9 +3803,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     if (ok) {
       final provider = context.read<TaskProvider>();
       final createdTaskId = provider.lastCreatedTaskId;
-      final postedTitle = _titleCtrl.text.trim().isNotEmpty
-          ? _titleCtrl.text.trim()
-          : 'New Task';
+      final postedTitle = autoTitle;
       final postedBudget = double.tryParse(_budgetCtrl.text) ?? 0.0;
 
       await TaskPostedSuccessDialog.show(
@@ -4052,9 +3911,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     if (Task.isRepairCategory(_selectedCategory)) {
       final visitTitle = Task.repairVisitTitle(_selectedCategory);
       lines.add('• Service: $visitTitle');
-      if (_titleCtrl.text.trim().isNotEmpty) {
-        lines.add('• Details: ${_titleCtrl.text.trim()}');
-      }
       lines.add('• Materials/Parts: Paid separately by task poster on actual bill');
     }
     if (_selectedCategory == 'groceries' || _selectedCategory == 'grocery') {
@@ -4297,7 +4153,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
             MaterialPageRoute(
               builder: (_) => GroceryTaskDetailsScreen(
                 initialItems: result,
-                taskTitle: _titleCtrl.text.isNotEmpty ? _titleCtrl.text : 'Grocery Delivery',
+                taskTitle: _buildAutoTaskTitle(),
                 initialDropAddress: _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
                 initialDropLocation: _dropLocation ?? _location,
               ),
@@ -4685,13 +4541,11 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
   }
 
   Widget _buildDescriptionFormSection() {
-    if (_selectedCategory == 'delivery' ||
-        _selectedCategory == 'moving' ||
-        _selectedCategory == 'groceries' ||
-        _selectedCategory == 'grocery' ||
-        Task.isRepairCategory(_selectedCategory)) {
-      return const SizedBox.shrink();
-    }
+    // Guided Task Detail Form content removed per streamlined flow.
+    return const SizedBox.shrink();
+  }
+
+  Widget _unusedLegacyDescriptionFormSection() {
 
     final prompts = _prompts[_selectedCategory] ?? _prompts['other']!;
     final categoryLabel = TaskCategory.all
@@ -5193,7 +5047,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       units: _freelancerUnits,
       hourlyRate: _freelancerHourlyRate,
       hours: _freelancerHours,
-      title: _titleCtrl.text,
+      title: _buildAutoTaskTitle(),
       description: _descCtrl.text,
     );
     final headerText = _isFreelancer
@@ -5414,129 +5268,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     );
   }
 
-  Widget _buildTaskTitleInput() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: const Color(0xFFEAF2FF),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Icon(Icons.edit_note_rounded, color: Color(0xFF2563EB), size: 19),
-            ),
-            const SizedBox(width: 8),
-            const Expanded(
-              child: Text(
-                'Task Title',
-                style: TextStyle(
-                  fontSize: 18.5,
-                  fontWeight: FontWeight.w800,
-                  color: Color(0xFF102A56),
-                  letterSpacing: -0.2,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        AnimatedBuilder(
-          animation: _titleFocus,
-          builder: (context, child) {
-            final hasFocus = _titleFocus.hasFocus;
-            return AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: hasFocus
-                      ? const Color(0xFF2563EB)
-                      : const Color(0xFFE5EDF7),
-                  width: hasFocus ? 1.5 : 1.2,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: hasFocus
-                        ? const Color(0xFF2563EB).withValues(alpha: 0.08)
-                        : const Color(0xFF102A56).withValues(alpha: 0.04),
-                    blurRadius: hasFocus ? 14 : 10,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              child: child,
-            );
-          },
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFDCEBFF),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                alignment: Alignment.center,
-                child: const Text(
-                  'T',
-                  style: TextStyle(
-                    color: Color(0xFF2563EB),
-                    fontWeight: FontWeight.w800,
-                    fontSize: 17,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: TextFormField(
-                  controller: _titleCtrl,
-                  focusNode: _titleFocus,
-                  textCapitalization: TextCapitalization.sentences,
-                  textInputAction: TextInputAction.next,
-                  style: const TextStyle(
-                    color: Color(0xFF102A56),
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  decoration: const InputDecoration(
-                    filled: false,
-                    isDense: true,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    errorBorder: InputBorder.none,
-                    focusedErrorBorder: InputBorder.none,
-                    disabledBorder: InputBorder.none,
-                    hintText: 'Task Title',
-                    hintStyle: TextStyle(
-                      color: Color(0xFF94A3B8),
-                      fontSize: 15,
-                      fontWeight: FontWeight.w500,
-                    ),
-                    errorStyle: TextStyle(
-                      color: AppColors.danger,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                    ),
-                    contentPadding: EdgeInsets.symmetric(vertical: 12),
-                  ),
-                  validator: _validateTaskTitle,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
   Widget _buildCategoryCard({
     required String label,
     required String groupName,
@@ -5561,7 +5292,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
             initialPickupLocation: _pickupLocation,
             initialDropAddress: _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
             initialDropLocation: _dropLocation,
-            initialTitle: _titleCtrl.text.isNotEmpty ? _titleCtrl.text : null,
+            initialTitle: null,
           );
           return;
         }
@@ -5575,7 +5306,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
             parentGroup: group,
             initialAddress: _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
             initialLocation: _dropLocation ?? _location,
-            initialTitle: _titleCtrl.text.isNotEmpty ? _titleCtrl.text : null,
+            initialTitle: null,
             onLocationConfirmed: (data) {
               setState(() {
                 final addr = data['address'] as String? ?? '';
@@ -5864,7 +5595,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
               parentGroup: otherGroup,
               initialAddress: _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
               initialLocation: _dropLocation ?? _location,
-              initialTitle: _titleCtrl.text.isNotEmpty ? _titleCtrl.text : null,
+              initialTitle: null,
               onLocationConfirmed: (data) {
                 setState(() {
                   final addr = data['address'] as String? ?? '';
@@ -6054,26 +5785,16 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
           keyboardType: TextInputType.number,
           decoration: InputDecoration(
             labelText: 'Budget (₹)',
-            hintText: _isDelivery
-                ? (_calculatedDistanceKm != null
-                    ? 'Min ₹${Task.calculateDistancePrice(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle).toInt()} (${_calculatedDistanceKm!.toStringAsFixed(1)} km · ${Task.distancePriceDescription(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle)})'
-                    : (_selectedCategory == 'delivery'
-                        ? 'Minimum ₹${Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle).toInt()} (${_deliveryVehicle == 'bike' ? '₹12/km Bike' : '₹18/km Rikshaw'})'
-                        : 'Set locations to calculate (Min ₹${Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle).toInt()})'))
+            hintText: _isDelivery && _calculatedDistanceKm != null
+                ? 'Suggested ₹${Task.calculateDistancePrice(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle).toInt()} (${_calculatedDistanceKm!.toStringAsFixed(1)} km)'
                 : (_isFreelancer && _freelancerQuote != null
-                    ? 'Minimum ₹${_freelancerQuote!.minBudget.toInt()} (${_freelancerQuote!.scopeSummary})'
-                    : 'Minimum ₹${Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle).toInt()}'),
-            helperText: _isDelivery
-                ? (_selectedCategory == 'delivery'
-                    ? (_calculatedDistanceKm != null
-                        ? 'Rate: ${_deliveryVehicle == 'bike' ? '₹12/km (Bike)' : '₹18/km (Rikshaw)'} · Fare: ₹${Task.calculateDistancePrice(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle).toInt()} (${_calculatedDistanceKm!.toStringAsFixed(1)} km)'
-                        : 'Rate: ${_deliveryVehicle == 'bike' ? '₹12/km (Bike · Min ₹24)' : '₹18/km (Rikshaw · Min ₹30)'}')
-                    : (_calculatedDistanceKm != null
-                        ? 'Rate: ${Task.distancePriceDescription(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle)} · Fare: ₹${Task.calculateDistancePrice(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle).toInt()} (${_calculatedDistanceKm!.toStringAsFixed(1)} km)'
-                        : 'Rate: ${Task.distancePriceDescription(1.0, _selectedCategory, vehicle: _deliveryVehicle)}'))
+                    ? 'Suggested ₹${_freelancerQuote!.suggestedBudget.toInt()} (${_freelancerQuote!.scopeSummary})'
+                    : 'Enter your budget amount'),
+            helperText: _isDelivery && _calculatedDistanceKm != null
+                ? 'Estimated fare: ₹${Task.calculateDistancePrice(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle).toInt()} (${_calculatedDistanceKm!.toStringAsFixed(1)} km)'
                 : (_isFreelancer && _freelancerQuote != null
-                    ? 'Min ₹${_freelancerQuote!.minBudget.toInt()} · ${_freelancerQuote!.scopeSummary} (${_freelancerQuote!.separateCostsTitle})'
-                    : 'Market minimum for ${_selectedCategory.replaceAll('_', ' ')} is ₹${Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle).toInt()}'),
+                    ? '${_freelancerQuote!.scopeSummary} (${_freelancerQuote!.separateCostsTitle})'
+                    : 'Set the amount you want to offer for this task'),
             helperMaxLines: 2,
             prefixIcon: const Icon(Icons.currency_rupee, color: Color(0xFF2563EB)),
             filled: true,
@@ -6093,25 +5814,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
           ),
           validator: (v) {
             final n = double.tryParse(v ?? '');
-            if (n == null || n <= 0) return 'Please enter a budget';
-            if (_isDelivery) {
-              if (_calculatedDistanceKm != null) {
-                final distMin = Task.calculateDistancePrice(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle);
-                if (n < distMin) {
-                  return 'Minimum ₹${distMin.toInt()} for ${_calculatedDistanceKm!.toStringAsFixed(1)} km (${Task.distancePriceDescription(_calculatedDistanceKm!, _selectedCategory, vehicle: _deliveryVehicle)})';
-                }
-              } else {
-                final catMin = Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle);
-                if (catMin > 0 && n < catMin) {
-                  return 'Minimum budget for ${_selectedCategory.replaceAll('_', ' ')} is ₹${catMin.toInt()}';
-                }
-              }
-            } else {
-              final minAllowed = _currentMinBudget();
-              if (n < minAllowed) {
-                return _currentMinBudgetMessage();
-              }
-            }
+            if (n == null || n <= 0) return 'Please enter a budget greater than ₹0';
             return null;
           },
         ),
@@ -8787,7 +8490,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                             _buildStepperButton(
                               key: const Key('freelancer_rate_inc'),
                               icon: Icons.add_rounded,
-                              enabled: (_freelancerHourlyRate + 50) * _freelancerHours <= 50000,
+                              enabled: true,
                               onTap: () => updateQuoteAndSync(
                                 () => _freelancerHourlyRate += 50,
                               ),
@@ -8848,8 +8551,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                             _buildStepperButton(
                               key: const Key('freelancer_hours_inc'),
                               icon: Icons.add_rounded,
-                              enabled: _freelancerHours < cfg.maxHours &&
-                                  (_freelancerHourlyRate * (_freelancerHours + 1)) <= 50000,
+                              enabled: _freelancerHours < cfg.maxHours,
                               onTap: () => updateQuoteAndSync(() => _freelancerHours++),
                             ),
                           ],
@@ -9056,189 +8758,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     );
   }
 
-  Widget _buildRepairVisitingFeeCard() {
-    final visitPrice = Task.fixedVisitPriceForRepairCategory(_selectedCategory).toInt();
-    final visitTitle = Task.repairVisitTitle(_selectedCategory);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF102A56).withValues(alpha: 0.04),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEEF2FF),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Icon(
-                  Icons.handyman_rounded,
-                  color: Color(0xFF4F46E5),
-                  size: 22,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      visitTitle,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: Color(0xFF0F172A),
-                        letterSpacing: -0.3,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEEF2FF),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: const Color(0xFFC7D2FE)),
-                ),
-                child: Text(
-                  '₹$visitPrice',
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFF4338CA),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
-            ),
-            child: Column(
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(Icons.check_circle_rounded, size: 16, color: Color(0xFF10B981)),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Flat ₹12 platform fee incl. GST.',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.grey.shade700,
-                          height: 1.35,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(Icons.info_outline_rounded, size: 16, color: Color(0xFFF59E0B)),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Spare parts & major labor are quoted after inspection and paid directly to technician.',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.grey.shade700,
-                          height: 1.35,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildRepairMaterialsBanner() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFFBEB),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFFDE68A), width: 1.2),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFFB45309).withValues(alpha: 0.05),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: const BoxDecoration(
-              color: Color(0xFFFEF3C7),
-              borderRadius: BorderRadius.all(Radius.circular(10)),
-            ),
-            child: const Icon(Icons.handyman_rounded, color: Color(0xFFD97706), size: 20),
-          ),
-          const SizedBox(width: 12),
-          const Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Service Materials Policy',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13.5,
-                    color: Color(0xFF92400E),
-                  ),
-                ),
-                SizedBox(height: 3),
-                Text(
-                  'Materials and spare parts required for repair services are paid directly by the task poster and will NOT be included in this budget value.',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: Color(0xFF78350F),
-                    height: 1.35,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildGroceryItemsBanner() {
     return Container(
       width: double.infinity,
@@ -9319,7 +8838,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                 ? Icons.electric_rickshaw_rounded
                 : Icons.directions_car_rounded));
     final subtitle = isGrocery
-        ? 'Store to drop distance fare (₹50 base + ₹12/km · Bike/Scooty up to 20kg)'
+        ? 'Store to drop delivery fare (Bike/Scooty up to 20kg)'
         : 'Distance fare is included in your budget (₹0 extra service charge)';
 
     return Container(
@@ -9422,7 +8941,47 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
             ],
           ),
           child: ElevatedButton(
-            onPressed: _loading ? null : _submit,
+            onPressed: _loading
+                ? null
+                : () {
+                  if (Task.isRepairCategory(_selectedCategory) ||
+                      Task.isHomeServiceCategory(_selectedCategory)) {
+                    final cat = TaskCategory.all.firstWhere(
+                      (c) => c.id == _selectedCategory,
+                      orElse: () => TaskCategory(
+                        id: _selectedCategory,
+                        label: _selectedCategory,
+                        icon: Task.isHomeServiceCategory(_selectedCategory) ? '🏠' : '🔧',
+                      ),
+                    );
+                    _openRepairFlow(cat);
+                  } else if (_selectedCategory == 'delivery' ||
+                      _selectedCategory == 'moving') {
+                    DeliveryLocationSheet.show(
+                      context,
+                      initialPickupAddress: _pickupAddrCtrl.text.isNotEmpty
+                          ? _pickupAddrCtrl.text
+                          : null,
+                      initialPickupLocation: _pickupLocation,
+                      initialDropAddress:
+                          _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
+                      initialDropLocation: _dropLocation,
+                      initialTitle: null,
+                    );
+                  } else if (Task.isGroceryOrShoppingCategory(_selectedCategory)) {
+                    final cat = TaskCategory.all.firstWhere(
+                      (c) => c.id == _selectedCategory,
+                      orElse: () => TaskCategory(
+                        id: _selectedCategory,
+                        label: _selectedCategory,
+                        icon: '🛒',
+                      ),
+                    );
+                    _openGroceryShoppingFlow(cat);
+                  } else {
+                    _submit();
+                  }
+                  },
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.transparent,
               foregroundColor: Colors.white,
@@ -9459,7 +9018,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF4F8FF),
+      backgroundColor: const Color(0xFFF8FAFC),
       body: SafeArea(
         child: SingleChildScrollView(
           controller: _scrollCtrl,
@@ -9475,10 +9034,104 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _buildTaskTitleInput(),
-                      const SizedBox(height: 18),
                       _buildCategorySection(),
+                      if (_selectedCategory == 'delivery' ||
+                          _selectedCategory == 'moving') ...[
+                        // Handled via dedicated Delivery Location -> Vehicle -> Price Breakdown flow
+                      ] else if (Task.isGroceryOrShoppingCategory(_selectedCategory) ||
+                          Task.isRepairCategory(_selectedCategory) ||
+                          Task.isHomeServiceCategory(_selectedCategory)) ...[
+                        // Handled via dedicated multi-step screens
+                      ] else if (_isDelivery) ...[
+                        const SizedBox(height: 16),
+                        _buildDistanceCategoryRateBanner(),
+                      ] else if (_isFreelancer) ...[
+                        const SizedBox(height: 16),
+                        _buildFreelancerPricingCard(),
+                      ],
+                      const SizedBox(height: 16),
+                      _buildDescriptionFormSection(),
+                      if (Task.isRepairCategory(_selectedCategory) ||
+                          Task.isHomeServiceCategory(_selectedCategory) ||
+                          _selectedCategory == 'delivery' ||
+                          _selectedCategory == 'moving' ||
+                          Task.isGroceryOrShoppingCategory(_selectedCategory)) ...[
+                        const SizedBox(height: 16),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEFF6FF),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: const Color(0xFFBFDBFE)),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.route_rounded,
+                                  size: 20, color: Color(0xFF2563EB)),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  (_selectedCategory == 'delivery' ||
+                                          _selectedCategory == 'moving')
+                                      ? 'Tap Continue to set pickup & drop locations, choose a vehicle & review pricing.'
+                                      : Task.isGroceryOrShoppingCategory(_selectedCategory)
+                                          ? 'Tap Continue to set your ${TaskCategory.all.firstWhere((c) => c.id == _selectedCategory, orElse: () => TaskCategory(id: _selectedCategory, label: _selectedCategory, icon: '🛒')).label} location, select items & review pricing.'
+                                          : 'Tap Continue to set your ${TaskCategory.all.firstWhere((c) => c.id == _selectedCategory, orElse: () => TaskCategory(id: _selectedCategory, label: _selectedCategory, icon: '🔧')).label} service location & review pricing.',
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF1E3A8A),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ] else ...[
+                        if (!_isFreelancer) ...[
+                          const SizedBox(height: 16),
+                          _buildLocationFieldsSection(),
+                        ] else ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            key: const Key('freelancer_remote_badge'),
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEFF6FF),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: const Color(0xFFBFDBFE)),
+                            ),
+                            child: const Row(
+                              children: [
+                                Icon(Icons.public_rounded, size: 18, color: Color(0xFF2563EB)),
+                                SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Remote Freelancer Service — No location needed. Price is suggested from your task details & scope.',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF1E3A8A),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        if (!Task.isGroceryCategory(_selectedCategory)) ...[
+                          const SizedBox(height: 16),
+                          _buildSuggestedBudgetCard(),
+                          _buildBudgetField(),
+                        ],
+                        const SizedBox(height: 16),
+                        _buildPriceBreakdownSection(),
+                      ],
                       const SizedBox(height: 24),
+                      _buildBottomContinueButton(),
+                      const SizedBox(height: 12),
                     ],
                   ),
                 ),

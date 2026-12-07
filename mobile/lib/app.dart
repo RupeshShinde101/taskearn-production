@@ -28,7 +28,6 @@ import 'screens/home/home_screen.dart';
 import 'screens/browse/browse_screen.dart';
 import 'screens/browse/task_detail_screen.dart';
 import 'screens/tasks/post_task_screen.dart';
-import 'screens/tasks/grocery_item_picker_screen.dart';
 import 'screens/tasks/my_tasks_screen.dart';
 import 'screens/tasks/task_in_progress_screen.dart';
 import 'screens/tasks/poster_task_in_progress_screen.dart';
@@ -257,7 +256,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
         ),
         GoRoute(
           path: '/grocery-picker',
-          builder: (_, __) => const GroceryItemPickerScreen(),
+          builder: (_, __) => const PartnerStoreOrderScreen(),
         ),
         GoRoute(
           path: '/task-in-progress/:id',

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import '../../core/services/partner_api_service.dart';
@@ -8,10 +9,8 @@ import '../../theme/app_theme.dart';
 import '../partner/onboarding/partner_onboarding_helpers.dart';
 import 'partner_store_cart_screen.dart';
 
-/// Poster flow for ordering from verified Partner Stores:
-/// 1. Enter delivery address & detect GPS
-/// 2. Browse Partner-only stores (sorted by reliability rank)
-/// 3. Pick items from live store catalog (synced in real time with Store Owner edits)
+/// Poster flow for browsing verified Partner Stores within 5 km and ordering
+/// directly from their live store catalog (synced in real time with Store Owner edits).
 class PartnerStoreOrderScreen extends StatefulWidget {
   final String category;
   final Map<String, dynamic>? initialStore;
@@ -56,8 +55,7 @@ class PartnerStoreOrderScreen extends StatefulWidget {
 }
 
 class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
-  final _addressCtrl = TextEditingController();
-
+  String _resolvedDropAddress = '';
   double? _dropLat;
   double? _dropLng;
   bool _loadingStores = false;
@@ -78,7 +76,7 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
 
     if (widget.initialDropAddress != null &&
         widget.initialDropAddress!.trim().isNotEmpty) {
-      _addressCtrl.text = widget.initialDropAddress!.trim();
+      _resolvedDropAddress = widget.initialDropAddress!.trim();
     }
     _dropLat = widget.initialDropLat;
     _dropLng = widget.initialDropLng;
@@ -86,7 +84,7 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
     if (widget.initialStore != null) {
       _selectStore(widget.initialStore!);
       if (_dropLat == null || _dropLng == null) {
-        _detectGpsOnly();
+        _detectGpsSilently();
       }
     } else {
       _detectGpsAndLoadStores();
@@ -103,25 +101,42 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
   void dispose() {
     _catalogPollTimer?.cancel();
     _catalogSocket?.dispose();
-    _addressCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _detectGpsOnly() async {
+  Future<void> _reverseGeocodeSilently(double lat, double lng) async {
+    if (_resolvedDropAddress.isNotEmpty) return;
+    try {
+      final places = await placemarkFromCoordinates(lat, lng)
+          .timeout(const Duration(seconds: 4));
+      if (places.isNotEmpty && _resolvedDropAddress.isEmpty) {
+        final p = places.first;
+        final parts = [p.name, p.subLocality, p.locality]
+            .where((s) => s != null && s.trim().isNotEmpty)
+            .map((s) => s!.trim())
+            .toList();
+        if (parts.isNotEmpty) {
+          _resolvedDropAddress = parts.join(', ');
+          return;
+        }
+      }
+    } catch (_) {}
+    if (_resolvedDropAddress.isEmpty) {
+      _resolvedDropAddress = 'Selected Delivery Location';
+    }
+  }
+
+  Future<void> _detectGpsSilently() async {
     try {
       final pos = await Geolocator.getCurrentPosition();
-      if (!mounted) return;
-      setState(() {
-        _dropLat ??= pos.latitude;
-        _dropLng ??= pos.longitude;
-        if (_addressCtrl.text.trim().isEmpty) {
-          _addressCtrl.text =
-              'Current GPS (${pos.latitude.toStringAsFixed(4)}, ${pos.longitude.toStringAsFixed(4)})';
-        }
-      });
+      _dropLat ??= pos.latitude;
+      _dropLng ??= pos.longitude;
     } catch (_) {
       _dropLat ??= 18.5204;
       _dropLng ??= 73.8567;
+    }
+    if (_dropLat != null && _dropLng != null) {
+      await _reverseGeocodeSilently(_dropLat!, _dropLng!);
     }
   }
 
@@ -182,33 +197,31 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
       final pos = await Geolocator.getCurrentPosition();
       _dropLat = pos.latitude;
       _dropLng = pos.longitude;
-      if (_addressCtrl.text.trim().isEmpty) {
-        _addressCtrl.text =
-            'Current GPS (${pos.latitude.toStringAsFixed(4)}, ${pos.longitude.toStringAsFixed(4)})';
-      }
-      await _fetchNearbyStores();
     } catch (_) {
       _dropLat = 18.5204;
       _dropLng = 73.8567;
-      if (_addressCtrl.text.trim().isEmpty) {
-        _addressCtrl.text = 'Delivery Location (18.5204, 73.8567)';
-      }
-      await _fetchNearbyStores();
     }
+    unawaited(_reverseGeocodeSilently(_dropLat!, _dropLng!));
+    await _fetchNearbyStores();
   }
 
   Future<void> _fetchNearbyStores() async {
     if (_dropLat == null || _dropLng == null) return;
     setState(() => _loadingStores = true);
     try {
-      final stores = await PartnerApiService.getNearbyPartnerStores(
+      final raw = await PartnerApiService.getNearbyPartnerStores(
         lat: _dropLat!,
         lng: _dropLng!,
         category: widget.category,
+        radiusKm: 5.0,
       );
+      final strict5Km = raw.where((s) {
+        final d = parseSafeDouble(s['distanceKm']) ?? 0.0;
+        return d <= 5.0;
+      }).toList();
       if (!mounted) return;
       setState(() {
-        _stores = stores;
+        _stores = strict5Km;
         _loadingStores = false;
       });
     } catch (e) {
@@ -279,16 +292,16 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
 
   Future<void> _openCartScreen() async {
     if (_selectedStore == null || _cartTotalUnits <= 0) return;
-    final addr = _addressCtrl.text.trim();
-    if (addr.isEmpty || _dropLat == null || _dropLng == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please enter or detect your delivery address first.'),
-          backgroundColor: AppColors.danger,
-        ),
-      );
-      return;
+    if (_dropLat == null || _dropLng == null) {
+      await _detectGpsSilently();
     }
+    if (_resolvedDropAddress.isEmpty && _dropLat != null && _dropLng != null) {
+      await _reverseGeocodeSilently(_dropLat!, _dropLng!);
+    }
+    if (!mounted || _dropLat == null || _dropLng == null) return;
+    final addr = _resolvedDropAddress.isNotEmpty
+        ? _resolvedDropAddress
+        : 'Selected Delivery Location';
     final updated = await Navigator.of(context).push<Map<int, int>>(
       MaterialPageRoute(
         builder: (_) => PartnerStoreCartScreen(
@@ -337,19 +350,6 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
       ),
       body: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: TextField(
-              controller: _addressCtrl,
-              decoration: InputDecoration(
-                labelText: 'Delivery Address',
-                suffixIcon: IconButton(
-                  icon: const Icon(Icons.my_location),
-                  onPressed: _detectGpsAndLoadStores,
-                ),
-              ),
-            ),
-          ),
           Expanded(
             child: _selectedStore == null ? _buildStoreList() : _buildCatalog(),
           ),
@@ -577,7 +577,7 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                       crossAxisCount: 2,
                       mainAxisSpacing: 10,
                       crossAxisSpacing: 10,
-                      childAspectRatio: 0.76,
+                      childAspectRatio: 0.72,
                     ),
                     itemCount: filtered.length,
                     itemBuilder: (_, i) {
@@ -604,7 +604,7 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                             child: StoreProductThumbnail(
                               storeCategory: storeCategory,
                               item: p,
-                              size: 74,
+                              size: 72,
                               borderRadius: 12,
                             ),
                           ),
@@ -633,16 +633,20 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                           ),
                           const Spacer(),
                           Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text(
-                                '₹${p['price']}',
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w900,
-                                  color: Color(0xFF0F172A),
+                              Expanded(
+                                child: Text(
+                                  '₹${p['price']}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w900,
+                                    color: Color(0xFF0F172A),
+                                  ),
                                 ),
                               ),
+                              const SizedBox(width: 4),
                               if (!inStock)
                                 const Text(
                                   'Out',
@@ -688,27 +692,31 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                                         onTap: () => _setQty(pid, qty - 1),
                                         child: const Padding(
                                           padding: EdgeInsets.symmetric(
-                                              horizontal: 6, vertical: 4),
+                                              horizontal: 5, vertical: 4),
                                           child: Icon(Icons.remove,
-                                              size: 14,
+                                              size: 13,
                                               color: AppColors.primary),
                                         ),
                                       ),
-                                      Text(
-                                        '$qty',
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w800,
-                                          color: AppColors.primary,
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 2),
+                                        child: Text(
+                                          '$qty',
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w800,
+                                            color: AppColors.primary,
+                                          ),
                                         ),
                                       ),
                                       InkWell(
                                         onTap: () => _setQty(pid, qty + 1),
                                         child: const Padding(
                                           padding: EdgeInsets.symmetric(
-                                              horizontal: 6, vertical: 4),
+                                              horizontal: 5, vertical: 4),
                                           child: Icon(Icons.add,
-                                              size: 14,
+                                              size: 13,
                                               color: AppColors.primary),
                                         ),
                                       ),
@@ -774,8 +782,9 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                 style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
               ),
               style: ElevatedButton.styleFrom(
+                minimumSize: const Size(0, 46),
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
               ),
             ),
           ],

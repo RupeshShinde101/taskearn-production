@@ -21,7 +21,6 @@ import '../../widgets/task_posted_success_dialog.dart';
 import '../../widgets/map_location_picker.dart';
 import '../../widgets/profile_mode_switch_dialog.dart';
 import '../../widgets/location_suggestions_dropdown.dart';
-import 'grocery_item_picker_screen.dart';
 
 class GroceryTaskDetailsScreen extends StatefulWidget {
   final List<SelectedGroceryItem> initialItems;
@@ -506,14 +505,11 @@ class _GroceryTaskDetailsScreenState extends State<GroceryTaskDetailsScreen> {
   }
 
   Future<void> _editGroceryItems() async {
-    final updated = await Navigator.of(context).push<List<SelectedGroceryItem>>(
+    await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => GroceryItemPickerScreen(initialSelected: _items),
+        builder: (_) => const PartnerStoreOrderScreen(category: 'grocery'),
       ),
     );
-    if (updated != null && mounted) {
-      setState(() => _items = updated);
-    }
   }
 
   Future<void> _submitTask() async {

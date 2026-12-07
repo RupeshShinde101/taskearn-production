@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:socket_io_client/socket_io_client.dart' as io;
+import '../../core/app_config.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/api_service.dart';
 import '../../services/storage_service.dart';
@@ -41,9 +43,10 @@ class SupportChatMessage {
     }
 
     DateTime dt = DateTime.now();
-    if (json['time'] != null) {
-      final parsed = DateTime.tryParse(json['time'].toString());
-      if (parsed != null) dt = parsed;
+    final rawTime = json['created_at'] ?? json['time'];
+    if (rawTime != null) {
+      final parsed = DateTime.tryParse(rawTime.toString());
+      if (parsed != null) dt = parsed.toLocal();
     }
 
     return SupportChatMessage(
@@ -164,8 +167,11 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
   bool _loading = true;
   bool _sending = false;
   String? _ticketId;
-  String _ticketStatus = 'in_progress';
+  bool _isLocalFallbackTicket = false;
+  String _ticketStatus = 'open';
   Timer? _pollTimer;
+  io.Socket? _socket;
+  String? _joinedSocketTicket;
 
   static const String _storageKeyPrefix = 'support_chat_history_';
 
@@ -173,12 +179,13 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
   void initState() {
     super.initState();
     _initChat();
-    _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) => _pollServerMessages());
+    _pollTimer = Timer.periodic(const Duration(seconds: 12), (_) => _pollServerMessages());
   }
 
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _disconnectSocket();
     _msgCtrl.dispose();
     _scrollCtrl.dispose();
     _focusNode.dispose();
@@ -197,6 +204,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
     // 1. Load cached history
     final cachedJson = StorageService.getString(_userStorageKey);
     final cachedTicket = StorageService.getString('${_userStorageKey}_ticket_id');
+    _isLocalFallbackTicket = StorageService.getString('${_userStorageKey}_ticket_is_local') == '1';
     if (cachedTicket != null && cachedTicket.isNotEmpty) {
       _ticketId = cachedTicket;
     }
@@ -235,7 +243,86 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
     setState(() => _loading = false);
 
     // 3. Connect to server ticket if available
-    _connectOrCreateServerTicket();
+    await _connectOrCreateServerTicket();
+  }
+
+  bool get _isTicketClosed =>
+      _ticketStatus == 'resolved' || _ticketStatus == 'closed';
+
+  void _ensureSocketJoined() {
+    final tid = _ticketId;
+    if (tid == null || tid.isEmpty || _isLocalFallbackTicket) return;
+    final token = StorageService.getToken();
+    if (token == null || token.isEmpty) return;
+
+    if (_socket == null) {
+      final socketBase = ApiService.baseUrl.replaceFirst(RegExp(r'/api/?$'), '');
+      final sock = io.io(
+        socketBase,
+        io.OptionBuilder()
+            .setTransports(['websocket', 'polling'])
+            .disableAutoConnect()
+            .setAuth({'token': token})
+            .build(),
+      );
+      sock.onConnect((_) {
+        final activeTid = _ticketId;
+        if (activeTid != null && !_isLocalFallbackTicket) {
+          sock.emit('join_support_ticket', {'ticketId': activeTid, 'token': token});
+          _joinedSocketTicket = activeTid;
+        }
+      });
+      sock.on('support:new_message', (data) {
+        if (!mounted || data is! Map) return;
+        final payload = Map<String, dynamic>.from(data);
+        final evTicket = payload['ticket_id']?.toString();
+        if (evTicket != null && _ticketId != null && evTicket != _ticketId) return;
+        final rawMsg = payload['message'];
+        if (rawMsg is Map) {
+          _syncServerMessages([Map<String, dynamic>.from(rawMsg)]);
+        }
+      });
+      sock.on('support:status_changed', (data) {
+        if (!mounted || data is! Map) return;
+        final payload = Map<String, dynamic>.from(data);
+        final evTicket = payload['ticket_id']?.toString();
+        if (evTicket != null && _ticketId != null && evTicket != _ticketId) return;
+        final st = payload['status']?.toString();
+        if (st != null && st.isNotEmpty) {
+          setState(() => _ticketStatus = st);
+        }
+      });
+      sock.connect();
+      _socket = sock;
+    } else if (_socket!.connected && _joinedSocketTicket != tid) {
+      if (_joinedSocketTicket != null) {
+        _socket!.emit('leave_support_ticket', {'ticketId': _joinedSocketTicket});
+      }
+      _socket!.emit('join_support_ticket', {'ticketId': tid, 'token': token});
+      _joinedSocketTicket = tid;
+    }
+  }
+
+  void _disconnectSocket() {
+    if (_socket != null) {
+      if (_joinedSocketTicket != null) {
+        _socket!.emit('leave_support_ticket', {'ticketId': _joinedSocketTicket});
+      }
+      _socket!.dispose();
+      _socket = null;
+      _joinedSocketTicket = null;
+    }
+  }
+
+  Future<void> _startNewConversation() async {
+    StorageService.setString('${_userStorageKey}_ticket_id', '');
+    StorageService.setString('${_userStorageKey}_ticket_is_local', '0');
+    setState(() {
+      _ticketId = null;
+      _isLocalFallbackTicket = false;
+      _ticketStatus = 'open';
+    });
+    await _connectOrCreateServerTicket();
   }
 
   Future<void> _connectOrCreateServerTicket([String? initialMessage]) async {
@@ -250,48 +337,64 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
       if (uid.isNotEmpty) {
         final activeRes = await ApiService.get('/support/user/$uid/active-ticket');
         if (activeRes is Map && activeRes['has_active_ticket'] == true && activeRes['ticket'] != null) {
-          final t = activeRes['ticket'];
+          final t = Map<String, dynamic>.from(activeRes['ticket'] as Map);
           if (mounted) {
             setState(() {
               _ticketId = t['id']?.toString();
-              _ticketStatus = t['status']?.toString() ?? 'in_progress';
+              _isLocalFallbackTicket = false;
+              _ticketStatus = t['status']?.toString() ?? 'open';
             });
             StorageService.setString('${_userStorageKey}_ticket_id', _ticketId!);
+            StorageService.setString('${_userStorageKey}_ticket_is_local', '0');
             _syncServerMessages(t['messages'] as List? ?? []);
+            _ensureSocketJoined();
             return;
           }
         }
       }
     } catch (_) {}
 
-    // If no active ticket, create one in admin panel
+    // If no active ticket, create one in shared backend DB
     try {
       final createRes = await ApiService.post('/support/ticket/create', body: {
         'user_id': uid,
         'customer_name': name,
         'customer_email': email,
         'customer_phone': phone,
+        'app_flavor': AppConfig.currentFlavor.name,
         'category': widget.initialTopic ?? 'General Support',
         'subject': 'Help & Support Chat Request',
         'message': initialMessage ?? 'User opened Help & Support live chat.',
       });
 
       if (createRes is Map && createRes['ticket_id'] != null && mounted) {
+        final tMap = createRes['ticket'] is Map
+            ? Map<String, dynamic>.from(createRes['ticket'] as Map)
+            : null;
         setState(() {
           _ticketId = createRes['ticket_id'].toString();
-          if (createRes['ticket'] is Map) {
-            final t = createRes['ticket'] as Map<String, dynamic>;
-            _ticketStatus = t['status']?.toString() ?? 'in_progress';
+          _isLocalFallbackTicket = false;
+          if (tMap != null) {
+            _ticketStatus = tMap['status']?.toString() ?? 'open';
           }
         });
         StorageService.setString('${_userStorageKey}_ticket_id', _ticketId!);
+        StorageService.setString('${_userStorageKey}_ticket_is_local', '0');
+        if (tMap != null) {
+          _syncServerMessages(tMap['messages'] as List? ?? []);
+        }
+        _ensureSocketJoined();
       }
     } catch (_) {
-      // Local fallback ID if backend is offline
+      // Local fallback ID if backend is offline — automatically binds on next send/poll
       if (_ticketId == null) {
-        final localId = 'TK-${DateTime.now().millisecondsSinceEpoch % 10000}';
-        setState(() => _ticketId = localId);
+        final localId = 'LOCAL-${DateTime.now().millisecondsSinceEpoch % 10000}';
+        setState(() {
+          _ticketId = localId;
+          _isLocalFallbackTicket = true;
+        });
         StorageService.setString('${_userStorageKey}_ticket_id', localId);
+        StorageService.setString('${_userStorageKey}_ticket_is_local', '1');
       }
     }
   }
@@ -315,23 +418,44 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
     });
   }
 
-  void _syncServerMessages(List rawMsgs) {
+  void _syncServerMessages(List rawMsgs, {String? reconcileLocalId}) {
     if (rawMsgs.isEmpty) return;
-    bool hasNew = false;
+    bool hasChange = false;
     final currentIds = _messages.map((m) => m.id).toSet();
-    final currentTexts = _messages.map((m) => m.text.trim()).toSet();
 
     for (final raw in rawMsgs) {
-      if (raw is Map<String, dynamic>) {
-        final msg = SupportChatMessage.fromJson(raw);
-        if (!currentIds.contains(msg.id) && !currentTexts.contains(msg.text.trim())) {
-          _messages.add(msg);
-          hasNew = true;
+      if (raw is Map) {
+        final msg = SupportChatMessage.fromJson(Map<String, dynamic>.from(raw));
+        if (reconcileLocalId != null) {
+          final idx = _messages.indexWhere((m) => m.id == reconcileLocalId);
+          if (idx != -1 &&
+              msg.senderType == SupportSenderType.user &&
+              msg.text.trim() == _messages[idx].text.trim()) {
+            _messages[idx] = msg;
+            currentIds.add(msg.id);
+            hasChange = true;
+            continue;
+          }
+        }
+        if (!currentIds.contains(msg.id)) {
+          // Reconcile any unconfirmed optimistic local message matching text + user sender
+          final localIdx = msg.senderType == SupportSenderType.user
+              ? _messages.indexWhere(
+                  (m) => m.id.startsWith('usr_') && m.text.trim() == msg.text.trim(),
+                )
+              : -1;
+          if (localIdx != -1) {
+            _messages[localIdx] = msg;
+          } else {
+            _messages.add(msg);
+          }
+          currentIds.add(msg.id);
+          hasChange = true;
         }
       }
     }
 
-    if (hasNew && mounted) {
+    if (hasChange && mounted) {
       setState(() {});
       _saveMessages();
       _scrollToBottom();
@@ -339,7 +463,11 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
   }
 
   Future<void> _pollServerMessages() async {
-    if (_ticketId == null || !mounted) return;
+    if (!mounted) return;
+    if (_ticketId == null || _isLocalFallbackTicket) {
+      await _connectOrCreateServerTicket();
+      return;
+    }
     try {
       final res = await ApiService.get('/support/ticket/$_ticketId/messages');
       if (res is Map && mounted) {
@@ -350,6 +478,14 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
         }
         final msgs = res['messages'] as List? ?? [];
         _syncServerMessages(msgs);
+        _ensureSocketJoined();
+      }
+    } on ApiException catch (e) {
+      if (e.statusCode == 404 && mounted) {
+        _ticketId = null;
+        _isLocalFallbackTicket = false;
+        StorageService.setString('${_userStorageKey}_ticket_id', '');
+        await _connectOrCreateServerTicket();
       }
     } catch (_) {}
   }
@@ -402,8 +538,9 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
     final userName = user?.name ?? 'You';
 
     // 1. Optimistic user bubble
+    final localMsgId = 'usr_${DateTime.now().millisecondsSinceEpoch}';
     final userMsg = SupportChatMessage(
-      id: 'usr_${DateTime.now().millisecondsSinceEpoch}',
+      id: localMsgId,
       text: text,
       sender: userName,
       senderType: SupportSenderType.user,
@@ -417,20 +554,38 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
     _saveMessages();
     _scrollToBottom();
 
-    // 2. Ensure ticket exists
-    if (_ticketId == null) {
+    // 2. Ensure real server ticket exists (re-bind if currently local fallback or closed)
+    final wasMissingOrLocal = _ticketId == null || _isLocalFallbackTicket || _isTicketClosed;
+    if (wasMissingOrLocal) {
+      if (_isTicketClosed) {
+        StorageService.setString('${_userStorageKey}_ticket_id', '');
+        _ticketId = null;
+      }
       await _connectOrCreateServerTicket(text);
     }
 
-    // 3. Send to server
+    // 3. Send to server (skip duplicate send if ticket creation already persisted this initial text)
     try {
-      if (_ticketId != null) {
-        await ApiService.post('/support/ticket/$_ticketId/send', body: {
+      if (_ticketId != null && !_isLocalFallbackTicket && !wasMissingOrLocal) {
+        final sendRes = await ApiService.post('/support/ticket/$_ticketId/send', body: {
           'message': text,
           'text': text,
           'sender_name': userName,
           'sender_type': 'customer',
         });
+        if (sendRes is Map && sendRes['message'] is Map) {
+          _syncServerMessages(
+            [Map<String, dynamic>.from(sendRes['message'] as Map)],
+            reconcileLocalId: localMsgId,
+          );
+        }
+      }
+    } on ApiException catch (e) {
+      if (e.statusCode == 404) {
+        _ticketId = null;
+        _isLocalFallbackTicket = false;
+        StorageService.setString('${_userStorageKey}_ticket_id', '');
+        await _connectOrCreateServerTicket(text);
       }
     } catch (_) {
       // Offline fallback: provide helpful immediate AI acknowledgement
@@ -609,6 +764,38 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
                     },
                   ),
           ),
+
+          // ── Status Banner when Ticket is Resolved / Closed ────────
+          if (_isTicketClosed)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              color: const Color(0xFFF0FDF4),
+              child: Row(
+                children: [
+                  const Icon(Icons.check_circle_rounded, size: 18, color: Color(0xFF15803D)),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'This ticket has been resolved. Need more help?',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF166534)),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _startNewConversation,
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: const Text(
+                      'New Ticket',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFF2563EB)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
 
           // ── Message Input Bar ─────────────────────────────────────
           _buildInputBar(),

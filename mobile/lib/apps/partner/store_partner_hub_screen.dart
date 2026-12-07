@@ -37,7 +37,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 3, vsync: this);
+    _tabCtrl = TabController(length: 2, vsync: this);
     _loadAll();
     _pollTimer = Timer.periodic(const Duration(seconds: 8), (_) {
       if (mounted && _activeStore != null) {
@@ -65,9 +65,11 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
         _loading = false;
       });
       if (_activeStore != null) {
-        final sid = _activeStore!['id'] as int;
-        _connectStoreSocket(sid);
-        await Future.wait([_loadProducts(), _loadOrders()]);
+        final sid = parseSafeInt(_activeStore!['id']) ?? 0;
+        if (sid > 0) {
+          _connectStoreSocket(sid);
+          await Future.wait([_loadProducts(), _loadOrders()]);
+        }
       }
     } catch (_) {
       if (mounted) setState(() => _loading = false);
@@ -92,6 +94,10 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
         if (!mounted || data is! Map) return;
         _triggerAlarmForOrderMap(Map<String, dynamic>.from(data));
       });
+      socket.on('store_catalog_updated', (_) {
+        if (!mounted) return;
+        _loadProducts();
+      });
       socket.connect();
       _socket = socket;
     } catch (_) {}
@@ -99,10 +105,260 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
 
   Future<void> _loadProducts() async {
     if (_activeStore == null) return;
+    final storeId = parseSafeInt(_activeStore!['id']) ?? 0;
+    if (storeId <= 0) return;
     try {
-      final prods = await PartnerApiService.getStoreProducts(_activeStore!['id'] as int);
+      final prods = await PartnerApiService.getStoreProducts(storeId);
       if (mounted) setState(() => _products = prods);
     } catch (_) {}
+  }
+
+  Future<void> _toggleProductStock(Map<String, dynamic> p, bool nextStock) async {
+    final storeId = parseSafeInt(_activeStore?['id']) ?? 0;
+    final prodId = parseSafeInt(p['id']) ?? 0;
+    if (storeId <= 0 || prodId <= 0) return;
+    final idx = _products.indexWhere((e) => parseSafeInt(e['id']) == prodId);
+    final prev = idx >= 0 ? Map<String, dynamic>.from(_products[idx]) : null;
+    if (idx >= 0) {
+      setState(() => _products[idx] = {..._products[idx], 'in_stock': nextStock});
+    }
+    try {
+      await PartnerApiService.updateStoreProduct(storeId, prodId, inStock: nextStock);
+    } catch (e) {
+      if (idx >= 0 && prev != null && mounted) {
+        setState(() => _products[idx] = prev);
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to update stock: $e'), backgroundColor: AppColors.danger),
+        );
+      }
+    }
+  }
+
+  Future<void> _showEditProductSheet(Map<String, dynamic> p) async {
+    final storeId = parseSafeInt(_activeStore?['id']) ?? 0;
+    final prodId = parseSafeInt(p['id']) ?? 0;
+    if (storeId <= 0 || prodId <= 0) return;
+    final nameCtrl = TextEditingController(text: p['name']?.toString() ?? '');
+    final unitCtrl = TextEditingController(text: p['unit']?.toString() ?? '1 pc');
+    final priceCtrl = TextEditingController(text: '${parseSafeDouble(p['price']) ?? 0}');
+    bool inStock = p['in_stock'] != false;
+    bool saving = false;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            20,
+            20,
+            MediaQuery.of(ctx).viewInsets.bottom + 24,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Edit Catalog Item',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(labelText: 'Item Name *'),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: unitCtrl,
+                      decoration: const InputDecoration(labelText: 'Unit (e.g. 1 kg)'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextField(
+                      controller: priceCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Price *',
+                        prefixText: '₹',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('In Stock', style: TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text(inStock ? 'Visible & orderable by customers' : 'Marked Out of Stock'),
+                value: inStock,
+                onChanged: (v) => setModalState(() => inStock = v),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: saving
+                          ? null
+                          : () async {
+                              setModalState(() => saving = true);
+                              try {
+                                await PartnerApiService.deleteStoreProduct(storeId, prodId);
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                await _loadProducts();
+                              } catch (_) {
+                                setModalState(() => saving = false);
+                              }
+                            },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: OnboardingPalette.danger,
+                        side: const BorderSide(color: OnboardingPalette.danger),
+                      ),
+                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                      label: const Text('Remove'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: ElevatedButton(
+                      onPressed: saving
+                          ? null
+                          : () async {
+                              final pr = double.tryParse(priceCtrl.text.trim()) ?? 0;
+                              if (nameCtrl.text.trim().isEmpty || pr <= 0) return;
+                              setModalState(() => saving = true);
+                              try {
+                                await PartnerApiService.updateStoreProduct(
+                                  storeId,
+                                  prodId,
+                                  name: nameCtrl.text.trim(),
+                                  unit: unitCtrl.text.trim().isNotEmpty ? unitCtrl.text.trim() : '1 pc',
+                                  price: pr,
+                                  inStock: inStock,
+                                );
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                await _loadProducts();
+                              } catch (_) {
+                                setModalState(() => saving = false);
+                              }
+                            },
+                      child: saving
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            )
+                          : const Text('Save Changes'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showAddCustomProductDialog(String storeCategory) async {
+    final storeId = parseSafeInt(_activeStore?['id']) ?? 0;
+    if (storeId <= 0) return;
+    final nameCtrl = TextEditingController();
+    final unitCtrl = TextEditingController(text: '1 pc');
+    final priceCtrl = TextEditingController();
+    bool saving = false;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            20,
+            20,
+            MediaQuery.of(ctx).viewInsets.bottom + 24,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Add Custom Store Item',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(labelText: 'Product Name *'),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: unitCtrl,
+                      decoration: const InputDecoration(labelText: 'Unit (e.g. 500 g)'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextField(
+                      controller: priceCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Price *',
+                        prefixText: '₹',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton(
+                onPressed: saving
+                    ? null
+                    : () async {
+                        final pr = double.tryParse(priceCtrl.text.trim()) ?? 0;
+                        if (nameCtrl.text.trim().isEmpty || pr <= 0) return;
+                        setModalState(() => saving = true);
+                        try {
+                          await PartnerApiService.addStoreProducts(storeId, [
+                            {
+                              'name': nameCtrl.text.trim(),
+                              'unit': unitCtrl.text.trim().isNotEmpty ? unitCtrl.text.trim() : '1 pc',
+                              'price': pr,
+                              'category': storeCategory,
+                              'inStock': true,
+                            }
+                          ]);
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          await _loadProducts();
+                        } catch (_) {
+                          setModalState(() => saving = false);
+                        }
+                      },
+                child: const Text('Add to Store Catalog'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _loadOrders({bool silent = false}) async {
@@ -442,7 +698,9 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                   Switch(
                     value: isOpen,
                     onChanged: (v) async {
-                      await PartnerApiService.toggleStoreOpen(store['id'] as int, v);
+                      final sid = parseSafeInt(store['id']) ?? 0;
+                      if (sid <= 0) return;
+                      await PartnerApiService.toggleStoreOpen(sid, v);
                       await _loadAll();
                     },
                   ),
@@ -472,11 +730,10 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
           unselectedLabelColor: OnboardingPalette.subInk,
           indicatorColor: OnboardingPalette.black,
           labelPadding: const EdgeInsets.symmetric(horizontal: 6),
-          labelStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+          labelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
           tabs: [
             Tab(child: FittedBox(fit: BoxFit.scaleDown, child: Text('Orders (${_orders.length})'))),
             Tab(child: FittedBox(fit: BoxFit.scaleDown, child: Text('Catalog (${_products.length})'))),
-            const Tab(child: FittedBox(fit: BoxFit.scaleDown, child: Text('Store Profile'))),
           ],
         ),
         Expanded(
@@ -485,7 +742,6 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
             children: [
               _buildOrdersTab(),
               _buildCatalogTab(store['category']?.toString() ?? 'grocery'),
-              _buildInfoTab(store),
             ],
           ),
         ),
@@ -630,16 +886,25 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-          child: SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              icon: const Icon(Icons.playlist_add_rounded),
-              label: const FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text('Add Items from Master Catalog', maxLines: 1),
+          child: Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  icon: const Icon(Icons.playlist_add_rounded, size: 18),
+                  label: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text('Add Master Catalog', maxLines: 1),
+                  ),
+                  onPressed: _showAddFromMasterCatalog,
+                ),
               ),
-              onPressed: _showAddFromMasterCatalog,
-            ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('Custom'),
+                onPressed: () => _showAddCustomProductDialog(storeCategory),
+              ),
+            ],
           ),
         ),
         if (_products.isNotEmpty) ...[
@@ -711,120 +976,113 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                     crossAxisCount: 2,
                     mainAxisSpacing: 10,
                     crossAxisSpacing: 10,
-                    childAspectRatio: 0.78,
+                    childAspectRatio: 0.70,
                   ),
                   itemCount: filtered.length,
                   itemBuilder: (_, i) {
                     final p = filtered[i];
                     final inStock = p['in_stock'] != false;
-                    return Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: OnboardingPalette.border),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Center(
-                            child: StoreProductThumbnail(
-                              storeCategory: storeCategory,
-                              item: p,
-                              size: 72,
-                              borderRadius: 12,
-                            ),
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () => _showEditProductSheet(p),
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: inStock
+                                ? OnboardingPalette.border
+                                : const Color(0xFFFCA5A5),
                           ),
-                          const SizedBox(height: 8),
-                          Text(
-                            p['name'].toString(),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 13,
-                              color: OnboardingPalette.ink,
-                              height: 1.2,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            p['unit'].toString(),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              color: OnboardingPalette.subInk,
-                            ),
-                          ),
-                          const Spacer(),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                '₹${p['price']}',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w900,
-                                  fontSize: 14.5,
-                                  color: OnboardingPalette.ink,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Center(
+                                    child: StoreProductThumbnail(
+                                      storeCategory: storeCategory,
+                                      item: p,
+                                      size: 66,
+                                      borderRadius: 12,
+                                    ),
+                                  ),
                                 ),
+                                InkWell(
+                                  onTap: () => _showEditProductSheet(p),
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: const Padding(
+                                    padding: EdgeInsets.all(4),
+                                    child: Icon(
+                                      Icons.edit_outlined,
+                                      size: 17,
+                                      color: OnboardingPalette.black,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              p['name'].toString(),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 13,
+                                color: OnboardingPalette.ink,
+                                height: 1.2,
                               ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 7, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: inStock
-                                      ? const Color(0xFFDCFCE7)
-                                      : const Color(0xFFFEE2E2),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  inStock ? 'In Stock' : 'Out',
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${p['unit']} • ₹${p['price']}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: OnboardingPalette.black,
+                              ),
+                            ),
+                            const Spacer(),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  inStock ? 'In Stock' : 'Out of Stock',
                                   style: TextStyle(
-                                    fontSize: 10,
+                                    fontSize: 10.5,
                                     fontWeight: FontWeight.w800,
                                     color: inStock
                                         ? const Color(0xFF166534)
                                         : const Color(0xFF991B1B),
                                   ),
                                 ),
-                              ),
-                            ],
-                          ),
-                        ],
+                                SizedBox(
+                                  height: 26,
+                                  child: Transform.scale(
+                                    scale: 0.72,
+                                    alignment: Alignment.centerRight,
+                                    child: Switch(
+                                      value: inStock,
+                                      activeThumbColor: const Color(0xFF15803D),
+                                      onChanged: (v) => _toggleProductStock(p, v),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                     );
                   },
                 ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildInfoTab(Map<String, dynamic> store) {
-    final gstOn = store['gst_enabled'] == true;
-    final gstNum = store['gst_number']?.toString() ?? '';
-    final ownerName = store['owner_name']?.toString() ?? '';
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        if (ownerName.isNotEmpty)
-          ListTile(title: const Text('Business Owner'), subtitle: Text(ownerName)),
-        ListTile(title: const Text('Business Category'), subtitle: Text(store['category'].toString().replaceAll('_', ' ').toUpperCase())),
-        ListTile(title: const Text('Address'), subtitle: Text(store['address'].toString())),
-        ListTile(
-          title: const Text('GST Status'),
-          subtitle: Text(gstOn ? 'Enabled • GSTIN: $gstNum (${store['gst_rate'] ?? 5}%)' : 'Not Registered / Skipped'),
-        ),
-        ListTile(
-          title: const Text('Hours'),
-          subtitle: Text('${store['open_time']} - ${store['close_time']}'),
-        ),
-        ListTile(
-          title: const Text('Accepted / Rejected / Timed Out'),
-          subtitle: Text(
-            '${store['accepted_count']} / ${store['rejected_count']} / ${store['timeout_count']}',
-          ),
         ),
       ],
     );

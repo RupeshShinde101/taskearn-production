@@ -7,6 +7,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
 
 import '../../apps/partner/onboarding/partner_onboarding_helpers.dart';
+import '../../apps/poster/partner_store_order_screen.dart';
 import '../../core/services/partner_api_service.dart';
 import '../../models/task.dart';
 import '../../models/grocery_item.dart';
@@ -304,6 +305,18 @@ class _GroceryTaskDetailsScreenState extends State<GroceryTaskDetailsScreen> {
       _pickupLocation = storeLoc;
       _calculatedDistanceKm = distKm;
     });
+    if (store['isPartnerStore'] == true &&
+        parseSafeInt(store['id']) != null &&
+        _dropLocation != null) {
+      PartnerStoreOrderScreen.openForStore(
+        context,
+        store: store,
+        dropAddress: _dropAddrCtrl.text.trim(),
+        dropLat: _dropLocation!.latitude,
+        dropLng: _dropLocation!.longitude,
+        category: store['category']?.toString(),
+      );
+    }
   }
 
   Future<void> _pickStoreFromMap() async {

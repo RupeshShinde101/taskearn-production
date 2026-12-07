@@ -268,11 +268,11 @@ String? productAssetForStoreCategory(
   if (name.contains('tomato')) return 'assets/images/items/item_tomatoes.png';
   if (name.contains('onion')) return 'assets/images/items/item_onions.png';
   if (name.contains('potato')) return 'assets/images/items/item_potatoes.png';
-  if (name.contains('spinach') || name.contains('palak')) {
+  if (name.contains('spinach') || name.contains('palak') || name.contains('coriander') || name.contains('methi') || name.contains('chilli') && name.contains('green')) {
     return 'assets/images/items/item_spinach.png';
   }
   if (name.contains('banana')) return 'assets/images/items/item_bananas.png';
-  if (name.contains('apple')) return 'assets/images/items/item_apples.png';
+  if (name.contains('apple') || name.contains('orange')) return 'assets/images/items/item_apples.png';
   if (name.contains('pomegranate') || name.contains('anar')) {
     return 'assets/images/items/item_pomegranate.png';
   }
@@ -289,17 +289,17 @@ String? productAssetForStoreCategory(
   if (name.contains('ghee')) return 'assets/images/items/item_ghee.png';
   if (name.contains('cheese')) return 'assets/images/items/item_cheese.png';
   if (name.contains('milk')) return 'assets/images/items/item_milk.png';
-  if (name.contains('atta') || name.contains('wheat') || name.contains('flour')) {
+  if (name.contains('atta') || name.contains('wheat') || name.contains('flour') || name.contains('besan') || name.contains('sooji') || name.contains('rava')) {
     return 'assets/images/items/item_atta.png';
   }
   if (name.contains('oil')) return 'assets/images/items/item_oil.png';
-  if (name.contains('sugar')) return 'assets/images/items/item_sugar.png';
+  if (name.contains('sugar') || name.contains('jaggery') || name.contains('gud')) return 'assets/images/items/item_sugar.png';
   if (name.contains('salt')) return 'assets/images/items/item_salt.png';
-  if (name.contains('rice') || name.contains('basmati')) {
+  if (name.contains('rice') || name.contains('basmati') || name.contains('poha') || name.contains('kolam')) {
     return 'assets/images/items/item_rice.png';
   }
   if (name.contains('moong')) return 'assets/images/items/item_moong_dal.png';
-  if (name.contains('toor') || name.contains('dal') || name.contains('lentil')) {
+  if (name.contains('toor') || name.contains('dal') || name.contains('chana') || name.contains('masoor') || name.contains('lentil')) {
     return 'assets/images/items/item_toor_dal.png';
   }
   if (name.contains('spice') ||

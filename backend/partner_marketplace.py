@@ -1601,7 +1601,14 @@ def _get_master_products():
             )
         else:
             cursor.execute('SELECT * FROM master_products WHERE is_active = TRUE ORDER BY category, name')
-        items = [s.dict_from_row(r) for r in cursor.fetchall()]
+        items = [
+            _coerce_numeric_dict(
+                s.dict_from_row(r),
+                float_keys=('default_price',),
+                int_keys=('id',),
+            )
+            for r in cursor.fetchall()
+        ]
     return jsonify({'success': True, 'products': items})
 
 
@@ -1617,10 +1624,17 @@ def _manage_store_products(store_id):
     if request.method == 'GET':
         with s.get_db() as (cursor, _):
             cursor.execute(
-                f'SELECT * FROM store_products WHERE store_id = {PH} ORDER BY name',
+                f'SELECT * FROM store_products WHERE store_id = {PH} ORDER BY in_stock DESC, name',
                 (store_id,),
             )
-            products = [s.dict_from_row(r) for r in cursor.fetchall()]
+            products = [
+                _coerce_numeric_dict(
+                    s.dict_from_row(r),
+                    float_keys=('price',),
+                    int_keys=('id', 'store_id', 'master_product_id'),
+                )
+                for r in cursor.fetchall()
+            ]
         return jsonify({'success': True, 'products': products})
 
     data = request.get_json(silent=True) or {}
@@ -1655,9 +1669,96 @@ def _manage_store_products(store_id):
                 ''',
                 (store_id, master_id, name, cat, unit, price, in_stock, p.get('imageUrl'), now, now),
             )
-            saved.append(s.dict_from_row(cursor.fetchone()))
+            saved.append(
+                _coerce_numeric_dict(
+                    s.dict_from_row(cursor.fetchone()),
+                    float_keys=('price',),
+                    int_keys=('id', 'store_id', 'master_product_id'),
+                )
+            )
         conn.commit()
+    try:
+        s.socketio.emit('store_catalog_updated', {'storeId': store_id}, room=f'store_{store_id}')
+    except Exception:
+        pass
     return jsonify({'success': True, 'products': saved}), 201
+
+
+@partner_bp.route('/api/partner/stores/<int:store_id>/products/<int:product_id>', methods=['PATCH', 'DELETE'])
+def manage_single_store_product(store_id, product_id):
+    s = _srv()
+    return s.require_auth(s.require_app('partner')(_manage_single_store_product))(store_id, product_id)
+
+
+def _manage_single_store_product(store_id, product_id):
+    s = _srv()
+    PH = s.PH
+    with s.get_db() as (cursor, conn):
+        cursor.execute(
+            f'SELECT id FROM partner_stores WHERE id = {PH} AND owner_partner_id = {PH}',
+            (store_id, str(request.user_id)),
+        )
+        if not cursor.fetchone():
+            return jsonify({'success': False, 'message': 'Store not owned by you'}), 403
+
+        if request.method == 'DELETE':
+            cursor.execute(
+                f'DELETE FROM store_products WHERE id = {PH} AND store_id = {PH}',
+                (product_id, store_id),
+            )
+            conn.commit()
+            try:
+                s.socketio.emit('store_catalog_updated', {'storeId': store_id}, room=f'store_{store_id}')
+            except Exception:
+                pass
+            return jsonify({'success': True, 'deletedId': product_id})
+
+        data = request.get_json(silent=True) or {}
+        sets = []
+        params = []
+        if 'price' in data:
+            try:
+                pr = float(data['price'])
+            except Exception:
+                return jsonify({'success': False, 'message': 'Invalid price'}), 400
+            if pr <= 0:
+                return jsonify({'success': False, 'message': 'Price must be greater than 0'}), 400
+            sets.append(f'price = {PH}')
+            params.append(round(pr, 2))
+        if 'inStock' in data or 'in_stock' in data:
+            stock_val = bool(data.get('inStock') if 'inStock' in data else data.get('in_stock'))
+            sets.append(f'in_stock = {PH}')
+            params.append(stock_val)
+        if 'name' in data and str(data['name']).strip():
+            sets.append(f'name = {PH}')
+            params.append(str(data['name']).strip())
+        if 'unit' in data and str(data['unit']).strip():
+            sets.append(f'unit = {PH}')
+            params.append(str(data['unit']).strip())
+        if not sets:
+            return jsonify({'success': False, 'message': 'No fields to update'}), 400
+
+        sets.append(f'updated_at = {PH}')
+        params.append(_now_iso())
+        params.extend([product_id, store_id])
+        cursor.execute(
+            f"UPDATE store_products SET {', '.join(sets)} WHERE id = {PH} AND store_id = {PH} RETURNING *",
+            tuple(params),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return jsonify({'success': False, 'message': 'Product not found'}), 404
+        updated = _coerce_numeric_dict(
+            s.dict_from_row(row),
+            float_keys=('price',),
+            int_keys=('id', 'store_id', 'master_product_id'),
+        )
+        conn.commit()
+    try:
+        s.socketio.emit('store_catalog_updated', {'storeId': store_id}, room=f'store_{store_id}')
+    except Exception:
+        pass
+    return jsonify({'success': True, 'product': updated})
 
 
 @partner_bp.route('/api/poster/stores/nearby', methods=['GET'])
@@ -1766,7 +1867,7 @@ def _get_store_products_for_poster(store_id):
         if not st:
             return jsonify({'success': False, 'message': 'Verified partner store not found'}), 404
         cursor.execute(
-            f'SELECT * FROM store_products WHERE store_id = {PH} AND in_stock = TRUE ORDER BY name',
+            f'SELECT * FROM store_products WHERE store_id = {PH} ORDER BY in_stock DESC, name',
             (store_id,),
         )
         store_dict = _coerce_numeric_dict(

@@ -420,10 +420,16 @@ class ApiService {
       debugPrint('[API] ERROR ${response.statusCode} ${response.request?.url}: $message');
     }
 
-    // When the server rejects our token, clear the local session and signal
-    // the AuthProvider to redirect to login. Only fires when a token is
-    // present — wrong-password 401 on /auth/login has no token stored yet.
-    if (response.statusCode == 401 && hasStoredToken) {
+    // When the server rejects an authenticated session token, signal AuthProvider.
+    // Skip paths where 401 means wrong password / already-signed-out action.
+    final reqPath = response.request?.url.path ?? '';
+    final isActionPassword401 = reqPath.endsWith('/user/delete-account') ||
+        reqPath.endsWith('/user/change-password') ||
+        reqPath.endsWith('/auth/logout') ||
+        reqPath.endsWith('/auth/login') ||
+        reqPath.endsWith('/auth/register') ||
+        reqPath.endsWith('/auth/google');
+    if (response.statusCode == 401 && hasStoredToken && !isActionPassword401) {
       onUnauthorized?.call();
     }
 

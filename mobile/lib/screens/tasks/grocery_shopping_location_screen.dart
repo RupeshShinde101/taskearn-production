@@ -5,6 +5,7 @@ import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import '../../apps/partner/onboarding/partner_onboarding_helpers.dart';
+import '../../apps/poster/partner_store_order_screen.dart';
 import '../../core/services/partner_api_service.dart';
 import '../../models/grocery_item.dart';
 import '../../models/task.dart';
@@ -995,7 +996,28 @@ class _GroceryShoppingLocationScreenState
           ? _pickupAddrText
           : effectiveStoreName;
 
-      // Push Step 2 (Select Items)
+      // If a verified Partner Store is selected, open THAT particular Store's live catalog
+      final matchedPartnerStore = _suggestedStores.cast<Map<String, dynamic>?>().firstWhere(
+        (s) =>
+            s != null &&
+            s['isPartnerStore'] == true &&
+            parseSafeInt(s['id']) != null &&
+            s['name']?.toString() == _selectedStoreName,
+        orElse: () => null,
+      );
+      if (matchedPartnerStore != null) {
+        await PartnerStoreOrderScreen.openForStore(
+          context,
+          store: matchedPartnerStore,
+          dropAddress: effectiveDropAddr,
+          dropLat: _dropLocation!.latitude,
+          dropLng: _dropLocation!.longitude,
+          category: matchedPartnerStore['category']?.toString(),
+        );
+        return;
+      }
+
+      // Fallback Step 2 (Select Items)
       await Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => GroceryItemPickerScreen(
@@ -2053,6 +2075,18 @@ class _GroceryShoppingLocationScreenState
                                                     0, store);
                                               }
                                               _selectStore(store);
+                                              if (store['isPartnerStore'] == true &&
+                                                  parseSafeInt(store['id']) != null &&
+                                                  _dropLocation != null) {
+                                                PartnerStoreOrderScreen.openForStore(
+                                                  context,
+                                                  store: store,
+                                                  dropAddress: _dropAddrCtrl.text.trim(),
+                                                  dropLat: _dropLocation!.latitude,
+                                                  dropLng: _dropLocation!.longitude,
+                                                  category: store['category']?.toString(),
+                                                );
+                                              }
                                             },
                                             child: Padding(
                                               padding:

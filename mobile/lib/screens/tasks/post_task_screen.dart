@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import '../../apps/partner/onboarding/partner_onboarding_helpers.dart';
+import '../../apps/poster/partner_store_order_screen.dart';
 import '../../core/services/partner_api_service.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
@@ -6037,6 +6038,20 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     _compileDescriptionFromForm();
     if (_dropLocation != null && _pickupLocation != null) {
       _recalcDistance();
+    }
+    final dropLoc = _dropLocation ?? _location;
+    if (store['isPartnerStore'] == true &&
+        parseSafeInt(store['id']) != null &&
+        dropLoc != null &&
+        isManual) {
+      PartnerStoreOrderScreen.openForStore(
+        context,
+        store: store,
+        dropAddress: _dropAddrCtrl.text.trim(),
+        dropLat: dropLoc.latitude,
+        dropLng: dropLoc.longitude,
+        category: store['category']?.toString(),
+      );
     }
   }
 

@@ -1720,6 +1720,20 @@ def user_to_response(user, app_type=None):
 # AUTH MIDDLEWARE
 # ========================================
 
+def _ensure_partner_session_col():
+    """Ensure separate partner_session_token column exists so Poster and Partner logins never clobber each other."""
+    try:
+        with get_db() as (cursor, conn):
+            cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS partner_session_token VARCHAR(128)")
+            conn.commit()
+    except Exception:
+        pass
+
+
+def _session_col_for_app(app_type: str) -> str:
+    return 'partner_session_token' if str(app_type or '').lower() == 'partner' else 'session_token'
+
+
 def require_auth(f):
     """Decorator to require authentication"""
     from functools import wraps
@@ -1735,20 +1749,23 @@ def require_auth(f):
         if not payload:
             return jsonify({'success': False, 'message': 'Invalid or expired token'}), 401
         
-        # Verify session is still active (not logged out)
         user_id = payload['user_id']
+        app_type = 'partner' if str(payload.get('app_type', 'poster')).lower() == 'partner' else 'poster'
+        sess_col = _session_col_for_app(app_type)
+        # Only reject if this specific app session was explicitly logged out
         try:
+            _ensure_partner_session_col()
             with get_db() as (cursor, conn):
-                cursor.execute(f'SELECT session_token FROM users WHERE id = {PH}', (user_id,))
+                cursor.execute(f'SELECT {sess_col} FROM users WHERE id = {PH}', (user_id,))
                 row = cursor.fetchone()
-                if row and row[0] is None:
+                if row and row[0] == 'LOGGED_OUT':
                     return jsonify({'success': False, 'message': 'Session expired. Please login again.'}), 401
         except Exception:
             pass  # If DB check fails, allow request (don't lock out users on DB hiccup)
         
         request.user_id = user_id
         request.user_email = payload['email']
-        request.app_type = 'partner' if str(payload.get('app_type', 'poster')).lower() == 'partner' else 'poster'
+        request.app_type = app_type
         return f(*args, **kwargs)
     return decorated
 
@@ -2131,12 +2148,15 @@ def register():
             try:
                 _ensure_terms_columns()
                 _ensure_gender_column()
+                _ensure_partner_session_col()
+                sess_col = _session_col_for_app(app_type)
+                sess_tok = secrets.token_hex(32)
                 terms_at = data.get('terms_accepted_at') or joined_at
                 terms_ver = (data.get('terms_version') or TERMS_VERSION).strip() or TERMS_VERSION
                 cursor.execute(f'''
-                    INSERT INTO users (id, name, email, password_hash, phone, dob, gender, joined_at, terms_accepted_at, terms_version)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
-                ''', (user_id, name, email, password_hash, phone, dob, gender_val, joined_at, terms_at, terms_ver))
+                    INSERT INTO users (id, name, email, password_hash, phone, dob, gender, {sess_col}, joined_at, terms_accepted_at, terms_version)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                ''', (user_id, name, email, password_hash, phone, dob, gender_val, sess_tok, joined_at, terms_at, terms_ver))
                 conn.commit()  # Explicitly commit the transaction
             except Exception as e:
                 conn.rollback()  # Rollback on error
@@ -2251,16 +2271,18 @@ def login():
         if is_confirmed_underage_user(user):
             return jsonify({'success': False, 'message': MIN_AGE_ERROR_MESSAGE}), 403
 
-        # Update last login
+        # Update last login for this app_type (scoped so Poster & Partner don't log each other out)
+        app_type = _extract_app_type(data)
+        sess_col = _session_col_for_app(app_type)
+        _ensure_partner_session_col()
         with get_db() as (cursor, conn):
             last_login = datetime.datetime.now(datetime.timezone.utc).isoformat()
             session_token = secrets.token_hex(32)
             cursor.execute(f'''
-                UPDATE users SET last_login = {PH}, session_token = {PH} WHERE id = {PH}
+                UPDATE users SET last_login = {PH}, {sess_col} = {PH} WHERE id = {PH}
             ''', (last_login, session_token, user['id']))
 
         # Generate token scoped to app_type & enforce 24h verification timeout
-        app_type = _extract_app_type(data)
         if app_type == 'partner':
             try:
                 from partner_marketplace import enforce_partner_verification_24h_timeout
@@ -2379,8 +2401,14 @@ def get_current_user():
     except Exception as e:
         print(f'⚠️ Stats computation error: {e}')
     
+    fresh_token = generate_jwt_token(
+        request.user_id,
+        getattr(request, 'user_email', None) or (user.get('email') if isinstance(user, dict) else ''),
+        app_type=getattr(request, 'app_type', 'poster'),
+    )
     return jsonify({
         'success': True,
+        'token': fresh_token,
         'user': resp
     })
 
@@ -2388,10 +2416,12 @@ def get_current_user():
 @app.route('/api/auth/logout', methods=['POST'])
 @require_auth
 def logout():
-    """Logout user (invalidate session and clear FCM token)"""
+    """Logout user for the active app only (Poster vs Partner)"""
+    sess_col = _session_col_for_app(getattr(request, 'app_type', 'poster'))
+    _ensure_partner_session_col()
     with get_db() as (cursor, conn):
         cursor.execute(
-            f'UPDATE users SET session_token = NULL, fcm_token = NULL WHERE id = {PH}',
+            f"UPDATE users SET {sess_col} = 'LOGGED_OUT', fcm_token = NULL WHERE id = {PH}",
             (request.user_id,)
         )
     
@@ -11399,15 +11429,33 @@ def delete_account():
                 return jsonify({'success': False, 'message': 'User not found'}), 404
             user = dict_from_row(user)
 
-            auth_provider = user.get('auth_provider', 'email')
+            auth_provider = (user.get('auth_provider') or 'email').strip().lower()
             user_email = user.get('email')
             google_id = user.get('google_id')
+            google_cred = (data.get('googleCredential') or data.get('credential') or '').strip()
+            confirm_text = (data.get('confirmText') or '').strip().upper()
+            has_usable_password = bool(user.get('password_hash'))
 
-            # Password check: email users must provide correct password;
-            # Google-only users are already authenticated via JWT — skip password check
-            if auth_provider != 'google':
+            # Google Sign-In users (or accounts verified via fresh Google credential / no password)
+            # do not need a password to delete their account.
+            google_verified_now = False
+            if google_cred:
+                try:
+                    g_info = verify_google_id_token(google_cred)
+                    if g_info and (g_info.get('email', '').lower() == (user_email or '').lower() or (google_id and g_info.get('sub') == google_id)):
+                        google_verified_now = True
+                except Exception:
+                    pass
+
+            skip_password = (
+                auth_provider == 'google'
+                or google_verified_now
+                or (bool(google_id) and confirm_text == 'DELETE' and not password)
+                or not has_usable_password
+            )
+            if not skip_password:
                 if not password:
-                    return jsonify({'success': False, 'message': 'Password required to confirm deletion'}), 400
+                    return jsonify({'success': False, 'message': 'Password or Google verification is required to confirm deletion'}), 400
                 from werkzeug.security import check_password_hash
                 if not check_password_hash(user['password_hash'], password):
                     return jsonify({'success': False, 'message': 'Incorrect password'}), 401
@@ -15184,6 +15232,14 @@ def google_login():
                 raise
 
         app_type = _extract_app_type(data)
+        sess_col = _session_col_for_app(app_type)
+        _ensure_partner_session_col()
+        with get_db() as (cursor, conn):
+            cursor.execute(
+                f'UPDATE users SET last_login = {PH}, {sess_col} = {PH} WHERE id = {PH}',
+                (datetime.datetime.now(datetime.timezone.utc).isoformat(), secrets.token_hex(32), user_id),
+            )
+            conn.commit()
         if app_type == 'partner':
             try:
                 from partner_marketplace import enforce_partner_verification_24h_timeout

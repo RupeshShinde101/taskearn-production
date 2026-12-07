@@ -1102,37 +1102,94 @@ def init_postgres_db():
                 conn.rollback()
                 print(f"[DB] ⚠️  Migration skipped ({mig_sql[:45]}...): {e}")
 
-        # Seed master_products catalog if empty
+        # Seed comprehensive master_products catalog (insert missing items even on existing DBs)
         try:
-            cursor.execute("SELECT COUNT(*) FROM master_products")
-            cnt_row = cursor.fetchone()
-            cnt_val = cnt_row[0] if isinstance(cnt_row, (tuple, list)) else cnt_row.get('count', 0)
-            if int(cnt_val or 0) == 0:
-                seed_items = [
-                    ('grocery', 'Amul Taaza Toned Milk', '500 ml', 27.0),
-                    ('grocery', 'Aashirvaad Whole Wheat Atta', '5 kg', 245.0),
-                    ('grocery', 'Fortune Sunlite Refined Sunflower Oil', '1 L', 140.0),
-                    ('grocery', 'Tata Salt Iodized', '1 kg', 28.0),
-                    ('grocery', 'India Gate Basmati Rice', '1 kg', 120.0),
-                    ('grocery', 'Toor Dal (Arhar)', '1 kg', 165.0),
-                    ('grocery', 'Fresh Farm Tomatoes', '1 kg', 45.0),
-                    ('grocery', 'Fresh Red Onions', '1 kg', 40.0),
-                    ('grocery', 'Fresh Potatoes', '1 kg', 35.0),
-                    ('grocery', 'Brown Bread Loaf', '400 g', 48.0),
-                    ('grocery', 'Farm Fresh Eggs', '6 pcs', 48.0),
-                    ('grocery', 'Amul Butter', '100 g', 58.0),
-                    ('shopping', 'Men Cotton T-Shirt (Basic)', '1 pc', 399.0),
-                    ('shopping', 'Women Cotton Kurti', '1 pc', 599.0),
-                    ('shopping', 'Kids Casual Wear Set', '1 set', 499.0),
-                    ('shopping', 'USB-C Fast Charging Cable', '1 pc', 249.0),
-                    ('shopping', 'Notebook Pack (Ruled)', 'Set of 3', 150.0),
-                ]
-                for cat, nm, unit, pr in seed_items:
+            seed_items = [
+                # Grocery / Kirana
+                ('grocery', 'Aashirvaad Whole Wheat Atta', '5 kg', 245.0),
+                ('grocery', 'India Gate Basmati Rice', '1 kg', 120.0),
+                ('grocery', 'Kolam Steam Rice', '5 kg', 340.0),
+                ('grocery', 'Toor Dal (Arhar)', '1 kg', 165.0),
+                ('grocery', 'Moong Dal (Yellow)', '1 kg', 145.0),
+                ('grocery', 'Chana Dal', '1 kg', 98.0),
+                ('grocery', 'Masoor Dal', '1 kg', 115.0),
+                ('grocery', 'Besan (Gram Flour)', '500 g', 55.0),
+                ('grocery', 'Poha (Flattened Rice)', '500 g', 42.0),
+                ('grocery', 'Sooji / Rava', '500 g', 36.0),
+                ('grocery', 'Fortune Sunlite Refined Sunflower Oil', '1 L', 140.0),
+                ('grocery', 'Saffola Gold Cooking Oil', '1 L', 185.0),
+                ('grocery', 'Mustard Oil (Kachi Ghani)', '1 L', 175.0),
+                ('grocery', 'Tata Salt Iodized', '1 kg', 28.0),
+                ('grocery', 'Refined White Sugar', '1 kg', 46.0),
+                ('grocery', 'Organic Jaggery (Gud)', '500 g', 55.0),
+                ('grocery', 'Turmeric & Chilli Spice Combo', '200 g', 90.0),
+                ('grocery', 'Garam Masala Powder', '100 g', 78.0),
+                ('grocery', 'Amul Taaza Toned Milk', '500 ml', 27.0),
+                ('grocery', 'Amul Butter', '100 g', 58.0),
+                ('grocery', 'Pure Cow Ghee', '500 ml', 315.0),
+                ('grocery', 'Fresh Malai Paneer', '200 g', 95.0),
+                ('grocery', 'Fresh Farm Tomatoes', '1 kg', 45.0),
+                ('grocery', 'Fresh Red Onions', '1 kg', 40.0),
+                ('grocery', 'Fresh Potatoes', '1 kg', 35.0),
+                ('grocery', 'Fresh Bananas (Robusta)', '6 pcs', 42.0),
+                # Vegetable & Fruit Shop
+                ('vegetable_shop', 'Fresh Farm Tomatoes', '1 kg', 45.0),
+                ('vegetable_shop', 'Fresh Red Onions', '1 kg', 40.0),
+                ('vegetable_shop', 'Fresh Potatoes', '1 kg', 35.0),
+                ('vegetable_shop', 'Fresh Spinach (Palak)', '1 bunch', 25.0),
+                ('vegetable_shop', 'Fresh Coriander & Chilli Combo', '150 g', 20.0),
+                ('vegetable_shop', 'Fresh Bhindi (Okra)', '500 g', 38.0),
+                ('vegetable_shop', 'Fresh Bananas (Robusta)', '6 pcs', 42.0),
+                ('vegetable_shop', 'Shimla Apples', '1 kg', 160.0),
+                ('vegetable_shop', 'Fresh Pomegranate (Anar)', '1 kg', 180.0),
+                ('vegetable_shop', 'Nagpur Oranges', '1 kg', 110.0),
+                # Dairy & Milk Parlour
+                ('dairy', 'Full Cream Milk', '1 L', 66.0),
+                ('dairy', 'Toned Milk', '500 ml', 27.0),
+                ('dairy', 'Buffalo Fresh Milk', '1 L', 74.0),
+                ('dairy', 'Fresh Malai Paneer', '200 g', 95.0),
+                ('dairy', 'Fresh Curd (Dahi)', '400 g', 35.0),
+                ('dairy', 'Salted Butter', '100 g', 58.0),
+                ('dairy', 'Pure Cow Ghee', '500 ml', 315.0),
+                ('dairy', 'Masala Chaas (Buttermilk)', '500 ml', 25.0),
+                ('dairy', 'Sweet Lassi Cup', '200 ml', 30.0),
+                ('dairy', 'Cheddar & Mozzarella Cheese', '200 g', 130.0),
+                # Clothing & Shopping
+                ('clothing', 'Men Cotton T-Shirt', '1 pc', 399.0),
+                ('clothing', 'Men Formal Cotton Shirt', '1 pc', 799.0),
+                ('clothing', 'Women Cotton Kurti', '1 pc', 599.0),
+                ('clothing', 'Women Dupatta / Scarf', '1 pc', 299.0),
+                ('clothing', 'Denim Jeans (Regular Fit)', '1 pc', 999.0),
+                ('clothing', 'Track Pants / Joggers', '1 pc', 549.0),
+                ('clothing', 'Kids Casual Wear Set', '1 set', 499.0),
+                ('clothing', 'Winter Hoodie / Sweatshirt', '1 pc', 899.0),
+                ('clothing', 'Cotton Socks (Pack of 3)', '3 pairs', 199.0),
+                ('shopping', 'Men Cotton T-Shirt', '1 pc', 399.0),
+                ('shopping', 'Women Cotton Kurti', '1 pc', 599.0),
+                ('shopping', 'Denim Jeans (Regular Fit)', '1 pc', 999.0),
+                ('shopping', 'Winter Hoodie / Sweatshirt', '1 pc', 899.0),
+                # Garage & Vehicle Services
+                ('garage', '2-Wheeler Engine Oil Change (10W-30)', '1 service', 450.0),
+                ('garage', '2-Wheeler General Servicing & Wash', '1 service', 699.0),
+                ('garage', 'Tubeless Tyre Puncture Repair', '1 service', 150.0),
+                ('garage', 'Brake Pad Replacement (2-Wheeler)', '1 pair', 380.0),
+                ('garage', 'Chain Cleaning & Lubrication', '1 service', 180.0),
+                ('garage', 'Battery Jumpstart & Terminal Check', '1 service', 250.0),
+                ('garage', 'Car General Checkup & Oil Top-up', '1 service', 1199.0),
+                ('garage', 'Car Foam Wash & Interior Vacuum', '1 service', 499.0),
+            ]
+            cursor.execute("SELECT LOWER(category), LOWER(name) FROM master_products")
+            existing_pairs = {(str(r[0]), str(r[1])) for r in cursor.fetchall()} if cursor else set()
+            inserted = 0
+            for cat, nm, unit, pr in seed_items:
+                if (cat.lower(), nm.lower()) not in existing_pairs:
                     cursor.execute(
                         'INSERT INTO master_products (category, name, unit, default_price) VALUES (%s, %s, %s, %s)',
                         (cat, nm, unit, pr),
                     )
-                print(f"[DB] ✅ Seeded {len(seed_items)} master_products")
+                    inserted += 1
+            if inserted:
+                print(f"[DB] ✅ Seeded {inserted} master_products")
         except Exception as e:
             print(f"[DB] ⚠️  master_products seed warning: {e}")
 

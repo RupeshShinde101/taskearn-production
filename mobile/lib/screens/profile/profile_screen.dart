@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/app_config.dart';
+import '../../core/services/partner_api_service.dart';
 import '../../models/user.dart';
 import '../../providers/auth_provider.dart';
 import '../../theme/app_theme.dart';
@@ -33,17 +34,32 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   bool _showSkills = false;
+  Map<String, dynamic>? _storeProfile;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<AuthProvider>().refreshUser();
+      _loadStoreProfile();
     });
+  }
+
+  Future<void> _loadStoreProfile() async {
+    if (!AppConfig.isPartnerApp) return;
+    final user = context.read<AuthProvider>().user;
+    if (user?.isStorePartner != true) return;
+    try {
+      final stores = await PartnerApiService.getMyStores();
+      if (mounted && stores.isNotEmpty) {
+        setState(() => _storeProfile = stores.first);
+      }
+    } catch (_) {}
   }
 
   Future<void> _refresh() async {
     await context.read<AuthProvider>().refreshUser();
+    await _loadStoreProfile();
   }
 
   @override
@@ -380,6 +396,98 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         fontSize: 13.5,
                         height: 1.5,
                       ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
+
+            if (AppConfig.isPartnerApp &&
+                user?.isStorePartner == true &&
+                _storeProfile != null) ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.storefront_rounded,
+                            color: Color(0xFF6395EE), size: 22),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _storeProfile!['store_name']?.toString() ?? 'My Store',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: _storeProfile!['is_open'] == true
+                                ? const Color(0xFFDCFCE7)
+                                : const Color(0xFFFEE2E2),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            _storeProfile!['is_open'] == true ? 'OPEN' : 'CLOSED',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: _storeProfile!['is_open'] == true
+                                  ? const Color(0xFF166534)
+                                  : const Color(0xFF991B1B),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 18),
+                    if ((_storeProfile!['owner_name'] ?? '').toString().isNotEmpty)
+                      _StoreProfileRow(
+                        label: 'Business Owner',
+                        value: _storeProfile!['owner_name'].toString(),
+                      ),
+                    _StoreProfileRow(
+                      label: 'Category',
+                      value: (_storeProfile!['category'] ?? '')
+                          .toString()
+                          .replaceAll('_', ' ')
+                          .toUpperCase(),
+                    ),
+                    _StoreProfileRow(
+                      label: 'Address',
+                      value: (_storeProfile!['address'] ?? '').toString(),
+                    ),
+                    _StoreProfileRow(
+                      label: 'Store Hours',
+                      value:
+                          '${_storeProfile!['open_time'] ?? '08:00'} - ${_storeProfile!['close_time'] ?? '22:00'}',
+                    ),
+                    _StoreProfileRow(
+                      label: 'GST Status',
+                      value: _storeProfile!['gst_enabled'] == true
+                          ? 'Enabled • ${_storeProfile!['gst_number'] ?? ''} (${_storeProfile!['gst_rate'] ?? 5}%)'
+                          : 'Not Registered',
+                    ),
+                    _StoreProfileRow(
+                      label: 'Order Performance',
+                      value:
+                          'Accepted: ${_storeProfile!['accepted_count'] ?? 0} • Rejected: ${_storeProfile!['rejected_count'] ?? 0} • Timed Out: ${_storeProfile!['timeout_count'] ?? 0}',
                     ),
                   ],
                 ),
@@ -1139,10 +1247,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   // â”€â”€ Delete Account dialog â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   void _showDeleteAccountDialog(BuildContext context, AuthProvider auth) {
-    final isGoogleUser = auth.user?.authProvider == 'google';
+    final isGoogleUser =
+        (auth.user?.authProvider ?? '').trim().toLowerCase() == 'google';
     final passwordCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
     bool obscure = true;
     bool deleting = false;
+    bool useGoogleFallback = false;
     String? errorMsg;
 
     showGeneralDialog<void>(
@@ -1252,8 +1363,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           icon: Icons.assignment_turned_in_outlined,
                           text: 'Complete or cancel active tasks and clear pending withdrawals first.',
                         ),
-                        if (isGoogleUser) ...[
-                          const SizedBox(height: 4),
+                        if (isGoogleUser || useGoogleFallback) ...[
+                          const SizedBox(height: 8),
                           Container(
                             width: double.infinity,
                             padding: const EdgeInsets.symmetric(
@@ -1271,7 +1382,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
-                                    'Signed in via Google — no password required to confirm.',
+                                    'Signed in via Google — no password required. Type DELETE below to confirm.',
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w600,
@@ -1280,6 +1391,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   ),
                                 ),
                               ],
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: confirmCtrl,
+                            textCapitalization: TextCapitalization.characters,
+                            decoration: InputDecoration(
+                              hintText: 'Type DELETE to confirm',
+                              prefixIcon: const Icon(Icons.warning_amber_rounded,
+                                  color: AppColors.danger),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: const BorderSide(color: Color(0xFFFCA5A5)),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: const BorderSide(
+                                    color: AppColors.danger, width: 1.5),
+                              ),
+                              filled: true,
+                              fillColor: const Color(0xFFFFF5F5),
+                              contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 14),
                             ),
                           ),
                         ] else ...[
@@ -1319,6 +1453,31 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               fillColor: const Color(0xFFFFF5F5),
                               contentPadding: const EdgeInsets.symmetric(
                                   horizontal: 16, vertical: 14),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton(
+                              onPressed: deleting
+                                  ? null
+                                  : () => setDialogState(() {
+                                        useGoogleFallback = true;
+                                        errorMsg = null;
+                                      }),
+                              style: TextButton.styleFrom(
+                                padding: EdgeInsets.zero,
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: const Text(
+                                'Signed in with Google / No password?',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.primary,
+                                ),
+                              ),
                             ),
                           ),
                         ],
@@ -1385,11 +1544,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 ),
                                 child: ElevatedButton(
                                   onPressed: deleting ? null : () async {
-                                    if (!isGoogleUser &&
-                                        passwordCtrl.text.trim().isEmpty) {
+                                    if (isGoogleUser || useGoogleFallback) {
+                                      if (confirmCtrl.text.trim().toUpperCase() != 'DELETE') {
+                                        setDialogState(() {
+                                          errorMsg = 'Please type DELETE to confirm permanent deletion.';
+                                        });
+                                        return;
+                                      }
+                                    } else if (passwordCtrl.text.trim().isEmpty) {
                                       setDialogState(() {
                                         errorMsg =
-                                            'Please enter your password to confirm deletion.';
+                                            'Please enter your password or tap "Signed in with Google / No password?".';
                                       });
                                       return;
                                     }
@@ -1398,9 +1563,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                       errorMsg = null;
                                     });
                                     final result = await auth.deleteAccount(
-                                        password: isGoogleUser
+                                        password: (isGoogleUser || useGoogleFallback)
                                             ? null
-                                            : passwordCtrl.text);
+                                            : passwordCtrl.text,
+                                        confirmText: (isGoogleUser || useGoogleFallback)
+                                            ? 'DELETE'
+                                            : null,
+                                        verifyWithGoogle: useGoogleFallback && !isGoogleUser);
                                     if (result['success'] == true) {
                                       if (dialogCtx.mounted) {
                                         Navigator.of(dialogCtx).pop();
@@ -3229,6 +3398,45 @@ class _DeleteAccountInfoRow extends StatelessWidget {
                   height: 1.38,
                   color: Color(0xFF475569),
                 ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StoreProfileRow extends StatelessWidget {
+  final String label;
+  final String value;
+  const _StoreProfileRow({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 118,
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: Color(0xFF64748B),
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value.isEmpty ? '—' : value,
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: Color(0xFF0F172A),
+                fontWeight: FontWeight.w600,
               ),
             ),
           ),

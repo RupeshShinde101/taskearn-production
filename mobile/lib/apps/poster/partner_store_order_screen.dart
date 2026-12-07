@@ -1,20 +1,57 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
+import 'package:socket_io_client/socket_io_client.dart' as io;
 import '../../core/services/partner_api_service.dart';
 import '../../providers/auth_provider.dart';
+import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import '../partner/onboarding/partner_onboarding_helpers.dart';
 
-/// Poster flow for ordering from verified Partner Stores strictly within 5 km:
+/// Poster flow for ordering from verified Partner Stores:
 /// 1. Enter delivery address & detect GPS
-/// 2. Browse Partner-only stores within 5 km (sorted by reliability rank)
-/// 3. Pick items from store catalog -> Server Quote -> Prepaid Razorpay / Wallet Checkout
+/// 2. Browse Partner-only stores (sorted by reliability rank)
+/// 3. Pick items from live store catalog (synced in real time with Store Owner edits)
 class PartnerStoreOrderScreen extends StatefulWidget {
   final String category;
-  const PartnerStoreOrderScreen({super.key, this.category = 'grocery'});
+  final Map<String, dynamic>? initialStore;
+  final String? initialDropAddress;
+  final double? initialDropLat;
+  final double? initialDropLng;
+
+  const PartnerStoreOrderScreen({
+    super.key,
+    this.category = 'grocery',
+    this.initialStore,
+    this.initialDropAddress,
+    this.initialDropLat,
+    this.initialDropLng,
+  });
+
+  /// Open live catalog directly for a selected verified Partner Store.
+  static Future<void> openForStore(
+    BuildContext context, {
+    required Map<String, dynamic> store,
+    String? dropAddress,
+    double? dropLat,
+    double? dropLng,
+    String? category,
+  }) {
+    return Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PartnerStoreOrderScreen(
+          category: category ?? store['category']?.toString() ?? 'grocery',
+          initialStore: store,
+          initialDropAddress: dropAddress,
+          initialDropLat: dropLat,
+          initialDropLng: dropLng,
+        ),
+      ),
+    );
+  }
 
   @override
   State<PartnerStoreOrderScreen> createState() =>
@@ -39,6 +76,8 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
   Map<String, dynamic>? _quote;
   bool _quoting = false;
   bool _checkingOut = false;
+  io.Socket? _catalogSocket;
+  Timer? _catalogPollTimer;
 
   @override
   void initState() {
@@ -46,14 +85,109 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
     _razorpay = Razorpay();
     _razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, _onRazorpaySuccess);
     _razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _onRazorpayError);
-    _detectGpsAndLoadStores();
+
+    if (widget.initialDropAddress != null &&
+        widget.initialDropAddress!.trim().isNotEmpty) {
+      _addressCtrl.text = widget.initialDropAddress!.trim();
+    }
+    _dropLat = widget.initialDropLat;
+    _dropLng = widget.initialDropLng;
+
+    if (widget.initialStore != null) {
+      _selectStore(widget.initialStore!);
+      if (_dropLat == null || _dropLng == null) {
+        _detectGpsOnly();
+      }
+    } else {
+      _detectGpsAndLoadStores();
+    }
+
+    _catalogPollTimer = Timer.periodic(const Duration(seconds: 6), (_) {
+      if (mounted && _selectedStore != null) {
+        _refreshCatalogSilently();
+      }
+    });
   }
 
   @override
   void dispose() {
+    _catalogPollTimer?.cancel();
+    _catalogSocket?.dispose();
     _razorpay.clear();
     _addressCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _detectGpsOnly() async {
+    try {
+      final pos = await Geolocator.getCurrentPosition();
+      if (!mounted) return;
+      setState(() {
+        _dropLat ??= pos.latitude;
+        _dropLng ??= pos.longitude;
+        if (_addressCtrl.text.trim().isEmpty) {
+          _addressCtrl.text =
+              'Current GPS (${pos.latitude.toStringAsFixed(4)}, ${pos.longitude.toStringAsFixed(4)})';
+        }
+      });
+    } catch (_) {
+      _dropLat ??= 18.5204;
+      _dropLng ??= 73.8567;
+    }
+  }
+
+  void _connectStoreCatalogSocket(int storeId) {
+    _catalogSocket?.dispose();
+    try {
+      final baseOrigin = ApiService.baseUrl.replaceAll(RegExp(r'/api$'), '');
+      final socket = io.io(
+        baseOrigin,
+        io.OptionBuilder()
+            .setTransports(['websocket', 'polling'])
+            .disableAutoConnect()
+            .build(),
+      );
+      socket.onConnect((_) {
+        socket.emit('join_store', {'storeId': storeId});
+      });
+      socket.on('store_catalog_updated', (data) {
+        if (!mounted || _selectedStore == null) return;
+        _refreshCatalogSilently();
+      });
+      socket.connect();
+      _catalogSocket = socket;
+    } catch (_) {}
+  }
+
+  Future<void> _refreshCatalogSilently() async {
+    final st = _selectedStore;
+    if (st == null) return;
+    final storeId = parseSafeInt(st['id']) ?? 0;
+    if (storeId <= 0) return;
+    try {
+      final res = await PartnerApiService.getPosterStoreCatalog(storeId);
+      if (!mounted || _selectedStore == null) return;
+      final products = ((res['products'] as List?) ?? const [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+      final updatedStore = res['store'] is Map
+          ? Map<String, dynamic>.from(res['store'] as Map)
+          : st;
+      // Remove out-of-stock items from active cart if owner disabled stock
+      for (final p in products) {
+        if (p['in_stock'] == false) {
+          final pid = parseSafeInt(p['id']);
+          if (pid != null) _cartQty.remove(pid);
+        }
+      }
+      setState(() {
+        _selectedStore = {...st, ...updatedStore};
+        _catalog = products;
+      });
+      if (_cartPayload.isNotEmpty) {
+        _refreshQuote();
+      }
+    } catch (_) {}
   }
 
   Future<void> _detectGpsAndLoadStores() async {
@@ -110,10 +244,15 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
       _catalogSearch = '';
       _selectedCatalogCategory = 'All';
     });
+    _connectStoreCatalogSocket(storeId);
     try {
       final res = await PartnerApiService.getPosterStoreCatalog(storeId);
       if (!mounted) return;
+      final updatedStore = res['store'] is Map
+          ? Map<String, dynamic>.from(res['store'] as Map)
+          : store;
       setState(() {
+        _selectedStore = {...store, ...updatedStore};
         _catalog = ((res['products'] as List?) ?? const [])
             .map((e) => Map<String, dynamic>.from(e as Map))
             .toList();
@@ -283,21 +422,28 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final openedDirectly = widget.initialStore != null;
     return Scaffold(
       appBar: AppBar(
         title: Text(
           _selectedStore == null
-              ? 'Partner Stores (Within 5 km)'
+              ? 'Partner Stores'
               : _selectedStore!['store_name'].toString(),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
-        leading: _selectedStore != null
+        leading: _selectedStore != null && !openedDirectly
             ? IconButton(
                 icon: const Icon(Icons.arrow_back),
-                onPressed: () => setState(() {
-                  _selectedStore = null;
-                  _quote = null;
-                  _cartQty.clear();
-                }),
+                onPressed: () {
+                  _catalogSocket?.dispose();
+                  _catalogSocket = null;
+                  setState(() {
+                    _selectedStore = null;
+                    _quote = null;
+                    _cartQty.clear();
+                  });
+                },
               )
             : null,
       ),
@@ -308,7 +454,7 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
             child: TextField(
               controller: _addressCtrl,
               decoration: InputDecoration(
-                labelText: 'Delivery Address (Strictly 5 km Partner Stores)',
+                labelText: 'Delivery Address',
                 suffixIcon: IconButton(
                   icon: const Icon(Icons.my_location),
                   onPressed: _detectGpsAndLoadStores,
@@ -535,20 +681,22 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                     style: TextStyle(color: Color(0xFF64748B)),
                   ),
                 )
-              : GridView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 2,
-                    mainAxisSpacing: 10,
-                    crossAxisSpacing: 10,
-                    childAspectRatio: 0.76,
-                  ),
-                  itemCount: filtered.length,
-                  itemBuilder: (_, i) {
-                    final p = filtered[i];
-                    final pid = int.tryParse(p['id'].toString()) ?? i;
-                    final qty = _cartQty[pid] ?? 0;
-                    final inStock = p['in_stock'] != false;
+              : RefreshIndicator(
+                  onRefresh: _refreshCatalogSilently,
+                  child: GridView.builder(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      mainAxisSpacing: 10,
+                      crossAxisSpacing: 10,
+                      childAspectRatio: 0.76,
+                    ),
+                    itemCount: filtered.length,
+                    itemBuilder: (_, i) {
+                      final p = filtered[i];
+                      final pid = parseSafeInt(p['id']) ?? i;
+                      final qty = _cartQty[pid] ?? 0;
+                      final inStock = p['in_stock'] != false;
                     return Container(
                       padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
@@ -686,6 +834,7 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                     );
                   },
                 ),
+              ),
         ),
       ],
     );

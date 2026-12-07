@@ -142,9 +142,13 @@ class AuthProvider extends ChangeNotifier {
       notifyListeners(); // show the app immediately
     }
 
-    // ── Background server verification ─────────────────────────────────────
+    // ── Background server verification & silent sliding token refresh ───────
     try {
       final data = await ApiService.get('/auth/me');
+      final freshTok = data['token']?.toString();
+      if (freshTok != null && freshTok.isNotEmpty) {
+        await StorageService.saveToken(freshTok);
+      }
       final userJson = Map<String, dynamic>.from((data['user'] ?? data) as Map);
       debugPrint('[AUTH] _checkAuth KYC fields: '
           'kyc_verified=${userJson["kyc_verified"]} '
@@ -432,10 +436,38 @@ class AuthProvider extends ChangeNotifier {
   }
 
   /// Permanently delete the user's account and all data.
-  Future<Map<String, dynamic>> deleteAccount({String? password}) async {
+  Future<Map<String, dynamic>> deleteAccount({
+    String? password,
+    String? confirmText,
+    bool verifyWithGoogle = false,
+  }) async {
     try {
       final body = <String, dynamic>{};
       if (password != null && password.isNotEmpty) body['password'] = password;
+      if (confirmText != null && confirmText.isNotEmpty) {
+        body['confirmText'] = confirmText;
+      }
+      if (verifyWithGoogle) {
+        try {
+          var account = _googleSignIn.currentUser;
+          account ??= await _googleSignIn.signInSilently();
+          account ??= await _googleSignIn.signIn();
+          final gAuth = await account?.authentication;
+          final idTok = gAuth?.idToken;
+          if (idTok == null || idTok.isEmpty) {
+            return {
+              'success': false,
+              'message': 'Google verification cancelled.',
+            };
+          }
+          body['googleCredential'] = idTok;
+        } catch (_) {
+          return {
+            'success': false,
+            'message': 'Could not verify with Google. Please try again.',
+          };
+        }
+      }
       final res = await ApiService.post('/user/delete-account', body: body);
       if (res['success'] == true) {
         try { await _googleSignIn.signOut(); } catch (_) {}

@@ -563,9 +563,14 @@ class PartnerApiService {
         {'id': null, 'name': 'Fresh Red Onions', 'unit': '1 kg', 'default_price': 40, 'image_asset': 'assets/images/items/item_onions.png'},
         {'id': null, 'name': 'Fresh Potatoes', 'unit': '1 kg', 'default_price': 35, 'image_asset': 'assets/images/items/item_potatoes.png'},
         {'id': null, 'name': 'Fresh Spinach (Palak)', 'unit': '1 bunch', 'default_price': 25, 'image_asset': 'assets/images/items/item_spinach.png'},
+        {'id': null, 'name': 'Fresh Coriander & Green Chilli', 'unit': '150 g', 'default_price': 20, 'image_asset': 'assets/images/items/item_spinach.png'},
+        {'id': null, 'name': 'Fresh Methi Leaves', 'unit': '1 bunch', 'default_price': 25, 'image_asset': 'assets/images/items/item_spinach.png'},
         {'id': null, 'name': 'Fresh Bananas (Robusta)', 'unit': '6 pcs', 'default_price': 42, 'image_asset': 'assets/images/items/item_bananas.png'},
         {'id': null, 'name': 'Shimla Apples', 'unit': '1 kg', 'default_price': 160, 'image_asset': 'assets/images/items/item_apples.png'},
         {'id': null, 'name': 'Fresh Pomegranate (Anar)', 'unit': '1 kg', 'default_price': 180, 'image_asset': 'assets/images/items/item_pomegranate.png'},
+        {'id': null, 'name': 'Nagpur Oranges', 'unit': '1 kg', 'default_price': 110, 'image_asset': 'assets/images/items/item_apples.png'},
+        {'id': null, 'name': 'Baby Potatoes', 'unit': '500 g', 'default_price': 28, 'image_asset': 'assets/images/items/item_potatoes.png'},
+        {'id': null, 'name': 'Desi Salad Tomatoes', 'unit': '500 g', 'default_price': 26, 'image_asset': 'assets/images/items/item_tomatoes.png'},
       ];
     }
     if (c == 'dairy') {
@@ -574,21 +579,28 @@ class PartnerApiService {
         {'id': null, 'name': 'Toned Milk', 'unit': '500 ml', 'default_price': 27, 'image_asset': 'assets/images/items/item_milk.png'},
         {'id': null, 'name': 'Buffalo Fresh Milk', 'unit': '1 L', 'default_price': 74, 'image_asset': 'assets/images/items/item_milk.png'},
         {'id': null, 'name': 'Fresh Malai Paneer', 'unit': '200 g', 'default_price': 95, 'image_asset': 'assets/images/items/item_paneer.png'},
+        {'id': null, 'name': 'Organic Farm Paneer', 'unit': '400 g', 'default_price': 180, 'image_asset': 'assets/images/items/item_paneer.png'},
         {'id': null, 'name': 'Fresh Curd (Dahi)', 'unit': '400 g', 'default_price': 35, 'image_asset': 'assets/images/items/item_curd.png'},
+        {'id': null, 'name': 'Family Pack Curd Tub', 'unit': '1 kg', 'default_price': 78, 'image_asset': 'assets/images/items/item_curd.png'},
         {'id': null, 'name': 'Salted Butter', 'unit': '100 g', 'default_price': 58, 'image_asset': 'assets/images/items/item_butter.png'},
+        {'id': null, 'name': 'Salted Butter Family Pack', 'unit': '500 g', 'default_price': 275, 'image_asset': 'assets/images/items/item_butter.png'},
         {'id': null, 'name': 'Pure Cow Ghee', 'unit': '500 ml', 'default_price': 315, 'image_asset': 'assets/images/items/item_ghee.png'},
+        {'id': null, 'name': 'A2 Desi Buffalo Ghee', 'unit': '1 L', 'default_price': 650, 'image_asset': 'assets/images/items/item_ghee.png'},
         {'id': null, 'name': 'Masala Chaas (Buttermilk)', 'unit': '500 ml', 'default_price': 25, 'image_asset': 'assets/images/items/item_chaas.png'},
         {'id': null, 'name': 'Sweet Lassi Cup', 'unit': '200 ml', 'default_price': 30, 'image_asset': 'assets/images/items/item_chaas.png'},
         {'id': null, 'name': 'Cheddar & Mozzarella Cheese', 'unit': '200 g', 'default_price': 130, 'image_asset': 'assets/images/items/item_cheese.png'},
       ];
     }
-    if (c == 'clothing') {
+    if (c == 'clothing' || c == 'shopping') {
       return [
         {'id': null, 'name': 'Men Cotton T-Shirt', 'unit': '1 pc', 'default_price': 399, 'image_asset': 'assets/images/items/item_shirt.png'},
         {'id': null, 'name': 'Men Formal Cotton Shirt', 'unit': '1 pc', 'default_price': 799, 'image_asset': 'assets/images/items/item_shirt.png'},
+        {'id': null, 'name': 'Men Polo Collar T-Shirt', 'unit': '1 pc', 'default_price': 549, 'image_asset': 'assets/images/items/item_shirt.png'},
         {'id': null, 'name': 'Women Cotton Kurti', 'unit': '1 pc', 'default_price': 599, 'image_asset': 'assets/images/items/item_kurti.png'},
+        {'id': null, 'name': 'Women Printed Ethnic Kurti', 'unit': '1 pc', 'default_price': 749, 'image_asset': 'assets/images/items/item_kurti.png'},
         {'id': null, 'name': 'Women Dupatta / Scarf', 'unit': '1 pc', 'default_price': 299, 'image_asset': 'assets/images/items/item_dupatta.png'},
         {'id': null, 'name': 'Denim Jeans (Regular Fit)', 'unit': '1 pc', 'default_price': 999, 'image_asset': 'assets/images/items/item_jeans.png'},
+        {'id': null, 'name': 'Stretch Slim Fit Jeans', 'unit': '1 pc', 'default_price': 1199, 'image_asset': 'assets/images/items/item_jeans.png'},
         {'id': null, 'name': 'Track Pants / Joggers', 'unit': '1 pc', 'default_price': 549, 'image_asset': 'assets/images/items/item_hoodie.png'},
         {'id': null, 'name': 'Kids Casual Wear Set', 'unit': '1 set', 'default_price': 499, 'image_asset': 'assets/images/items/item_hoodie.png'},
         {'id': null, 'name': 'Winter Hoodie / Sweatshirt', 'unit': '1 pc', 'default_price': 899, 'image_asset': 'assets/images/items/item_hoodie.png'},
@@ -610,18 +622,34 @@ class PartnerApiService {
       ];
     }
     return [
-      {'id': null, 'name': 'Whole Wheat Atta', 'unit': '5 kg', 'default_price': 245, 'image_asset': 'assets/images/items/item_atta.png'},
+      {'id': null, 'name': 'Aashirvaad Whole Wheat Atta', 'unit': '5 kg', 'default_price': 245, 'image_asset': 'assets/images/items/item_atta.png'},
+      {'id': null, 'name': 'Chakki Fresh Sharbati Atta', 'unit': '10 kg', 'default_price': 470, 'image_asset': 'assets/images/items/item_atta.png'},
       {'id': null, 'name': 'Refined Sunflower Oil', 'unit': '1 L', 'default_price': 140, 'image_asset': 'assets/images/items/item_oil.png'},
+      {'id': null, 'name': 'Saffola Gold Cooking Oil', 'unit': '1 L', 'default_price': 185, 'image_asset': 'assets/images/items/item_oil.png'},
+      {'id': null, 'name': 'Mustard Oil (Kachi Ghani)', 'unit': '1 L', 'default_price': 175, 'image_asset': 'assets/images/items/item_oil.png'},
       {'id': null, 'name': 'Iodized Salt', 'unit': '1 kg', 'default_price': 28, 'image_asset': 'assets/images/items/item_salt.png'},
-      {'id': null, 'name': 'Basmati Rice', 'unit': '1 kg', 'default_price': 120, 'image_asset': 'assets/images/items/item_rice.png'},
+      {'id': null, 'name': 'Basmati Rice (Extra Long)', 'unit': '1 kg', 'default_price': 120, 'image_asset': 'assets/images/items/item_rice.png'},
+      {'id': null, 'name': 'Kolam Daily Steam Rice', 'unit': '5 kg', 'default_price': 340, 'image_asset': 'assets/images/items/item_rice.png'},
       {'id': null, 'name': 'Toor Dal (Arhar)', 'unit': '1 kg', 'default_price': 165, 'image_asset': 'assets/images/items/item_toor_dal.png'},
+      {'id': null, 'name': 'Chana Dal Premium', 'unit': '1 kg', 'default_price': 98, 'image_asset': 'assets/images/items/item_toor_dal.png'},
       {'id': null, 'name': 'Moong Dal (Yellow)', 'unit': '1 kg', 'default_price': 145, 'image_asset': 'assets/images/items/item_moong_dal.png'},
+      {'id': null, 'name': 'Besan (Gram Flour)', 'unit': '500 g', 'default_price': 55, 'image_asset': 'assets/images/items/item_atta.png'},
+      {'id': null, 'name': 'Poha / Flattened Rice', 'unit': '500 g', 'default_price': 42, 'image_asset': 'assets/images/items/item_rice.png'},
       {'id': null, 'name': 'Refined Sugar', 'unit': '1 kg', 'default_price': 46, 'image_asset': 'assets/images/items/item_sugar.png'},
+      {'id': null, 'name': 'Organic Jaggery (Gud)', 'unit': '500 g', 'default_price': 55, 'image_asset': 'assets/images/items/item_sugar.png'},
       {'id': null, 'name': 'Toned Milk', 'unit': '500 ml', 'default_price': 27, 'image_asset': 'assets/images/items/item_milk.png'},
+      {'id': null, 'name': 'Full Cream Milk', 'unit': '1 L', 'default_price': 66, 'image_asset': 'assets/images/items/item_milk.png'},
+      {'id': null, 'name': 'Fresh Malai Paneer', 'unit': '200 g', 'default_price': 95, 'image_asset': 'assets/images/items/item_paneer.png'},
+      {'id': null, 'name': 'Fresh Curd (Dahi)', 'unit': '400 g', 'default_price': 35, 'image_asset': 'assets/images/items/item_curd.png'},
+      {'id': null, 'name': 'Salted Butter', 'unit': '100 g', 'default_price': 58, 'image_asset': 'assets/images/items/item_butter.png'},
+      {'id': null, 'name': 'Pure Cow Ghee', 'unit': '500 ml', 'default_price': 315, 'image_asset': 'assets/images/items/item_ghee.png'},
       {'id': null, 'name': 'Turmeric & Chilli Spice Combo', 'unit': '200 g', 'default_price': 90, 'image_asset': 'assets/images/items/item_spices.png'},
+      {'id': null, 'name': 'Garam Masala & Coriander Combo', 'unit': '200 g', 'default_price': 110, 'image_asset': 'assets/images/items/item_spices.png'},
       {'id': null, 'name': 'Fresh Farm Tomatoes', 'unit': '1 kg', 'default_price': 45, 'image_asset': 'assets/images/items/item_tomatoes.png'},
       {'id': null, 'name': 'Fresh Red Onions', 'unit': '1 kg', 'default_price': 40, 'image_asset': 'assets/images/items/item_onions.png'},
       {'id': null, 'name': 'Fresh Potatoes', 'unit': '1 kg', 'default_price': 35, 'image_asset': 'assets/images/items/item_potatoes.png'},
+      {'id': null, 'name': 'Fresh Bananas (Robusta)', 'unit': '6 pcs', 'default_price': 42, 'image_asset': 'assets/images/items/item_bananas.png'},
+      {'id': null, 'name': 'Shimla Apples', 'unit': '1 kg', 'default_price': 160, 'image_asset': 'assets/images/items/item_apples.png'},
     ];
   }
 
@@ -636,6 +664,33 @@ class PartnerApiService {
       int storeId, List<Map<String, dynamic>> products) async {
     final res = await ApiService.post('/partner/stores/$storeId/products',
         body: {'products': products});
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  static Future<Map<String, dynamic>> updateStoreProduct(
+    int storeId,
+    int productId, {
+    double? price,
+    bool? inStock,
+    String? name,
+    String? unit,
+  }) async {
+    final res = await ApiService.patch(
+      '/partner/stores/$storeId/products/$productId',
+      body: {
+        if (price != null) 'price': price,
+        if (inStock != null) 'inStock': inStock,
+        if (name != null) 'name': name,
+        if (unit != null) 'unit': unit,
+      },
+    );
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  static Future<Map<String, dynamic>> deleteStoreProduct(
+      int storeId, int productId) async {
+    final res =
+        await ApiService.delete('/partner/stores/$storeId/products/$productId');
     return Map<String, dynamic>.from(res as Map);
   }
 

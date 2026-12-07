@@ -1206,6 +1206,62 @@ def init_postgres_db():
             print(f"[DB] ⚠️  master_products seed warning: {e}")
 
         # ========================================
+        # SUPPORT TICKETS & LIVE CHAT TABLES
+        # ========================================
+        for support_sql in [
+            """CREATE TABLE IF NOT EXISTS support_tickets (
+                id SERIAL PRIMARY KEY,
+                ticket_number VARCHAR(64) UNIQUE NOT NULL,
+                channel VARCHAR(32) NOT NULL DEFAULT 'Chat',
+                user_id VARCHAR(100),
+                customer_name VARCHAR(200),
+                customer_email VARCHAR(255),
+                customer_phone VARCHAR(50),
+                app_flavor VARCHAR(32) DEFAULT 'poster',
+                subject TEXT,
+                category VARCHAR(120) DEFAULT 'General Support',
+                priority VARCHAR(32) DEFAULT 'Medium',
+                status VARCHAR(50) DEFAULT 'open',
+                assigned_admin_id VARCHAR(100),
+                assigned_to VARCHAR(150),
+                sla_expires_in VARCHAR(64) DEFAULT '2 hrs',
+                is_escalated BOOLEAN DEFAULT FALSE,
+                is_dev_escalation BOOLEAN DEFAULT FALSE,
+                is_vip BOOLEAN DEFAULT FALSE,
+                resolution_notes TEXT,
+                last_message_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                resolved_at TIMESTAMP,
+                closed_at TIMESTAMP,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+            """CREATE TABLE IF NOT EXISTS support_messages (
+                id SERIAL PRIMARY KEY,
+                ticket_id INTEGER NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+                ticket_number VARCHAR(64),
+                sender_id VARCHAR(100),
+                sender_name VARCHAR(200),
+                sender_type VARCHAR(40) DEFAULT 'customer',
+                message TEXT,
+                is_solution BOOLEAN DEFAULT FALSE,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+            "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS app_flavor VARCHAR(32) DEFAULT 'poster'",
+            "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS assigned_admin_id VARCHAR(100)",
+            "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS last_message_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP",
+            "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMP",
+            "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS closed_at TIMESTAMP",
+            "CREATE INDEX IF NOT EXISTS idx_support_tickets_user_status ON support_tickets (user_id, status)",
+            "CREATE INDEX IF NOT EXISTS idx_support_messages_ticket_created ON support_messages (ticket_id, created_at)",
+        ]:
+            try:
+                cursor.execute(support_sql)
+                conn.commit()
+            except Exception as e:
+                conn.rollback()
+                print(f"[DB] ⚠️  Support table migration skipped: {e}")
+
+        # ========================================
         # CREATE SYSTEM/COMPANY USER
         # ========================================
         # Ensure a company user with id '1' exists for the platform wallet

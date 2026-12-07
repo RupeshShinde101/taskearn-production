@@ -1,0 +1,660 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+import 'package:razorpay_flutter/razorpay_flutter.dart';
+import 'package:socket_io_client/socket_io_client.dart' as io;
+import '../../core/services/partner_api_service.dart';
+import '../../providers/auth_provider.dart';
+import '../../providers/task_provider.dart';
+import '../../services/api_service.dart';
+import '../../theme/app_theme.dart';
+import '../partner/onboarding/partner_onboarding_helpers.dart';
+
+/// Dedicated Price Breakdown & Razorpay Payment screen for Store, Grocery & Shopping orders.
+/// Displays item totals, GST (if applicable), delivery charges, platform fee, and Pay button.
+/// After successful Razorpay payment -> posts task -> waits for Store Partner acceptance
+/// and automatically redirects Poster to PosterTaskInProgressScreen.
+class PartnerStorePriceBreakdownScreen extends StatefulWidget {
+  final Map<String, dynamic> store;
+  final List<Map<String, dynamic>> itemsPayload;
+  final String dropAddress;
+  final double dropLat;
+  final double dropLng;
+
+  const PartnerStorePriceBreakdownScreen({
+    super.key,
+    required this.store,
+    required this.itemsPayload,
+    required this.dropAddress,
+    required this.dropLat,
+    required this.dropLng,
+  });
+
+  @override
+  State<PartnerStorePriceBreakdownScreen> createState() =>
+      _PartnerStorePriceBreakdownScreenState();
+}
+
+class _PartnerStorePriceBreakdownScreenState
+    extends State<PartnerStorePriceBreakdownScreen> {
+  late final Razorpay _razorpay;
+  bool _loading = true;
+  bool _paying = false;
+  String? _error;
+  Map<String, dynamic>? _quote;
+
+  @override
+  void initState() {
+    super.initState();
+    _razorpay = Razorpay();
+    _razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, _onRazorpaySuccess);
+    _razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _onRazorpayError);
+    _loadQuote();
+  }
+
+  @override
+  void dispose() {
+    _razorpay.clear();
+    super.dispose();
+  }
+
+  Future<void> _loadQuote() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final res = await PartnerApiService.quoteStoreOrder(
+        storeId: parseSafeInt(widget.store['id']) ?? 0,
+        items: widget.itemsPayload,
+        dropLat: widget.dropLat,
+        dropLng: widget.dropLng,
+      );
+      if (!mounted) return;
+      setState(() {
+        _quote = Map<String, dynamic>.from(res['quote'] as Map);
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString().replaceFirst('Exception: ', '');
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _startRazorpayPayment() async {
+    if (_quote == null || _paying) return;
+    setState(() => _paying = true);
+    try {
+      final orderRes = await PartnerApiService.createStoreRazorpayOrder(
+        storeId: parseSafeInt(widget.store['id']) ?? 0,
+        items: widget.itemsPayload,
+        dropLat: widget.dropLat,
+        dropLng: widget.dropLng,
+      );
+      if (!mounted) return;
+      final user = context.read<AuthProvider>().user;
+      _razorpay.open({
+        'key': orderRes['razorpayKeyId'],
+        'amount': orderRes['amountPaise'],
+        'order_id': orderRes['razorpayOrderId'],
+        'name': 'Workmate4u',
+        'description':
+            'Prepaid Order - ${widget.store['store_name'] ?? 'Partner Store'}',
+        'prefill': {
+          'email': user?.email ?? '',
+          'contact': user?.phone ?? '',
+        },
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _paying = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
+  Future<void> _onRazorpaySuccess(PaymentSuccessResponse resp) async {
+    try {
+      final res = await PartnerApiService.checkoutStoreOrder(
+        storeId: parseSafeInt(widget.store['id']) ?? 0,
+        items: widget.itemsPayload,
+        dropLat: widget.dropLat,
+        dropLng: widget.dropLng,
+        dropAddress: widget.dropAddress,
+        paymentMethod: 'razorpay',
+        razorpayOrderId: resp.orderId,
+        razorpayPaymentId: resp.paymentId,
+        razorpaySignature: resp.signature,
+      );
+      if (!mounted) return;
+      setState(() => _paying = false);
+      unawaited(context.read<TaskProvider>().fetchMyTasks());
+      final taskId = parseSafeInt(res['taskId']);
+      if (taskId != null && taskId > 0) {
+        await _waitForStoreAcceptanceAndRedirect(taskId);
+      } else {
+        context.go('/my-tasks');
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _paying = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
+  void _onRazorpayError(PaymentFailureResponse resp) {
+    if (!mounted) return;
+    setState(() => _paying = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(resp.message ?? 'Payment cancelled'),
+        backgroundColor: AppColors.danger,
+      ),
+    );
+  }
+
+  Future<void> _waitForStoreAcceptanceAndRedirect(int taskId) async {
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _StoreAcceptanceWaitingDialog(
+        taskId: taskId,
+        storeName: widget.store['store_name']?.toString() ?? 'Partner Store',
+      ),
+    );
+    if (!mounted) return;
+    context.go('/poster-task-in-progress/$taskId');
+  }
+
+  static String _fmtMoney(dynamic v) {
+    final d = double.tryParse(v?.toString() ?? '0') ?? 0.0;
+    return '₹${d.toStringAsFixed(d % 1 == 0 ? 0 : 2)}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final storeName =
+        widget.store['store_name']?.toString() ?? 'Partner Store';
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF8FAFC),
+      appBar: AppBar(
+        title: const Text(
+          'Price Breakdown',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null || _quote == null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.error_outline,
+                            size: 46, color: AppColors.danger),
+                        const SizedBox(height: 10),
+                        Text(
+                          _error ?? 'Could not calculate price breakdown.',
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 14),
+                        ElevatedButton(
+                          onPressed: _loadQuote,
+                          child: const Text('Retry'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+                  children: [
+                    // Store + Delivery summary card
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.storefront_rounded,
+                                  color: AppColors.primary, size: 20),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  storeName,
+                                  style: const TextStyle(
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF0F172A),
+                                  ),
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFECFDF5),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  '${_quote!['distanceKm']} km',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF047857),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const Divider(height: 18),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Icon(Icons.location_on_outlined,
+                                  size: 17, color: Color(0xFF64748B)),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  widget.dropAddress,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    color: Color(0xFF334155),
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Selected Items Card
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Selected Items (${(_quote!['items'] as List).length})',
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          ...((_quote!['items'] as List).map((rawItem) {
+                            final item = rawItem as Map;
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      '${item['name']} × ${item['quantity']} (${item['unit'] ?? ''})',
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: Color(0xFF1E293B),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    _fmtMoney(item['lineTotal']),
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF0F172A),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          })),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Price Breakdown Card
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Bill & Charges Breakdown',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          _BreakdownRow(
+                            label: 'Items Subtotal',
+                            value: _fmtMoney(
+                              _quote!['itemsSubtotal'] ??
+                                  _quote!['itemsAmount'],
+                            ),
+                          ),
+                          if (_quote!['gstEnabled'] == true &&
+                              ((double.tryParse(
+                                          '${_quote!['gstAmount'] ?? 0}') ??
+                                      0) >
+                                  0))
+                            _BreakdownRow(
+                              label:
+                                  'Store GST (${_quote!['gstRate'] ?? 5}%)',
+                              value: _fmtMoney(_quote!['gstAmount']),
+                            ),
+                          _BreakdownRow(
+                            label:
+                                'Delivery Charge (${_quote!['distanceKm']} km)',
+                            value: _fmtMoney(_quote!['deliveryFee']),
+                          ),
+                          _BreakdownRow(
+                            label: 'Platform Fee',
+                            value: _fmtMoney(_quote!['posterPlatformFee']),
+                          ),
+                          const Divider(height: 20),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'Total Payable',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w900,
+                                  color: Color(0xFF0F172A),
+                                ),
+                              ),
+                              Text(
+                                _fmtMoney(_quote!['totalPaid']),
+                                style: const TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w900,
+                                  color: AppColors.primary,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF0FDF4),
+                              borderRadius: BorderRadius.circular(10),
+                              border:
+                                  Border.all(color: const Color(0xFFBBF7D0)),
+                            ),
+                            child: const Row(
+                              children: [
+                                Icon(Icons.verified_user_rounded,
+                                    size: 18, color: Color(0xFF15803D)),
+                                SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Held safely in Workmate4u Escrow. Store is paid on handover & Delivery Partner after your delivery confirmation.',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF166534),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+      bottomNavigationBar: _loading || _quote == null
+          ? null
+          : SafeArea(
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 10)],
+                ),
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: ElevatedButton.icon(
+                    onPressed: _paying ? null : _startRazorpayPayment,
+                    icon: _paying
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.lock_rounded, size: 19),
+                    label: Text(
+                      _paying
+                          ? 'Processing Payment...'
+                          : 'Pay ${_fmtMoney(_quote!['totalPaid'])} with Razorpay',
+                      style: const TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+class _BreakdownRow extends StatelessWidget {
+  final String label;
+  final String value;
+  const _BreakdownRow({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 13.5,
+              color: Color(0xFF475569),
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          Text(
+            value,
+            style: const TextStyle(
+              fontSize: 13.5,
+              color: Color(0xFF0F172A),
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StoreAcceptanceWaitingDialog extends StatefulWidget {
+  final int taskId;
+  final String storeName;
+
+  const _StoreAcceptanceWaitingDialog({
+    required this.taskId,
+    required this.storeName,
+  });
+
+  @override
+  State<_StoreAcceptanceWaitingDialog> createState() =>
+      _StoreAcceptanceWaitingDialogState();
+}
+
+class _StoreAcceptanceWaitingDialogState
+    extends State<_StoreAcceptanceWaitingDialog> {
+  io.Socket? _socket;
+  Timer? _pollTimer;
+  int _secondsLeft = 120;
+  Timer? _countdownTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _connectSocket();
+    _pollTimer = Timer.periodic(
+      const Duration(seconds: 3),
+      (_) => _checkAccepted(),
+    );
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      if (_secondsLeft > 0) {
+        setState(() => _secondsLeft -= 1);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    _countdownTimer?.cancel();
+    _socket?.dispose();
+    super.dispose();
+  }
+
+  void _connectSocket() {
+    try {
+      final origin = ApiService.baseUrl.replaceAll(RegExp(r'/api$'), '');
+      final socket = io.io(
+        origin,
+        io.OptionBuilder()
+            .setTransports(['websocket', 'polling'])
+            .disableAutoConnect()
+            .build(),
+      );
+      socket.onConnect((_) {
+        socket.emit('join_task', {'taskId': widget.taskId});
+      });
+      socket.on('store_order_updated', (data) {
+        if (!mounted || data is! Map) return;
+        final st = (data['status'] ?? '').toString();
+        if (st == 'accepted_packing' ||
+            st == 'packed' ||
+            st == 'delivery_partner_assigned' ||
+            st == 'picked_up') {
+          Navigator.of(context).pop();
+        }
+      });
+      socket.connect();
+      _socket = socket;
+    } catch (_) {}
+  }
+
+  Future<void> _checkAccepted() async {
+    try {
+      final res = await ApiService.get('/tasks/${widget.taskId}');
+      if (!mounted) return;
+      final t = res['task'] as Map?;
+      final status = (t?['status'] ?? '').toString();
+      final soStatus = (t?['store_order'] is Map
+              ? t!['store_order']['status']
+              : '')
+          .toString();
+      if (status == 'active' ||
+          status == 'accepted' ||
+          soStatus == 'accepted_packing' ||
+          soStatus == 'packed') {
+        Navigator.of(context).pop();
+      }
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: const Row(
+        children: [
+          SizedBox(
+            width: 22,
+            height: 22,
+            child: CircularProgressIndicator(strokeWidth: 2.5),
+          ),
+          SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              'Order Sent to Store!',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Waiting for ${widget.storeName} to accept your order (${_secondsLeft}s)...',
+            style: const TextStyle(fontSize: 13.5, color: Color(0xFF334155)),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'As soon as the store accepts, you will automatically open the live tracking screen.',
+            style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+          ),
+        ],
+      ),
+      actions: [
+        ElevatedButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Track Order Now'),
+        ),
+      ],
+    );
+  }
+}

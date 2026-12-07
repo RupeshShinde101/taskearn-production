@@ -756,10 +756,22 @@ def init_postgres_db():
                 fallback_attempt INTEGER DEFAULT 0,
                 tried_store_ids_json TEXT DEFAULT '[]',
                 accepted_at TIMESTAMP,
+                packed_at TIMESTAMP,
+                reached_store_at TIMESTAMP,
+                otp_verified_at TIMESTAMP,
                 picked_up_at TIMESTAMP,
                 created_at TIMESTAMP NOT NULL DEFAULT NOW(),
                 updated_at TIMESTAMP
             )
+        ''')
+        cursor.execute('''
+            ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS packed_at TIMESTAMP
+        ''')
+        cursor.execute('''
+            ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS reached_store_at TIMESTAMP
+        ''')
+        cursor.execute('''
+            ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS otp_verified_at TIMESTAMP
         ''')
         cursor.execute('''
             CREATE INDEX IF NOT EXISTS idx_store_orders_store_status

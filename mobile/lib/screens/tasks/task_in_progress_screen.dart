@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'package:url_launcher/url_launcher.dart';
 import 'proof_camera_screen.dart';
 import '../../core/services/partner_api_service.dart';
@@ -41,6 +42,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
   String? _submittedProofPath; // local path kept after submit for proof preview fallback
   Timer? _pollTimer;
   Timer? _gpsHeartbeatTimer;
+  io.Socket? _orderSocket;
   StreamSubscription<Position>? _locationSub;
   StreamSubscription<Map<String, dynamic>>? _cancelSub;
   bool _cancelledDialogShown = false;
@@ -89,12 +91,36 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
       }
     });
     _load();
+    _connectOrderSocket();
     // Poll for status changes every 4 s so the helper is redirected
     // automatically if the poster cancels or payment is released.
     _pollTimer = Timer.periodic(
       const Duration(seconds: 4),
       (_) { if (mounted) _load(); },
     );
+  }
+
+  void _connectOrderSocket() {
+    try {
+      final tid = int.tryParse(widget.taskId);
+      if (tid == null) return;
+      final origin = ApiService.baseUrl.replaceAll(RegExp(r'/api$'), '');
+      final socket = io.io(
+        origin,
+        io.OptionBuilder()
+            .setTransports(['websocket', 'polling'])
+            .disableAutoConnect()
+            .build(),
+      );
+      socket.onConnect((_) {
+        socket.emit('join_task', {'taskId': tid});
+      });
+      socket.on('store_order_updated', (_) {
+        if (mounted) _load();
+      });
+      socket.connect();
+      _orderSocket = socket;
+    } catch (_) {}
   }
 
   @override
@@ -361,6 +387,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     _cancelSub?.cancel();
     _pollTimer?.cancel();
     _gpsHeartbeatTimer?.cancel();
+    _orderSocket?.dispose();
     _locationSub?.cancel();
     super.dispose();
   }
@@ -710,12 +737,34 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     }
   }
 
+  Future<void> _markReachedStore(int storeOrderId) async {
+    try {
+      await PartnerApiService.markDeliveryReachedStore(storeOrderId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Marked Reached Store! Store Owner & Poster notified.'),
+          backgroundColor: Color(0xFF2563EB),
+        ),
+      );
+      _load();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
   Future<void> _promptPickupOtp(int storeOrderId) async {
     final otpCtrl = TextEditingController();
     final submitted = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Store Pickup OTP'),
+        title: const Text('Verify Store Pickup OTP'),
         content: TextField(
           controller: otpCtrl,
           keyboardType: TextInputType.number,
@@ -731,7 +780,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, otpCtrl.text.trim()),
-            child: const Text('Confirm Pickup'),
+            child: const Text('Verify OTP'),
           ),
         ],
       ),
@@ -739,21 +788,24 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     otpCtrl.dispose();
     if (submitted == null || submitted.isEmpty || !mounted) return;
     try {
-      final res = await PartnerApiService.markOrderPickedUp(storeOrderId, submitted);
+      await PartnerApiService.verifyStorePickupOtp(storeOrderId, submitted);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        const SnackBar(
           content: Text(
-            'Order picked up! ₹${res["storeCredited"]} released to Store Owner.',
+            'OTP Verified! Store Owner can now tap Handover.',
           ),
-          backgroundColor: const Color(0xFF16A34A),
+          backgroundColor: Color(0xFF16A34A),
         ),
       );
       _load();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+        ),
       );
     }
   }
@@ -848,25 +900,86 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           if (task.orderType == 'store_delivery' && task.storeOrderId != null) ...[
-                            SizedBox(
-                              width: double.infinity,
-                              height: 46,
-                              child: ElevatedButton.icon(
-                                onPressed: busy ? null : () => _promptPickupOtp(task.storeOrderId!),
-                                icon: const Icon(Icons.qr_code_2_rounded, size: 19),
-                                label: const Text(
-                                  'Mark Order Picked (Enter Store OTP)',
-                                  style: TextStyle(fontWeight: FontWeight.w700),
+                            if (!task.isStoreOrderPickedUp) ...[
+                              Row(
+                                children: [
+                                  if (!task.isDeliveryReachedStore)
+                                    Expanded(
+                                      child: ElevatedButton.icon(
+                                        onPressed: busy
+                                            ? null
+                                            : () => _markReachedStore(task.storeOrderId!),
+                                        icon: const Icon(Icons.store_mall_directory_rounded, size: 18),
+                                        label: const FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Text('Reached Store', maxLines: 1),
+                                        ),
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: const Color(0xFF2563EB),
+                                          foregroundColor: Colors.white,
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(24),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  if (!task.isDeliveryReachedStore)
+                                    const SizedBox(width: 8),
+                                  Expanded(
+                                    child: task.isStoreOtpVerified
+                                        ? OutlinedButton.icon(
+                                            onPressed: null,
+                                            icon: const Icon(Icons.verified_rounded,
+                                                size: 18, color: Color(0xFF15803D)),
+                                            label: const FittedBox(
+                                              fit: BoxFit.scaleDown,
+                                              child: Text(
+                                                'OTP Verified • Wait Handover',
+                                                maxLines: 1,
+                                                style: TextStyle(color: Color(0xFF15803D)),
+                                              ),
+                                            ),
+                                          )
+                                        : ElevatedButton.icon(
+                                            onPressed: busy
+                                                ? null
+                                                : () => _promptPickupOtp(task.storeOrderId!),
+                                            icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                                            label: const FittedBox(
+                                              fit: BoxFit.scaleDown,
+                                              child: Text('Verify Order OTP', maxLines: 1),
+                                            ),
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: const Color(0xFF059669),
+                                              foregroundColor: Colors.white,
+                                              shape: RoundedRectangleBorder(
+                                                borderRadius: BorderRadius.circular(24),
+                                              ),
+                                            ),
+                                          ),
+                                  ),
+                                ],
+                              ),
+                            ] else ...[
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 12, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFDCFCE7),
+                                  borderRadius: BorderRadius.circular(12),
                                 ),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFF059669),
-                                  foregroundColor: Colors.white,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(24),
+                                child: const Text(
+                                  '✓ Order Picked Up • Deliver & upload proof below',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF166534),
                                   ),
                                 ),
                               ),
-                            ),
+                            ],
                             const SizedBox(height: 8),
                           ],
                           SizedBox(

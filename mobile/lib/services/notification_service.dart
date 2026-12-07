@@ -110,6 +110,11 @@ Future<void> _bgMessageHandler(RemoteMessage message) async {
       importance: Importance.max,
     ));
     await androidPlugin.createNotificationChannel(const AndroidNotificationChannel(
+      'workmate4u_store_alarm', 'Store Order Alerts',
+      description: 'Urgent incoming store order popups',
+      importance: Importance.max,
+    ));
+    await androidPlugin.createNotificationChannel(const AndroidNotificationChannel(
       'workmate4u_admin', 'Admin Alerts',
       description: 'Account status and admin messages',
       importance: Importance.max,
@@ -222,6 +227,27 @@ Future<void> _bgMessageHandler(RemoteMessage message) async {
       body = data['body'] ?? 'Waiting for the poster to confirm and pay.';
       channelId = 'workmate4u_main';
       importance = Importance.high;
+      break;
+
+    case 'new_store_order':
+      title = data['title'] ?? 'New Store Order! 🔔';
+      body = data['body'] ?? 'New prepaid store order waiting. Accept within 120s.';
+      channelId = 'workmate4u_store_alarm';
+      channelName = 'Store Order Alerts';
+      channelDesc = 'Urgent incoming store order popups';
+      importance = Importance.max;
+      break;
+
+    case 'store_order_accepted':
+    case 'store_order_packed':
+    case 'delivery_reached_store':
+    case 'store_otp_verified':
+    case 'order_picked_up':
+    case 'order_picked_up_partner':
+      title = data['title'] ?? 'Store Order Update 📦';
+      body = data['body'] ?? 'Your store delivery order status has updated.';
+      channelId = 'workmate4u_main';
+      importance = Importance.max;
       break;
 
     // ── Payment released to helper ─────────────────────────────────────────
@@ -824,8 +850,40 @@ class NotificationService {
               msgBody ??= 'Your payment was processed successfully.';
               break;
             case 'payment_released':
-              msgTitle ??= 'Payment Released! 🎉';
-              msgBody ??= 'Payment released. Mark the task as completed.';
+              msgTitle ??= 'Payment Received! 💸';
+              msgBody ??= 'Your payout has been credited to your wallet.';
+              break;
+            case 'payment_received':
+              msgTitle ??= 'Payment Received! 💰';
+              msgBody ??= 'Store payout credited to your Workmate4u wallet.';
+              break;
+            case 'new_store_order':
+              msgTitle ??= 'New Store Order! 🔔';
+              msgBody ??= 'New prepaid store order waiting. Accept within 120s.';
+              break;
+            case 'store_order_accepted':
+              msgTitle ??= 'Store Accepted Order! 🛍️';
+              msgBody ??= 'Store is packing your order. Delivery partner will be assigned shortly.';
+              break;
+            case 'store_order_packed':
+              msgTitle ??= 'Order Packed! 📦';
+              msgBody ??= 'Your order is packed and ready for pickup.';
+              break;
+            case 'delivery_reached_store':
+              msgTitle ??= 'Delivery Partner Reached Store! 🛵';
+              msgBody ??= 'Delivery partner arrived at the store.';
+              break;
+            case 'store_otp_verified':
+              msgTitle ??= 'Pickup OTP Verified! ✅';
+              msgBody ??= 'Delivery partner verified OTP. Tap Handover to release store payout.';
+              break;
+            case 'order_picked_up':
+              msgTitle ??= 'Order Picked Up! 🛵';
+              msgBody ??= 'Delivery partner picked your order and is heading to your location.';
+              break;
+            case 'order_picked_up_partner':
+              msgTitle ??= 'Handover Confirmed! 📦';
+              msgBody ??= 'Order handed over to you. Proceed to delivery location.';
               break;
             case 'task_completed':
               msgTitle ??= 'Task Completed! 💰 Pay Now';

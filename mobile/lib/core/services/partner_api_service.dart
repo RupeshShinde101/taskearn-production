@@ -707,6 +707,35 @@ class PartnerApiService {
     return Map<String, dynamic>.from(res as Map);
   }
 
+  static Future<Map<String, dynamic>> markStoreOrderPacked(int orderId) async {
+    final res =
+        await ApiService.post('/partner/store-orders/$orderId/mark-packed');
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  static Future<Map<String, dynamic>> markDeliveryReachedStore(
+      int orderId) async {
+    final res =
+        await ApiService.post('/partner/store-orders/$orderId/reached-store');
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  static Future<Map<String, dynamic>> verifyStorePickupOtp(
+      int orderId, String pickupOtp) async {
+    final res = await ApiService.post('/partner/store-orders/$orderId/verify-otp',
+        body: {'pickupOtp': pickupOtp});
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  static Future<Map<String, dynamic>> handoverStoreOrder(int orderId,
+      {String? pickupOtp}) async {
+    final res = await ApiService.post('/partner/store-orders/$orderId/handover',
+        body: {
+          if (pickupOtp != null && pickupOtp.isNotEmpty) 'pickupOtp': pickupOtp,
+        });
+    return Map<String, dynamic>.from(res as Map);
+  }
+
   static Future<Map<String, dynamic>> markOrderPickedUp(
       int orderId, String pickupOtp) async {
     final res = await ApiService.post('/partner/store-orders/$orderId/pickup',

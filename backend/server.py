@@ -3811,11 +3811,12 @@ def accept_task(task_id):
 
             if task.get('order_type') == 'store_delivery':
                 cursor.execute(
-                    f'SELECT status FROM store_orders WHERE task_id = {PH}',
+                    f'SELECT status, store_id, id FROM store_orders WHERE task_id = {PH}',
                     (task_id,),
                 )
                 so_row = cursor.fetchone()
-                if not so_row or dict_from_row(so_row).get('status') != 'accepted_packing':
+                so_dict = dict_from_row(so_row) if so_row else {}
+                if not so_row or so_dict.get('status') not in ('accepted_packing', 'packed'):
                     return jsonify({
                         'success': False,
                         'message': 'This store order is awaiting store confirmation.',
@@ -3893,13 +3894,32 @@ def accept_task(task_id):
 
         # FCM push to poster (Android/iOS)
         try:
+            if task.get('order_type') == 'store_delivery':
+                p_title = 'Delivery Partner Assigned! 🛵'
+                p_body = f'{helper_name} has accepted your store delivery "{task["title"]}".'
+            else:
+                p_title = 'Task Accepted! 🎉'
+                p_body = f'{helper_name} accepted your task "{task["title"]}". Budget: ₹{task["price"]}'
             send_fcm_to_user(
                 poster_id,
-                'Task Accepted! 🎉',
-                f'{helper_name} accepted your task "{task["title"]}". Budget: ₹{task["price"]}',
+                p_title,
+                p_body,
                 data={'type': 'task_accepted', 'task_id': str(task_id)},
                 channel='workmate4u_main',
+                app_type='poster',
             )
+            if task.get('order_type') == 'store_delivery':
+                socketio.emit('store_order_updated', {
+                    'taskId': task_id,
+                    'status': 'delivery_partner_assigned',
+                    'deliveryPartnerName': helper_name,
+                }, room=f'task_{task_id}')
+                if task.get('store_id'):
+                    socketio.emit('store_order_updated', {
+                        'taskId': task_id,
+                        'status': 'delivery_partner_assigned',
+                        'deliveryPartnerName': helper_name,
+                    }, room=f'store_{task.get("store_id")}')
         except Exception:
             pass
 
@@ -4342,6 +4362,43 @@ def get_task(task_id):
                   AND t.status NOT IN ('removed', 'flagged', 'suspicious')
             ''', (task_id,))
             row = cursor.fetchone()
+            store_order_dict = None
+            if row:
+                try:
+                    from partner_marketplace import ensure_store_order_milestone_cols
+                    ensure_store_order_milestone_cols(cursor, conn)
+                    cursor.execute(f'''
+                        SELECT so.*, ps.store_name, ps.address AS store_address,
+                               ps.owner_partner_id, su.phone AS store_phone
+                        FROM store_orders so
+                        JOIN partner_stores ps ON ps.id = so.store_id
+                        LEFT JOIN users su ON su.id = ps.owner_partner_id
+                        WHERE so.task_id = {PH}
+                        LIMIT 1
+                    ''', (task_id,))
+                    so_r = cursor.fetchone()
+                    if so_r:
+                        so_d = dict_from_row(so_r)
+                        is_store_owner = str(so_d.get('owner_partner_id') or '') == str(request.user_id)
+                        store_order_dict = {
+                            'id': so_d.get('id'),
+                            'store_id': so_d.get('store_id'),
+                            'store_name': so_d.get('store_name'),
+                            'store_address': so_d.get('store_address'),
+                            'store_phone': so_d.get('store_phone') or '',
+                            'status': so_d.get('status'),
+                            'items_total': float(so_d.get('items_total') or 0),
+                            'items_json': so_d.get('items_json'),
+                            'accepted_at': _iso(so_d.get('accepted_at')),
+                            'packed_at': _iso(so_d.get('packed_at')),
+                            'reached_store_at': _iso(so_d.get('reached_store_at')),
+                            'otp_verified_at': _iso(so_d.get('otp_verified_at')),
+                            'picked_up_at': _iso(so_d.get('picked_up_at')),
+                            'offer_expires_at': _iso(so_d.get('offer_expires_at')),
+                            'pickup_otp': so_d.get('pickup_otp') if is_store_owner else None,
+                        }
+                except Exception:
+                    store_order_dict = None
         if not row:
             return jsonify({'success': False, 'message': 'Task not found'}), 404
         task = dict_from_row(row)
@@ -4388,6 +4445,11 @@ def get_task(task_id):
                 'is_paid': task.get('is_paid', False),
                 'status': task.get('status', 'active'),
                 'completion_proof': task.get('completion_proof'),
+                'order_type': task.get('order_type'),
+                'is_prepaid': bool(task.get('is_prepaid')),
+                'store_id': task.get('store_id'),
+                'store_order_id': store_order_dict.get('id') if store_order_dict else None,
+                'store_order': store_order_dict,
                 'postedAt': _iso(task.get('posted_at')),
                 'expiresAt': _iso(task.get('expires_at')),
                 'accepted_at': _iso(task.get('accepted_at')),
@@ -4873,15 +4935,25 @@ def complete_task(task_id):
             except Exception:
                 pass
 
-            # FCM push — tell poster to pay
+            # FCM push — tell poster to confirm/pay
             try:
-                send_fcm_to_user(
-                    poster_id,
-                    'Task Completed! 💰 Pay Now',
-                    f'{helper_name} completed "{task["title"]}". Please pay ₹{total_poster_cost:.2f}.',
-                    data={'type': 'task_completed', 'task_id': str(task_id), 'amount': str(round(total_poster_cost, 2))},
-                    channel='workmate4u_payment',
-                )
+                if is_prepaid_store:
+                    send_fcm_to_user(
+                        poster_id,
+                        'Order Delivered! 📦 Confirm Receipt',
+                        f'{helper_name} marked "{task["title"]}" delivered. Confirm received to release delivery payout.',
+                        data={'type': 'verify_and_pay', 'task_id': str(task_id)},
+                        channel='workmate4u_payment',
+                        app_type='poster',
+                    )
+                else:
+                    send_fcm_to_user(
+                        poster_id,
+                        'Task Completed! 💰 Pay Now',
+                        f'{helper_name} completed "{task["title"]}". Please pay ₹{total_poster_cost:.2f}.',
+                        data={'type': 'task_completed', 'task_id': str(task_id), 'amount': str(round(total_poster_cost, 2))},
+                        channel='workmate4u_payment',
+                    )
             except Exception:
                 pass
 
@@ -4889,10 +4961,11 @@ def complete_task(task_id):
             try:
                 send_fcm_to_user(
                     helper_id,
-                    'Task Done! ✅ Awaiting Payment',
-                    f'You completed "{task["title"]}". Waiting for poster to pay ₹{helper_net_receives:.2f}.',
+                    'Delivery Done! ✅' if is_prepaid_store else 'Task Done! ✅ Awaiting Payment',
+                    partner_msg if is_prepaid_store else f'You completed "{task["title"]}". Waiting for poster to pay ₹{helper_net_receives:.2f}.',
                     data={'type': 'task_completed_helper', 'task_id': str(task_id)},
                     channel='workmate4u_main',
+                    app_type='partner' if is_prepaid_store else None,
                 )
             except Exception:
                 pass
@@ -5315,6 +5388,21 @@ def pay_helper(task_id):
 
     try:
         _ensure_verify_columns()
+        with get_db() as (cursor, _read_conn):
+            cursor.execute(f'SELECT is_prepaid, order_type, status, posted_by FROM tasks WHERE id = {PH}', (task_id,))
+            pre_row = cursor.fetchone()
+            if pre_row:
+                pre_t = dict_from_row(pre_row)
+                if (bool(pre_t.get('is_prepaid')) or pre_t.get('order_type') == 'store_delivery') and pre_t.get('status') in ('verify_pending', 'completed') and str(pre_t.get('posted_by')) == str(request.user_id):
+                    pre_escrow = True
+                else:
+                    pre_escrow = False
+            else:
+                pre_escrow = False
+        if pre_escrow:
+            from partner_marketplace import _poster_confirm_received
+            return _poster_confirm_received(task_id)
+
         with get_db() as (cursor, conn):
             # Get task details
             cursor.execute(f'SELECT * FROM tasks WHERE id = {PH}', (task_id,))

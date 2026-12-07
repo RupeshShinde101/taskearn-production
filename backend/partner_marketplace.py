@@ -1333,7 +1333,7 @@ def _get_partner_eligible_tasks():
                 if exp_dt is not None and exp_dt <= now_dt:
                     continue
                 # Store delivery orders are only visible to delivery partners AFTER store accepts
-                if task.get('order_type') == 'store_delivery' and task.get('store_order_status') != 'accepted_packing':
+                if task.get('order_type') == 'store_delivery' and task.get('store_order_status') not in ('accepted_packing', 'packed'):
                     continue
                 ok, _, _ = partner_can_accept_category(
                     cursor,
@@ -2030,6 +2030,139 @@ def _create_store_razorpay_order():
     })
 
 
+_MILESTONE_COLS_READY = False
+
+
+def ensure_store_order_milestone_cols(cursor, conn):
+    global _MILESTONE_COLS_READY
+    if _MILESTONE_COLS_READY:
+        return
+    try:
+        for col in ('packed_at', 'reached_store_at', 'otp_verified_at'):
+            cursor.execute(f'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS {col} TIMESTAMP')
+        conn.commit()
+        _MILESTONE_COLS_READY = True
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+
+
+def _emit_store_order_event(task_id: int, store_id: int, payload: dict):
+    s = _srv()
+    try:
+        s.socketio.emit('store_order_updated', payload, room=f'task_{task_id}')
+        s.socketio.emit('store_order_updated', payload, room=f'store_{store_id}')
+    except Exception:
+        pass
+
+
+def _dispatch_store_order_to_delivery_partners(task_id: int):
+    """Push eligible store delivery order to nearby verified Delivery Partners immediately."""
+    s = _srv()
+    PH = s.PH
+    try:
+        with s.get_db() as (cursor, conn):
+            cursor.execute(
+                f'''
+                SELECT t.*, ps.owner_partner_id, ps.store_name
+                FROM tasks t
+                LEFT JOIN partner_stores ps ON ps.id = t.store_id
+                WHERE t.id = {PH} AND t.status = 'active'
+                ''',
+                (task_id,),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return
+            task = s.dict_from_row(row)
+            t_lat = task.get('location_lat')
+            t_lng = task.get('location_lng')
+            poster_id = str(task.get('posted_by') or '')
+            store_owner = str(task.get('owner_partner_id') or '')
+
+            cursor.execute(
+                '''
+                SELECT id, fcm_token, last_lat, last_lng, vehicle_verification_status, partner_category
+                FROM users
+                WHERE kyc_status IN ('approved', 'verified')
+                   OR vehicle_verification_status = 'verified'
+                '''
+            )
+            candidates = [s.dict_from_row(r) for r in cursor.fetchall()]
+
+            now = _now_iso()
+            notified_ids = []
+            for user in candidates:
+                uid = str(user['id'])
+                if uid == poster_id or uid == store_owner:
+                    continue
+                ok, _, _ = partner_can_accept_category(
+                    cursor,
+                    uid,
+                    task.get('category') or 'grocery',
+                    task.get('title') or '',
+                    task.get('description') or '',
+                )
+                if not ok:
+                    continue
+                dist_km = None
+                if t_lat is not None and t_lng is not None and user.get('last_lat') is not None and user.get('last_lng') is not None:
+                    dist_km = haversine_km(float(t_lat), float(t_lng), float(user['last_lat']), float(user['last_lng']))
+                    if dist_km > 15.0:
+                        continue
+                n_title = 'New Store Delivery Task! 🛵'
+                n_body = f'Pickup from {task.get("store_name") or "Partner Store"} • Delivery Fee ₹{float(task.get("price") or 0):.0f}'
+                try:
+                    cursor.execute(
+                        f'''
+                        INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, data, created_at)
+                        VALUES ({PH}, {PH}, 'nearby_task', {PH}, {PH}, 'unread', {PH}, {PH})
+                        ''',
+                        (uid, task_id, n_title, n_body, json.dumps({'type': 'nearby_task', 'taskId': task_id}), now),
+                    )
+                except Exception:
+                    pass
+                notified_ids.append((uid, dist_km))
+            conn.commit()
+
+        for uid, dist_km in notified_ids:
+            try:
+                s.send_fcm_to_user(
+                    uid,
+                    'New Store Delivery Task! 🛵',
+                    f'Pickup from {task.get("store_name") or "Partner Store"} • Earn ₹{float(task.get("price") or 0):.0f}',
+                    data={
+                        'type': 'nearby_task',
+                        'task_id': str(task_id),
+                        'title': str(task.get('title') or ''),
+                        'category': str(task.get('category') or 'grocery'),
+                        'price': str(task.get('price') or 0),
+                        'address': str(task.get('location_address') or ''),
+                        'distance_km': f'{dist_km:.1f}' if dist_km is not None else '',
+                    },
+                    channel='workmate4u_matched',
+                    app_type='partner',
+                )
+            except Exception:
+                pass
+        if notified_ids:
+            try:
+                s.socketio.emit('new_task_offer', {
+                    'task_id': str(task_id),
+                    'posted_by': poster_id,
+                    'category': str(task.get('category') or 'grocery'),
+                    'price': float(task.get('price') or 0),
+                    'title': str(task.get('title') or ''),
+                    'target_user_ids': [u for u, _ in notified_ids],
+                })
+            except Exception:
+                pass
+    except Exception as disp_err:
+        print(f'⚠️ _dispatch_store_order_to_delivery_partners({task_id}) error: {disp_err}')
+
+
 def _notify_store_new_order(store_owner_id: str, store_id: int, store_order_id: int, task_id: int, items: list, items_total: float, expires_at: str):
     s = _srv()
     payload = {
@@ -2043,6 +2176,7 @@ def _notify_store_new_order(store_owner_id: str, store_id: int, store_order_id: 
     }
     try:
         s.socketio.emit('new_store_order', payload, room=f'store_{store_id}')
+        s.socketio.emit('new_store_order', {**payload, 'target_user_id': str(store_owner_id)})
     except Exception:
         pass
     s.send_fcm_to_user(
@@ -2200,7 +2334,8 @@ def _list_store_orders(store_id):
     s = _srv()
     PH = s.PH
     process_expired_store_offers()
-    with s.get_db() as (cursor, _):
+    with s.get_db() as (cursor, conn):
+        ensure_store_order_milestone_cols(cursor, conn)
         cursor.execute(
             f'SELECT id FROM partner_stores WHERE id = {PH} AND owner_partner_id = {PH}',
             (store_id, str(request.user_id)),
@@ -2209,9 +2344,14 @@ def _list_store_orders(store_id):
             return jsonify({'success': False, 'message': 'Store not owned by you'}), 403
         cursor.execute(
             f'''
-            SELECT so.*, t.title, t.drop_location_address, t.accepted_by AS delivery_partner_id
+            SELECT so.*, t.title, t.drop_location_address, t.accepted_by AS delivery_partner_id,
+                   t.status AS task_status,
+                   dp.name AS delivery_partner_name, dp.phone AS delivery_partner_phone,
+                   u.name AS poster_name, u.phone AS poster_phone
             FROM store_orders so
             JOIN tasks t ON t.id = so.task_id
+            LEFT JOIN users dp ON dp.id = t.accepted_by
+            LEFT JOIN users u ON u.id = t.posted_by
             WHERE so.store_id = {PH}
             ORDER BY so.created_at DESC
             LIMIT 50
@@ -2389,6 +2529,7 @@ def _respond_store_order(order_id):
 
     now = _now_iso()
     with s.get_db() as (cursor, conn):
+        ensure_store_order_milestone_cols(cursor, conn)
         cursor.execute(
             f'''
             SELECT so.*, ps.owner_partner_id, ps.store_name
@@ -2427,13 +2568,24 @@ def _respond_store_order(order_id):
             poster_id = s.dict_from_row(cursor.fetchone())['posted_by']
             conn.commit()
 
+            _emit_store_order_event(
+                int(order['task_id']),
+                int(order['store_id']),
+                {
+                    'taskId': order['task_id'],
+                    'storeOrderId': order_id,
+                    'status': 'accepted_packing',
+                    'storeName': order['store_name'],
+                },
+            )
             s.send_fcm_to_user(
                 poster_id,
                 'Store Accepted Your Order! 🛍️',
-                f'{order["store_name"]} is packing your order. Assigning a Delivery Partner now.',
+                f'{order["store_name"]} is packing your order. Delivery partner will be assigned shortly.',
                 data={'type': 'store_order_accepted', 'taskId': str(order['task_id'])},
                 app_type='poster',
             )
+            _dispatch_store_order_to_delivery_partners(int(order['task_id']))
             return jsonify({
                 'success': True,
                 'status': 'accepted_packing',
@@ -2445,24 +2597,132 @@ def _respond_store_order(order_id):
         return jsonify({'success': True, 'status': 'rejected', **outcome})
 
 
-@partner_bp.route('/api/partner/store-orders/<int:order_id>/pickup', methods=['POST'])
-def mark_store_order_picked_up(order_id):
-    """Stage 1 Settlement: Delivery Partner enters 4-digit Pickup OTP -> releases 100% items_amount to Store wallet."""
-    s = _srv()
-    return s.require_auth(s.require_app('partner')(_mark_store_order_picked_up))(order_id)
-
-
-def _mark_store_order_picked_up(order_id):
+def _release_store_handover_escrow_locked(cursor, order: dict, delivery_partner_id: str, now: str):
+    """Atomic Stage 1 Settlement: 100% items_amount released from Workmate4u escrow to Store wallet."""
     s = _srv()
     PH = s.PH
-    data = request.get_json(silent=True) or {}
-    otp = (data.get('pickupOtp') or data.get('pickup_otp') or '').strip()
-    now = _now_iso()
+    order_id = int(order['id'])
+    task_id = int(order['task_id'])
 
+    cursor.execute(
+        f'SELECT * FROM task_escrow WHERE task_id = {PH} FOR UPDATE',
+        (task_id,),
+    )
+    escrow = s.dict_from_row(cursor.fetchone())
+    if escrow['items_status'] != 'held':
+        raise ValueError('Items payment already processed.')
+
+    items_amount = float(escrow['items_amount'])
+    store_owner_id = str(order['owner_partner_id'])
+    store_wallet = s.get_or_create_wallet(store_owner_id, wallet_role='store')
+    new_store_bal = round(float(store_wallet['balance']) + items_amount, 2)
+
+    cursor.execute(
+        f'''
+        UPDATE wallets
+        SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH}
+        WHERE id = {PH}
+        ''',
+        (new_store_bal, items_amount, now, store_wallet['id']),
+    )
+    cursor.execute(
+        f'''
+        INSERT INTO wallet_transactions
+            (wallet_id, user_id, type, amount, balance_after, description, task_id, created_at)
+        VALUES ({PH}, {PH}, 'credit', {PH}, {PH}, {PH}, {PH}, {PH})
+        ''',
+        (
+            store_wallet['id'], store_owner_id, items_amount, new_store_bal,
+            f'100% Store payout (0% margin) for Order #{order_id} (Task #{task_id})',
+            task_id, now,
+        ),
+    )
+    cursor.execute(
+        f"UPDATE store_orders SET status = 'picked_up', picked_up_at = {PH}, updated_at = {PH} WHERE id = {PH}",
+        (now, now, order_id),
+    )
+    cursor.execute(
+        f"UPDATE task_escrow SET items_status = 'released_to_store', items_released_at = {PH}, partner_id = {PH}, updated_at = {PH} WHERE task_id = {PH}",
+        (now, delivery_partner_id, now, task_id),
+    )
+    cursor.execute(
+        f'''
+        INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, data, created_at)
+        VALUES ({PH}, {PH}, 'payment_received', {PH}, {PH}, 'unread', {PH}, {PH})
+        ''',
+        (
+            store_owner_id,
+            task_id,
+            'Payment Received! 💰',
+            f'Order #{order_id} handed over. ₹{items_amount:.2f} credited to your Workmate4u Store wallet.',
+            json.dumps({'type': 'payment_received', 'taskId': task_id, 'storeOrderId': order_id, 'amount': items_amount}),
+            now,
+        ),
+    )
+    return items_amount, new_store_bal
+
+
+def _notify_handover_completed(order: dict, items_amount: float):
+    s = _srv()
+    order_id = int(order['id'])
+    task_id = int(order['task_id'])
+    store_id = int(order['store_id'])
+    store_name = order.get('store_name') or 'Partner Store'
+    dp_name = order.get('delivery_partner_name') or 'Delivery Partner'
+    _emit_store_order_event(
+        task_id,
+        store_id,
+        {
+            'taskId': task_id,
+            'storeOrderId': order_id,
+            'status': 'picked_up',
+            'storeCredited': items_amount,
+        },
+    )
+    s.send_fcm_to_user(
+        order['owner_partner_id'],
+        'Payment Received! 💰',
+        f'Order #{order_id} handed over. ₹{items_amount:.2f} credited to your Workmate4u Store wallet.',
+        data={'type': 'payment_received', 'taskId': str(task_id), 'storeOrderId': str(order_id), 'amount': str(items_amount)},
+        channel='workmate4u_payment',
+        app_type='partner',
+    )
+    if order.get('posted_by'):
+        s.send_fcm_to_user(
+            order['posted_by'],
+            'Order Picked Up! 🛵',
+            f'{dp_name} picked up your order from {store_name} and will reach your delivery location soon.',
+            data={'type': 'order_picked_up', 'taskId': str(task_id)},
+            channel='workmate4u_main',
+            app_type='poster',
+        )
+    if order.get('accepted_by'):
+        s.send_fcm_to_user(
+            order['accepted_by'],
+            'Handover Confirmed! 📦',
+            f'Order #{order_id} handed over to you. Head to delivery location.',
+            data={'type': 'order_picked_up_partner', 'taskId': str(task_id)},
+            channel='workmate4u_main',
+            app_type='partner',
+        )
+
+
+@partner_bp.route('/api/partner/store-orders/<int:order_id>/mark-packed', methods=['POST'])
+def mark_store_order_packed(order_id):
+    """Store Partner marks order as packed."""
+    s = _srv()
+    return s.require_auth(s.require_app('partner')(_mark_store_order_packed))(order_id)
+
+
+def _mark_store_order_packed(order_id):
+    s = _srv()
+    PH = s.PH
+    now = _now_iso()
     with s.get_db() as (cursor, conn):
+        ensure_store_order_milestone_cols(cursor, conn)
         cursor.execute(
             f'''
-            SELECT so.*, ps.owner_partner_id, ps.store_name, t.accepted_by, t.posted_by
+            SELECT so.*, ps.owner_partner_id, ps.store_name, t.posted_by, t.accepted_by
             FROM store_orders so
             JOIN partner_stores ps ON ps.id = so.store_id
             JOIN tasks t ON t.id = so.task_id
@@ -2475,64 +2735,269 @@ def _mark_store_order_picked_up(order_id):
         if not row:
             return jsonify({'success': False, 'message': 'Store order not found'}), 404
         order = s.dict_from_row(row)
+        if str(order['owner_partner_id']) != str(request.user_id):
+            return jsonify({'success': False, 'message': 'Not authorized for this store'}), 403
+        if order['status'] not in ('accepted_packing', 'packed'):
+            return jsonify({'success': False, 'message': f'Cannot mark packed in status {order["status"]}'}), 409
+
+        cursor.execute(
+            f"UPDATE store_orders SET status = 'packed', packed_at = COALESCE(packed_at, {PH}), updated_at = {PH} WHERE id = {PH}",
+            (now, now, order_id),
+        )
+        conn.commit()
+
+    _emit_store_order_event(
+        int(order['task_id']),
+        int(order['store_id']),
+        {'taskId': order['task_id'], 'storeOrderId': order_id, 'status': 'packed', 'packedAt': now},
+    )
+    if order.get('posted_by'):
+        s.send_fcm_to_user(
+            order['posted_by'],
+            'Order Packed! 📦',
+            f'Your order at {order["store_name"]} is packed and ready for pickup.',
+            data={'type': 'store_order_packed', 'taskId': str(order['task_id'])},
+            channel='workmate4u_main',
+            app_type='poster',
+        )
+    return jsonify({'success': True, 'status': 'packed', 'packedAt': now})
+
+
+@partner_bp.route('/api/partner/store-orders/<int:order_id>/reached-store', methods=['POST'])
+def mark_delivery_reached_store(order_id):
+    """Delivery Partner marks arrival at the Partner Store."""
+    s = _srv()
+    return s.require_auth(s.require_app('partner')(_mark_delivery_reached_store))(order_id)
+
+
+def _mark_delivery_reached_store(order_id):
+    s = _srv()
+    PH = s.PH
+    now = _now_iso()
+    with s.get_db() as (cursor, conn):
+        ensure_store_order_milestone_cols(cursor, conn)
+        cursor.execute(
+            f'''
+            SELECT so.*, ps.owner_partner_id, ps.store_name, t.posted_by, t.accepted_by,
+                   dp.name AS delivery_partner_name
+            FROM store_orders so
+            JOIN partner_stores ps ON ps.id = so.store_id
+            JOIN tasks t ON t.id = so.task_id
+            LEFT JOIN users dp ON dp.id = t.accepted_by
+            WHERE so.id = {PH}
+            FOR UPDATE
+            ''',
+            (order_id,),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return jsonify({'success': False, 'message': 'Store order not found'}), 404
+        order = s.dict_from_row(row)
+        if str(order.get('accepted_by')) != str(request.user_id):
+            return jsonify({'success': False, 'message': 'Only the assigned Delivery Partner can mark arrival.'}), 403
+        if order['status'] in ('picked_up', 'delivered', 'cancelled'):
+            return jsonify({'success': False, 'message': f'Order is already {order["status"]}'}), 409
+
+        cursor.execute(
+            f"UPDATE store_orders SET reached_store_at = COALESCE(reached_store_at, {PH}), updated_at = {PH} WHERE id = {PH}",
+            (now, now, order_id),
+        )
+        conn.commit()
+
+    dp_name = order.get('delivery_partner_name') or 'Delivery Partner'
+    _emit_store_order_event(
+        int(order['task_id']),
+        int(order['store_id']),
+        {'taskId': order['task_id'], 'storeOrderId': order_id, 'reachedStoreAt': now},
+    )
+    if order.get('posted_by'):
+        s.send_fcm_to_user(
+            order['posted_by'],
+            'Delivery Partner Reached Store! 🛵',
+            f'{dp_name} has reached {order["store_name"]} to collect your order.',
+            data={'type': 'delivery_reached_store', 'taskId': str(order['task_id'])},
+            channel='workmate4u_main',
+            app_type='poster',
+        )
+    s.send_fcm_to_user(
+        order['owner_partner_id'],
+        'Delivery Partner Arrived! 🛵',
+        f'{dp_name} reached your store for Order #{order_id}. Pickup OTP: {order.get("pickup_otp") or ""}',
+        data={'type': 'delivery_reached_store', 'taskId': str(order['task_id']), 'storeOrderId': str(order_id)},
+        channel='workmate4u_main',
+        app_type='partner',
+    )
+    return jsonify({'success': True, 'reachedStoreAt': now})
+
+
+@partner_bp.route('/api/partner/store-orders/<int:order_id>/verify-otp', methods=['POST'])
+def verify_store_pickup_otp(order_id):
+    """Delivery Partner verifies the 4-digit Pickup OTP shown by Store Owner prior to handover."""
+    s = _srv()
+    return s.require_auth(s.require_app('partner')(_verify_store_pickup_otp))(order_id)
+
+
+def _verify_store_pickup_otp(order_id):
+    s = _srv()
+    PH = s.PH
+    data = request.get_json(silent=True) or {}
+    otp = (data.get('pickupOtp') or data.get('pickup_otp') or '').strip()
+    now = _now_iso()
+    with s.get_db() as (cursor, conn):
+        ensure_store_order_milestone_cols(cursor, conn)
+        cursor.execute(
+            f'''
+            SELECT so.*, ps.owner_partner_id, ps.store_name, t.accepted_by
+            FROM store_orders so
+            JOIN partner_stores ps ON ps.id = so.store_id
+            JOIN tasks t ON t.id = so.task_id
+            WHERE so.id = {PH}
+            FOR UPDATE
+            ''',
+            (order_id,),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return jsonify({'success': False, 'message': 'Store order not found'}), 404
+        order = s.dict_from_row(row)
+        if str(order.get('accepted_by')) != str(request.user_id):
+            return jsonify({'success': False, 'message': 'Only the assigned Delivery Partner can verify pickup OTP.'}), 403
+        if order['status'] not in ('accepted_packing', 'packed'):
+            return jsonify({'success': False, 'message': f'Order cannot be verified in status {order["status"]}'}), 409
+        if not otp or otp != str(order.get('pickup_otp') or ''):
+            return jsonify({'success': False, 'message': 'Invalid 4-digit Pickup OTP from store.'}), 400
+
+        cursor.execute(
+            f"UPDATE store_orders SET otp_verified_at = COALESCE(otp_verified_at, {PH}), reached_store_at = COALESCE(reached_store_at, {PH}), updated_at = {PH} WHERE id = {PH}",
+            (now, now, now, order_id),
+        )
+        conn.commit()
+
+    _emit_store_order_event(
+        int(order['task_id']),
+        int(order['store_id']),
+        {'taskId': order['task_id'], 'storeOrderId': order_id, 'otpVerifiedAt': now},
+    )
+    s.send_fcm_to_user(
+        order['owner_partner_id'],
+        'Pickup OTP Verified! ✅',
+        f'Delivery partner verified OTP for Order #{order_id}. Tap Handover to release your store payment.',
+        data={'type': 'store_otp_verified', 'taskId': str(order['task_id']), 'storeOrderId': str(order_id)},
+        channel='workmate4u_main',
+        app_type='partner',
+    )
+    return jsonify({'success': True, 'otpVerifiedAt': now})
+
+
+@partner_bp.route('/api/partner/store-orders/<int:order_id>/handover', methods=['POST'])
+def handover_store_order(order_id):
+    """Store Partner marks order handed over after Delivery Partner OTP verification -> credits Store wallet."""
+    s = _srv()
+    return s.require_auth(s.require_app('partner')(_handover_store_order))(order_id)
+
+
+def _handover_store_order(order_id):
+    s = _srv()
+    PH = s.PH
+    data = request.get_json(silent=True) or {}
+    otp = (data.get('pickupOtp') or data.get('pickup_otp') or '').strip()
+    now = _now_iso()
+
+    with s.get_db() as (cursor, conn):
+        ensure_store_order_milestone_cols(cursor, conn)
+        cursor.execute(
+            f'''
+            SELECT so.*, ps.owner_partner_id, ps.store_name, t.accepted_by, t.posted_by,
+                   dp.name AS delivery_partner_name
+            FROM store_orders so
+            JOIN partner_stores ps ON ps.id = so.store_id
+            JOIN tasks t ON t.id = so.task_id
+            LEFT JOIN users dp ON dp.id = t.accepted_by
+            WHERE so.id = {PH}
+            FOR UPDATE
+            ''',
+            (order_id,),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return jsonify({'success': False, 'message': 'Store order not found'}), 404
+        order = s.dict_from_row(row)
+        if str(order['owner_partner_id']) != str(request.user_id):
+            return jsonify({'success': False, 'message': 'Not authorized for this store'}), 403
+        if order['status'] not in ('accepted_packing', 'packed'):
+            return jsonify({'success': False, 'message': f'Cannot handover order in status {order["status"]}'}), 409
+        if not order.get('accepted_by'):
+            return jsonify({'success': False, 'message': 'Wait for a Delivery Partner to accept the task first.'}), 409
+        if not order.get('otp_verified_at'):
+            if not otp or otp != str(order.get('pickup_otp') or ''):
+                return jsonify({'success': False, 'message': 'Delivery Partner must verify the Pickup OTP before handover.'}), 400
+            cursor.execute(
+                f"UPDATE store_orders SET otp_verified_at = {PH} WHERE id = {PH}",
+                (now, order_id),
+            )
+
+        try:
+            items_amount, new_store_bal = _release_store_handover_escrow_locked(cursor, order, str(order['accepted_by']), now)
+        except ValueError as err:
+            return jsonify({'success': False, 'message': str(err)}), 409
+        conn.commit()
+
+    _notify_handover_completed(order, items_amount)
+    return jsonify({'success': True, 'status': 'picked_up', 'storeCredited': items_amount, 'newStoreWalletBalance': new_store_bal})
+
+
+@partner_bp.route('/api/partner/store-orders/<int:order_id>/pickup', methods=['POST'])
+def mark_store_order_picked_up(order_id):
+    """Stage 1 Settlement fallback: Delivery Partner enters 4-digit Pickup OTP -> releases items_amount to Store wallet."""
+    s = _srv()
+    return s.require_auth(s.require_app('partner')(_mark_store_order_picked_up))(order_id)
+
+
+def _mark_store_order_picked_up(order_id):
+    s = _srv()
+    PH = s.PH
+    data = request.get_json(silent=True) or {}
+    otp = (data.get('pickupOtp') or data.get('pickup_otp') or '').strip()
+    now = _now_iso()
+
+    with s.get_db() as (cursor, conn):
+        ensure_store_order_milestone_cols(cursor, conn)
+        cursor.execute(
+            f'''
+            SELECT so.*, ps.owner_partner_id, ps.store_name, t.accepted_by, t.posted_by,
+                   dp.name AS delivery_partner_name
+            FROM store_orders so
+            JOIN partner_stores ps ON ps.id = so.store_id
+            JOIN tasks t ON t.id = so.task_id
+            LEFT JOIN users dp ON dp.id = t.accepted_by
+            WHERE so.id = {PH}
+            FOR UPDATE
+            ''',
+            (order_id,),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return jsonify({'success': False, 'message': 'Store order not found'}), 404
+        order = s.dict_from_row(row)
 
         if str(order.get('accepted_by')) != str(request.user_id):
             return jsonify({'success': False, 'message': 'Only the assigned Delivery Partner can mark pickup.'}), 403
-        if order['status'] != 'accepted_packing':
+        if order['status'] not in ('accepted_packing', 'packed'):
             return jsonify({'success': False, 'message': f'Cannot pick up order in status {order["status"]}'}), 409
         if not otp or otp != str(order.get('pickup_otp') or ''):
             return jsonify({'success': False, 'message': 'Invalid 4-digit Pickup OTP from store.'}), 400
 
         cursor.execute(
-            f'SELECT * FROM task_escrow WHERE task_id = {PH} FOR UPDATE',
-            (order['task_id'],),
-        )
-        escrow = s.dict_from_row(cursor.fetchone())
-        if escrow['items_status'] != 'held':
-            return jsonify({'success': False, 'message': 'Items payment already processed.'}), 409
-
-        items_amount = float(escrow['items_amount'])
-        store_owner_id = str(order['owner_partner_id'])
-        store_wallet = s.get_or_create_wallet(store_owner_id, wallet_role='store')
-        new_store_bal = round(float(store_wallet['balance']) + items_amount, 2)
-
-        cursor.execute(
-            f'''
-            UPDATE wallets
-            SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH}
-            WHERE id = {PH}
-            ''',
-            (new_store_bal, items_amount, now, store_wallet['id']),
-        )
-        cursor.execute(
-            f'''
-            INSERT INTO wallet_transactions
-                (wallet_id, user_id, type, amount, balance_after, description, task_id, created_at)
-            VALUES ({PH}, {PH}, 'credit', {PH}, {PH}, {PH}, {PH}, {PH})
-            ''',
-            (
-                store_wallet['id'], store_owner_id, items_amount, new_store_bal,
-                f'100% Store payout (0% margin) for Order #{order_id} (Task #{order["task_id"]})',
-                order['task_id'], now,
-            ),
-        )
-        cursor.execute(
-            f"UPDATE store_orders SET status = 'picked_up', picked_up_at = {PH}, updated_at = {PH} WHERE id = {PH}",
+            f"UPDATE store_orders SET otp_verified_at = COALESCE(otp_verified_at, {PH}), reached_store_at = COALESCE(reached_store_at, {PH}) WHERE id = {PH}",
             (now, now, order_id),
         )
-        cursor.execute(
-            f"UPDATE task_escrow SET items_status = 'released_to_store', items_released_at = {PH}, partner_id = {PH}, updated_at = {PH} WHERE task_id = {PH}",
-            (now, str(request.user_id), now, order['task_id']),
-        )
+        try:
+            items_amount, new_store_bal = _release_store_handover_escrow_locked(cursor, order, str(request.user_id), now)
+        except ValueError as err:
+            return jsonify({'success': False, 'message': str(err)}), 409
         conn.commit()
 
-    s.send_fcm_to_user(
-        order['owner_partner_id'],
-        'Store Payout Credited! 💰',
-        f'Order #{order_id} picked up. ₹{items_amount:.2f} credited to your Store wallet.',
-        data={'type': 'order_picked_up', 'taskId': str(order['task_id'])},
-        app_type='partner',
-    )
+    _notify_handover_completed(order, items_amount)
     return jsonify({'success': True, 'storeCredited': items_amount, 'newStoreWalletBalance': new_store_bal})
 
 
@@ -2606,7 +3071,25 @@ def _release_delivery_escrow_locked(cursor, escrow: dict, now: str):
         f"UPDATE tasks SET status = 'paid', verified_at = {PH}, payment_released_at = {PH} WHERE id = {PH}",
         (now, now, escrow['task_id']),
     )
-    return {'partnerNet': partner_net, 'commission': commission, 'partnerId': partner_id}
+    cursor.execute(
+        f"UPDATE store_orders SET status = 'delivered', updated_at = {PH} WHERE task_id = {PH}",
+        (now, escrow['task_id']),
+    )
+    cursor.execute(
+        f'''
+        INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, data, created_at)
+        VALUES ({PH}, {PH}, 'payment_released', {PH}, {PH}, 'unread', {PH}, {PH})
+        ''',
+        (
+            partner_id,
+            escrow['task_id'],
+            'Delivery Payment Received! 💸',
+            f'Poster confirmed delivery for Task #{escrow["task_id"]}. ₹{partner_net:.2f} (after 12% commission) credited to your wallet!',
+            json.dumps({'type': 'payment_released', 'taskId': escrow['task_id'], 'amount': partner_net}),
+            now,
+        ),
+    )
+    return {'partnerNet': partner_net, 'commission': commission, 'partnerId': partner_id, 'storeId': escrow.get('store_id')}
 
 
 @partner_bp.route('/api/poster/tasks/<int:task_id>/confirm-received', methods=['POST'])
@@ -2636,11 +3119,14 @@ def _poster_confirm_received(task_id):
         res = _release_delivery_escrow_locked(cursor, escrow, now)
         conn.commit()
 
+    if res.get('storeId'):
+        _emit_store_order_event(int(task_id), int(res['storeId']), {'taskId': task_id, 'status': 'delivered'})
     s.send_fcm_to_user(
         res['partnerId'],
         'Delivery Payment Received! 💸',
         f'Poster confirmed delivery for Task #{task_id}. ₹{res["partnerNet"]:.2f} (after 12% fee) credited!',
-        data={'type': 'payment_released', 'taskId': str(task_id)},
+        data={'type': 'payment_released', 'taskId': str(task_id), 'amount': str(res['partnerNet'])},
+        channel='workmate4u_payment',
         app_type='partner',
     )
     return jsonify({'success': True, **res})

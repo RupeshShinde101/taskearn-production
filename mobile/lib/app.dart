@@ -524,6 +524,9 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
       'task_accepted',
       'task_completed',
       'verify_and_pay',
+      'store_order_accepted',
+      'store_order_packed',
+      'order_picked_up',
     };
     // Helper in-progress notification types → Helper's Task In Progress screen.
     const inProgressTypes = {
@@ -531,8 +534,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
       'task_started',
       'task_completed_helper',
       'task_verify_sent',
-      'payment_released',
-      'payment_received',
+      'order_picked_up_partner',
       'time_slot_reminder',
     };
     // Notification types that map to the browse / detail view.
@@ -546,6 +548,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
     // Wallet-specific notification types that should open the wallet screen.
     const walletTypes = {
       'wallet_topup', 'wallet_credited',
+      'payment_released', 'payment_received', 'payment_done',
       'withdrawal_requested', 'withdrawal_approved', 'withdrawal_rejected',
       'penalty_deducted', 'release_penalty', 'task_abandoned_penalty',
     };
@@ -586,11 +589,34 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
     // ShellRoute child throws '!keyReservation.contains(key)'.
     const shellTabRoutes = {'/my-tasks', '/home', '/browse', '/partner-stores', '/profile'};
 
-    if (type == 'new_store_order' && AppConfig.isPartnerApp) {
+    if ((type == 'new_store_order' || type == 'store_otp_verified') &&
+        AppConfig.isPartnerApp) {
       if (_authProvider?.status == AuthStatus.authenticated) {
         _router.push('/store-hub');
       } else {
         _pendingNavPath = '/store-hub';
+      }
+      return;
+    }
+
+    if (walletTypes.contains(type)) {
+      if (_authProvider?.status == AuthStatus.authenticated) {
+        _router.push('/wallet');
+      } else {
+        _pendingNavPath = '/wallet';
+      }
+      return;
+    }
+
+    if (type == 'delivery_reached_store') {
+      if (_authProvider?.status == AuthStatus.authenticated) {
+        _router.push(
+          AppConfig.isPartnerApp
+              ? '/store-hub'
+              : (taskId != null && taskId.isNotEmpty
+                  ? '/poster-task-in-progress/$taskId'
+                  : '/my-tasks'),
+        );
       }
       return;
     }

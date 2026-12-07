@@ -98,6 +98,10 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
         if (!mounted) return;
         _loadProducts();
       });
+      socket.on('store_order_updated', (_) {
+        if (!mounted) return;
+        _loadOrders(silent: true);
+      });
       socket.connect();
       _socket = socket;
     } catch (_) {}
@@ -749,6 +753,108 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
     );
   }
 
+  Future<void> _markOrderPacked(int orderId) async {
+    try {
+      await PartnerApiService.markStoreOrderPacked(orderId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Order marked as Packed! Poster notified.'),
+          backgroundColor: Color(0xFF059669),
+        ),
+      );
+      await _loadOrders(silent: true);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
+  Future<void> _handoverOrder(Map<String, dynamic> ord) async {
+    final orderId = parseSafeInt(ord['id']) ?? 0;
+    if (orderId <= 0) return;
+    final otpVerified = ord['otp_verified_at'] != null;
+    if (!otpVerified) {
+      final otp = await showDialog<String>(
+        context: context,
+        builder: (ctx) {
+          final ctrl = TextEditingController();
+          return AlertDialog(
+            title: const Text('Verify OTP & Handover'),
+            content: Text(
+              'Normally the Delivery Partner verifies OTP #${ord['pickup_otp'] ?? ''} first.\n\nEnter OTP below only if handing over manually:',
+            ),
+            actions: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: TextField(
+                  controller: ctrl,
+                  keyboardType: TextInputType.number,
+                  maxLength: 4,
+                  decoration: const InputDecoration(labelText: '4-digit Pickup OTP'),
+                ),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+                child: const Text('Handover & Receive Payout'),
+              ),
+            ],
+          );
+        },
+      );
+      if (otp == null || otp.isEmpty || !mounted) return;
+      try {
+        final res = await PartnerApiService.handoverStoreOrder(orderId, pickupOtp: otp);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Handover complete! ₹${res['storeCredited']} credited to your Store wallet.'),
+            backgroundColor: const Color(0xFF059669),
+          ),
+        );
+        await _loadAll();
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.toString().replaceFirst('Exception: ', '')),
+            backgroundColor: AppColors.danger,
+          ),
+        );
+      }
+      return;
+    }
+
+    try {
+      final res = await PartnerApiService.handoverStoreOrder(orderId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Payment Received! ₹${res['storeCredited']} credited to your Store wallet.'),
+          backgroundColor: const Color(0xFF059669),
+        ),
+      );
+      await _loadAll();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
   Widget _buildOrdersTab() {
     if (_orders.isEmpty) {
       return const Center(
@@ -764,17 +870,30 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
     }
     final pendingOrders = _orders.where((o) {
       final st = (o['status'] ?? '').toString().toLowerCase();
-      return st == 'pending_store_acceptance' || st == 'accepted_packing';
+      return st == 'pending_store_acceptance' ||
+          st == 'accepted_packing' ||
+          st == 'packed';
     }).toList();
     final completedOrders = _orders.where((o) {
       final st = (o['status'] ?? '').toString().toLowerCase();
-      return st != 'pending_store_acceptance' && st != 'accepted_packing';
+      return st != 'pending_store_acceptance' &&
+          st != 'accepted_packing' &&
+          st != 'packed';
     }).toList();
 
     Widget buildOrderCard(Map<String, dynamic> ord) {
+      final orderId = parseSafeInt(ord['id']) ?? 0;
       final status = ord['status']?.toString() ?? '';
       final otp = ord['pickup_otp']?.toString() ?? '';
       final items = StoreOrderAlarmDialog.parseItemsJson(ord['items_json']);
+      final isPacked = ord['packed_at'] != null || status == 'packed';
+      final dpName = ord['delivery_partner_name']?.toString().trim() ?? '';
+      final dpPhone = ord['delivery_partner_phone']?.toString().trim() ?? '';
+      final hasDp = (ord['delivery_partner_id'] ?? '').toString().isNotEmpty;
+      final reachedStore = ord['reached_store_at'] != null;
+      final otpVerified = ord['otp_verified_at'] != null;
+      final isActivePrep = status == 'accepted_packing' || status == 'packed';
+
       return Card(
         margin: const EdgeInsets.only(bottom: 12),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -790,11 +909,94 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                     'Order #${ord['id']} • Task #${ord['task_id']}',
                     style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
-                  Chip(label: Text(status.replaceAll('_', ' ').toUpperCase())),
+                  Chip(
+                    label: Text(
+                      status == 'picked_up'
+                          ? 'HANDED OVER'
+                          : status.replaceAll('_', ' ').toUpperCase(),
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                    ),
+                  ),
                 ],
               ),
-              Text('Items: ${items.length} • Payout: ₹${ord['items_total']}'),
-              if (otp.isNotEmpty && status == 'accepted_packing') ...[
+              Text(
+                'Items: ${items.length} • Payout: ₹${ord['items_total']}',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              if (items.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  items
+                      .map((it) => '${it['name']} × ${it['quantity'] ?? 1}')
+                      .join(', '),
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12.5, color: Color(0xFF475569)),
+                ),
+              ],
+              if ((ord['drop_location_address'] ?? '').toString().isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'Drop: ${ord['drop_location_address']}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                ),
+              ],
+              if (isActivePrep) ...[
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: hasDp ? const Color(0xFFF0FDF4) : const Color(0xFFFEFCE8),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: hasDp ? const Color(0xFFBBF7D0) : const Color(0xFFFDE68A),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        hasDp
+                            ? 'Delivery Partner: ${dpName.isNotEmpty ? dpName : "Assigned"}${dpPhone.isNotEmpty ? " ($dpPhone)" : ""}'
+                            : 'Assigning a Delivery Partner nearby...',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: hasDp ? const Color(0xFF166534) : const Color(0xFF92400E),
+                        ),
+                      ),
+                      if (reachedStore)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 3),
+                          child: Text(
+                            '• Delivery Partner reached your store',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF1D4ED8),
+                            ),
+                          ),
+                        ),
+                      if (otpVerified)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 3),
+                          child: Text(
+                            '✓ Pickup OTP Verified — Ready for Handover!',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF15803D),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+              if (otp.isNotEmpty && isActivePrep) ...[
                 const SizedBox(height: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -810,6 +1012,48 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                       color: Color(0xFF1E40AF),
                     ),
                   ),
+                ),
+              ],
+              if (isActivePrep) ...[
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: isPacked
+                          ? OutlinedButton.icon(
+                              onPressed: null,
+                              icon: const Icon(Icons.inventory_2_rounded,
+                                  size: 17, color: Color(0xFF15803D)),
+                              label: const Text(
+                                'Packed ✓',
+                                style: TextStyle(color: Color(0xFF15803D)),
+                              ),
+                            )
+                          : ElevatedButton.icon(
+                              onPressed: () => _markOrderPacked(orderId),
+                              icon: const Icon(Icons.inventory_2_outlined, size: 17),
+                              label: const Text('Mark Packed'),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF2563EB),
+                                foregroundColor: Colors.white,
+                              ),
+                            ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        onPressed: hasDp ? () => _handoverOrder(ord) : null,
+                        icon: const Icon(Icons.handshake_rounded, size: 17),
+                        label: const Text('Handover'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: otpVerified
+                              ? const Color(0xFF059669)
+                              : const Color(0xFF0F172A),
+                          foregroundColor: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
               if (status == 'pending_store_acceptance') ...[

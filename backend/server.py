@@ -2053,6 +2053,72 @@ def join_store(sid, data=None):
         socketio.enter_room(sid, f'store_{store_id}')
 
 
+@socketio.event
+def join_support_ticket(sid, data=None):
+    """Join a real-time support ticket room for live customer-agent chat."""
+    data = data if isinstance(data, dict) else {}
+    ticket_ref = str(data.get('ticketId') or data.get('ticket_id') or '').strip()
+    token = data.get('token')
+    if not ticket_ref or not token:
+        return
+
+    payload = verify_jwt_token(token)
+    if not payload:
+        return
+
+    req_uid = str(payload.get('user_id', ''))
+    try:
+        with get_db() as (cursor, conn):
+            _ensure_support_tables(cursor)
+            row = _find_support_ticket_row(cursor, ticket_ref)
+            if not row:
+                return
+            is_owner = str(row.get('user_id') or '') == req_uid
+            if not is_owner:
+                cursor.execute(f'SELECT is_admin FROM users WHERE id = {PH}', (req_uid,))
+                u_row = dict_from_row(cursor.fetchone()) or {}
+                if not u_row.get('is_admin'):
+                    return
+            canonical_id = str(row.get('ticket_number') or row.get('id'))
+            socketio.enter_room(sid, f'support_ticket_{canonical_id}')
+            socketio.emit('support:joined', {'ticket_id': canonical_id}, to=sid)
+    except Exception as e:
+        print(f"⚠️ join_support_ticket error: {e}")
+
+
+@socketio.event
+def leave_support_ticket(sid, data=None):
+    """Leave a support ticket Socket.IO room."""
+    data = data if isinstance(data, dict) else {}
+    ticket_ref = str(data.get('ticketId') or data.get('ticket_id') or '').strip()
+    if ticket_ref:
+        socketio.leave_room(sid, f'support_ticket_{ticket_ref}')
+
+
+@socketio.event
+def join_support_admin_desk(sid, data=None):
+    """Join the WorkmateAdmin support desk room for incoming ticket notifications."""
+    data = data if isinstance(data, dict) else {}
+    ai_token = str(data.get('aiToken') or data.get('ai_token') or '').strip()
+    token = data.get('token')
+    authorized = False
+    if ai_token and ai_token == _AI_TEAM_TOKEN:
+        authorized = True
+    elif token:
+        payload = verify_jwt_token(token)
+        if payload:
+            try:
+                with get_db() as (cursor, conn):
+                    cursor.execute(f'SELECT is_admin FROM users WHERE id = {PH}', (str(payload.get('user_id', '')),))
+                    u_row = dict_from_row(cursor.fetchone()) or {}
+                    authorized = bool(u_row.get('is_admin'))
+            except Exception:
+                authorized = False
+    if authorized:
+        socketio.enter_room(sid, 'support_admin_desk')
+        socketio.emit('support:admin_joined', {'room': 'support_admin_desk'}, to=sid)
+
+
 # ========================================
 # API ROUTES - AUTHENTICATION
 # ========================================
@@ -9663,169 +9729,522 @@ def get_contact_messages():
 
 
 # ========================================
-# SUPPORT CHAT & TICKETS API (Synced with WorkmateAdmin)
+# SUPPORT CHAT & TICKETS API (PostgreSQL + Socket.IO, shared with WorkmateAdmin)
 # ========================================
-_BACKEND_SUPPORT_TICKETS = []
+_SUPPORT_TABLES_ENSURED = False
+_SUPPORT_ACTIVE_STATUSES = (
+    'open', 'unassigned', 'assigned', 'in_progress', 'awaiting_confirmation', 'escalated'
+)
+_SUPPORT_VALID_STATUSES = (
+    'open', 'unassigned', 'assigned', 'in_progress', 'awaiting_confirmation', 'escalated', 'resolved', 'closed'
+)
+
+
+def _ensure_support_tables(cursor):
+    """Ensure support_tickets and support_messages tables & columns exist."""
+    global _SUPPORT_TABLES_ENSURED
+    if _SUPPORT_TABLES_ENSURED:
+        return
+    for stmt in (
+        """CREATE TABLE IF NOT EXISTS support_tickets (
+            id SERIAL PRIMARY KEY,
+            ticket_number VARCHAR(64) UNIQUE NOT NULL,
+            channel VARCHAR(32) NOT NULL DEFAULT 'Chat',
+            user_id VARCHAR(100),
+            customer_name VARCHAR(200),
+            customer_email VARCHAR(255),
+            customer_phone VARCHAR(50),
+            app_flavor VARCHAR(32) DEFAULT 'poster',
+            subject TEXT,
+            category VARCHAR(120) DEFAULT 'General Support',
+            priority VARCHAR(32) DEFAULT 'Medium',
+            status VARCHAR(50) DEFAULT 'open',
+            assigned_admin_id VARCHAR(100),
+            assigned_to VARCHAR(150),
+            sla_expires_in VARCHAR(64) DEFAULT '2 hrs',
+            is_escalated BOOLEAN DEFAULT FALSE,
+            is_dev_escalation BOOLEAN DEFAULT FALSE,
+            is_vip BOOLEAN DEFAULT FALSE,
+            resolution_notes TEXT,
+            last_message_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            resolved_at TIMESTAMP,
+            closed_at TIMESTAMP,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )""",
+        """CREATE TABLE IF NOT EXISTS support_messages (
+            id SERIAL PRIMARY KEY,
+            ticket_id INTEGER NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+            ticket_number VARCHAR(64),
+            sender_id VARCHAR(100),
+            sender_name VARCHAR(200),
+            sender_type VARCHAR(40) DEFAULT 'customer',
+            message TEXT,
+            is_solution BOOLEAN DEFAULT FALSE,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )""",
+        "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS app_flavor VARCHAR(32) DEFAULT 'poster'",
+        "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS assigned_admin_id VARCHAR(100)",
+        "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS last_message_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP",
+        "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMP",
+        "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS closed_at TIMESTAMP",
+    ):
+        cursor.execute(stmt)
+    _SUPPORT_TABLES_ENSURED = True
+
+
+def _to_iso_utc(val):
+    if val is None:
+        return datetime.datetime.now(datetime.timezone.utc).isoformat()
+    if isinstance(val, datetime.datetime):
+        if val.tzinfo is None:
+            val = val.replace(tzinfo=datetime.timezone.utc)
+        return val.isoformat()
+    return str(val)
+
+
+def _format_support_message(row, ticket_number=None):
+    r = dict_from_row(row) or {}
+    st = str(r.get('sender_type') or 'customer').lower()
+    avatar = '👤' if st in ('customer', 'user') else ('🤖' if st in ('ai', 'bot', 'assistant') else ('⚙️' if st == 'system' else '🎧'))
+    t_num = ticket_number or r.get('ticket_number') or ''
+    ts = _to_iso_utc(r.get('created_at'))
+    return {
+        'id': f"db-msg-{r.get('id')}",
+        'db_id': r.get('id'),
+        'ticket_id': t_num,
+        'sender_id': r.get('sender_id'),
+        'sender': r.get('sender_name') or ('Customer' if st in ('customer', 'user') else 'Support Member'),
+        'sender_type': st,
+        'text': r.get('message') or '',
+        'message': r.get('message') or '',
+        'is_solution': bool(r.get('is_solution')),
+        'time': ts,
+        'created_at': ts,
+        'avatar': avatar,
+    }
+
+
+def _format_support_ticket(row, messages=None):
+    r = dict_from_row(row) or {}
+    t_num = r.get('ticket_number') or f"TK-{r.get('id')}"
+    res = {
+        'id': t_num,
+        'db_id': r.get('id'),
+        'ticket_number': t_num,
+        'user_id': r.get('user_id') or '',
+        'customer_name': r.get('customer_name') or 'App User',
+        'customer_email': r.get('customer_email') or '',
+        'customer_phone': r.get('customer_phone') or '',
+        'phone': r.get('customer_phone') or '',
+        'app_flavor': r.get('app_flavor') or 'poster',
+        'category': r.get('category') or 'General Support',
+        'priority': r.get('priority') or 'Medium',
+        'subject': r.get('subject') or 'Help & Support Chat Request',
+        'channel': r.get('channel') or 'In-App Live Chat',
+        'status': r.get('status') or 'open',
+        'assigned_admin_id': r.get('assigned_admin_id'),
+        'assigned_to': r.get('assigned_to') or 'Support Member',
+        'sla_expires_in': r.get('sla_expires_in') or '2 hrs',
+        'created_at': _to_iso_utc(r.get('created_at')),
+        'updated_at': _to_iso_utc(r.get('updated_at')),
+        'last_message_at': _to_iso_utc(r.get('last_message_at') or r.get('created_at')),
+        'resolved_at': _to_iso_utc(r.get('resolved_at')) if r.get('resolved_at') else None,
+        'closed_at': _to_iso_utc(r.get('closed_at')) if r.get('closed_at') else None,
+    }
+    if messages is not None:
+        res['messages'] = messages
+    return res
+
+
+def _find_support_ticket_row(cursor, ticket_ref):
+    ref = str(ticket_ref or '').strip()
+    if not ref:
+        return None
+    if ref.isdigit():
+        cursor.execute(
+            f"SELECT * FROM support_tickets WHERE ticket_number = {PH} OR id = {PH} LIMIT 1",
+            (ref, int(ref)),
+        )
+    else:
+        cursor.execute(
+            f"SELECT * FROM support_tickets WHERE ticket_number = {PH} LIMIT 1",
+            (ref,),
+        )
+    return dict_from_row(cursor.fetchone())
+
+
+def _fetch_support_ticket_messages(cursor, db_ticket_id, ticket_number):
+    cursor.execute(
+        f"""SELECT id, ticket_id, ticket_number, sender_id, sender_name, sender_type, message, is_solution, created_at
+            FROM support_messages
+            WHERE ticket_id = {PH}
+            ORDER BY created_at ASC, id ASC""",
+        (db_ticket_id,),
+    )
+    rows = cursor.fetchall() or []
+    return [_format_support_message(r, ticket_number) for r in rows]
+
+
+def _emit_support_socket(event_name, ticket_number, payload):
+    try:
+        if ticket_number:
+            socketio.emit(event_name, payload, room=f'support_ticket_{ticket_number}')
+        socketio.emit(event_name, payload, room='support_admin_desk')
+    except Exception as e:
+        print(f"⚠️ Support Socket.IO emit skipped: {e}")
+
+
+def _verify_support_ticket_access(cursor, ticket_row, req_user_id):
+    if str(ticket_row.get('user_id') or '') == str(req_user_id):
+        return True
+    cursor.execute(f'SELECT is_admin FROM users WHERE id = {PH}', (str(req_user_id),))
+    u_row = dict_from_row(cursor.fetchone()) or {}
+    return bool(u_row.get('is_admin'))
+
 
 @app.route('/api/support/ticket/create', methods=['POST'])
+@require_auth
 def backend_support_ticket_create():
-    """Create or connect to an active live support ticket (syncs with WorkmateAdmin)."""
+    """Create or connect to an active persistent live support ticket."""
     data = request.get_json(silent=True) or request.form.to_dict() or {}
-    user_id = str(data.get('user_id', '')).strip()
+    req_uid = str(request.user_id)
+    req_flavor = 'partner' if getattr(request, 'app_type', 'poster') == 'partner' else 'poster'
+    app_flavor = str(data.get('app_flavor') or req_flavor).strip().lower()
+    if app_flavor not in ('poster', 'partner'):
+        app_flavor = req_flavor
+
     customer_name = str(data.get('customer_name', '')).strip() or 'App User'
-    customer_email = str(data.get('customer_email', '')).strip() or 'user@workmate4u.com'
+    customer_email = str(data.get('customer_email', '')).strip() or getattr(request, 'user_email', '') or 'user@workmate4u.com'
     customer_phone = str(data.get('customer_phone', '')).strip()
-    category = str(data.get('category', 'General Support')).strip()
-    subject = str(data.get('subject', '')).strip()
+    category = str(data.get('category', 'General Support')).strip() or 'General Support'
+    subject = str(data.get('subject', '')).strip() or f"{category} Request from {customer_name}"
     message = str(data.get('message', '')).strip() or 'Initiated support chat.'
 
-    # 1. Forward to local WorkmateAdmin panel if running
-    try:
-        import requests
-        resp = requests.post('http://localhost:5001/api/support/ticket/create', json=data, timeout=1.5)
-        if resp.status_code in (200, 201):
-            return jsonify(resp.json()), resp.status_code
-    except Exception:
-        pass
+    with get_db() as (cursor, conn):
+        _ensure_support_tables(cursor)
 
-    # 2. In-memory / datastore fallback
-    if not subject:
-        subject = f"{category} Request from {customer_name}"
+        # Return existing active (non-resolved/non-closed) ticket for this user
+        cursor.execute(
+            f"""SELECT * FROM support_tickets
+                WHERE user_id = {PH} AND status IN ('open', 'unassigned', 'assigned', 'in_progress', 'awaiting_confirmation', 'escalated')
+                ORDER BY COALESCE(last_message_at, created_at) DESC, id DESC
+                LIMIT 1""",
+            (req_uid,),
+        )
+        existing = dict_from_row(cursor.fetchone())
+        if existing:
+            t_num = existing['ticket_number']
+            if message and message not in ('Initiated support chat.', 'User opened Help & Support live chat.'):
+                cursor.execute(
+                    f"""INSERT INTO support_messages (ticket_id, ticket_number, sender_id, sender_name, sender_type, message)
+                        VALUES ({PH}, {PH}, {PH}, {PH}, 'customer', {PH})
+                        RETURNING id, ticket_id, ticket_number, sender_id, sender_name, sender_type, message, is_solution, created_at""",
+                    (existing['id'], t_num, req_uid, customer_name, message),
+                )
+                saved_msg = _format_support_message(cursor.fetchone(), t_num)
+                cursor.execute(
+                    f"UPDATE support_tickets SET last_message_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = {PH}",
+                    (existing['id'],),
+                )
+                _emit_support_socket('support:new_message', t_num, {'ticket_id': t_num, 'message': saved_msg})
 
-    for t in _BACKEND_SUPPORT_TICKETS:
-        if user_id and str(t.get('user_id', '')) == user_id and t.get('status') in ('unassigned', 'assigned', 'in_progress', 'awaiting_confirmation'):
-            if message and message != 'Initiated support chat.':
-                now_time = datetime.datetime.now().strftime('%I:%M %p').lstrip('0')
-                t['messages'].append({
-                    'id': f"msg-{len(t['messages']) + 1}",
-                    'sender': customer_name,
-                    'sender_type': 'customer',
-                    'text': message,
-                    'time': now_time,
-                    'avatar': '👤'
-                })
+            msgs = _fetch_support_ticket_messages(cursor, existing['id'], t_num)
+            ticket_obj = _format_support_ticket(existing, msgs)
             return jsonify({
                 'success': True,
                 'is_existing': True,
-                'ticket_id': t['id'],
-                'ticket': t
+                'ticket_id': t_num,
+                'ticket': ticket_obj,
             }), 200
 
-    import random
-    new_id = f"TK-{random.randint(1100, 9999)}"
-    now_str = datetime.datetime.now().strftime('%d %b %Y, %I:%M %p')
-    now_time = datetime.datetime.now().strftime('%I:%M %p').lstrip('0')
+        import random
+        temp_num = f"TK-{random.randint(1000, 9999)}-{int(datetime.datetime.now().timestamp()) % 1000}"
+        cursor.execute(
+            f"""INSERT INTO support_tickets (
+                    ticket_number, channel, user_id, customer_name, customer_email, customer_phone,
+                    app_flavor, subject, category, priority, status, last_message_at
+                ) VALUES ({PH}, 'Chat', {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'Medium', 'open', CURRENT_TIMESTAMP)
+                RETURNING *""",
+            (temp_num, req_uid, customer_name, customer_email, customer_phone, app_flavor, subject, category),
+        )
+        created = dict_from_row(cursor.fetchone())
+        t_num = f"TK-{1000 + int(created['id'])}"
+        cursor.execute(
+            f"UPDATE support_tickets SET ticket_number = {PH} WHERE id = {PH}",
+            (t_num, created['id']),
+        )
+        created['ticket_number'] = t_num
 
-    new_ticket = {
-        'id': new_id,
-        'user_id': user_id,
-        'created_at': now_str,
-        'customer_name': customer_name,
-        'customer_email': customer_email,
-        'phone': customer_phone,
-        'category': category,
-        'priority': 'Medium',
-        'subject': subject,
-        'description': message,
-        'channel': 'Chat',
-        'status': 'in_progress',
-        'assigned_to': 'Support Member',
-        'sla_expires_in': '2 hrs',
-        'attachments': [],
-        'messages': [
-            {
-                'id': 'msg-1',
-                'sender': customer_name,
-                'sender_type': 'customer',
-                'text': message,
-                'time': now_time,
-                'avatar': '👤'
-            }
-        ]
-    }
-    _BACKEND_SUPPORT_TICKETS.insert(0, new_ticket)
+        cursor.execute(
+            f"""INSERT INTO support_messages (ticket_id, ticket_number, sender_id, sender_name, sender_type, message)
+                VALUES ({PH}, {PH}, {PH}, {PH}, 'customer', {PH})
+                RETURNING id, ticket_id, ticket_number, sender_id, sender_name, sender_type, message, is_solution, created_at""",
+            (created['id'], t_num, req_uid, customer_name, message),
+        )
+        first_msg = _format_support_message(cursor.fetchone(), t_num)
+        ticket_obj = _format_support_ticket(created, [first_msg])
+
+    _emit_support_socket('support:ticket_created', t_num, {'ticket_id': t_num, 'ticket': ticket_obj})
+    _emit_support_socket('support:new_message', t_num, {'ticket_id': t_num, 'message': first_msg})
     return jsonify({
         'success': True,
         'is_existing': False,
-        'ticket_id': new_id,
-        'ticket': new_ticket
+        'ticket_id': t_num,
+        'ticket': ticket_obj,
     }), 201
 
 
 @app.route('/api/support/ticket/<ticket_id>/messages', methods=['GET'])
+@require_auth
 def backend_support_ticket_messages(ticket_id):
-    """Fetch live message thread for ticket."""
-    try:
-        import requests
-        resp = requests.get(f'http://localhost:5001/api/support/ticket/{ticket_id}/messages', timeout=1.5)
-        if resp.status_code == 200:
-            return jsonify(resp.json()), 200
-    except Exception:
-        pass
+    """Fetch persistent message thread for a support ticket."""
+    with get_db() as (cursor, conn):
+        _ensure_support_tables(cursor)
+        ticket_row = _find_support_ticket_row(cursor, ticket_id)
+        if not ticket_row:
+            return jsonify({'success': False, 'error': 'Ticket not found'}), 404
+        if not _verify_support_ticket_access(cursor, ticket_row, request.user_id):
+            return jsonify({'success': False, 'message': 'Forbidden'}), 403
 
-    for t in _BACKEND_SUPPORT_TICKETS:
-        if t['id'] == ticket_id:
-            return jsonify({
-                'success': True,
-                'ticket_id': t['id'],
-                'status': t.get('status', 'in_progress'),
-                'assigned_to': t.get('assigned_to', 'Support Member'),
-                'category': t.get('category', 'General Support'),
-                'subject': t.get('subject', ''),
-                'messages': t.get('messages', [])
-            }), 200
-
-    return jsonify({'success': False, 'error': 'Ticket not found'}), 404
+        t_num = ticket_row['ticket_number']
+        msgs = _fetch_support_ticket_messages(cursor, ticket_row['id'], t_num)
+        return jsonify({
+            'success': True,
+            'ticket_id': t_num,
+            'status': ticket_row.get('status') or 'open',
+            'assigned_to': ticket_row.get('assigned_to') or 'Support Member',
+            'category': ticket_row.get('category') or 'General Support',
+            'subject': ticket_row.get('subject') or '',
+            'messages': msgs,
+        }), 200
 
 
 @app.route('/api/support/ticket/<ticket_id>/send', methods=['POST'])
+@require_auth
 def backend_support_ticket_send(ticket_id):
-    """Customer sends message to ticket."""
+    """Customer sends a message to a persistent support ticket."""
     data = request.get_json(silent=True) or request.form.to_dict() or {}
-    try:
-        import requests
-        resp = requests.post(f'http://localhost:5001/api/support/ticket/{ticket_id}/send', json=data, timeout=1.5)
-        if resp.status_code == 200:
-            return jsonify(resp.json()), 200
-    except Exception:
-        pass
+    text = (data.get('message') or data.get('text') or '').strip()
+    if not text:
+        return jsonify({'success': False, 'error': 'Message required'}), 400
 
-    for t in _BACKEND_SUPPORT_TICKETS:
-        if t['id'] == ticket_id:
-            text = (data.get('message') or data.get('text') or '').strip()
-            if not text:
-                return jsonify({'success': False, 'error': 'Message required'}), 400
-            now_time = datetime.datetime.now().strftime('%I:%M %p').lstrip('0')
-            msg = {
-                'id': f"msg-{len(t['messages']) + 1}",
-                'sender': data.get('sender_name') or t.get('customer_name') or 'Customer',
-                'sender_type': 'customer',
-                'text': text,
-                'time': now_time,
-                'avatar': '👤'
-            }
-            t['messages'].append(msg)
-            return jsonify({'success': True, 'message': msg, 'messages': t['messages']}), 200
+    with get_db() as (cursor, conn):
+        _ensure_support_tables(cursor)
+        ticket_row = _find_support_ticket_row(cursor, ticket_id)
+        if not ticket_row:
+            return jsonify({'success': False, 'error': 'Ticket not found'}), 404
+        if not _verify_support_ticket_access(cursor, ticket_row, request.user_id):
+            return jsonify({'success': False, 'message': 'Forbidden'}), 403
 
-    return jsonify({'success': False, 'error': 'Ticket not found'}), 404
+        t_num = ticket_row['ticket_number']
+        sender_name = str(data.get('sender_name') or ticket_row.get('customer_name') or 'Customer').strip()
+        cursor.execute(
+            f"""INSERT INTO support_messages (ticket_id, ticket_number, sender_id, sender_name, sender_type, message)
+                VALUES ({PH}, {PH}, {PH}, {PH}, 'customer', {PH})
+                RETURNING id, ticket_id, ticket_number, sender_id, sender_name, sender_type, message, is_solution, created_at""",
+            (ticket_row['id'], t_num, str(request.user_id), sender_name, text),
+        )
+        saved_msg = _format_support_message(cursor.fetchone(), t_num)
+
+        new_status = ticket_row.get('status') or 'open'
+        if new_status == 'awaiting_confirmation':
+            new_status = 'in_progress'
+        cursor.execute(
+            f"UPDATE support_tickets SET status = {PH}, last_message_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = {PH}",
+            (new_status, ticket_row['id']),
+        )
+        msgs = _fetch_support_ticket_messages(cursor, ticket_row['id'], t_num)
+
+    _emit_support_socket('support:new_message', t_num, {'ticket_id': t_num, 'message': saved_msg})
+    return jsonify({'success': True, 'ticket_id': t_num, 'message': saved_msg, 'messages': msgs}), 200
 
 
 @app.route('/api/support/user/<user_id>/active-ticket', methods=['GET'])
+@require_auth
 def backend_support_user_active_ticket(user_id):
-    """Get active support ticket for user."""
+    """Get active persistent support ticket for the authenticated user."""
+    req_uid = str(request.user_id)
+    with get_db() as (cursor, conn):
+        _ensure_support_tables(cursor)
+        if str(user_id) != req_uid:
+            cursor.execute(f'SELECT is_admin FROM users WHERE id = {PH}', (req_uid,))
+            u_row = dict_from_row(cursor.fetchone()) or {}
+            if not u_row.get('is_admin'):
+                return jsonify({'success': False, 'message': 'Forbidden'}), 403
+
+        cursor.execute(
+            f"""SELECT * FROM support_tickets
+                WHERE user_id = {PH} AND status NOT IN ('resolved', 'closed')
+                ORDER BY COALESCE(last_message_at, created_at) DESC, id DESC
+                LIMIT 1""",
+            (str(user_id),),
+        )
+        ticket_row = dict_from_row(cursor.fetchone())
+        if not ticket_row:
+            return jsonify({'success': True, 'has_active_ticket': False, 'ticket': None}), 200
+
+        t_num = ticket_row['ticket_number']
+        msgs = _fetch_support_ticket_messages(cursor, ticket_row['id'], t_num)
+        return jsonify({
+            'success': True,
+            'has_active_ticket': True,
+            'ticket': _format_support_ticket(ticket_row, msgs),
+        }), 200
+
+
+# ── Admin Support Chat Endpoints (JWT @require_admin) ───────────────────────
+
+@app.route('/api/admin/support/tickets', methods=['GET'])
+@require_admin
+def admin_support_tickets_list():
+    """Admin: list support tickets filterable by status and search query."""
+    status_filter = (request.args.get('status') or '').strip().lower()
+    search = (request.args.get('q') or request.args.get('search') or '').strip()
     try:
-        import requests
-        resp = requests.get(f'http://localhost:5001/api/support/user/{user_id}/active-ticket', timeout=1.5)
-        if resp.status_code == 200:
-            return jsonify(resp.json()), 200
-    except Exception:
-        pass
+        limit = min(max(int(request.args.get('limit', 50)), 1), 200)
+        offset = max(int(request.args.get('offset', 0)), 0)
+    except (TypeError, ValueError):
+        limit, offset = 50, 0
 
-    for t in _BACKEND_SUPPORT_TICKETS:
-        if str(t.get('user_id', '')) == str(user_id) and t.get('status') in ('unassigned', 'assigned', 'in_progress', 'awaiting_confirmation'):
-            return jsonify({'success': True, 'has_active_ticket': True, 'ticket': t}), 200
+    where_clauses = []
+    params = []
+    if status_filter and status_filter != 'all':
+        where_clauses.append(f"LOWER(status) = {PH}")
+        params.append(status_filter)
+    if search:
+        like_q = f"%{search}%"
+        where_clauses.append(
+            f"(ticket_number ILIKE {PH} OR customer_name ILIKE {PH} OR customer_email ILIKE {PH} OR subject ILIKE {PH} OR category ILIKE {PH})"
+        )
+        params.extend([like_q, like_q, like_q, like_q, like_q])
 
-    return jsonify({'success': True, 'has_active_ticket': False, 'ticket': None}), 200
+    where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+
+    with get_db() as (cursor, conn):
+        _ensure_support_tables(cursor)
+        cursor.execute(
+            f"""SELECT * FROM support_tickets
+                {where_sql}
+                ORDER BY COALESCE(last_message_at, created_at) DESC, id DESC
+                LIMIT {PH} OFFSET {PH}""",
+            tuple(params + [limit, offset]),
+        )
+        rows = cursor.fetchall() or []
+        tickets = [_format_support_ticket(r) for r in rows]
+
+    return jsonify({'success': True, 'tickets': tickets, 'count': len(tickets)}), 200
+
+
+@app.route('/api/admin/support/tickets/<ticket_id>', methods=['GET'])
+@require_admin
+def admin_support_ticket_detail(ticket_id):
+    """Admin: get full ticket metadata and message thread."""
+    with get_db() as (cursor, conn):
+        _ensure_support_tables(cursor)
+        ticket_row = _find_support_ticket_row(cursor, ticket_id)
+        if not ticket_row:
+            return jsonify({'success': False, 'message': 'Ticket not found'}), 404
+        t_num = ticket_row['ticket_number']
+        msgs = _fetch_support_ticket_messages(cursor, ticket_row['id'], t_num)
+        return jsonify({'success': True, 'ticket': _format_support_ticket(ticket_row, msgs)}), 200
+
+
+@app.route('/api/admin/support/tickets/<ticket_id>/reply', methods=['POST'])
+@require_admin
+def admin_support_ticket_reply(ticket_id):
+    """Admin: send an agent reply to a ticket, broadcast via Socket.IO and FCM."""
+    data = request.get_json(silent=True) or request.form.to_dict() or {}
+    text = (data.get('message') or data.get('text') or '').strip()
+    if not text:
+        return jsonify({'success': False, 'message': 'Reply message is required'}), 400
+
+    agent_name = str(data.get('sender_name') or data.get('agent_name') or 'Support Member').strip()
+    is_solution = bool(data.get('is_solution', False))
+
+    with get_db() as (cursor, conn):
+        _ensure_support_tables(cursor)
+        ticket_row = _find_support_ticket_row(cursor, ticket_id)
+        if not ticket_row:
+            return jsonify({'success': False, 'message': 'Ticket not found'}), 404
+
+        t_num = ticket_row['ticket_number']
+        cursor.execute(
+            f"""INSERT INTO support_messages (ticket_id, ticket_number, sender_id, sender_name, sender_type, message, is_solution)
+                VALUES ({PH}, {PH}, {PH}, {PH}, 'agent', {PH}, {PH})
+                RETURNING id, ticket_id, ticket_number, sender_id, sender_name, sender_type, message, is_solution, created_at""",
+            (ticket_row['id'], t_num, str(request.user_id), agent_name, text, is_solution),
+        )
+        saved_msg = _format_support_message(cursor.fetchone(), t_num)
+
+        curr_status = (ticket_row.get('status') or 'open').lower()
+        next_status = 'in_progress' if curr_status in ('open', 'unassigned', 'assigned') else curr_status
+        cursor.execute(
+            f"""UPDATE support_tickets
+                SET status = {PH}, assigned_admin_id = COALESCE(assigned_admin_id, {PH}),
+                    assigned_to = COALESCE(assigned_to, {PH}),
+                    last_message_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+                WHERE id = {PH}""",
+            (next_status, str(request.user_id), agent_name, ticket_row['id']),
+        )
+        target_user_id = ticket_row.get('user_id')
+
+    _emit_support_socket('support:new_message', t_num, {'ticket_id': t_num, 'message': saved_msg})
+    if next_status != curr_status:
+        _emit_support_socket('support:status_changed', t_num, {'ticket_id': t_num, 'status': next_status, 'assigned_to': agent_name})
+
+    if target_user_id:
+        try:
+            send_fcm_to_user(
+                str(target_user_id),
+                f'Support Reply (#{t_num})',
+                text[:140],
+                data={'type': 'support_chat', 'ticket_id': t_num},
+            )
+        except Exception:
+            pass
+
+    return jsonify({'success': True, 'ticket_id': t_num, 'status': next_status, 'message': saved_msg}), 200
+
+
+@app.route('/api/admin/support/tickets/<ticket_id>/status', methods=['PATCH', 'POST'])
+@require_admin
+def admin_support_ticket_status(ticket_id):
+    """Admin: update support ticket status and optional assignment."""
+    data = request.get_json(silent=True) or request.form.to_dict() or {}
+    new_status = str(data.get('status') or '').strip().lower()
+    if new_status not in _SUPPORT_VALID_STATUSES:
+        return jsonify({'success': False, 'message': f'Invalid status. Must be one of {_SUPPORT_VALID_STATUSES}'}), 400
+
+    assigned_to = data.get('assigned_to')
+    with get_db() as (cursor, conn):
+        _ensure_support_tables(cursor)
+        ticket_row = _find_support_ticket_row(cursor, ticket_id)
+        if not ticket_row:
+            return jsonify({'success': False, 'message': 'Ticket not found'}), 404
+
+        t_num = ticket_row['ticket_number']
+        resolved_sql = "CURRENT_TIMESTAMP" if new_status == 'resolved' else ("NULL" if new_status in ('open', 'in_progress') else "resolved_at")
+        closed_sql = "CURRENT_TIMESTAMP" if new_status == 'closed' else ("NULL" if new_status in ('open', 'in_progress') else "closed_at")
+        cursor.execute(
+            f"""UPDATE support_tickets
+                SET status = {PH},
+                    assigned_to = COALESCE({PH}, assigned_to),
+                    resolved_at = {resolved_sql},
+                    closed_at = {closed_sql},
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = {PH}
+                RETURNING *""",
+            (new_status, assigned_to, ticket_row['id']),
+        )
+        updated = _format_support_ticket(cursor.fetchone())
+
+    _emit_support_socket('support:status_changed', t_num, {
+        'ticket_id': t_num,
+        'status': new_status,
+        'assigned_to': updated.get('assigned_to'),
+    })
+    return jsonify({'success': True, 'ticket': updated}), 200
 
 
 # ========================================
@@ -14705,6 +15124,33 @@ def internal_send_fcm():
     payload = {'type': notif_type, **{str(k): str(v) for k, v in extra_data.items() if v is not None}}
     sent = send_fcm_to_user(str(user_id), title, body, data=payload, channel=channel)
     return jsonify({'success': bool(sent)}), (200 if sent else 200)
+
+
+@app.route('/api/internal/support-event', methods=['POST'])
+@_require_ai_token
+def internal_support_event():
+    """Internal relay for WorkmateAdmin to broadcast Socket.IO + FCM updates after writing to shared DB."""
+    data = request.get_json(silent=True) or {}
+    ticket_id = str(data.get('ticket_id') or '').strip()
+    event_name = str(data.get('event') or 'support:new_message').strip()
+    payload = data.get('payload') if isinstance(data.get('payload'), dict) else {}
+    user_id = data.get('user_id')
+    fcm_title = (data.get('fcm_title') or '').strip()
+    fcm_body = (data.get('fcm_body') or '').strip()
+
+    if ticket_id:
+        _emit_support_socket(event_name, ticket_id, payload)
+    if user_id and fcm_title:
+        try:
+            send_fcm_to_user(
+                str(user_id),
+                fcm_title,
+                fcm_body,
+                data={'type': 'support_chat', 'ticket_id': ticket_id},
+            )
+        except Exception:
+            pass
+    return jsonify({'success': True}), 200
 
 
 @app.route('/api/ai-team/actions', methods=['GET'])

@@ -217,6 +217,22 @@ class PartnerMarketplaceTests(unittest.TestCase):
                 ok, _, code = pm.partner_can_accept_category(cur2, 'P_AUTO', cat)
                 self.assertTrue(ok, f'Expected {cat} allowed for legacy verified Auto, got code={code}')
 
+    def test_tasks_status_widened_and_webhook_guards_list_notes(self):
+        with open(os.path.join(os.path.dirname(__file__), 'database.py'), 'r', encoding='utf-8') as f:
+            db_src = f.read()
+        with open(os.path.join(os.path.dirname(__file__), 'server.py'), 'r', encoding='utf-8') as f:
+            srv_src = f.read()
+        with open(os.path.join(os.path.dirname(__file__), 'partner_marketplace.py'), 'r', encoding='utf-8') as f:
+            pm_src = f.read()
+
+        # 'pending_store_acceptance' (24 chars) requires tasks.status > VARCHAR(20)
+        self.assertIn('ALTER TABLE tasks ALTER COLUMN status TYPE VARCHAR(50)', db_src)
+        self.assertIn('ALTER TABLE tasks ALTER COLUMN status TYPE VARCHAR(50)', pm_src)
+        self.assertIn("'notes': {", pm_src)
+        # Webhook must coerce list notes ([]) safely instead of calling list.get()
+        self.assertIn('isinstance(raw_notes, dict)', srv_src)
+        self.assertIn("('payment.authorized', 'payment.captured', 'order.paid')", srv_src)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

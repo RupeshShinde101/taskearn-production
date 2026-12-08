@@ -469,6 +469,17 @@ def send_fcm_to_user(user_id, title, body, data=None, channel='workmate4u_main',
                 row = cursor.fetchone()
                 if row:
                     token = dict_from_row(row).get('fcm_token') if hasattr(row, 'keys') else row[0]
+                if not token:
+                    try:
+                        cursor.execute(
+                            f'SELECT fcm_token FROM push_subscriptions WHERE user_id = {PH} AND fcm_token IS NOT NULL AND fcm_token != \'\' ORDER BY updated_at DESC LIMIT 1',
+                            (str(user_id),),
+                        )
+                        sub_fallback = cursor.fetchone()
+                        if sub_fallback:
+                            token = dict_from_row(sub_fallback).get('fcm_token')
+                    except Exception:
+                        pass
         if not token:
             print(f'[FCM] ⚠️ No FCM token registered for user_id={user_id} app_type={app_type} — skipping push')
             return False
@@ -8643,11 +8654,15 @@ def _clean_secret_val(raw_val) -> str:
     return val
 
 
-def _load_razorpay_keys_from_db():
-    """Safely read RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET if stored in a DB settings/config table."""
+def _load_settings_from_db(key_names):
+    """Safely read requested config keys if stored in a DB settings/config table."""
     candidate_tables = ('app_settings', 'app_config', 'system_settings', 'settings', 'config', 'env_variables')
     key_col_candidates = ('setting_key', 'config_key', 'key_name', 'var_name', 'name', 'key')
     val_col_candidates = ('setting_value', 'config_value', 'var_value', 'value', 'val')
+    result = {}
+    keys_list = list(key_names or [])
+    if not keys_list:
+        return result
     try:
         with get_db() as (cursor, _):
             cursor.execute(
@@ -8673,30 +8688,40 @@ def _load_razorpay_keys_from_db():
                 vcol = next((c for c in val_col_candidates if c in cols), None)
                 if kcol and vcol:
                     cursor.execute(
-                        f"SELECT {kcol} AS k, {vcol} AS v FROM {tname} WHERE {kcol} IN ('RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET')"
+                        f"SELECT {kcol} AS k, {vcol} AS v FROM {tname} WHERE {kcol} = ANY(%s)",
+                        (keys_list,),
                     )
-                    kv = {}
                     for kr in cursor.fetchall() or []:
                         k = kr['k'] if isinstance(kr, dict) else kr[0]
                         v = kr['v'] if isinstance(kr, dict) else kr[1]
                         cleaned = _clean_secret_val(v)
                         if cleaned:
-                            kv[k] = cleaned
-                    if kv.get('RAZORPAY_KEY_ID') or kv.get('RAZORPAY_KEY_SECRET'):
-                        return kv.get('RAZORPAY_KEY_ID', ''), kv.get('RAZORPAY_KEY_SECRET', '')
-                if 'razorpay_key_id' in cols or 'razorpay_key_secret' in cols:
-                    kid_col = 'razorpay_key_id' if 'razorpay_key_id' in cols else 'NULL'
-                    ksec_col = 'razorpay_key_secret' if 'razorpay_key_secret' in cols else 'NULL'
-                    cursor.execute(f"SELECT {kid_col} AS kid, {ksec_col} AS ksec FROM {tname} LIMIT 1")
+                            result[k] = cleaned
+                    if result:
+                        return result
+                lower_map = {k.lower(): k for k in keys_list}
+                matched_cols = [c for c in cols if c.lower() in lower_map]
+                if matched_cols:
+                    select_expr = ', '.join(f"{c} AS {c}" for c in matched_cols)
+                    cursor.execute(f"SELECT {select_expr} FROM {tname} LIMIT 1")
                     row = cursor.fetchone()
                     if row:
-                        kid = _clean_secret_val(row['kid'] if isinstance(row, dict) else row[0])
-                        ksec = _clean_secret_val(row['ksec'] if isinstance(row, dict) else row[1])
-                        if kid or ksec:
-                            return kid, ksec
+                        row_dict = dict_from_row(row) if not isinstance(row, dict) else row
+                        for c in matched_cols:
+                            cleaned = _clean_secret_val(row_dict.get(c))
+                            if cleaned:
+                                result[lower_map[c.lower()]] = cleaned
+                        if result:
+                            return result
     except Exception:
         pass
-    return '', ''
+    return result
+
+
+def _load_razorpay_keys_from_db():
+    """Safely read RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET if stored in a DB settings/config table."""
+    kv = _load_settings_from_db(('RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET'))
+    return kv.get('RAZORPAY_KEY_ID', ''), kv.get('RAZORPAY_KEY_SECRET', '')
 
 
 def get_razorpay_client_and_key():
@@ -9521,8 +9546,9 @@ def payment_webhook():
     Signature verification is optional - works without webhook secret for testing.
     """
     try:
-        # Get webhook secret from environment (optional)
-        webhook_secret = os.getenv('RAZORPAY_WEBHOOK_SECRET', '')
+        # Get webhook secret from DB config override or environment
+        db_wh = _load_settings_from_db(('RAZORPAY_WEBHOOK_SECRET',))
+        webhook_secret = db_wh.get('RAZORPAY_WEBHOOK_SECRET') or _clean_secret_val(os.getenv('RAZORPAY_WEBHOOK_SECRET', ''))
         
         # Get request data
         raw_body = request.get_data(as_text=True)
@@ -9536,7 +9562,7 @@ def payment_webhook():
                 hashlib.sha256
             ).hexdigest()
             
-            if signature != expected_signature:
+            if not hmac.compare_digest(signature, expected_signature):
                 print(f"❌ Invalid webhook signature received")
                 return jsonify({'success': False, 'message': 'Invalid signature'}), 401
             
@@ -9551,42 +9577,60 @@ def payment_webhook():
         # Parse JSON payload
         data = json.loads(raw_body)
         event = data.get('event')
-        payload = data.get('payload', {})
+        payload = data.get('payload')
+        if not isinstance(payload, dict):
+            payload = {}
         
         print(f"📨 Razorpay Webhook Event: {event}")
         
-        if event == 'payment.authorized' or event == 'payment.captured':
-            payment_entity = payload.get('payment', {}).get('entity', {})
+        if event in ('payment.authorized', 'payment.captured', 'order.paid'):
+            payment_wrapper = payload.get('payment')
+            payment_entity = payment_wrapper.get('entity') if isinstance(payment_wrapper, dict) else {}
+            if not isinstance(payment_entity, dict):
+                payment_entity = {}
+            order_wrapper = payload.get('order')
+            order_entity = order_wrapper.get('entity') if isinstance(order_wrapper, dict) else {}
+            if not isinstance(order_entity, dict):
+                order_entity = {}
+
             payment_id = payment_entity.get('id')
-            order_id = payment_entity.get('order_id')
-            amount = payment_entity.get('amount', 0) / 100  # Convert paise to rupees
-            notes = payment_entity.get('notes', {})
+            order_id = payment_entity.get('order_id') or order_entity.get('id')
+            raw_amt = payment_entity.get('amount') if payment_entity.get('amount') is not None else order_entity.get('amount_paid', 0)
+            amount = float(raw_amt or 0) / 100.0  # Convert paise to rupees
+
+            # Razorpay sends "notes": [] (a list) when empty — guard before calling .get()
+            raw_notes = payment_entity.get('notes')
+            if not isinstance(raw_notes, dict):
+                raw_notes = order_entity.get('notes')
+            notes = raw_notes if isinstance(raw_notes, dict) else {}
             
-            print(f"💰 Payment captured: {payment_id} (Order: {order_id}, Amount: ₹{amount})")
+            print(f"💰 Webhook {event}: payment={payment_id}, order={order_id}, amount=₹{amount}")
             
             # Check if this is a wallet topup payment
             is_wallet_topup = notes.get('type') == 'wallet_topup'
             topup_user_id = notes.get('userId') or notes.get('user_id')
             
             with get_db() as (cursor, conn):
-                # Update payment status
-                cursor.execute(f'''
-                    UPDATE payments 
-                    SET status = {PH}
-                    WHERE razorpay_payment_id = {PH}
-                ''', ('captured', payment_id))
-                
-                # Also update task status to 'paid' if it's linked
-                cursor.execute(f'''
-                    UPDATE tasks 
-                    SET status = {PH}
-                    WHERE id IN (
-                        SELECT task_id FROM payments WHERE razorpay_payment_id = {PH}
-                    )
-                ''', ('paid', payment_id))
+                if payment_id:
+                    # Update payment status
+                    cursor.execute(f'''
+                        UPDATE payments 
+                        SET status = {PH}
+                        WHERE razorpay_payment_id = {PH}
+                    ''', ('captured' if event in ('payment.captured', 'order.paid') else 'authorized', payment_id))
+                    
+                    # Also update task status to 'paid' if it's a standard task linked in payments
+                    if notes.get('type') != 'store_order':
+                        cursor.execute(f'''
+                            UPDATE tasks 
+                            SET status = {PH}
+                            WHERE id IN (
+                                SELECT task_id FROM payments WHERE razorpay_payment_id = {PH}
+                            )
+                        ''', ('paid', payment_id))
                 
                 # Credit wallet for topup payments (idempotent — skip if already credited)
-                if is_wallet_topup and topup_user_id and event == 'payment.captured':
+                if is_wallet_topup and topup_user_id and payment_id and event in ('payment.captured', 'order.paid'):
                     # Check if this payment was already credited (prevent double-credit)
                     cursor.execute(f'''
                         SELECT id FROM wallet_transactions 
@@ -9598,8 +9642,7 @@ def payment_webhook():
                         print(f"⚠️ [WEBHOOK] Wallet already credited for {payment_id}, skipping")
                     else:
                         print(f"💳 [WEBHOOK] Crediting wallet for user {topup_user_id}: ₹{amount}")
-                        notes_obj = payment_entity.get('notes') if 'payment_entity' in locals() and isinstance(payment_entity, dict) else {}
-                        wh_role = str((notes_obj or {}).get('walletRole') or 'poster').strip().lower()
+                        wh_role = str(notes.get('walletRole') or 'poster').strip().lower()
                         if wh_role not in ('poster', 'partner', 'store'):
                             wh_role = 'poster'
                         wallet = get_or_create_wallet(topup_user_id, wallet_role=wh_role)
@@ -9643,13 +9686,15 @@ def payment_webhook():
 
                         # FCM push
                         try:
-                            print(f'[FCM] Sending wallet_topup (webhook) to user {topup_user_id}')
+                            wh_app_type = 'partner' if wh_role in ('partner', 'store') else 'poster'
+                            print(f'[FCM] Sending wallet_topup (webhook) to user {topup_user_id} app_type={wh_app_type}')
                             send_fcm_to_user(
                                 topup_user_id,
                                 'Wallet Topped Up! 💰',
                                 f'₹{amount:.2f} added to your wallet. New balance: ₹{new_balance:.2f}',
                                 data={'type': 'wallet_topup', 'amount': str(amount), 'new_balance': str(new_balance)},
                                 channel='workmate4u_payment',
+                                app_type=wh_app_type,
                             )
                         except Exception as _wh_fcm_err:
                             print(f'[FCM] ❌ webhook wallet_topup FCM failed: {_wh_fcm_err}')
@@ -9657,23 +9702,23 @@ def payment_webhook():
                 conn.commit()
         
         elif event == 'payment.failed':
-            payment_id = payload.get('payment', {}).get('entity', {}).get('id')
-            error_reason = payload.get('payment', {}).get('entity', {}).get('error_reason', 'Unknown')
+            payment_wrapper = payload.get('payment')
+            payment_entity = payment_wrapper.get('entity') if isinstance(payment_wrapper, dict) else {}
+            if not isinstance(payment_entity, dict):
+                payment_entity = {}
+            payment_id = payment_entity.get('id')
+            error_reason = payment_entity.get('error_reason', 'Unknown')
             
             print(f"❌ Payment failed: {payment_id} - Reason: {error_reason}")
             
-            with get_db() as (cursor, conn):
-                cursor.execute(f'''
-                    UPDATE payments 
-                    SET status = {PH}
-                    WHERE razorpay_payment_id = {PH}
-                ''', ('failed', payment_id))
-                conn.commit()
-        
-        elif event == 'payment.authorized':
-            # Razorpay sometimes sends authorization before capture
-            payment_id = payload.get('payment', {}).get('entity', {}).get('id')
-            print(f"⏳ Payment authorized (pending capture): {payment_id}")
+            if payment_id:
+                with get_db() as (cursor, conn):
+                    cursor.execute(f'''
+                        UPDATE payments 
+                        SET status = {PH}
+                        WHERE razorpay_payment_id = {PH}
+                    ''', ('failed', payment_id))
+                    conn.commit()
         
         return jsonify({'success': True, 'message': 'Webhook received'}), 200
         

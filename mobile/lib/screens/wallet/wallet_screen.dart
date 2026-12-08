@@ -20,11 +20,14 @@ class WalletScreen extends StatefulWidget {
   State<WalletScreen> createState() => _WalletScreenState();
 }
 
-class _WalletScreenState extends State<WalletScreen> {
+class _WalletScreenState extends State<WalletScreen> with WidgetsBindingObserver {
   static const String _savedPaymentDetailsKey = 'taskearn_payment_details';
   late Razorpay _razorpay;
   bool _initialLoadComplete = false;
   late String _selectedRole;
+  String? _activeTopUpOrderId;
+  bool _topUpCallbackHandled = false;
+  bool _recoveringTopUp = false;
 
   void _openWalletPage(Widget page) {
     Navigator.push(
@@ -36,6 +39,7 @@ class _WalletScreenState extends State<WalletScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final user = context.read<AuthProvider>().user;
     if (AppConfig.isPartnerApp) {
       _selectedRole = (user?.isStorePartner == true) ? 'store' : 'partner';
@@ -63,11 +67,51 @@ class _WalletScreenState extends State<WalletScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _razorpay.clear();
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        _activeTopUpOrderId != null &&
+        !_topUpCallbackHandled) {
+      Future.delayed(const Duration(milliseconds: 1200), () {
+        if (mounted && _activeTopUpOrderId != null && !_topUpCallbackHandled) {
+          unawaited(_recoverWalletTopUpIfPaid());
+        }
+      });
+    }
+  }
+
+  Future<void> _recoverWalletTopUpIfPaid() async {
+    final oid = _activeTopUpOrderId;
+    if (oid == null || _recoveringTopUp || _topUpCallbackHandled || !mounted) return;
+    _recoveringTopUp = true;
+    try {
+      final ok = await context.read<WalletProvider>().recoverTopUp(oid);
+      if (ok && mounted) {
+        _topUpCallbackHandled = true;
+        _activeTopUpOrderId = null;
+        await PaymentCompletedDialog.show(
+          context,
+          title: 'Payment Completed!',
+          subtitle: 'Your wallet top-up was verified and credited successfully.',
+          primaryLabel: Navigator.canPop(context) ? 'Continue' : 'Done',
+        );
+        if (mounted && Navigator.canPop(context)) {
+          Navigator.of(context).pop(true);
+        }
+      }
+    } finally {
+      _recoveringTopUp = false;
+    }
+  }
+
   void _onPaymentSuccess(PaymentSuccessResponse response) async {
+    _topUpCallbackHandled = true;
+    _activeTopUpOrderId = null;
     // Show a non-dismissible loading dialog while we verify with the backend.
     // This prevents the user from navigating away and losing the context.
     if (mounted) {
@@ -118,6 +162,8 @@ class _WalletScreenState extends State<WalletScreen> {
   }
 
   void _onPaymentError(PaymentFailureResponse response) {
+    _topUpCallbackHandled = true;
+    _activeTopUpOrderId = null;
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -127,7 +173,9 @@ class _WalletScreenState extends State<WalletScreen> {
     );
   }
 
-  void _onExternalWallet(ExternalWalletResponse response) {}
+  void _onExternalWallet(ExternalWalletResponse response) {
+    unawaited(_recoverWalletTopUpIfPaid());
+  }
 
   void _showAddMoney() {
     final amtCtrl = TextEditingController();
@@ -225,9 +273,13 @@ class _WalletScreenState extends State<WalletScreen> {
                     );
                     return;
                   }
+                  final topUpOrderId =
+                      (order['orderId'] ?? order['order_id'] ?? order['id'] ?? '').toString().trim();
+                  _activeTopUpOrderId = topUpOrderId.isNotEmpty ? topUpOrderId : null;
+                  _topUpCallbackHandled = false;
                   final options = <String, dynamic>{
                     'key': rzpKey,
-                    'order_id': order['orderId'] ?? order['order_id'] ?? order['id'],
+                    'order_id': topUpOrderId,
                     'amount': order['amount'], // already in paise from backend
                     'currency': order['currency'] ?? 'INR',
                     'name': 'WorkMate4U',

@@ -10,7 +10,9 @@ import 'apps/partner/onboarding/partner_category_screen.dart';
 import 'apps/partner/onboarding/partner_verification_pending_screen.dart';
 import 'apps/partner/store_order_alarm_dialog.dart';
 import 'apps/poster/partner_store_order_screen.dart';
+import 'apps/poster/partner_store_price_breakdown_screen.dart';
 import 'core/services/partner_api_service.dart';
+import 'widgets/payment_completed_dialog.dart';
 import 'theme/app_theme.dart';
 import 'providers/auth_provider.dart';
 import 'providers/notification_provider.dart';
@@ -58,11 +60,13 @@ class Workmate4uApp extends StatefulWidget {
   State<Workmate4uApp> createState() => _Workmate4uAppState();
 }
 
-class _Workmate4uAppState extends State<Workmate4uApp> {
+class _Workmate4uAppState extends State<Workmate4uApp>
+    with WidgetsBindingObserver {
   late final GoRouter _router;
   late final AppBackButtonDispatcher _backButtonDispatcher;
   final GlobalKey<ScaffoldMessengerState> _scaffoldMessengerKey =
       GlobalKey<ScaffoldMessengerState>();
+  bool _recoveringGlobalStoreCheckout = false;
   AuthProvider? _authProvider;
   TaskProvider? _taskProvider;
   StreamSubscription<Map<String, dynamic>>? _notifSub;
@@ -79,6 +83,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _router = GoRouter(
       initialLocation: '/splash',
       redirect: (context, state) {
@@ -727,6 +732,89 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
         auth.user?.isStorePartner == true) {
       unawaited(_checkPendingStoreOrders());
     }
+    if (!AppConfig.isPartnerApp && auth.status == AuthStatus.authenticated) {
+      Future.delayed(const Duration(milliseconds: 1500), () {
+        if (mounted) unawaited(_checkPendingStoreCheckoutRecovery());
+      });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        !AppConfig.isPartnerApp &&
+        _authProvider?.status == AuthStatus.authenticated) {
+      Future.delayed(const Duration(milliseconds: 1600), () {
+        if (mounted) unawaited(_checkPendingStoreCheckoutRecovery());
+      });
+    }
+  }
+
+  Future<void> _checkPendingStoreCheckoutRecovery() async {
+    if (_recoveringGlobalStoreCheckout ||
+        PartnerStorePriceBreakdownScreen.isActiveScreen) {
+      return;
+    }
+    final pending = StorageService.getPendingStoreCheckout();
+    if (pending == null) return;
+    final orderId = (pending['razorpayOrderId'] ?? '').toString().trim();
+    final storeId = int.tryParse((pending['storeId'] ?? '').toString()) ?? 0;
+    final dropLat = double.tryParse((pending['dropLat'] ?? '').toString());
+    final dropLng = double.tryParse((pending['dropLng'] ?? '').toString());
+    final dropAddress = (pending['dropAddress'] ?? '').toString();
+    final itemsRaw = pending['items'];
+    if (orderId.isEmpty ||
+        storeId <= 0 ||
+        dropLat == null ||
+        dropLng == null ||
+        itemsRaw is! List) {
+      await StorageService.clearPendingStoreCheckout();
+      return;
+    }
+
+    _recoveringGlobalStoreCheckout = true;
+    try {
+      final items = itemsRaw
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+      final res = await PartnerApiService.verifyOrRecoverStoreOrder(
+        storeId: storeId,
+        items: items,
+        dropLat: dropLat,
+        dropLng: dropLng,
+        dropAddress: dropAddress,
+        razorpayOrderId: orderId,
+      );
+      if (res['success'] == true) {
+        await StorageService.clearPendingStoreCheckout();
+        if (!mounted) return;
+        unawaited(_taskProvider?.fetchMyTasks());
+        final taskId = int.tryParse((res['taskId'] ?? '').toString()) ?? 0;
+        final amountPaid =
+            double.tryParse((pending['amountPaid'] ?? res['escrowHeld'] ?? 0).toString()) ??
+                0;
+        final storeName =
+            (pending['storeName'] ?? res['storeName'] ?? 'Partner Store').toString();
+        final ctx = _router.routerDelegate.navigatorKey.currentContext;
+        if (ctx != null && ctx.mounted) {
+          await PaymentCompletedDialog.show(
+            ctx,
+            amount: amountPaid,
+            subtitle:
+                'Order sent to $storeName. Tap Continue to view live order progress.',
+            primaryLabel: 'Continue to Task Progress',
+          );
+        }
+        if (mounted && taskId > 0) {
+          _router.go('/poster-task-in-progress/$taskId');
+        }
+      } else if (res['status'] == 'pending') {
+        await StorageService.clearPendingStoreCheckout();
+      }
+    } catch (_) {
+    } finally {
+      _recoveringGlobalStoreCheckout = false;
+    }
   }
 
   Future<void> _checkPendingStoreOrders() async {
@@ -768,6 +856,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _authProvider?.removeListener(_onAuthChanged);
     _taskProvider?.removeListener(_onTasksChanged);
     _notifSub?.cancel();

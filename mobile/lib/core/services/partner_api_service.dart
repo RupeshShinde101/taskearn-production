@@ -884,6 +884,26 @@ class PartnerApiService {
     return Map<String, dynamic>.from(res as Map);
   }
 
+  static Future<Map<String, dynamic>> verifyOrRecoverStoreOrder({
+    required int storeId,
+    required List<Map<String, dynamic>> items,
+    required double dropLat,
+    required double dropLng,
+    required String dropAddress,
+    required String razorpayOrderId,
+  }) async {
+    final res =
+        await ApiService.post('/poster/store-orders/verify-or-recover', body: {
+      'storeId': storeId,
+      'items': items,
+      'dropLat': dropLat,
+      'dropLng': dropLng,
+      'dropAddress': dropAddress,
+      'razorpayOrderId': razorpayOrderId,
+    });
+    return Map<String, dynamic>.from(res as Map);
+  }
+
   static Future<Map<String, dynamic>> confirmOrderReceived(int taskId) async {
     final res =
         await ApiService.post('/poster/tasks/$taskId/confirm-received');

@@ -9,6 +9,7 @@ import '../../core/services/partner_api_service.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
 import '../../services/api_service.dart';
+import '../../services/storage_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/payment_completed_dialog.dart';
 import '../partner/onboarding/partner_onboarding_helpers.dart';
@@ -18,6 +19,9 @@ import '../partner/onboarding/partner_onboarding_helpers.dart';
 /// After successful Razorpay payment -> posts task -> waits for Store Partner acceptance
 /// and automatically redirects Poster to PosterTaskInProgressScreen.
 class PartnerStorePriceBreakdownScreen extends StatefulWidget {
+  /// True while this screen is mounted so app-level resume recovery defers to it.
+  static bool isActiveScreen = false;
+
   final Map<String, dynamic> store;
   final List<Map<String, dynamic>> itemsPayload;
   final String dropAddress;
@@ -39,27 +43,53 @@ class PartnerStorePriceBreakdownScreen extends StatefulWidget {
 }
 
 class _PartnerStorePriceBreakdownScreenState
-    extends State<PartnerStorePriceBreakdownScreen> {
+    extends State<PartnerStorePriceBreakdownScreen>
+    with WidgetsBindingObserver {
   late final Razorpay _razorpay;
   bool _loading = true;
   bool _paying = false;
   String? _error;
   Map<String, dynamic>? _quote;
   PaymentSuccessResponse? _pendingRazorpaySuccess;
+  String? _activeRazorpayOrderId;
+  bool _razorpayCallbackHandled = false;
+  bool _recoveringOrder = false;
 
   @override
   void initState() {
     super.initState();
+    PartnerStorePriceBreakdownScreen.isActiveScreen = true;
+    WidgetsBinding.instance.addObserver(this);
     _razorpay = Razorpay();
     _razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, _onRazorpaySuccess);
     _razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _onRazorpayError);
+    _razorpay.on(Razorpay.EVENT_EXTERNAL_WALLET, _onExternalWallet);
     _loadQuote();
   }
 
   @override
   void dispose() {
+    PartnerStorePriceBreakdownScreen.isActiveScreen = false;
+    WidgetsBinding.instance.removeObserver(this);
     _razorpay.clear();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        _activeRazorpayOrderId != null &&
+        !_razorpayCallbackHandled) {
+      // Allow 1.2s for Razorpay SDK onActivityResult; if UPI switch dropped it,
+      // query the backend to verify & create the order from Razorpay servers.
+      Future.delayed(const Duration(milliseconds: 1200), () {
+        if (mounted &&
+            _activeRazorpayOrderId != null &&
+            !_razorpayCallbackHandled) {
+          unawaited(_recoverPendingOrderIfPaid());
+        }
+      });
+    }
   }
 
   Future<void> _loadQuote() async {
@@ -121,11 +151,27 @@ class _PartnerStorePriceBreakdownScreenState
         );
         return;
       }
+      final rzpOrderId = (orderRes['razorpayOrderId'] ?? '').toString().trim();
+      _activeRazorpayOrderId = rzpOrderId.isNotEmpty ? rzpOrderId : null;
+      _razorpayCallbackHandled = false;
+      if (_activeRazorpayOrderId != null) {
+        await StorageService.savePendingStoreCheckout({
+          'storeId': parseSafeInt(widget.store['id']) ?? 0,
+          'storeName': widget.store['store_name']?.toString() ?? 'Partner Store',
+          'items': widget.itemsPayload,
+          'dropLat': widget.dropLat,
+          'dropLng': widget.dropLng,
+          'dropAddress': widget.dropAddress,
+          'razorpayOrderId': _activeRazorpayOrderId,
+          'amountPaid': _quote?['totalPaid'] ?? 0,
+        });
+      }
+      if (!mounted) return;
       final user = context.read<AuthProvider>().user;
       _razorpay.open({
         'key': rzpKey,
         'amount': orderRes['amountPaise'],
-        'order_id': orderRes['razorpayOrderId'],
+        'order_id': rzpOrderId,
         'name': 'Workmate4u',
         'description':
             'Prepaid Order - ${widget.store['store_name'] ?? 'Partner Store'}',
@@ -147,6 +193,8 @@ class _PartnerStorePriceBreakdownScreenState
   }
 
   Future<void> _onRazorpaySuccess(PaymentSuccessResponse resp) async {
+    _razorpayCallbackHandled = true;
+    _activeRazorpayOrderId = null;
     _pendingRazorpaySuccess = resp;
     try {
       final res = await PartnerApiService.checkoutStoreOrder(
@@ -160,29 +208,13 @@ class _PartnerStorePriceBreakdownScreenState
         razorpayPaymentId: resp.paymentId,
         razorpaySignature: resp.signature,
       );
+      await StorageService.clearPendingStoreCheckout();
       if (!mounted) return;
       setState(() {
         _paying = false;
         _pendingRazorpaySuccess = null;
       });
-      unawaited(context.read<TaskProvider>().fetchMyTasks());
-      final taskId = parseSafeInt(res['taskId']);
-      final amountPaid = double.tryParse(
-            (_quote?['totalPaid'] ?? res['escrowHeld'] ?? 0).toString(),
-          ) ??
-          0;
-      if (taskId != null && taskId > 0) {
-        await _waitForStoreAcceptanceAndRedirect(taskId, amountPaid);
-      } else {
-        await PaymentCompletedDialog.show(
-          context,
-          amount: amountPaid,
-          subtitle:
-              'Your payment for ${widget.store['store_name'] ?? 'Partner Store'} is complete.',
-          primaryLabel: 'Continue to My Tasks',
-        );
-        if (mounted) context.go('/my-tasks');
-      }
+      await _finishSuccessfulStoreCheckout(res);
     } catch (e) {
       if (!mounted) return;
       setState(() => _paying = false);
@@ -195,7 +227,68 @@ class _PartnerStorePriceBreakdownScreenState
     }
   }
 
+  Future<void> _finishSuccessfulStoreCheckout(Map<String, dynamic> res) async {
+    unawaited(context.read<TaskProvider>().fetchMyTasks());
+    final taskId = parseSafeInt(res['taskId']);
+    final amountPaid = double.tryParse(
+          (_quote?['totalPaid'] ?? res['escrowHeld'] ?? 0).toString(),
+        ) ??
+        0;
+    if (taskId != null && taskId > 0) {
+      await _waitForStoreAcceptanceAndRedirect(taskId, amountPaid);
+    } else {
+      await PaymentCompletedDialog.show(
+        context,
+        amount: amountPaid,
+        subtitle:
+            'Your payment for ${widget.store['store_name'] ?? 'Partner Store'} is complete.',
+        primaryLabel: 'Continue to My Tasks',
+      );
+      if (mounted) context.go('/my-tasks');
+    }
+  }
+
+  Future<void> _recoverPendingOrderIfPaid() async {
+    final orderId = _activeRazorpayOrderId;
+    if (orderId == null || _recoveringOrder || _razorpayCallbackHandled) return;
+    _recoveringOrder = true;
+    try {
+      final res = await PartnerApiService.verifyOrRecoverStoreOrder(
+        storeId: parseSafeInt(widget.store['id']) ?? 0,
+        items: widget.itemsPayload,
+        dropLat: widget.dropLat,
+        dropLng: widget.dropLng,
+        dropAddress: widget.dropAddress,
+        razorpayOrderId: orderId,
+      );
+      if (!mounted) return;
+      if (res['success'] == true) {
+        _razorpayCallbackHandled = true;
+        _activeRazorpayOrderId = null;
+        await StorageService.clearPendingStoreCheckout();
+        if (!mounted) return;
+        setState(() => _paying = false);
+        await _finishSuccessfulStoreCheckout(res);
+      } else {
+        await StorageService.clearPendingStoreCheckout();
+        if (!mounted) return;
+        setState(() => _paying = false);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _paying = false);
+    } finally {
+      _recoveringOrder = false;
+    }
+  }
+
+  void _onExternalWallet(ExternalWalletResponse resp) {
+    unawaited(_recoverPendingOrderIfPaid());
+  }
+
   void _onRazorpayError(PaymentFailureResponse resp) {
+    _razorpayCallbackHandled = true;
+    _activeRazorpayOrderId = null;
+    unawaited(StorageService.clearPendingStoreCheckout());
     if (!mounted) return;
     setState(() => _paying = false);
     ScaffoldMessenger.of(context).showSnackBar(

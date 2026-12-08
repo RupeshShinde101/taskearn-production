@@ -9472,6 +9472,89 @@ def verify_wallet_topup():
         return jsonify({'success': False, 'message': f'Verification failed: {str(e)}'}), 500
 
 
+@app.route('/api/payments/wallet-topup-recover', methods=['POST'])
+@require_auth
+def recover_wallet_topup():
+    """Recover wallet top-up when Android UPI switch drops Razorpay SDK callback."""
+    try:
+        data = request.get_json(silent=True) or {}
+        order_id = (data.get('orderId') or '').strip()
+        if not order_id:
+            return jsonify({'success': False, 'message': 'orderId is required'}), 400
+
+        client, _ = get_razorpay_client_and_key()
+        if not client:
+            return jsonify({'success': False, 'message': 'Razorpay client unavailable'}), 503
+
+        captured = None
+        try:
+            pay_list = client.order.payments(order_id) or {}
+            for item in pay_list.get('items') or []:
+                st = (item.get('status') or '').lower()
+                if st in ('captured', 'authorized'):
+                    captured = item
+                    break
+        except Exception as err:
+            return jsonify({'success': False, 'status': 'pending', 'message': str(err)}), 200
+
+        if not captured:
+            return jsonify({'success': False, 'status': 'pending'}), 200
+
+        payment_id = captured.get('id')
+        amount = float(captured.get('amount') or 0)
+        if not payment_id or amount <= 0:
+            return jsonify({'success': False, 'status': 'pending'}), 200
+
+        wallet_role = _resolve_wallet_role_for_request()
+        with get_db() as (cursor, conn):
+            cursor.execute(f'''
+                SELECT id FROM wallet_transactions
+                WHERE reference_id = {PH} AND user_id = {PH} AND type = {PH}
+            ''', (payment_id, request.user_id, 'razorpay_topup'))
+            if cursor.fetchone():
+                wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
+                return jsonify({
+                    'success': True,
+                    'message': 'Wallet already credited',
+                    'newBalance': float(wallet.get('balance', 0)),
+                    'transactionId': payment_id,
+                    'recovered': True,
+                }), 200
+
+            wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
+            current_balance = float(wallet.get('balance', 0))
+            credit_amount = amount / 100.0
+            new_balance = current_balance + credit_amount
+            wallet_id = wallet.get('id')
+            cursor.execute(f'''
+                UPDATE wallets
+                SET balance = {PH}, total_added = total_added + {PH}
+                WHERE id = {PH}
+            ''', (new_balance, credit_amount, wallet_id))
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            cursor.execute(f'''
+                INSERT INTO wallet_transactions (
+                    wallet_id, user_id, type, amount, balance_after,
+                    description, reference_id, created_at
+                ) VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+            ''', (
+                wallet_id, request.user_id, 'razorpay_topup',
+                credit_amount, new_balance,
+                f'Wallet top-up via Razorpay - ₹{credit_amount:.2f}',
+                payment_id, now,
+            ))
+            conn.commit()
+        return jsonify({
+            'success': True,
+            'message': f'Wallet credited with ₹{credit_amount:.2f}',
+            'newBalance': float(new_balance),
+            'transactionId': payment_id,
+            'recovered': True,
+        }), 200
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
 @app.route('/api/payments/<payment_id>', methods=['GET'])
 @require_auth
 def get_payment_status(payment_id):

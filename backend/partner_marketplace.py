@@ -2226,6 +2226,9 @@ def _checkout_store_order():
         if payment_method == 'razorpay':
             if not (rzp_order_id and rzp_payment_id and rzp_signature):
                 return jsonify({'success': False, 'message': 'Razorpay payment verification fields are required.'}), 400
+            s.get_razorpay_client_and_key()
+            if not s.config.RAZORPAY_KEY_SECRET:
+                return jsonify({'success': False, 'message': 'Razorpay secret is not configured on server.'}), 503
             expected_sig = hmac.new(
                 s.config.RAZORPAY_KEY_SECRET.encode(),
                 f'{rzp_order_id}|{rzp_payment_id}'.encode(),

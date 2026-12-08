@@ -1,0 +1,24 @@
+#!/usr/bin/env sh
+# Block merge commits if any tracked file contains an exposed secret.
+
+find_python() {
+  for candidate in python python3; do
+    if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c "import sys" >/dev/null 2>&1; then
+      echo "$candidate"
+      return 0
+    fi
+  done
+  if command -v py >/dev/null 2>&1 && py -3 -c "import sys" >/dev/null 2>&1; then
+    echo "py -3"
+    return 0
+  fi
+  return 1
+}
+
+PY_CMD="$(find_python)"
+if [ -z "$PY_CMD" ]; then
+  echo "ERROR: A working Python interpreter is required to run scripts/check_secrets.py." >&2
+  exit 1
+fi
+
+$PY_CMD scripts/check_secrets.py --all

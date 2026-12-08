@@ -699,8 +699,12 @@
             const script = document.createElement('script');
             script.src = 'https://checkout.razorpay.com/v1/checkout.js';
             script.onload = () => {
+                const resolvedKey = orderData.key || orderData.keyId || orderData.razorpayKeyId || orderData.razorpay_key_id || '';
+                if (!resolvedKey) {
+                    throw new Error('Razorpay key unavailable from server.');
+                }
                 const options = {
-                    key: 'rzp_live_Sah3BHaaEDLUJr',
+                    key: resolvedKey,
                     amount: orderData.amount,
                     currency: 'INR',
                     name: 'Workmate4u',

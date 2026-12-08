@@ -62,8 +62,8 @@ console.log(`   User Data: ${user ? '✅ EXISTS' : '❌ MISSING'}\n`);
 // 5. Check Razorpay Integration
 // ========================================
 console.log('5️⃣  RAZORPAY PAYMENT:');
-console.log(`   Key ID: rzp_live_SRt7rogPTT3FuK (Live Mode)`);
-console.log(`   Status: ✅ LIVE\n`);
+console.log(`   Key Source: Dynamic from backend env / DB variable (/api/config/public)`);
+console.log(`   Status: ✅ DYNAMIC (no hardcoded key in source)\n`);
 
 // Run backend check
 checkBackend();

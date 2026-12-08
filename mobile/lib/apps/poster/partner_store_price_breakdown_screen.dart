@@ -96,9 +96,26 @@ class _PartnerStorePriceBreakdownScreenState
         dropLng: widget.dropLng,
       );
       if (!mounted) return;
+      final rzpKey = (orderRes['razorpayKeyId'] ??
+              orderRes['key'] ??
+              orderRes['razorpay_key_id'] ??
+              orderRes['razorpay_key'] ??
+              '')
+          .toString()
+          .trim();
+      if (rzpKey.isEmpty) {
+        setState(() => _paying = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Razorpay key unavailable from server. Please try again.'),
+            backgroundColor: AppColors.danger,
+          ),
+        );
+        return;
+      }
       final user = context.read<AuthProvider>().user;
       _razorpay.open({
-        'key': orderRes['razorpayKeyId'],
+        'key': rzpKey,
         'amount': orderRes['amountPaise'],
         'order_id': orderRes['razorpayOrderId'],
         'name': 'Workmate4u',

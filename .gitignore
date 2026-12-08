@@ -56,6 +56,12 @@ android/app/keystore/*
 *.env
 *.env.local
 *.local
+*.pem
+*.key
+*service-account*.json
+*firebase-adminsdk*.json
+*rzp*key*.csv
+log*.txt
 local.properties
 android/local.properties
 assets/config/env.json

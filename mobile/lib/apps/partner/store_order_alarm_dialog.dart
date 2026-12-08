@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import '../../core/services/partner_api_service.dart';
 import '../../services/alarm_sound_service.dart';
@@ -69,9 +70,7 @@ class StoreOrderAlarmDialog extends StatefulWidget {
         ) ??
         0;
     final items = parseItemsJson(rawData['itemsJson'] ?? rawData['items_json']);
-    final exp = DateTime.tryParse(
-      (rawData['offerExpiresAt'] ?? rawData['offer_expires_at'] ?? '').toString(),
-    );
+    final exp = parseUtcDateTime(rawData['offerExpiresAt'] ?? rawData['offer_expires_at']);
     return show(
       context,
       storeOrderId: oid,
@@ -80,6 +79,36 @@ class StoreOrderAlarmDialog extends StatefulWidget {
       items: items,
       expiresAt: exp,
     );
+  }
+
+  /// Parses ISO-8601 (with or without Z/+00:00) and RFC-2822 GMT strings strictly as UTC
+  /// so timezone-naive PostgreSQL timestamps are never shifted by IST (+5:30).
+  static DateTime? parseUtcDateTime(dynamic raw) {
+    final s = (raw ?? '').toString().trim();
+    if (s.isEmpty) return null;
+    try {
+      final hasOffset = s.endsWith('Z') ||
+          RegExp(r'[+-]\d{2}:?\d{2}$').hasMatch(s);
+      if (hasOffset) {
+        return DateTime.tryParse(s)?.toUtc();
+      }
+      final iso = DateTime.tryParse(s.replaceFirst(' ', 'T'));
+      if (iso != null) {
+        return DateTime.utc(
+          iso.year,
+          iso.month,
+          iso.day,
+          iso.hour,
+          iso.minute,
+          iso.second,
+          iso.millisecond,
+          iso.microsecond,
+        );
+      }
+      return HttpDate.parse(s).toUtc();
+    } catch (_) {
+      return null;
+    }
   }
 
   static List<Map<String, dynamic>> parseItemsJson(dynamic raw) {
@@ -106,9 +135,10 @@ class _StoreOrderAlarmDialogState extends State<StoreOrderAlarmDialog> {
   void initState() {
     super.initState();
     final diff = widget.expiresAt != null
-        ? widget.expiresAt!.difference(DateTime.now().toUtc()).inSeconds
+        ? widget.expiresAt!.toUtc().difference(DateTime.now().toUtc()).inSeconds
         : 120;
-    _secondsLeft = diff.clamp(1, 120);
+    // Never auto-dismiss in 1 second on clock/format skew; guarantee usable window.
+    _secondsLeft = diff <= 10 ? 120 : diff.clamp(20, 120);
     AlarmSoundService.startAlarm();
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted) {
@@ -151,7 +181,7 @@ class _StoreOrderAlarmDialogState extends State<StoreOrderAlarmDialog> {
       if (!mounted) return;
       setState(() {
         _submitting = false;
-        _error = e.toString();
+        _error = e.toString().replaceFirst('Exception: ', '');
       });
     }
   }

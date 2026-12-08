@@ -9,10 +9,18 @@ import '../../services/storage_service.dart';
 io.Socket createAuthenticatedSocket({
   void Function(dynamic)? onError,
 }) {
-  final origin = ApiService.baseUrl.replaceFirst(RegExp(r'/api/?$'), '');
+  final rawOrigin = ApiService.baseUrl.replaceFirst(RegExp(r'/api/?$'), '');
+  final parsed = Uri.tryParse(rawOrigin);
+  final origin = (parsed != null && !parsed.hasPort)
+      ? parsed
+          .replace(port: parsed.scheme == 'https' ? 443 : 80)
+          .toString()
+      : rawOrigin;
   final token = (StorageService.getToken() ?? '').trim();
   final builder = io.OptionBuilder()
-      .setTransports(['polling', 'websocket'])
+      // Gunicorn gthread + Railway proxy delivers Engine.IO events instantly over
+      // HTTPS long-polling without triggering WebSocket upgrade 200 rejections.
+      .setTransports(['polling'])
       .enableReconnection()
       .setReconnectionAttempts(10)
       .setReconnectionDelay(2000)
@@ -24,6 +32,9 @@ io.Socket createAuthenticatedSocket({
   }
 
   final socket = io.io(origin, builder.build());
+  socket.onConnect((_) {
+    debugPrint('[Socket.IO] Connected ($origin)');
+  });
   socket.onConnectError((err) {
     debugPrint('[Socket.IO] connect_error: $err');
     onError?.call(err);

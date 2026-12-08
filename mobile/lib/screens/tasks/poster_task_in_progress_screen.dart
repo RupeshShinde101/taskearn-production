@@ -9,6 +9,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/services/app_socket_helper.dart';
 import '../../core/services/partner_api_service.dart';
 import '../../models/grocery_item.dart';
 import '../../models/task.dart';
@@ -17,6 +18,7 @@ import '../../providers/wallet_provider.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/confirm_payment_dialog.dart';
+import '../../widgets/payment_completed_dialog.dart';
 
 /// Task Poster's Live Tracking / Task In Progress screen (Design 4).
 /// Displays live emerald status hero with ETA, docked interactive mini-map
@@ -171,16 +173,9 @@ class _PosterTaskInProgressScreenState
     try {
       final tid = int.tryParse(widget.taskId);
       if (tid == null) return;
-      final origin = ApiService.baseUrl.replaceAll(RegExp(r'/api$'), '');
-      final socket = io.io(
-        origin,
-        io.OptionBuilder()
-            .setTransports(['websocket', 'polling'])
-            .disableAutoConnect()
-            .build(),
-      );
+      final socket = createAuthenticatedSocket();
       socket.onConnect((_) {
-        socket.emit('join_task', {'taskId': tid});
+        socket.emit('join_task', socketJoinPayload({'taskId': tid}));
       });
       socket.on('store_order_updated', (_) {
         if (mounted) _pollTaskStatusOnly();
@@ -315,7 +310,6 @@ class _PosterTaskInProgressScreenState
       _syncProof(fresh);
       if (!wasPaidOrDone && _paidStatuses.contains(fresh.status)) {
         context.read<TaskProvider>().fetchMyTasks();
-        context.go('/home');
       }
     }
   }
@@ -809,14 +803,22 @@ class _PosterTaskInProgressScreenState
         await PartnerApiService.confirmOrderReceived(int.parse(t.id));
         if (!mounted) return;
         setState(() => _paying = false);
-        context.read<TaskProvider>().fetchMyTasks();
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Order confirmed received! Escrow released to Delivery Partner.'),
-            backgroundColor: AppColors.success,
-          ),
+        unawaited(context.read<TaskProvider>().fetchMyTasks());
+        await _pollTaskStatusOnly();
+        if (!mounted) return;
+        final stay = await PaymentCompletedDialog.show(
+          context,
+          title: 'Payment Completed!',
+          amount: t.totalPosterCost > 0 ? t.totalPosterCost : t.budget,
+          subtitle:
+              'Order confirmed received and delivery payout has been released from escrow.',
+          primaryLabel: 'Continue to Task Progress',
+          secondaryLabel: 'Back to Home',
         );
-        context.go('/home');
+        if (!mounted) return;
+        if (stay == false) {
+          context.go('/home');
+        }
       } catch (e) {
         if (!mounted) return;
         setState(() => _paying = false);
@@ -863,15 +865,23 @@ class _PosterTaskInProgressScreenState
     if (!mounted) return;
 
     if (ok == true) {
-      wallet.fetchWallet();
-      context.read<TaskProvider>().fetchMyTasks();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Payment released to helper successfully!'),
-          backgroundColor: AppColors.success,
-        ),
+      unawaited(wallet.fetchWallet());
+      unawaited(context.read<TaskProvider>().fetchMyTasks());
+      await _pollTaskStatusOnly();
+      if (!mounted) return;
+      final stay = await PaymentCompletedDialog.show(
+        context,
+        title: 'Payment Completed!',
+        amount: total,
+        subtitle:
+            'Your payment of ₹${total.toStringAsFixed(total % 1 == 0 ? 0 : 2)} has been released to your partner.',
+        primaryLabel: 'Continue to Task Progress',
+        secondaryLabel: 'Back to Home',
       );
-      context.go('/home');
+      if (!mounted) return;
+      if (stay == false) {
+        context.go('/home');
+      }
     } else if (ok == false) {
       final err =
           context.read<TaskProvider>().error ?? 'Payment failed. Try again.';

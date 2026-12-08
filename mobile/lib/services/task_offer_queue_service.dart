@@ -2,11 +2,11 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
+import '../core/services/app_socket_helper.dart';
 import '../models/home_service_option.dart';
 import '../models/task.dart';
 import '../models/user.dart';
 import 'alarm_sound_service.dart';
-import 'api_service.dart';
 import 'location_service.dart';
 import 'notification_service.dart';
 import 'storage_service.dart';
@@ -414,18 +414,18 @@ class TaskOfferQueueService extends ChangeNotifier {
     if (_socket != null && _socketToken == token) return;
     _socket?.dispose();
     _socketToken = token;
-    final socketBase = ApiService.baseUrl.replaceFirst(RegExp(r'/api/?$'), '');
-    final sock = io.io(
-      socketBase,
-      io.OptionBuilder()
-          .setTransports(['websocket', 'polling'])
-          .disableAutoConnect()
-          .setAuth({'token': token})
-          .build(),
-    );
+    final sock = createAuthenticatedSocket();
+    sock.onConnect((_) {
+      sock.emit('join_user', socketJoinPayload({}));
+    });
     sock.on('new_task_offer', (data) {
       if (data is Map) {
         unawaited(handleIncomingOfferMap(Map<String, dynamic>.from(data)));
+      }
+    });
+    sock.on('new_store_order', (data) {
+      if (data is Map) {
+        NotificationService.onNewStoreOrder.add(Map<String, dynamic>.from(data));
       }
     });
     sock.on('task_taken', (data) {

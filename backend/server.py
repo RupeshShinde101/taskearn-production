@@ -80,11 +80,12 @@ def rate_limit(limit_string):
         return limiter.limit(limit_string)
     return lambda f: f
 
-# Socket.IO for real-time chat
+# Socket.IO for real-time chat, task offers & store order alarms
+# Allow '*' origins so native mobile clients (no Origin header / null Origin) never get dropped on polling->ws upgrade
 socketio = Server(
     async_mode='threading',
-    cors_allowed_origins=config.CORS_ORIGINS,
-    ping_timeout=60,
+    cors_allowed_origins='*',
+    ping_timeout=120,
     ping_interval=25
 )
 
@@ -1838,8 +1839,23 @@ def require_admin(f):
 # SOCKET.IO EVENT HANDLERS - REAL-TIME CHAT
 # ========================================
 
-# Track active chat connections per task
+# Track active chat connections & authenticated socket sessions
 task_users = {}  # {task_id: {user_id: sid}}
+authenticated_sids = {}  # {sid: user_id}
+
+
+def _resolve_socket_user_id(sid, data=None):
+    data = data if isinstance(data, dict) else {}
+    token = data.get('token')
+    if token:
+        payload = verify_jwt_token(token)
+        if payload and payload.get('user_id') is not None:
+            uid = str(payload['user_id'])
+            authenticated_sids[sid] = uid
+            socketio.enter_room(sid, f'user_{uid}')
+            return uid
+    return authenticated_sids.get(sid)
+
 
 @socketio.event
 def connect(sid, environ, auth=None):
@@ -1852,9 +1868,12 @@ def connect(sid, environ, auth=None):
         if token:
             payload = verify_jwt_token(token)
             if not payload:
-                return False
+                # Allow anonymous upgrade fallback instead of hard-failing socket reconnects
+                print(f"⚠️ Socket.IO token expired/invalid for ({sid}); joined as unauthenticated")
+                return True
 
             user_id = str(payload['user_id'])
+            authenticated_sids[sid] = user_id
             socketio.enter_room(sid, f'user_{user_id}')
 
             if task_id:
@@ -1873,25 +1892,31 @@ def connect(sid, environ, auth=None):
         return True
     except Exception as e:
         print(f"❌ Connection error: {e}")
-        return False
+        return True
+
+
+@socketio.event
+def join_user(sid, data=None):
+    """Authenticate an existing Socket.IO session into user_<id> room."""
+    uid = _resolve_socket_user_id(sid, data)
+    if uid:
+        socketio.emit('notification', {'type': 'user_joined', 'userId': uid}, to=sid)
+
 
 @socketio.event
 def join_task(sid, data=None):
-    """Join a task chat room"""
+    """Join a task live-tracking / chat room."""
     data = data if isinstance(data, dict) else {}
-    task_id = data.get('taskId')
-    token = data.get('token')
-    
-    payload = verify_jwt_token(token)
-    if not payload or not task_id:
+    task_id = data.get('taskId') or data.get('task_id')
+    if not task_id:
         return
-    
-    user_id = payload['user_id']
+
+    _resolve_socket_user_id(sid, data)
     room = f'task_{task_id}'
     socketio.enter_room(sid, room)
-    
+
     socketio.emit('notification', {
-        'message': 'Connected to task chat',
+        'message': 'Connected to task updates',
         'type': 'connected'
     }, to=sid)
 
@@ -2046,19 +2071,21 @@ def typing_indicator(sid, data=None):
 @socketio.event
 def disconnect(sid):
     """User disconnected"""
+    authenticated_sids.pop(sid, None)
     for tid, members in list(task_users.items()):
         for uid, tracked_sid in list(members.items()):
             if tracked_sid == sid:
                 members.pop(uid, None)
         if not members:
             task_users.pop(tid, None)
-    print(f"❌ Socket.IO client {sid} disconnected")
+    print(f"🔌 Socket.IO client {sid} disconnected")
 
 
 @socketio.event
 def join_store(sid, data=None):
     """Store Partner joins room to receive real-time 120s order alarms."""
     data = data if isinstance(data, dict) else {}
+    _resolve_socket_user_id(sid, data)
     store_id = data.get('storeId') or data.get('store_id')
     if store_id:
         socketio.enter_room(sid, f'store_{store_id}')

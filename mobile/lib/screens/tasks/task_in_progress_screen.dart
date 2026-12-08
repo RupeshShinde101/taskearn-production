@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'package:url_launcher/url_launcher.dart';
 import 'proof_camera_screen.dart';
+import '../../core/services/app_socket_helper.dart';
 import '../../core/services/partner_api_service.dart';
 import '../../providers/task_provider.dart';
 import '../../models/task.dart';
@@ -104,16 +105,9 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     try {
       final tid = int.tryParse(widget.taskId);
       if (tid == null) return;
-      final origin = ApiService.baseUrl.replaceAll(RegExp(r'/api$'), '');
-      final socket = io.io(
-        origin,
-        io.OptionBuilder()
-            .setTransports(['websocket', 'polling'])
-            .disableAutoConnect()
-            .build(),
-      );
+      final socket = createAuthenticatedSocket();
       socket.onConnect((_) {
-        socket.emit('join_task', {'taskId': tid});
+        socket.emit('join_task', socketJoinPayload({'taskId': tid}));
       });
       socket.on('store_order_updated', (_) {
         if (mounted) _load();

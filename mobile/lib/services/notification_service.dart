@@ -586,6 +586,11 @@ class NotificationService {
   static final StreamController<Map<String, dynamic>> onVerificationUpdated =
       StreamController.broadcast();
 
+  /// Emits incoming `new_store_order` payloads so Store Partners see the
+  /// 120-second alarm popup immediately from any screen in the Partner app.
+  static final StreamController<Map<String, dynamic>> onNewStoreOrder =
+      StreamController.broadcast();
+
   static const Set<String> _vehicleVerificationTypes = {
     'vehicle_verification_approved',
     'vehicle_verification_rejected',
@@ -1082,6 +1087,13 @@ class NotificationService {
           'type': type,
           if (notification?.title != null) 'title': notification!.title,
           if (notification?.body != null) 'body': notification!.body,
+        });
+      }
+
+      if (type == 'new_store_order') {
+        onNewStoreOrder.add({
+          ...message.data,
+          'type': type,
         });
       }
 

@@ -23,6 +23,8 @@ class StoreOrderAlarmDialog extends StatefulWidget {
     this.expiresAt,
   });
 
+  static final Set<int> _shownOrActiveOrderIds = {};
+
   static Future<Map<String, dynamic>?> show(
     BuildContext context, {
     required int storeOrderId,
@@ -31,6 +33,7 @@ class StoreOrderAlarmDialog extends StatefulWidget {
     required List<Map<String, dynamic>> items,
     DateTime? expiresAt,
   }) {
+    _shownOrActiveOrderIds.add(storeOrderId);
     return showDialog<Map<String, dynamic>>(
       context: context,
       barrierDismissible: false,
@@ -41,6 +44,41 @@ class StoreOrderAlarmDialog extends StatefulWidget {
         items: items,
         expiresAt: expiresAt,
       ),
+    );
+  }
+
+  /// Shows the Store Order Alarm dialog at most once per [storeOrderId] so
+  /// foreground FCM, global user Socket.IO, and store polling never stack duplicates.
+  static Future<Map<String, dynamic>?> showOnceIfUnseen(
+    BuildContext context,
+    Map<String, dynamic> rawData,
+  ) async {
+    final oid = int.tryParse(
+          (rawData['storeOrderId'] ?? rawData['store_order_id'] ?? rawData['id'] ?? '').toString(),
+        ) ??
+        0;
+    final tid = int.tryParse(
+          (rawData['taskId'] ?? rawData['task_id'] ?? '').toString(),
+        ) ??
+        0;
+    if (oid <= 0 || _shownOrActiveOrderIds.contains(oid) || !context.mounted) {
+      return null;
+    }
+    final total = double.tryParse(
+          (rawData['itemsTotal'] ?? rawData['items_total'] ?? '0').toString(),
+        ) ??
+        0;
+    final items = parseItemsJson(rawData['itemsJson'] ?? rawData['items_json']);
+    final exp = DateTime.tryParse(
+      (rawData['offerExpiresAt'] ?? rawData['offer_expires_at'] ?? '').toString(),
+    );
+    return show(
+      context,
+      storeOrderId: oid,
+      taskId: tid,
+      itemsTotal: total,
+      items: items,
+      expiresAt: exp,
     );
   }
 

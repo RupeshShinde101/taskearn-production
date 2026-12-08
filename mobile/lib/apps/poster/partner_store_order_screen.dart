@@ -3,8 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
+import '../../core/services/app_socket_helper.dart';
 import '../../core/services/partner_api_service.dart';
-import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import '../partner/onboarding/partner_onboarding_helpers.dart';
 import 'partner_store_cart_screen.dart';
@@ -143,16 +143,9 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
   void _connectStoreCatalogSocket(int storeId) {
     _catalogSocket?.dispose();
     try {
-      final baseOrigin = ApiService.baseUrl.replaceAll(RegExp(r'/api$'), '');
-      final socket = io.io(
-        baseOrigin,
-        io.OptionBuilder()
-            .setTransports(['websocket', 'polling'])
-            .disableAutoConnect()
-            .build(),
-      );
+      final socket = createAuthenticatedSocket();
       socket.onConnect((_) {
-        socket.emit('join_store', {'storeId': storeId});
+        socket.emit('join_store', socketJoinPayload({'storeId': storeId}));
       });
       socket.on('store_catalog_updated', (data) {
         if (!mounted || _selectedStore == null) return;

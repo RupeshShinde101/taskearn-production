@@ -2852,19 +2852,22 @@ def _release_store_handover_escrow_locked(cursor, order: dict, delivery_partner_
         f'SELECT * FROM task_escrow WHERE task_id = {PH} FOR UPDATE',
         (task_id,),
     )
-    escrow = s.dict_from_row(cursor.fetchone())
+    escrow_row = cursor.fetchone()
+    if not escrow_row:
+        raise ValueError('Escrow payment record not found for this order.')
+    escrow = s.dict_from_row(escrow_row)
     if escrow['items_status'] != 'held':
         raise ValueError('Items payment already processed.')
 
-    items_amount = float(escrow['items_amount'])
+    items_amount = float(escrow.get('items_amount') or 0)
     store_owner_id = str(order['owner_partner_id'])
     store_wallet = s.get_or_create_wallet(store_owner_id, wallet_role='store')
-    new_store_bal = round(float(store_wallet['balance']) + items_amount, 2)
+    new_store_bal = round(float(store_wallet.get('balance') or 0) + items_amount, 2)
 
     cursor.execute(
         f'''
         UPDATE wallets
-        SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH}
+        SET balance = {PH}, total_earned = COALESCE(total_earned, 0) + {PH}, updated_at = {PH}
         WHERE id = {PH}
         ''',
         (new_store_bal, items_amount, now, store_wallet['id']),
@@ -2951,6 +2954,28 @@ def _notify_handover_completed(order: dict, items_amount: float):
         )
 
 
+def _fetch_locked_store_order(cursor, order_id: int) -> dict | None:
+    """Lock a store_orders row with store/task/delivery-partner metadata (PG-safe FOR UPDATE OF so)."""
+    s = _srv()
+    PH = s.PH
+    ensure_store_order_milestone_cols(cursor, cursor.connection)
+    cursor.execute(
+        f'''
+        SELECT so.*, ps.owner_partner_id, ps.store_name, t.posted_by, t.accepted_by,
+               dp.name AS delivery_partner_name
+        FROM store_orders so
+        JOIN partner_stores ps ON ps.id = so.store_id
+        JOIN tasks t ON t.id = so.task_id
+        LEFT JOIN users dp ON dp.id = t.accepted_by
+        WHERE so.id = {PH}
+        FOR UPDATE OF so
+        ''',
+        (order_id,),
+    )
+    row = cursor.fetchone()
+    return s.dict_from_row(row) if row else None
+
+
 @partner_bp.route('/api/partner/store-orders/<int:order_id>/mark-packed', methods=['POST'])
 def mark_store_order_packed(order_id):
     """Store Partner marks order as packed."""
@@ -2962,33 +2987,24 @@ def _mark_store_order_packed(order_id):
     s = _srv()
     PH = s.PH
     now = _now_iso()
-    with s.get_db() as (cursor, conn):
-        ensure_store_order_milestone_cols(cursor, conn)
-        cursor.execute(
-            f'''
-            SELECT so.*, ps.owner_partner_id, ps.store_name, t.posted_by, t.accepted_by
-            FROM store_orders so
-            JOIN partner_stores ps ON ps.id = so.store_id
-            JOIN tasks t ON t.id = so.task_id
-            WHERE so.id = {PH}
-            FOR UPDATE
-            ''',
-            (order_id,),
-        )
-        row = cursor.fetchone()
-        if not row:
-            return jsonify({'success': False, 'message': 'Store order not found'}), 404
-        order = s.dict_from_row(row)
-        if str(order['owner_partner_id']) != str(request.user_id):
-            return jsonify({'success': False, 'message': 'Not authorized for this store'}), 403
-        if order['status'] not in ('accepted_packing', 'packed'):
-            return jsonify({'success': False, 'message': f'Cannot mark packed in status {order["status"]}'}), 409
+    try:
+        with s.get_db() as (cursor, conn):
+            order = _fetch_locked_store_order(cursor, order_id)
+            if not order:
+                return jsonify({'success': False, 'message': 'Store order not found'}), 404
+            if str(order['owner_partner_id']) != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Not authorized for this store'}), 403
+            if order['status'] not in ('accepted_packing', 'packed'):
+                return jsonify({'success': False, 'message': f'Cannot mark packed in status {order["status"]}'}), 409
 
-        cursor.execute(
-            f"UPDATE store_orders SET status = 'packed', packed_at = COALESCE(packed_at, {PH}), updated_at = {PH} WHERE id = {PH}",
-            (now, now, order_id),
-        )
-        conn.commit()
+            cursor.execute(
+                f"UPDATE store_orders SET status = 'packed', packed_at = COALESCE(packed_at, {PH}), updated_at = {PH} WHERE id = {PH}",
+                (now, now, order_id),
+            )
+            conn.commit()
+    except Exception as exc:
+        traceback.print_exc()
+        return jsonify({'success': False, 'message': f'Could not mark order packed: {exc}'}), 500
 
     _emit_store_order_event(
         int(order['task_id']),
@@ -3018,35 +3034,24 @@ def _mark_delivery_reached_store(order_id):
     s = _srv()
     PH = s.PH
     now = _now_iso()
-    with s.get_db() as (cursor, conn):
-        ensure_store_order_milestone_cols(cursor, conn)
-        cursor.execute(
-            f'''
-            SELECT so.*, ps.owner_partner_id, ps.store_name, t.posted_by, t.accepted_by,
-                   dp.name AS delivery_partner_name
-            FROM store_orders so
-            JOIN partner_stores ps ON ps.id = so.store_id
-            JOIN tasks t ON t.id = so.task_id
-            LEFT JOIN users dp ON dp.id = t.accepted_by
-            WHERE so.id = {PH}
-            FOR UPDATE
-            ''',
-            (order_id,),
-        )
-        row = cursor.fetchone()
-        if not row:
-            return jsonify({'success': False, 'message': 'Store order not found'}), 404
-        order = s.dict_from_row(row)
-        if str(order.get('accepted_by')) != str(request.user_id):
-            return jsonify({'success': False, 'message': 'Only the assigned Delivery Partner can mark arrival.'}), 403
-        if order['status'] in ('picked_up', 'delivered', 'cancelled'):
-            return jsonify({'success': False, 'message': f'Order is already {order["status"]}'}), 409
+    try:
+        with s.get_db() as (cursor, conn):
+            order = _fetch_locked_store_order(cursor, order_id)
+            if not order:
+                return jsonify({'success': False, 'message': 'Store order not found'}), 404
+            if str(order.get('accepted_by')) != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Only the assigned Delivery Partner can mark arrival.'}), 403
+            if order['status'] in ('picked_up', 'delivered', 'cancelled'):
+                return jsonify({'success': False, 'message': f'Order is already {order["status"]}'}), 409
 
-        cursor.execute(
-            f"UPDATE store_orders SET reached_store_at = COALESCE(reached_store_at, {PH}), updated_at = {PH} WHERE id = {PH}",
-            (now, now, order_id),
-        )
-        conn.commit()
+            cursor.execute(
+                f"UPDATE store_orders SET reached_store_at = COALESCE(reached_store_at, {PH}), updated_at = {PH} WHERE id = {PH}",
+                (now, now, order_id),
+            )
+            conn.commit()
+    except Exception as exc:
+        traceback.print_exc()
+        return jsonify({'success': False, 'message': f'Could not mark store arrival: {exc}'}), 500
 
     dp_name = order.get('delivery_partner_name') or 'Delivery Partner'
     _emit_store_order_event(
@@ -3087,35 +3092,26 @@ def _verify_store_pickup_otp(order_id):
     data = request.get_json(silent=True) or {}
     otp = (data.get('pickupOtp') or data.get('pickup_otp') or '').strip()
     now = _now_iso()
-    with s.get_db() as (cursor, conn):
-        ensure_store_order_milestone_cols(cursor, conn)
-        cursor.execute(
-            f'''
-            SELECT so.*, ps.owner_partner_id, ps.store_name, t.accepted_by
-            FROM store_orders so
-            JOIN partner_stores ps ON ps.id = so.store_id
-            JOIN tasks t ON t.id = so.task_id
-            WHERE so.id = {PH}
-            FOR UPDATE
-            ''',
-            (order_id,),
-        )
-        row = cursor.fetchone()
-        if not row:
-            return jsonify({'success': False, 'message': 'Store order not found'}), 404
-        order = s.dict_from_row(row)
-        if str(order.get('accepted_by')) != str(request.user_id):
-            return jsonify({'success': False, 'message': 'Only the assigned Delivery Partner can verify pickup OTP.'}), 403
-        if order['status'] not in ('accepted_packing', 'packed'):
-            return jsonify({'success': False, 'message': f'Order cannot be verified in status {order["status"]}'}), 409
-        if not otp or otp != str(order.get('pickup_otp') or ''):
-            return jsonify({'success': False, 'message': 'Invalid 4-digit Pickup OTP from store.'}), 400
+    try:
+        with s.get_db() as (cursor, conn):
+            order = _fetch_locked_store_order(cursor, order_id)
+            if not order:
+                return jsonify({'success': False, 'message': 'Store order not found'}), 404
+            if str(order.get('accepted_by')) != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Only the assigned Delivery Partner can verify pickup OTP.'}), 403
+            if order['status'] not in ('accepted_packing', 'packed'):
+                return jsonify({'success': False, 'message': f'Order cannot be verified in status {order["status"]}'}), 409
+            if not otp or otp != str(order.get('pickup_otp') or ''):
+                return jsonify({'success': False, 'message': 'Invalid 4-digit Pickup OTP from store.'}), 400
 
-        cursor.execute(
-            f"UPDATE store_orders SET otp_verified_at = COALESCE(otp_verified_at, {PH}), reached_store_at = COALESCE(reached_store_at, {PH}), updated_at = {PH} WHERE id = {PH}",
-            (now, now, now, order_id),
-        )
-        conn.commit()
+            cursor.execute(
+                f"UPDATE store_orders SET otp_verified_at = COALESCE(otp_verified_at, {PH}), reached_store_at = COALESCE(reached_store_at, {PH}), updated_at = {PH} WHERE id = {PH}",
+                (now, now, now, order_id),
+            )
+            conn.commit()
+    except Exception as exc:
+        traceback.print_exc()
+        return jsonify({'success': False, 'message': f'Could not verify pickup OTP: {exc}'}), 500
 
     _emit_store_order_event(
         int(order['task_id']),
@@ -3147,44 +3143,33 @@ def _handover_store_order(order_id):
     otp = (data.get('pickupOtp') or data.get('pickup_otp') or '').strip()
     now = _now_iso()
 
-    with s.get_db() as (cursor, conn):
-        ensure_store_order_milestone_cols(cursor, conn)
-        cursor.execute(
-            f'''
-            SELECT so.*, ps.owner_partner_id, ps.store_name, t.accepted_by, t.posted_by,
-                   dp.name AS delivery_partner_name
-            FROM store_orders so
-            JOIN partner_stores ps ON ps.id = so.store_id
-            JOIN tasks t ON t.id = so.task_id
-            LEFT JOIN users dp ON dp.id = t.accepted_by
-            WHERE so.id = {PH}
-            FOR UPDATE
-            ''',
-            (order_id,),
-        )
-        row = cursor.fetchone()
-        if not row:
-            return jsonify({'success': False, 'message': 'Store order not found'}), 404
-        order = s.dict_from_row(row)
-        if str(order['owner_partner_id']) != str(request.user_id):
-            return jsonify({'success': False, 'message': 'Not authorized for this store'}), 403
-        if order['status'] not in ('accepted_packing', 'packed'):
-            return jsonify({'success': False, 'message': f'Cannot handover order in status {order["status"]}'}), 409
-        if not order.get('accepted_by'):
-            return jsonify({'success': False, 'message': 'Wait for a Delivery Partner to accept the task first.'}), 409
-        if not order.get('otp_verified_at'):
-            if not otp or otp != str(order.get('pickup_otp') or ''):
-                return jsonify({'success': False, 'message': 'Delivery Partner must verify the Pickup OTP before handover.'}), 400
-            cursor.execute(
-                f"UPDATE store_orders SET otp_verified_at = {PH} WHERE id = {PH}",
-                (now, order_id),
-            )
+    try:
+        with s.get_db() as (cursor, conn):
+            order = _fetch_locked_store_order(cursor, order_id)
+            if not order:
+                return jsonify({'success': False, 'message': 'Store order not found'}), 404
+            if str(order['owner_partner_id']) != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Not authorized for this store'}), 403
+            if order['status'] not in ('accepted_packing', 'packed'):
+                return jsonify({'success': False, 'message': f'Cannot handover order in status {order["status"]}'}), 409
+            if not order.get('accepted_by'):
+                return jsonify({'success': False, 'message': 'Wait for a Delivery Partner to accept the task first.'}), 409
+            if not order.get('otp_verified_at'):
+                if not otp or otp != str(order.get('pickup_otp') or ''):
+                    return jsonify({'success': False, 'message': 'Delivery Partner must verify the Pickup OTP before handover.'}), 400
+                cursor.execute(
+                    f"UPDATE store_orders SET otp_verified_at = {PH} WHERE id = {PH}",
+                    (now, order_id),
+                )
 
-        try:
-            items_amount, new_store_bal = _release_store_handover_escrow_locked(cursor, order, str(order['accepted_by']), now)
-        except ValueError as err:
-            return jsonify({'success': False, 'message': str(err)}), 409
-        conn.commit()
+            try:
+                items_amount, new_store_bal = _release_store_handover_escrow_locked(cursor, order, str(order['accepted_by']), now)
+            except ValueError as err:
+                return jsonify({'success': False, 'message': str(err)}), 409
+            conn.commit()
+    except Exception as exc:
+        traceback.print_exc()
+        return jsonify({'success': False, 'message': f'Could not complete store handover: {exc}'}), 500
 
     _notify_handover_completed(order, items_amount)
     return jsonify({'success': True, 'status': 'picked_up', 'storeCredited': items_amount, 'newStoreWalletBalance': new_store_bal})
@@ -3204,42 +3189,31 @@ def _mark_store_order_picked_up(order_id):
     otp = (data.get('pickupOtp') or data.get('pickup_otp') or '').strip()
     now = _now_iso()
 
-    with s.get_db() as (cursor, conn):
-        ensure_store_order_milestone_cols(cursor, conn)
-        cursor.execute(
-            f'''
-            SELECT so.*, ps.owner_partner_id, ps.store_name, t.accepted_by, t.posted_by,
-                   dp.name AS delivery_partner_name
-            FROM store_orders so
-            JOIN partner_stores ps ON ps.id = so.store_id
-            JOIN tasks t ON t.id = so.task_id
-            LEFT JOIN users dp ON dp.id = t.accepted_by
-            WHERE so.id = {PH}
-            FOR UPDATE
-            ''',
-            (order_id,),
-        )
-        row = cursor.fetchone()
-        if not row:
-            return jsonify({'success': False, 'message': 'Store order not found'}), 404
-        order = s.dict_from_row(row)
+    try:
+        with s.get_db() as (cursor, conn):
+            order = _fetch_locked_store_order(cursor, order_id)
+            if not order:
+                return jsonify({'success': False, 'message': 'Store order not found'}), 404
 
-        if str(order.get('accepted_by')) != str(request.user_id):
-            return jsonify({'success': False, 'message': 'Only the assigned Delivery Partner can mark pickup.'}), 403
-        if order['status'] not in ('accepted_packing', 'packed'):
-            return jsonify({'success': False, 'message': f'Cannot pick up order in status {order["status"]}'}), 409
-        if not otp or otp != str(order.get('pickup_otp') or ''):
-            return jsonify({'success': False, 'message': 'Invalid 4-digit Pickup OTP from store.'}), 400
+            if str(order.get('accepted_by')) != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Only the assigned Delivery Partner can mark pickup.'}), 403
+            if order['status'] not in ('accepted_packing', 'packed'):
+                return jsonify({'success': False, 'message': f'Cannot pick up order in status {order["status"]}'}), 409
+            if not otp or otp != str(order.get('pickup_otp') or ''):
+                return jsonify({'success': False, 'message': 'Invalid 4-digit Pickup OTP from store.'}), 400
 
-        cursor.execute(
-            f"UPDATE store_orders SET otp_verified_at = COALESCE(otp_verified_at, {PH}), reached_store_at = COALESCE(reached_store_at, {PH}) WHERE id = {PH}",
-            (now, now, order_id),
-        )
-        try:
-            items_amount, new_store_bal = _release_store_handover_escrow_locked(cursor, order, str(request.user_id), now)
-        except ValueError as err:
-            return jsonify({'success': False, 'message': str(err)}), 409
-        conn.commit()
+            cursor.execute(
+                f"UPDATE store_orders SET otp_verified_at = COALESCE(otp_verified_at, {PH}), reached_store_at = COALESCE(reached_store_at, {PH}) WHERE id = {PH}",
+                (now, now, order_id),
+            )
+            try:
+                items_amount, new_store_bal = _release_store_handover_escrow_locked(cursor, order, str(request.user_id), now)
+            except ValueError as err:
+                return jsonify({'success': False, 'message': str(err)}), 409
+            conn.commit()
+    except Exception as exc:
+        traceback.print_exc()
+        return jsonify({'success': False, 'message': f'Could not mark order picked up: {exc}'}), 500
 
     _notify_handover_completed(order, items_amount)
     return jsonify({'success': True, 'storeCredited': items_amount, 'newStoreWalletBalance': new_store_bal})

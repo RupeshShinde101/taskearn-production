@@ -196,9 +196,26 @@ class _WalletScreenState extends State<WalletScreen> {
                   }
 
                   final user = auth.user;
-                  // Backend returns 'orderId' (camelCase) and 'amount' in paise.
+                  // Backend returns dynamic key + 'orderId' (camelCase) and 'amount' in paise.
+                  final rzpKey = (order['key'] ??
+                          order['razorpayKeyId'] ??
+                          order['razorpay_key_id'] ??
+                          order['razorpay_key'] ??
+                          '')
+                      .toString()
+                      .trim();
+                  if (rzpKey.isEmpty) {
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Payment gateway key unavailable from server. Please retry.'),
+                        backgroundColor: AppColors.danger,
+                      ),
+                    );
+                    return;
+                  }
                   final options = <String, dynamic>{
-                    'key': order['key'] ?? order['razorpay_key'] ?? '',
+                    'key': rzpKey,
                     'order_id': order['orderId'] ?? order['order_id'] ?? order['id'],
                     'amount': order['amount'], // already in paise from backend
                     'currency': order['currency'] ?? 'INR',

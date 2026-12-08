@@ -8632,15 +8632,96 @@ except ImportError:
     print("⚠️ Razorpay library not available")
 
 # Initialize Razorpay client + dynamic credential helper
+def _clean_secret_val(raw_val) -> str:
+    """Strip quotes/whitespace and reject placeholder tokens."""
+    val = (str(raw_val or '')).strip().strip('"').strip("'").strip()
+    if not val:
+        return ''
+    upper = val.upper()
+    if upper.startswith('REPLACE_') or upper.endswith('_HERE') or 'XXXXXXXX' in upper:
+        return ''
+    return val
+
+
+def _load_razorpay_keys_from_db():
+    """Safely read RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET if stored in a DB settings/config table."""
+    candidate_tables = ('app_settings', 'app_config', 'system_settings', 'settings', 'config', 'env_variables')
+    key_col_candidates = ('setting_key', 'config_key', 'key_name', 'var_name', 'name', 'key')
+    val_col_candidates = ('setting_value', 'config_value', 'var_value', 'value', 'val')
+    try:
+        with get_db() as (cursor, _):
+            cursor.execute(
+                """
+                SELECT table_name, column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = ANY(%s)
+                """,
+                (list(candidate_tables),),
+            )
+            rows = cursor.fetchall() or []
+            table_cols = {}
+            for r in rows:
+                tname = r['table_name'] if isinstance(r, dict) else r[0]
+                cname = r['column_name'] if isinstance(r, dict) else r[1]
+                table_cols.setdefault(tname, set()).add(cname)
+            for tname in candidate_tables:
+                cols = table_cols.get(tname)
+                if not cols:
+                    continue
+                kcol = next((c for c in key_col_candidates if c in cols), None)
+                vcol = next((c for c in val_col_candidates if c in cols), None)
+                if kcol and vcol:
+                    cursor.execute(
+                        f"SELECT {kcol} AS k, {vcol} AS v FROM {tname} WHERE {kcol} IN ('RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET')"
+                    )
+                    kv = {}
+                    for kr in cursor.fetchall() or []:
+                        k = kr['k'] if isinstance(kr, dict) else kr[0]
+                        v = kr['v'] if isinstance(kr, dict) else kr[1]
+                        cleaned = _clean_secret_val(v)
+                        if cleaned:
+                            kv[k] = cleaned
+                    if kv.get('RAZORPAY_KEY_ID') or kv.get('RAZORPAY_KEY_SECRET'):
+                        return kv.get('RAZORPAY_KEY_ID', ''), kv.get('RAZORPAY_KEY_SECRET', '')
+                if 'razorpay_key_id' in cols or 'razorpay_key_secret' in cols:
+                    kid_col = 'razorpay_key_id' if 'razorpay_key_id' in cols else 'NULL'
+                    ksec_col = 'razorpay_key_secret' if 'razorpay_key_secret' in cols else 'NULL'
+                    cursor.execute(f"SELECT {kid_col} AS kid, {ksec_col} AS ksec FROM {tname} LIMIT 1")
+                    row = cursor.fetchone()
+                    if row:
+                        kid = _clean_secret_val(row['kid'] if isinstance(row, dict) else row[0])
+                        ksec = _clean_secret_val(row['ksec'] if isinstance(row, dict) else row[1])
+                        if kid or ksec:
+                            return kid, ksec
+    except Exception:
+        pass
+    return '', ''
+
+
 def get_razorpay_client_and_key():
-    """Return a clean Razorpay Client and Key ID using stripped environment/config secrets."""
-    key_id = config.clean_env_secret('RAZORPAY_KEY_ID') or (config.RAZORPAY_KEY_ID or '').strip().strip('"').strip("'")
-    key_secret = config.clean_env_secret('RAZORPAY_KEY_SECRET') or (config.RAZORPAY_KEY_SECRET or '').strip().strip('"').strip("'")
+    """Return a clean Razorpay Client and Key ID using DB variable overrides or environment/config secrets."""
+    db_key_id, db_key_secret = _load_razorpay_keys_from_db()
+    env_key_id = _clean_secret_val(os.environ.get('RAZORPAY_KEY_ID', '')) or _clean_secret_val(config.clean_env_secret('RAZORPAY_KEY_ID'))
+    env_key_secret = _clean_secret_val(os.environ.get('RAZORPAY_KEY_SECRET', '')) or _clean_secret_val(config.clean_env_secret('RAZORPAY_KEY_SECRET'))
+    key_id = db_key_id or env_key_id or _clean_secret_val(config.RAZORPAY_KEY_ID)
+    key_secret = db_key_secret or env_key_secret or _clean_secret_val(config.RAZORPAY_KEY_SECRET)
     config.RAZORPAY_KEY_ID = key_id
     config.RAZORPAY_KEY_SECRET = key_secret
     if not RAZORPAY_AVAILABLE or not key_id or not key_secret:
         return None, key_id
     return razorpay.Client(auth=(key_id, key_secret)), key_id
+
+
+@app.route('/api/config/public', methods=['GET'])
+def get_public_config():
+    """Return public client-safe configuration (NEVER returns secret keys)."""
+    _, key_id = get_razorpay_client_and_key()
+    return jsonify({
+        'success': True,
+        'razorpayKeyId': key_id,
+        'razorpay_key_id': key_id,
+    }), 200
 
 
 if RAZORPAY_AVAILABLE and config.RAZORPAY_KEY_ID and config.RAZORPAY_KEY_SECRET:
@@ -8668,7 +8749,8 @@ def verify_payment():
         "amount": 500 (in rupees)
     }
     """
-    if not razorpay_client:
+    client, _ = get_razorpay_client_and_key()
+    if not client:
         return jsonify({'success': False, 'message': 'Payment service not available'}), 503
     
     data = request.get_json()
@@ -9145,6 +9227,9 @@ def verify_wallet_topup():
         
         # Verify signature
         try:
+            get_razorpay_client_and_key()
+            if not config.RAZORPAY_KEY_SECRET:
+                return jsonify({'success': False, 'message': 'Payment gateway secret is not configured on the server'}), 503
             # Create signature verification string
             verify_string = f"{order_id}|{payment_id}"
             generated_signature = hmac.new(
@@ -10711,6 +10796,7 @@ def send_to_razorpay_upi(amount_in_paise, upi_handle="taskern"):
     try:
         import requests
         
+        get_razorpay_client_and_key()
         if not config.RAZORPAY_KEY_ID or not config.RAZORPAY_KEY_SECRET:
             print("⚠️  Razorpay keys not configured for UPI transfer")
             return {
@@ -10789,6 +10875,7 @@ def create_razorpay_payment_link(amount_in_paise, upi_handle):
     try:
         import requests
         
+        get_razorpay_client_and_key()
         url = 'https://api.razorpay.com/v1/payment_links'
         auth = (config.RAZORPAY_KEY_ID, config.RAZORPAY_KEY_SECRET)
         
@@ -10856,6 +10943,7 @@ def create_razorpay_payout(amount_in_paise, account_number, ifsc_code, account_h
     try:
         import requests
         
+        get_razorpay_client_and_key()
         if not config.RAZORPAY_KEY_ID or not config.RAZORPAY_KEY_SECRET:
             return {'success': False, 'message': 'Razorpay keys not configured', 'payout_id': None}
         

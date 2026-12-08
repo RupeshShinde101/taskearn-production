@@ -2018,6 +2018,13 @@ def _create_store_razorpay_order():
             'currency': 'INR',
             'receipt': f'wm_store_{request.user_id}_{int(time.time())}',
             'payment_capture': 1,
+            'notes': {
+                'type': 'store_order',
+                'storeId': str(store_id),
+                'userId': str(request.user_id),
+                'dropLat': str(drop_lat),
+                'dropLng': str(drop_lng),
+            },
         })
     except Exception as rzp_err:
         return jsonify({'success': False, 'message': f'Razorpay error: {rzp_err}'}), 502
@@ -2038,6 +2045,7 @@ def ensure_store_order_milestone_cols(cursor, conn):
     if _MILESTONE_COLS_READY:
         return
     try:
+        cursor.execute('ALTER TABLE tasks ALTER COLUMN status TYPE VARCHAR(50)')
         for col in ('packed_at', 'reached_store_at', 'otp_verified_at'):
             cursor.execute(f'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS {col} TIMESTAMP')
         conn.commit()
@@ -2214,6 +2222,29 @@ def _checkout_store_order():
         return jsonify({'success': False, 'message': 'storeId, dropLat, dropLng, and dropAddress are required.'}), 400
 
     with s.get_db() as (cursor, conn):
+        ensure_store_order_milestone_cols(cursor, conn)
+        if rzp_payment_id:
+            cursor.execute(
+                f'''
+                SELECT te.task_id, so.id AS store_order_id, so.offer_expires_at, te.total_paid
+                FROM task_escrow te
+                LEFT JOIN store_orders so ON so.task_id = te.task_id
+                WHERE te.razorpay_payment_id = {PH}
+                LIMIT 1
+                ''',
+                (rzp_payment_id,),
+            )
+            existing_escrow = cursor.fetchone()
+            if existing_escrow:
+                ex = s.dict_from_row(existing_escrow)
+                return jsonify({
+                    'success': True,
+                    'taskId': ex['task_id'],
+                    'storeOrderId': ex.get('store_order_id'),
+                    'offerExpiresAt': ex.get('offer_expires_at'),
+                    'escrowHeld': float(ex.get('total_paid') or 0),
+                }), 200
+
         quote, err = _compute_quote(cursor, store_id, items, float(drop_lat), float(drop_lng))
         if err:
             return jsonify({'success': False, 'message': err}), 400

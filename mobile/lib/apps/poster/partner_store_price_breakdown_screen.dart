@@ -43,6 +43,7 @@ class _PartnerStorePriceBreakdownScreenState
   bool _paying = false;
   String? _error;
   Map<String, dynamic>? _quote;
+  PaymentSuccessResponse? _pendingRazorpaySuccess;
 
   @override
   void initState() {
@@ -87,6 +88,11 @@ class _PartnerStorePriceBreakdownScreenState
 
   Future<void> _startRazorpayPayment() async {
     if (_quote == null || _paying) return;
+    if (_pendingRazorpaySuccess != null) {
+      setState(() => _paying = true);
+      await _onRazorpaySuccess(_pendingRazorpaySuccess!);
+      return;
+    }
     setState(() => _paying = true);
     try {
       final orderRes = await PartnerApiService.createStoreRazorpayOrder(
@@ -139,6 +145,7 @@ class _PartnerStorePriceBreakdownScreenState
   }
 
   Future<void> _onRazorpaySuccess(PaymentSuccessResponse resp) async {
+    _pendingRazorpaySuccess = resp;
     try {
       final res = await PartnerApiService.checkoutStoreOrder(
         storeId: parseSafeInt(widget.store['id']) ?? 0,
@@ -152,7 +159,10 @@ class _PartnerStorePriceBreakdownScreenState
         razorpaySignature: resp.signature,
       );
       if (!mounted) return;
-      setState(() => _paying = false);
+      setState(() {
+        _paying = false;
+        _pendingRazorpaySuccess = null;
+      });
       unawaited(context.read<TaskProvider>().fetchMyTasks());
       final taskId = parseSafeInt(res['taskId']);
       if (taskId != null && taskId > 0) {
@@ -491,7 +501,9 @@ class _PartnerStorePriceBreakdownScreenState
                     label: Text(
                       _paying
                           ? 'Processing Payment...'
-                          : 'Pay ${_fmtMoney(_quote!['totalPaid'])} with Razorpay',
+                          : _pendingRazorpaySuccess != null
+                              ? 'Confirm Paid Order'
+                              : 'Pay ${_fmtMoney(_quote!['totalPaid'])} with Razorpay',
                       style: const TextStyle(
                         fontSize: 15.5,
                         fontWeight: FontWeight.w800,

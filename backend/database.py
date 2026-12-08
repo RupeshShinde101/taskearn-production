@@ -197,7 +197,7 @@ def init_postgres_db():
                 accepted_by VARCHAR(50) REFERENCES users(id),
                 accepted_at TIMESTAMP,
                 completed_at TIMESTAMP,
-                status VARCHAR(20) DEFAULT 'active'
+                status VARCHAR(50) DEFAULT 'active'
             )
         ''')
         
@@ -1036,10 +1036,14 @@ def init_postgres_db():
             "ALTER TABLE payments ADD COLUMN IF NOT EXISTS helper_id VARCHAR(50)",
             "ALTER TABLE payments ALTER COLUMN poster_id TYPE VARCHAR(50) USING poster_id::text",
             "ALTER TABLE payments ALTER COLUMN helper_id TYPE VARCHAR(50) USING helper_id::text",
+            "ALTER TABLE tasks ALTER COLUMN status TYPE VARCHAR(50)",
+            "ALTER TABLE payments ALTER COLUMN status TYPE VARCHAR(50)",
             "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS store_id INTEGER",
             "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS order_type VARCHAR(30) DEFAULT 'standard'",
             "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS is_prepaid BOOLEAN DEFAULT FALSE",
             "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS partner_id VARCHAR(50)",
+            "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS verified_at TIMESTAMP",
+            "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS payment_released_at TIMESTAMP",
             # Partner Onboarding & Category Profile Columns
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS partner_category VARCHAR(30)",
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS partner_subcategory VARCHAR(80)",

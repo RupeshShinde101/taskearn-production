@@ -192,6 +192,22 @@ class WalletProvider extends ChangeNotifier {
     }
   }
 
+  Future<bool> recoverTopUp(String orderId) async {
+    try {
+      final result = await ApiService.post('/payments/wallet-topup-recover',
+          body: {'orderId': orderId, 'role': _activeRole});
+      if (result is Map && result['success'] == true) {
+        _pendingTopUpAmountPaise = 0;
+        await fetchWallet();
+        await fetchTransactions();
+        return true;
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<bool> requestWithdrawal({
     required double amount,
     required String bankName,

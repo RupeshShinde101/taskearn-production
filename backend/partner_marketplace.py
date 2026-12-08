@@ -2040,14 +2040,39 @@ def _create_store_razorpay_order():
 _MILESTONE_COLS_READY = False
 
 
+def _format_utc_iso(val) -> str:
+    """Serialize datetime/str from PostgreSQL TIMESTAMP as strict UTC ISO-8601."""
+    if val is None:
+        return ''
+    if isinstance(val, datetime.datetime):
+        dt = val if val.tzinfo else val.replace(tzinfo=datetime.timezone.utc)
+        return dt.astimezone(datetime.timezone.utc).isoformat()
+    s = str(val).strip()
+    if s and ('T' in s or ' ' in s) and not s.endswith('Z') and '+' not in s:
+        return s.replace(' ', 'T') + '+00:00'
+    return s
+
+
 def ensure_store_order_milestone_cols(cursor, conn):
     global _MILESTONE_COLS_READY
     if _MILESTONE_COLS_READY:
         return
     try:
         cursor.execute('ALTER TABLE tasks ALTER COLUMN status TYPE VARCHAR(50)')
-        for col in ('packed_at', 'reached_store_at', 'otp_verified_at'):
-            cursor.execute(f'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS {col} TIMESTAMP')
+        for col_sql in (
+            'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS pickup_otp VARCHAR(6)',
+            'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS accepted_at TIMESTAMP',
+            'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS packed_at TIMESTAMP',
+            'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS reached_store_at TIMESTAMP',
+            'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS otp_verified_at TIMESTAMP',
+            'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS picked_up_at TIMESTAMP',
+            'ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS reliability_score DECIMAL(5,2) DEFAULT 80.0',
+            'ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS consecutive_accepts INTEGER DEFAULT 0',
+            'ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS accepted_count INTEGER DEFAULT 0',
+            'ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS rejected_count INTEGER DEFAULT 0',
+            'ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS timeout_count INTEGER DEFAULT 0',
+        ):
+            cursor.execute(col_sql)
         conn.commit()
         _MILESTONE_COLS_READY = True
     except Exception:
@@ -2553,7 +2578,15 @@ def _list_store_orders(store_id):
             ''',
             (store_id,),
         )
-        orders = [s.dict_from_row(r) for r in cursor.fetchall()]
+        orders = []
+        for r in cursor.fetchall():
+            ord_dict = s.dict_from_row(r)
+            if ord_dict.get('offer_expires_at') is not None:
+                ord_dict['offer_expires_at'] = _format_utc_iso(ord_dict['offer_expires_at'])
+            for ts_col in ('accepted_at', 'packed_at', 'reached_store_at', 'otp_verified_at', 'picked_up_at', 'created_at', 'updated_at'):
+                if isinstance(ord_dict.get(ts_col), datetime.datetime):
+                    ord_dict[ts_col] = _format_utc_iso(ord_dict[ts_col])
+            orders.append(ord_dict)
     return jsonify({'success': True, 'orders': orders})
 
 
@@ -2562,31 +2595,40 @@ def _apply_store_score_event(cursor, store_id: int, accepted: bool, is_timeout: 
     s = _srv()
     PH = s.PH
     now = _now_iso()
-    if accepted:
-        cursor.execute(
-            f'''
-            UPDATE partner_stores
-            SET consecutive_accepts = consecutive_accepts + 1,
-                accepted_count = accepted_count + 1,
-                reliability_score = LEAST(100.0, reliability_score + 2.0 + CASE WHEN (consecutive_accepts + 1) % 5 = 0 THEN 5.0 ELSE 0.0 END),
-                updated_at = {PH}
-            WHERE id = {PH}
-            ''',
-            (now, store_id),
-        )
-    else:
-        col = 'timeout_count' if is_timeout else 'rejected_count'
-        cursor.execute(
-            f'''
-            UPDATE partner_stores
-            SET consecutive_accepts = 0,
-                {col} = {col} + 1,
-                reliability_score = GREATEST(0.0, reliability_score - 6.0),
-                updated_at = {PH}
-            WHERE id = {PH}
-            ''',
-            (now, store_id),
-        )
+    try:
+        cursor.execute('SAVEPOINT sp_store_score')
+        if accepted:
+            cursor.execute(
+                f'''
+                UPDATE partner_stores
+                SET consecutive_accepts = COALESCE(consecutive_accepts, 0) + 1,
+                    accepted_count = COALESCE(accepted_count, 0) + 1,
+                    reliability_score = LEAST(100.0, COALESCE(reliability_score, 80.0) + 2.0 + CASE WHEN (COALESCE(consecutive_accepts, 0) + 1) % 5 = 0 THEN 5.0 ELSE 0.0 END),
+                    updated_at = {PH}
+                WHERE id = {PH}
+                ''',
+                (now, store_id),
+            )
+        else:
+            col = 'timeout_count' if is_timeout else 'rejected_count'
+            cursor.execute(
+                f'''
+                UPDATE partner_stores
+                SET consecutive_accepts = 0,
+                    {col} = COALESCE({col}, 0) + 1,
+                    reliability_score = GREATEST(0.0, COALESCE(reliability_score, 80.0) - 6.0),
+                    updated_at = {PH}
+                WHERE id = {PH}
+                ''',
+                (now, store_id),
+            )
+        cursor.execute('RELEASE SAVEPOINT sp_store_score')
+    except Exception as score_err:
+        print(f'[StoreScore] Non-fatal score update skipped: {score_err}')
+        try:
+            cursor.execute('ROLLBACK TO SAVEPOINT sp_store_score')
+        except Exception:
+            pass
 
 
 def _fallback_or_refund_store_order(cursor, conn, order_row: dict, is_timeout: bool):
@@ -2723,73 +2765,80 @@ def _respond_store_order(order_id):
         return jsonify({'success': False, 'message': 'action must be accept or reject'}), 400
 
     now = _now_iso()
-    with s.get_db() as (cursor, conn):
-        ensure_store_order_milestone_cols(cursor, conn)
-        cursor.execute(
-            f'''
-            SELECT so.*, ps.owner_partner_id, ps.store_name
-            FROM store_orders so
-            JOIN partner_stores ps ON ps.id = so.store_id
-            WHERE so.id = {PH}
-            FOR UPDATE
-            ''',
-            (order_id,),
-        )
-        row = cursor.fetchone()
-        if not row:
-            return jsonify({'success': False, 'message': 'Store order not found'}), 404
-        order = s.dict_from_row(row)
-        if str(order['owner_partner_id']) != str(request.user_id):
-            return jsonify({'success': False, 'message': 'Not authorized for this store'}), 403
-        if order['status'] != 'pending_store_acceptance':
-            return jsonify({'success': False, 'message': f'Order already {order["status"]}'}), 409
-
-        if action == 'accept':
-            pickup_otp = ''.join(str(secrets.randbelow(10)) for _ in range(4))
-            _apply_store_score_event(cursor, int(order['store_id']), accepted=True)
+    try:
+        with s.get_db() as (cursor, conn):
+            ensure_store_order_milestone_cols(cursor, conn)
             cursor.execute(
                 f'''
-                UPDATE store_orders
-                SET status = 'accepted_packing', pickup_otp = {PH}, accepted_at = {PH}, updated_at = {PH}
-                WHERE id = {PH}
+                SELECT so.*, ps.owner_partner_id, ps.store_name
+                FROM store_orders so
+                JOIN partner_stores ps ON ps.id = so.store_id
+                WHERE so.id = {PH}
+                FOR UPDATE OF so
                 ''',
-                (pickup_otp, now, now, order_id),
+                (order_id,),
             )
-            cursor.execute(
-                f"UPDATE tasks SET status = 'active' WHERE id = {PH}",
-                (order['task_id'],),
-            )
-            cursor.execute(f'SELECT posted_by FROM tasks WHERE id = {PH}', (order['task_id'],))
-            poster_id = s.dict_from_row(cursor.fetchone())['posted_by']
-            conn.commit()
+            row = cursor.fetchone()
+            if not row:
+                return jsonify({'success': False, 'message': 'Store order not found'}), 404
+            order = s.dict_from_row(row)
+            if str(order['owner_partner_id']) != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Not authorized for this store'}), 403
+            if order['status'] != 'pending_store_acceptance':
+                return jsonify({'success': False, 'message': f'Order already {order["status"]}'}), 409
 
-            _emit_store_order_event(
-                int(order['task_id']),
-                int(order['store_id']),
-                {
-                    'taskId': order['task_id'],
-                    'storeOrderId': order_id,
+            if action == 'accept':
+                pickup_otp = ''.join(str(secrets.randbelow(10)) for _ in range(4))
+                _apply_store_score_event(cursor, int(order['store_id']), accepted=True)
+                cursor.execute(
+                    f'''
+                    UPDATE store_orders
+                    SET status = 'accepted_packing', pickup_otp = {PH}, accepted_at = {PH}, updated_at = {PH}
+                    WHERE id = {PH}
+                    ''',
+                    (pickup_otp, now, now, order_id),
+                )
+                cursor.execute(
+                    f"UPDATE tasks SET status = 'active' WHERE id = {PH}",
+                    (order['task_id'],),
+                )
+                cursor.execute(f'SELECT posted_by FROM tasks WHERE id = {PH}', (order['task_id'],))
+                task_row = cursor.fetchone()
+                poster_id = s.dict_from_row(task_row)['posted_by'] if task_row else None
+                conn.commit()
+
+                _emit_store_order_event(
+                    int(order['task_id']),
+                    int(order['store_id']),
+                    {
+                        'taskId': order['task_id'],
+                        'storeOrderId': order_id,
+                        'status': 'accepted_packing',
+                        'storeName': order['store_name'],
+                    },
+                )
+                if poster_id:
+                    s.send_fcm_to_user(
+                        poster_id,
+                        'Store Accepted Your Order! 🛍️',
+                        f'{order["store_name"]} is packing your order. Delivery partner will be assigned shortly.',
+                        data={'type': 'store_order_accepted', 'taskId': str(order['task_id'])},
+                        app_type='poster',
+                    )
+                _dispatch_store_order_to_delivery_partners(int(order['task_id']))
+                return jsonify({
+                    'success': True,
                     'status': 'accepted_packing',
-                    'storeName': order['store_name'],
-                },
-            )
-            s.send_fcm_to_user(
-                poster_id,
-                'Store Accepted Your Order! 🛍️',
-                f'{order["store_name"]} is packing your order. Delivery partner will be assigned shortly.',
-                data={'type': 'store_order_accepted', 'taskId': str(order['task_id'])},
-                app_type='poster',
-            )
-            _dispatch_store_order_to_delivery_partners(int(order['task_id']))
-            return jsonify({
-                'success': True,
-                'status': 'accepted_packing',
-                'pickupOtp': pickup_otp,
-                'taskId': order['task_id'],
-            })
+                    'pickupOtp': pickup_otp,
+                    'taskId': order['task_id'],
+                })
 
-        outcome = _fallback_or_refund_store_order(cursor, conn, order, is_timeout=False)
-        return jsonify({'success': True, 'status': 'rejected', **outcome})
+            outcome = _fallback_or_refund_store_order(cursor, conn, order, is_timeout=False)
+            return jsonify({'success': True, 'status': 'rejected', **outcome})
+    except Exception as exc:
+        import traceback
+        traceback.print_exc()
+        return jsonify({'success': False, 'message': f'Could not process store order: {exc}'}), 500
 
 
 def _release_store_handover_escrow_locked(cursor, order: dict, delivery_partner_id: str, now: str):
@@ -3364,7 +3413,8 @@ def process_expired_store_offers():
     """Find expired pending_store_acceptance offers (>120s) and route to fallback 5km stores."""
     s = _srv()
     PH = s.PH
-    now = _now_iso()
+    # store_orders.offer_expires_at is TIMESTAMP WITHOUT TIME ZONE storing UTC values
+    now_naive_utc = _utc_now().replace(tzinfo=None)
     try:
         with s.get_db() as (cursor, conn):
             cursor.execute(
@@ -3373,7 +3423,7 @@ def process_expired_store_offers():
                 WHERE status = 'pending_store_acceptance' AND offer_expires_at <= {PH}
                 FOR UPDATE SKIP LOCKED
                 ''',
-                (now,),
+                (now_naive_utc,),
             )
             expired_rows = [s.dict_from_row(r) for r in cursor.fetchall()]
             for order_row in expired_rows:

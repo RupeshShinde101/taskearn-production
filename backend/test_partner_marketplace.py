@@ -159,10 +159,11 @@ class PartnerMarketplaceTests(unittest.TestCase):
             pm._apply_store_score_event(cur, 7, accepted=True)
             pm._apply_store_score_event(cur, 7, accepted=False, is_timeout=True)
 
-        self.assertEqual(len(executed), 2)
-        self.assertIn('consecutive_accepts = consecutive_accepts + 1', executed[0][0])
-        self.assertIn('timeout_count = timeout_count + 1', executed[1][0])
-        self.assertIn('reliability_score = GREATEST(0.0, reliability_score - 6.0)', executed[1][0])
+        updates = [(sql, params) for sql, params in executed if 'UPDATE partner_stores' in sql]
+        self.assertEqual(len(updates), 2)
+        self.assertIn('COALESCE(consecutive_accepts, 0) + 1', updates[0][0])
+        self.assertIn('timeout_count = COALESCE(timeout_count, 0) + 1', updates[1][0])
+        self.assertIn('reliability_score = GREATEST(0.0, COALESCE(reliability_score, 80.0) - 6.0)', updates[1][0])
 
     def test_migration_commits_per_statement_and_server_exposes_wsgi_app(self):
         with open(os.path.join(os.path.dirname(__file__), 'database.py'), 'r', encoding='utf-8') as f:

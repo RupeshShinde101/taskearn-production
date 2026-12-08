@@ -234,6 +234,21 @@ class PartnerMarketplaceTests(unittest.TestCase):
         self.assertIn('isinstance(raw_notes, dict)', srv_src)
         self.assertIn("('payment.authorized', 'payment.captured', 'order.paid')", srv_src)
 
+    def test_store_order_locking_uses_for_update_of_so(self):
+        with open(os.path.join(os.path.dirname(__file__), 'partner_marketplace.py'), 'r', encoding='utf-8') as f:
+            pm_src = f.read()
+
+        # PostgreSQL rejects bare FOR UPDATE when paired with LEFT JOIN
+        self.assertIn('FOR UPDATE OF so', pm_src)
+        for line in pm_src.splitlines():
+            stripped = line.strip()
+            if 'FOR UPDATE' in stripped and not stripped.startswith(('"""', '#', "'''")):
+                self.assertTrue(
+                    stripped in ('FOR UPDATE OF so', 'FOR UPDATE SKIP LOCKED')
+                    or 'FROM task_escrow WHERE task_id =' in stripped,
+                    f'Unexpected FOR UPDATE clause that may fail on LEFT JOIN: {stripped}',
+                )
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

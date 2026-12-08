@@ -18,9 +18,10 @@ io.Socket createAuthenticatedSocket({
       : rawOrigin;
   final token = (StorageService.getToken() ?? '').trim();
   final builder = io.OptionBuilder()
-      // Gunicorn gthread + Railway proxy delivers Engine.IO events instantly over
-      // HTTPS long-polling without triggering WebSocket upgrade 200 rejections.
-      .setTransports(['polling'])
+      // socket_io_client 2.0.3+1 on Dart IO only implements WebSocket transport;
+      // passing 'polling' causes IOWebSocketTransport to query ?transport=polling
+      // and fail upgrade with HTTP 200. Always use 'websocket' cleanly.
+      .setTransports(['websocket'])
       .enableReconnection()
       .setReconnectionAttempts(10)
       .setReconnectionDelay(2000)

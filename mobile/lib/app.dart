@@ -8,7 +8,9 @@ import 'apps/partner/partner_verification_hub_screen.dart';
 import 'apps/partner/store_partner_hub_screen.dart';
 import 'apps/partner/onboarding/partner_category_screen.dart';
 import 'apps/partner/onboarding/partner_verification_pending_screen.dart';
+import 'apps/partner/store_order_alarm_dialog.dart';
 import 'apps/poster/partner_store_order_screen.dart';
+import 'core/services/partner_api_service.dart';
 import 'theme/app_theme.dart';
 import 'providers/auth_provider.dart';
 import 'providers/notification_provider.dart';
@@ -69,6 +71,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
   StreamSubscription<Map<String, dynamic>>? _taskCancelledSub;
   StreamSubscription<Map<String, dynamic>>? _taskUpdatedSub;
   StreamSubscription<Map<String, dynamic>>? _verificationSub;
+  StreamSubscription<Map<String, dynamic>>? _newStoreOrderSub;
   /// Navigation path deferred until the user is authenticated.
   /// Set when a notification tap arrives before auth is established.
   String? _pendingNavPath;
@@ -431,6 +434,18 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
       }
     });
 
+    if (AppConfig.isPartnerApp) {
+      _newStoreOrderSub ??=
+          NotificationService.onNewStoreOrder.stream.listen((data) async {
+        final ctx = _router.routerDelegate.navigatorKey.currentContext;
+        if (ctx == null || !ctx.mounted) return;
+        final res = await StoreOrderAlarmDialog.showOnceIfUnseen(ctx, data);
+        if (res != null && mounted) {
+          unawaited(taskProvider.fetchMyTasks());
+        }
+      });
+    }
+
     _taskCancelledSub ??= NotificationService.onTaskCancelled.stream.listen((data) {
       final taskId = data['task_id']?.toString() ?? '';
       if (taskId.isNotEmpty) {
@@ -707,6 +722,28 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
         if (mounted) _router.push('/task-in-progress/$taskId');
       },
     );
+    if (AppConfig.isPartnerApp &&
+        auth.status == AuthStatus.authenticated &&
+        auth.user?.isStorePartner == true) {
+      unawaited(_checkPendingStoreOrders());
+    }
+  }
+
+  Future<void> _checkPendingStoreOrders() async {
+    try {
+      final stores = await PartnerApiService.getMyStores();
+      for (final st in stores) {
+        final sid = int.tryParse((st['id'] ?? '').toString()) ?? 0;
+        if (sid <= 0) continue;
+        final orders = await PartnerApiService.getStoreOrders(sid);
+        for (final ord in orders) {
+          if (ord['status'] == 'pending_store_acceptance') {
+            NotificationService.onNewStoreOrder.add(Map<String, dynamic>.from(ord));
+            return;
+          }
+        }
+      }
+    } catch (_) {}
   }
 
   void _onTasksChanged() {
@@ -739,6 +776,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
     _taskCancelledSub?.cancel();
     _taskUpdatedSub?.cancel();
     _verificationSub?.cancel();
+    _newStoreOrderSub?.cancel();
     super.dispose();
   }
 

@@ -2,8 +2,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
+import '../../core/services/app_socket_helper.dart';
 import '../../core/services/partner_api_service.dart';
-import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import 'onboarding/partner_onboarding_helpers.dart';
 import 'store_order_alarm_dialog.dart';
@@ -79,16 +79,9 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
   void _connectStoreSocket(int storeId) {
     _socket?.dispose();
     try {
-      final baseOrigin = ApiService.baseUrl.replaceAll(RegExp(r'/api$'), '');
-      final socket = io.io(
-        baseOrigin,
-        io.OptionBuilder()
-            .setTransports(['websocket', 'polling'])
-            .disableAutoConnect()
-            .build(),
-      );
+      final socket = createAuthenticatedSocket();
       socket.onConnect((_) {
-        socket.emit('join_store', {'storeId': storeId});
+        socket.emit('join_store', socketJoinPayload({'storeId': storeId}));
       });
       socket.on('new_store_order', (data) {
         if (!mounted || data is! Map) return;
@@ -367,13 +360,15 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
 
   Future<void> _loadOrders({bool silent = false}) async {
     if (_activeStore == null) return;
+    final storeId = parseSafeInt(_activeStore!['id']) ?? 0;
+    if (storeId <= 0) return;
     try {
-      final orders = await PartnerApiService.getStoreOrders(_activeStore!['id'] as int);
+      final orders = await PartnerApiService.getStoreOrders(storeId);
       if (!mounted) return;
       setState(() => _orders = orders);
       for (final ord in orders) {
         if (ord['status'] == 'pending_store_acceptance') {
-          final oid = int.tryParse(ord['id'].toString()) ?? 0;
+          final oid = parseSafeInt(ord['id']) ?? 0;
           if (oid > 0 && !_shownAlarmOrderIds.contains(oid)) {
             _triggerAlarmForOrderMap({
               'storeOrderId': oid,
@@ -391,23 +386,11 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
 
   Future<void> _triggerAlarmForOrderMap(Map<String, dynamic> data) async {
     final oid = int.tryParse(data['storeOrderId']?.toString() ?? '') ?? 0;
-    final tid = int.tryParse(data['taskId']?.toString() ?? '') ?? 0;
     if (oid <= 0 || _shownAlarmOrderIds.contains(oid)) return;
     _shownAlarmOrderIds.add(oid);
 
-    final total = double.tryParse(data['itemsTotal']?.toString() ?? '0') ?? 0;
-    final items = StoreOrderAlarmDialog.parseItemsJson(data['itemsJson']);
-    final exp = DateTime.tryParse(data['offerExpiresAt']?.toString() ?? '');
     if (!mounted) return;
-
-    await StoreOrderAlarmDialog.show(
-      context,
-      storeOrderId: oid,
-      taskId: tid,
-      itemsTotal: total,
-      items: items,
-      expiresAt: exp,
-    );
+    await StoreOrderAlarmDialog.showOnceIfUnseen(context, data);
     if (mounted) {
       await _loadAll();
     }

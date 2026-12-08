@@ -4,11 +4,13 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
+import '../../core/services/app_socket_helper.dart';
 import '../../core/services/partner_api_service.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/payment_completed_dialog.dart';
 import '../partner/onboarding/partner_onboarding_helpers.dart';
 
 /// Dedicated Price Breakdown & Razorpay Payment screen for Store, Grocery & Shopping orders.
@@ -165,10 +167,21 @@ class _PartnerStorePriceBreakdownScreenState
       });
       unawaited(context.read<TaskProvider>().fetchMyTasks());
       final taskId = parseSafeInt(res['taskId']);
+      final amountPaid = double.tryParse(
+            (_quote?['totalPaid'] ?? res['escrowHeld'] ?? 0).toString(),
+          ) ??
+          0;
       if (taskId != null && taskId > 0) {
-        await _waitForStoreAcceptanceAndRedirect(taskId);
+        await _waitForStoreAcceptanceAndRedirect(taskId, amountPaid);
       } else {
-        context.go('/my-tasks');
+        await PaymentCompletedDialog.show(
+          context,
+          amount: amountPaid,
+          subtitle:
+              'Your payment for ${widget.store['store_name'] ?? 'Partner Store'} is complete.',
+          primaryLabel: 'Continue to My Tasks',
+        );
+        if (mounted) context.go('/my-tasks');
       }
     } catch (e) {
       if (!mounted) return;
@@ -193,13 +206,17 @@ class _PartnerStorePriceBreakdownScreenState
     );
   }
 
-  Future<void> _waitForStoreAcceptanceAndRedirect(int taskId) async {
+  Future<void> _waitForStoreAcceptanceAndRedirect(
+    int taskId,
+    double amountPaid,
+  ) async {
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (_) => _StoreAcceptanceWaitingDialog(
         taskId: taskId,
         storeName: widget.store['store_name']?.toString() ?? 'Partner Store',
+        amountPaid: amountPaid,
       ),
     );
     if (!mounted) return;
@@ -554,10 +571,12 @@ class _BreakdownRow extends StatelessWidget {
 class _StoreAcceptanceWaitingDialog extends StatefulWidget {
   final int taskId;
   final String storeName;
+  final double amountPaid;
 
   const _StoreAcceptanceWaitingDialog({
     required this.taskId,
     required this.storeName,
+    this.amountPaid = 0,
   });
 
   @override
@@ -571,13 +590,14 @@ class _StoreAcceptanceWaitingDialogState
   Timer? _pollTimer;
   int _secondsLeft = 120;
   Timer? _countdownTimer;
+  bool _navigated = false;
 
   @override
   void initState() {
     super.initState();
     _connectSocket();
     _pollTimer = Timer.periodic(
-      const Duration(seconds: 3),
+      const Duration(seconds: 2),
       (_) => _checkAccepted(),
     );
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -596,18 +616,17 @@ class _StoreAcceptanceWaitingDialogState
     super.dispose();
   }
 
+  void _completeAndClose() {
+    if (_navigated || !mounted) return;
+    _navigated = true;
+    Navigator.of(context).pop();
+  }
+
   void _connectSocket() {
     try {
-      final origin = ApiService.baseUrl.replaceAll(RegExp(r'/api$'), '');
-      final socket = io.io(
-        origin,
-        io.OptionBuilder()
-            .setTransports(['websocket', 'polling'])
-            .disableAutoConnect()
-            .build(),
-      );
+      final socket = createAuthenticatedSocket();
       socket.onConnect((_) {
-        socket.emit('join_task', {'taskId': widget.taskId});
+        socket.emit('join_task', socketJoinPayload({'taskId': widget.taskId}));
       });
       socket.on('store_order_updated', (data) {
         if (!mounted || data is! Map) return;
@@ -616,7 +635,7 @@ class _StoreAcceptanceWaitingDialogState
             st == 'packed' ||
             st == 'delivery_partner_assigned' ||
             st == 'picked_up') {
-          Navigator.of(context).pop();
+          _completeAndClose();
         }
       });
       socket.connect();
@@ -638,52 +657,110 @@ class _StoreAcceptanceWaitingDialogState
           status == 'accepted' ||
           soStatus == 'accepted_packing' ||
           soStatus == 'packed') {
-        Navigator.of(context).pop();
+        _completeAndClose();
       }
     } catch (_) {}
   }
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      title: const Row(
-        children: [
-          SizedBox(
-            width: 22,
-            height: 22,
-            child: CircularProgressIndicator(strokeWidth: 2.5),
-          ),
-          SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              'Order Sent to Store!',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+    final amt = widget.amountPaid;
+    final amtStr =
+        amt > 0 ? '₹${amt.toStringAsFixed(amt % 1 == 0 ? 0 : 2)} ' : '';
+    return Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      backgroundColor: Colors.white,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(22, 24, 22, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                color: const Color(0xFFDCFCE7),
+                shape: BoxShape.circle,
+                border: Border.all(color: const Color(0xFF86EFAC), width: 2),
+              ),
+              child: const Icon(
+                Icons.check_rounded,
+                color: Color(0xFF15803D),
+                size: 36,
+              ),
             ),
-          ),
-        ],
-      ),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Waiting for ${widget.storeName} to accept your order (${_secondsLeft}s)...',
-            style: const TextStyle(fontSize: 13.5, color: Color(0xFF334155)),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'As soon as the store accepts, you will automatically open the live tracking screen.',
-            style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
-          ),
-        ],
-      ),
-      actions: [
-        ElevatedButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Track Order Now'),
+            const SizedBox(height: 14),
+            const Text(
+              'Payment Completed!',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w900,
+                color: Color(0xFF0F172A),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '${amtStr}paid securely. Order sent to ${widget.storeName}.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 13.5,
+                color: Color(0xFF475569),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Row(
+                children: [
+                  const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2.2),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Waiting for store confirmation (${_secondsLeft}s)...',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF334155),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+            SizedBox(
+              width: double.infinity,
+              height: 46,
+              child: ElevatedButton.icon(
+                onPressed: _completeAndClose,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+                label: const Text(
+                  'Continue to Task Progress',
+                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }

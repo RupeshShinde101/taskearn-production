@@ -2173,6 +2173,7 @@ def _dispatch_store_order_to_delivery_partners(task_id: int):
 
 def _notify_store_new_order(store_owner_id: str, store_id: int, store_order_id: int, task_id: int, items: list, items_total: float, expires_at: str):
     s = _srv()
+    PH = s.PH
     payload = {
         'type': 'new_store_order',
         'storeId': str(store_id),
@@ -2183,8 +2184,27 @@ def _notify_store_new_order(store_owner_id: str, store_id: int, store_order_id: 
         'itemsJson': json.dumps(items),
     }
     try:
+        with s.get_db() as (cursor, conn):
+            cursor.execute(
+                f'''
+                INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, data, created_at)
+                VALUES ({PH}, {PH}, 'new_store_order', {PH}, {PH}, 'unread', {PH}, {PH})
+                ''',
+                (
+                    str(store_owner_id),
+                    task_id,
+                    'New Store Order! 🔔',
+                    f'{len(items)} item(s) • ₹{items_total:.0f}. Tap to accept within 120s.',
+                    json.dumps(payload),
+                    _now_iso(),
+                ),
+            )
+            conn.commit()
+    except Exception:
+        pass
+    try:
         s.socketio.emit('new_store_order', payload, room=f'store_{store_id}')
-        s.socketio.emit('new_store_order', {**payload, 'target_user_id': str(store_owner_id)})
+        s.socketio.emit('new_store_order', {**payload, 'target_user_id': str(store_owner_id)}, room=f'user_{store_owner_id}')
     except Exception:
         pass
     s.send_fcm_to_user(

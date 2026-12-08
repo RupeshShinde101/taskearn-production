@@ -10,6 +10,7 @@ import '../../providers/auth_provider.dart';
 import '../../models/wallet.dart';
 import '../../services/storage_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/payment_completed_dialog.dart';
 
 class WalletScreen extends StatefulWidget {
   final String? initialRole;
@@ -95,15 +96,25 @@ class _WalletScreenState extends State<WalletScreen> {
     if (!mounted) return;
     Navigator.of(context, rootNavigator: true).pop(); // dismiss loading dialog
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(ok
-            ? 'Payment successful! Wallet credited.'
-            : (wallet.error ?? 'Payment verification failed.')),
-        backgroundColor: ok ? AppColors.success : AppColors.danger,
-        duration: const Duration(seconds: 4),
-      ),
-    );
+    if (ok) {
+      await PaymentCompletedDialog.show(
+        context,
+        title: 'Payment Completed!',
+        subtitle: 'Your wallet top-up was verified and credited successfully.',
+        primaryLabel: Navigator.canPop(context) ? 'Continue' : 'Done',
+      );
+      if (mounted && Navigator.canPop(context)) {
+        Navigator.of(context).pop(true);
+      }
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(wallet.error ?? 'Payment verification failed.'),
+          backgroundColor: AppColors.danger,
+          duration: const Duration(seconds: 4),
+        ),
+      );
+    }
   }
 
   void _onPaymentError(PaymentFailureResponse response) {

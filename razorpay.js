@@ -2,7 +2,8 @@
 // Razorpay Payment Integration for Workmate4u
 // ========================================
 
-const RAZORPAY_KEY_ID = 'rzp_live_Sah3BHaaEDLUJr'; // Live Key ID - Updated March 17
+// Razorpay Key ID is loaded dynamically from backend (/api/config/public or order response) — never hardcoded.
+let RAZORPAY_KEY_ID = '';
 
 // ========================================
 // LAZY SDK LOADER
@@ -242,14 +243,26 @@ async function addMoneyToWallet(amount, onSuccess, onError) {
             const orderData = await orderResponse.json();
             if (orderData.success) {
                 orderId = orderData.orderId;
-                keyId = orderData.keyId || RAZORPAY_KEY_ID;
+                keyId = orderData.keyId || orderData.key || orderData.razorpay_key_id || RAZORPAY_KEY_ID;
+            }
+            if (!keyId) {
+                try {
+                    let cfgRes;
+                    try { cfgRes = await fetch(`${direct}/config/public`); }
+                    catch (_) { cfgRes = await fetch(`${proxy}/config/public`); }
+                    const cfgData = await cfgRes.json();
+                    keyId = cfgData.razorpayKeyId || cfgData.razorpay_key_id || '';
+                    if (keyId) RAZORPAY_KEY_ID = keyId;
+                } catch (cfgErr) {
+                    console.warn('Could not load public Razorpay key:', cfgErr);
+                }
             }
         } catch (e) {
             console.log('Backend not available, using client-side Razorpay');
         }
         
         // Check if Razorpay key is configured
-        if (keyId === 'YOUR_RAZORPAY_KEY_ID') {
+        if (!keyId || keyId === 'YOUR_RAZORPAY_KEY_ID') {
             // Demo mode - no real key configured
             if (onError) onError({ 
                 message: 'Razorpay not configured. Using demo mode.',

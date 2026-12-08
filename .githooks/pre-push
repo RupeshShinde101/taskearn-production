@@ -1,0 +1,25 @@
+#!/usr/bin/env sh
+# Block pushes / merges to remote branches if any tracked file contains a secret leak.
+
+echo "Running security secret scan before pushing to remote branch..."
+find_python() {
+  for candidate in python python3; do
+    if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c "import sys" >/dev/null 2>&1; then
+      echo "$candidate"
+      return 0
+    fi
+  done
+  if command -v py >/dev/null 2>&1 && py -3 -c "import sys" >/dev/null 2>&1; then
+    echo "py -3"
+    return 0
+  fi
+  return 1
+}
+
+PY_CMD="$(find_python)"
+if [ -z "$PY_CMD" ]; then
+  echo "ERROR: A working Python interpreter is required to run scripts/check_secrets.py." >&2
+  exit 1
+fi
+
+$PY_CMD scripts/check_secrets.py --all

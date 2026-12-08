@@ -9706,7 +9706,7 @@ _SUPPORT_ACTIVE_STATUSES = (
     'open', 'unassigned', 'assigned', 'in_progress', 'awaiting_confirmation', 'escalated'
 )
 _SUPPORT_VALID_STATUSES = (
-    'open', 'unassigned', 'assigned', 'in_progress', 'awaiting_confirmation', 'escalated', 'resolved', 'closed'
+    'open', 'unassigned', 'assigned', 'in_progress', 'awaiting_confirmation', 'escalated', 'resolved', 'closed', 'expired'
 )
 
 
@@ -9731,14 +9731,16 @@ def _ensure_support_tables(cursor):
             status VARCHAR(50) DEFAULT 'open',
             assigned_admin_id VARCHAR(100),
             assigned_to VARCHAR(150),
-            sla_expires_in VARCHAR(64) DEFAULT '2 hrs',
+            sla_expires_in VARCHAR(64) DEFAULT '24 hrs',
+            expires_at TIMESTAMP DEFAULT (CURRENT_TIMESTAMP + INTERVAL '24 hours'),
+            closure_reason VARCHAR(50),
             is_escalated BOOLEAN DEFAULT FALSE,
             is_dev_escalation BOOLEAN DEFAULT FALSE,
             is_vip BOOLEAN DEFAULT FALSE,
             resolution_notes TEXT,
             last_message_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             resolved_at TIMESTAMP,
-            closed_at TIMESTAMP,
+            closed_at VARCHAR(100),
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""",
@@ -9755,12 +9757,104 @@ def _ensure_support_tables(cursor):
         )""",
         "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS app_flavor VARCHAR(32) DEFAULT 'poster'",
         "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS assigned_admin_id VARCHAR(100)",
+        "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP",
+        "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS closure_reason VARCHAR(50)",
         "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS last_message_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP",
         "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMP",
         "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS closed_at TIMESTAMP",
     ):
         cursor.execute(stmt)
     _SUPPORT_TABLES_ENSURED = True
+
+
+def _generate_monthly_chat_ticket_number(cursor):
+    """Generate TKTC-YYMM-NNN (e.g. TKTC-2612-001) resetting serial to 001 each month (IST)."""
+    now_ist = datetime.datetime.now(_IST_TZ)
+    yymm = now_ist.strftime('%y%m')
+    prefix = f"TKTC-{yymm}-"
+    cursor.execute(
+        f"""SELECT ticket_number FROM support_tickets
+            WHERE ticket_number LIKE {PH}
+            ORDER BY id DESC""",
+        (f"{prefix}%",),
+    )
+    rows = cursor.fetchall() or []
+    max_seq = 0
+    for r in rows:
+        d = dict_from_row(r) or {}
+        num_str = str(d.get('ticket_number') or '')
+        if num_str.startswith(prefix):
+            tail = num_str[len(prefix):]
+            if tail.isdigit():
+                max_seq = max(max_seq, int(tail))
+    return f"{prefix}{max_seq + 1:03d}"
+
+
+def _as_utc_dt(val):
+    if not isinstance(val, datetime.datetime):
+        return None
+    if val.tzinfo is None:
+        return val.replace(tzinfo=datetime.timezone.utc)
+    return val.astimezone(datetime.timezone.utc)
+
+
+def _check_and_expire_ticket(cursor, ticket_row):
+    """If an active ticket has passed its 24h window, mark expired, append notice, and return updated row."""
+    if not ticket_row:
+        return ticket_row
+    st = str(ticket_row.get('status') or '').lower()
+    if st in ('resolved', 'closed', 'expired'):
+        return ticket_row
+
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    exp_dt = _as_utc_dt(ticket_row.get('expires_at'))
+    if exp_dt is None:
+        created_dt = _as_utc_dt(ticket_row.get('created_at'))
+        if created_dt is not None:
+            exp_dt = created_dt + datetime.timedelta(hours=24)
+
+    if exp_dt is None or now_utc < exp_dt:
+        return ticket_row
+
+    t_num = ticket_row.get('ticket_number') or f"TKTC-{ticket_row.get('id')}"
+    exp_text = (
+        f"Your 24-hour support session for Ticket #{t_num} has expired. "
+        "Please raise a new ticket if you still need assistance."
+    )
+    cursor.execute(
+        f"""UPDATE support_tickets
+            SET status = 'expired', closure_reason = 'session_expired_24h',
+                closed_at = {PH}, updated_at = CURRENT_TIMESTAMP
+            WHERE id = {PH}
+            RETURNING *""",
+        (now_utc.isoformat(), ticket_row['id']),
+    )
+    updated_row = dict_from_row(cursor.fetchone()) or {**ticket_row, 'status': 'expired'}
+    cursor.execute(
+        f"""INSERT INTO support_messages (ticket_id, ticket_number, sender_id, sender_name, sender_type, message)
+            VALUES ({PH}, {PH}, 'system', 'Workmate4U Support', 'system', {PH})
+            RETURNING id, ticket_id, ticket_number, sender_id, sender_name, sender_type, message, is_solution, created_at""",
+        (ticket_row['id'], t_num, exp_text),
+    )
+    exp_msg = _format_support_message(cursor.fetchone(), t_num)
+    _emit_support_socket('support:new_message', t_num, {'ticket_id': t_num, 'message': exp_msg})
+    _emit_support_socket('support:status_changed', t_num, {
+        'ticket_id': t_num,
+        'status': 'expired',
+        'closure_reason': 'session_expired_24h',
+    })
+    uid = ticket_row.get('user_id')
+    if uid:
+        try:
+            send_fcm_to_user(
+                str(uid),
+                f'Support Session Expired (#{t_num})',
+                'Your 24-hour support session has expired. Raise a new ticket if you need more help.',
+                data={'type': 'support_chat', 'ticket_id': t_num, 'status': 'expired'},
+            )
+        except Exception:
+            pass
+    return updated_row
 
 
 def _to_iso_utc(val):
@@ -9814,8 +9908,10 @@ def _format_support_ticket(row, messages=None):
         'channel': r.get('channel') or 'In-App Live Chat',
         'status': r.get('status') or 'open',
         'assigned_admin_id': r.get('assigned_admin_id'),
-        'assigned_to': r.get('assigned_to') or 'Support Member',
-        'sla_expires_in': r.get('sla_expires_in') or '2 hrs',
+        'assigned_to': r.get('assigned_to'),
+        'sla_expires_in': r.get('sla_expires_in') or '24 hrs',
+        'expires_at': _to_iso_utc(r.get('expires_at')) if r.get('expires_at') else _to_iso_utc((_as_utc_dt(r.get('created_at')) or datetime.datetime.now(datetime.timezone.utc)) + datetime.timedelta(hours=24)),
+        'closure_reason': r.get('closure_reason'),
         'created_at': _to_iso_utc(r.get('created_at')),
         'updated_at': _to_iso_utc(r.get('updated_at')),
         'last_message_at': _to_iso_utc(r.get('last_message_at') or r.get('created_at')),
@@ -9894,15 +9990,20 @@ def backend_support_ticket_create():
     with get_db() as (cursor, conn):
         _ensure_support_tables(cursor)
 
-        # Return existing active (non-resolved/non-closed) ticket for this user
+        # Return existing active (non-resolved/non-closed/non-expired) Chat ticket for this user
         cursor.execute(
             f"""SELECT * FROM support_tickets
-                WHERE user_id = {PH} AND status IN ('open', 'unassigned', 'assigned', 'in_progress', 'awaiting_confirmation', 'escalated')
+                WHERE user_id = {PH} AND channel = 'Chat'
+                  AND status IN ('open', 'unassigned', 'assigned', 'in_progress', 'awaiting_confirmation', 'escalated')
                 ORDER BY COALESCE(last_message_at, created_at) DESC, id DESC
                 LIMIT 1""",
             (req_uid,),
         )
         existing = dict_from_row(cursor.fetchone())
+        if existing:
+            existing = _check_and_expire_ticket(cursor, existing)
+            if existing.get('status') in ('resolved', 'closed', 'expired'):
+                existing = None
         if existing:
             t_num = existing['ticket_number']
             if message and message not in ('Initiated support chat.', 'User opened Help & Support live chat.'):
@@ -9928,23 +10029,17 @@ def backend_support_ticket_create():
                 'ticket': ticket_obj,
             }), 200
 
-        import random
-        temp_num = f"TK-{random.randint(1000, 9999)}-{int(datetime.datetime.now().timestamp()) % 1000}"
+        t_num = _generate_monthly_chat_ticket_number(cursor)
+        expires_at = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=24)
         cursor.execute(
             f"""INSERT INTO support_tickets (
                     ticket_number, channel, user_id, customer_name, customer_email, customer_phone,
-                    app_flavor, subject, category, priority, status, last_message_at
-                ) VALUES ({PH}, 'Chat', {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'Medium', 'open', CURRENT_TIMESTAMP)
+                    app_flavor, subject, category, priority, status, sla_expires_in, expires_at, last_message_at
+                ) VALUES ({PH}, 'Chat', {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'Medium', 'open', '24 hrs', {PH}, CURRENT_TIMESTAMP)
                 RETURNING *""",
-            (temp_num, req_uid, customer_name, customer_email, customer_phone, app_flavor, subject, category),
+            (t_num, req_uid, customer_name, customer_email, customer_phone, app_flavor, subject, category, expires_at),
         )
         created = dict_from_row(cursor.fetchone())
-        t_num = f"TK-{1000 + int(created['id'])}"
-        cursor.execute(
-            f"UPDATE support_tickets SET ticket_number = {PH} WHERE id = {PH}",
-            (t_num, created['id']),
-        )
-        created['ticket_number'] = t_num
 
         cursor.execute(
             f"""INSERT INTO support_messages (ticket_id, ticket_number, sender_id, sender_name, sender_type, message)
@@ -9953,7 +10048,19 @@ def backend_support_ticket_create():
             (created['id'], t_num, req_uid, customer_name, message),
         )
         first_msg = _format_support_message(cursor.fetchone(), t_num)
-        ticket_obj = _format_support_ticket(created, [first_msg])
+
+        ack_text = (
+            f"Thank you for contacting Workmate4U Support. Your query has been submitted under Ticket #{t_num}. "
+            "Our Support Leader is assigning a dedicated support member, and we will reach out to you shortly."
+        )
+        cursor.execute(
+            f"""INSERT INTO support_messages (ticket_id, ticket_number, sender_id, sender_name, sender_type, message)
+                VALUES ({PH}, {PH}, 'system', 'Workmate4U Support', 'system', {PH})
+                RETURNING id, ticket_id, ticket_number, sender_id, sender_name, sender_type, message, is_solution, created_at""",
+            (created['id'], t_num, ack_text),
+        )
+        ack_msg = _format_support_message(cursor.fetchone(), t_num)
+        ticket_obj = _format_support_ticket(created, [first_msg, ack_msg])
 
     _emit_support_socket('support:ticket_created', t_num, {'ticket_id': t_num, 'ticket': ticket_obj})
     _emit_support_socket('support:new_message', t_num, {'ticket_id': t_num, 'message': first_msg})
@@ -9977,13 +10084,16 @@ def backend_support_ticket_messages(ticket_id):
         if not _verify_support_ticket_access(cursor, ticket_row, request.user_id):
             return jsonify({'success': False, 'message': 'Forbidden'}), 403
 
+        ticket_row = _check_and_expire_ticket(cursor, ticket_row)
         t_num = ticket_row['ticket_number']
         msgs = _fetch_support_ticket_messages(cursor, ticket_row['id'], t_num)
         return jsonify({
             'success': True,
             'ticket_id': t_num,
             'status': ticket_row.get('status') or 'open',
-            'assigned_to': ticket_row.get('assigned_to') or 'Support Member',
+            'assigned_to': ticket_row.get('assigned_to'),
+            'expires_at': _to_iso_utc(ticket_row.get('expires_at')) if ticket_row.get('expires_at') else None,
+            'closure_reason': ticket_row.get('closure_reason'),
             'category': ticket_row.get('category') or 'General Support',
             'subject': ticket_row.get('subject') or '',
             'messages': msgs,
@@ -10007,7 +10117,17 @@ def backend_support_ticket_send(ticket_id):
         if not _verify_support_ticket_access(cursor, ticket_row, request.user_id):
             return jsonify({'success': False, 'message': 'Forbidden'}), 403
 
+        ticket_row = _check_and_expire_ticket(cursor, ticket_row)
         t_num = ticket_row['ticket_number']
+        curr_st = str(ticket_row.get('status') or '').lower()
+        if curr_st in ('resolved', 'closed', 'expired'):
+            return jsonify({
+                'success': False,
+                'status': curr_st,
+                'expired': curr_st == 'expired',
+                'error': 'Ticket session has ended. Please raise a new ticket.',
+            }), 400
+
         sender_name = str(data.get('sender_name') or ticket_row.get('customer_name') or 'Customer').strip()
         cursor.execute(
             f"""INSERT INTO support_messages (ticket_id, ticket_number, sender_id, sender_name, sender_type, message)
@@ -10045,7 +10165,7 @@ def backend_support_user_active_ticket(user_id):
 
         cursor.execute(
             f"""SELECT * FROM support_tickets
-                WHERE user_id = {PH} AND status NOT IN ('resolved', 'closed')
+                WHERE user_id = {PH} AND channel = 'Chat' AND status NOT IN ('resolved', 'closed', 'expired')
                 ORDER BY COALESCE(last_message_at, created_at) DESC, id DESC
                 LIMIT 1""",
             (str(user_id),),
@@ -10054,11 +10174,13 @@ def backend_support_user_active_ticket(user_id):
         if not ticket_row:
             return jsonify({'success': True, 'has_active_ticket': False, 'ticket': None}), 200
 
+        ticket_row = _check_and_expire_ticket(cursor, ticket_row)
         t_num = ticket_row['ticket_number']
         msgs = _fetch_support_ticket_messages(cursor, ticket_row['id'], t_num)
+        is_active = str(ticket_row.get('status') or '').lower() not in ('resolved', 'closed', 'expired')
         return jsonify({
             'success': True,
-            'has_active_ticket': True,
+            'has_active_ticket': is_active,
             'ticket': _format_support_ticket(ticket_row, msgs),
         }), 200
 
@@ -10195,25 +10317,92 @@ def admin_support_ticket_status(ticket_id):
 
         t_num = ticket_row['ticket_number']
         resolved_sql = "CURRENT_TIMESTAMP" if new_status == 'resolved' else ("NULL" if new_status in ('open', 'in_progress') else "resolved_at")
-        closed_sql = "CURRENT_TIMESTAMP" if new_status == 'closed' else ("NULL" if new_status in ('open', 'in_progress') else "closed_at")
-        cursor.execute(
-            f"""UPDATE support_tickets
-                SET status = {PH},
-                    assigned_to = COALESCE({PH}, assigned_to),
-                    resolved_at = {resolved_sql},
-                    closed_at = {closed_sql},
-                    updated_at = CURRENT_TIMESTAMP
-                WHERE id = {PH}
-                RETURNING *""",
-            (new_status, assigned_to, ticket_row['id']),
-        )
+        closed_val = datetime.datetime.now(datetime.timezone.utc).isoformat() if new_status in ('closed', 'expired') else None
+        closure_reason = 'solved' if new_status in ('resolved', 'closed') else ('session_expired_24h' if new_status == 'expired' else None)
+        if new_status in ('closed', 'expired'):
+            cursor.execute(
+                f"""UPDATE support_tickets
+                    SET status = {PH},
+                        assigned_to = COALESCE({PH}, assigned_to),
+                        closure_reason = COALESCE({PH}, closure_reason),
+                        resolved_at = {resolved_sql},
+                        closed_at = {PH},
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = {PH}
+                    RETURNING *""",
+                (new_status, assigned_to, closure_reason, closed_val, ticket_row['id']),
+            )
+        elif new_status in ('open', 'in_progress'):
+            cursor.execute(
+                f"""UPDATE support_tickets
+                    SET status = {PH},
+                        assigned_to = COALESCE({PH}, assigned_to),
+                        closure_reason = NULL,
+                        resolved_at = NULL,
+                        closed_at = NULL,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = {PH}
+                    RETURNING *""",
+                (new_status, assigned_to, ticket_row['id']),
+            )
+        else:
+            cursor.execute(
+                f"""UPDATE support_tickets
+                    SET status = {PH},
+                        assigned_to = COALESCE({PH}, assigned_to),
+                        closure_reason = COALESCE({PH}, closure_reason),
+                        resolved_at = {resolved_sql},
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = {PH}
+                    RETURNING *""",
+                (new_status, assigned_to, closure_reason, ticket_row['id']),
+            )
         updated = _format_support_ticket(cursor.fetchone())
 
+        closing_msg = None
+        if new_status in ('resolved', 'closed', 'expired'):
+            msg_text = (
+                f"Your 24-hour support session for Ticket #{t_num} has expired. Please raise a new ticket if you still need assistance."
+                if new_status == 'expired'
+                else f"Your issue for Ticket #{t_num} has been resolved and this support ticket is now closed. If you have any other query, please raise another ticket."
+            )
+            cursor.execute(
+                f"""INSERT INTO support_messages (ticket_id, ticket_number, sender_id, sender_name, sender_type, message, is_solution)
+                    VALUES ({PH}, {PH}, {PH}, 'Workmate4U Support', 'system', {PH}, {PH})
+                    RETURNING id, ticket_id, ticket_number, sender_id, sender_name, sender_type, message, is_solution, created_at""",
+                (ticket_row['id'], t_num, str(request.user_id), msg_text, new_status in ('resolved', 'closed')),
+            )
+            closing_msg = _format_support_message(cursor.fetchone(), t_num)
+        elif new_status == 'in_progress' and (ticket_row.get('status') or '').lower() in ('open', 'unassigned', 'assigned'):
+            agent_label = updated.get('assigned_to') or 'Support Member'
+            msg_text = f"Hello {updated.get('customer_name')}, {agent_label} has accepted Ticket #{t_num} and is ready to help you."
+            cursor.execute(
+                f"""INSERT INTO support_messages (ticket_id, ticket_number, sender_id, sender_name, sender_type, message)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, 'agent', {PH})
+                    RETURNING id, ticket_id, ticket_number, sender_id, sender_name, sender_type, message, is_solution, created_at""",
+                (ticket_row['id'], t_num, str(request.user_id), agent_label, msg_text),
+            )
+            closing_msg = _format_support_message(cursor.fetchone(), t_num)
+
+    if closing_msg:
+        _emit_support_socket('support:new_message', t_num, {'ticket_id': t_num, 'message': closing_msg})
     _emit_support_socket('support:status_changed', t_num, {
         'ticket_id': t_num,
         'status': new_status,
         'assigned_to': updated.get('assigned_to'),
     })
+    uid = ticket_row.get('user_id')
+    if uid and new_status in ('resolved', 'closed', 'expired', 'in_progress'):
+        try:
+            if new_status in ('resolved', 'closed'):
+                f_title, f_body = f'Ticket #{t_num} Resolved & Closed', 'Your query is resolved and this ticket is closed. Raise another ticket if you have any other query.'
+            elif new_status == 'expired':
+                f_title, f_body = f'Session Expired (#{t_num})', 'Your 24-hour support session has expired. Please raise a new ticket.'
+            else:
+                f_title, f_body = f'Support Connected (#{t_num})', f"{updated.get('assigned_to') or 'A support member'} accepted your ticket. You can now chat live."
+            send_fcm_to_user(str(uid), f_title, f_body, data={'type': 'support_chat', 'ticket_id': t_num, 'status': new_status})
+        except Exception:
+            pass
     return jsonify({'success': True, 'ticket': updated}), 200
 
 

@@ -57,6 +57,15 @@ class FakeSupportCursor:
                 self._rows = [row]
             return
 
+        if q_low.startswith('select ticket_number from support_tickets where ticket_number like'):
+            like_pat = str(params[0]).rstrip('%')
+            self._rows = [
+                {'ticket_number': t['ticket_number']}
+                for t in reversed(self.store.tickets)
+                if str(t.get('ticket_number') or '').startswith(like_pat)
+            ]
+            return
+
         if q_low.startswith('insert into support_tickets'):
             tid = self.store.next_ticket_id
             self.store.next_ticket_id += 1
@@ -76,7 +85,9 @@ class FakeSupportCursor:
                 'status': 'open',
                 'assigned_admin_id': None,
                 'assigned_to': None,
-                'sla_expires_in': '2 hrs',
+                'sla_expires_in': '24 hrs',
+                'expires_at': params[8] if len(params) > 8 else (now + datetime.timedelta(hours=24)),
+                'closure_reason': None,
                 'created_at': now,
                 'updated_at': now,
                 'last_message_at': now,
@@ -102,8 +113,20 @@ class FakeSupportCursor:
                 ticket_id, ticket_number, sender_id, sender_name, message = params
                 sender_type = 'customer'
                 is_solution = False
+            elif "'system'" in q_low:
+                if len(params) == 3:
+                    ticket_id, ticket_number, message = params
+                    sender_id, sender_name, is_solution = 'system', 'Workmate4U Support', False
+                else:
+                    ticket_id, ticket_number, sender_id, message, is_solution = params
+                    sender_name = 'Workmate4U Support'
+                sender_type = 'system'
             else:
-                ticket_id, ticket_number, sender_id, sender_name, message, is_solution = params
+                if len(params) == 5:
+                    ticket_id, ticket_number, sender_id, sender_name, message = params
+                    is_solution = False
+                else:
+                    ticket_id, ticket_number, sender_id, sender_name, message, is_solution = params
                 sender_type = 'agent'
             msg = {
                 'id': mid,
@@ -120,22 +143,35 @@ class FakeSupportCursor:
             self._rows = [dict(msg)]
             return
 
+        if q_low.startswith("update support_tickets set status = 'expired'"):
+            tid = int(params[-1])
+            for t in self.store.tickets:
+                if t['id'] == tid:
+                    t['status'] = 'expired'
+                    t['closure_reason'] = 'session_expired_24h'
+                    t['closed_at'] = datetime.datetime.now(datetime.timezone.utc)
+                    self._rows = [dict(t)]
+            return
+
         if q_low.startswith('update support_tickets set status ='):
             new_status = params[0]
             tid = int(params[-1])
             for t in self.store.tickets:
                 if t['id'] == tid:
                     t['status'] = new_status
-                    if len(params) == 4:
+                    if len(params) == 4 and 'assigned_admin_id' in q_low:
                         t['assigned_admin_id'] = t['assigned_admin_id'] or params[1]
                         t['assigned_to'] = t['assigned_to'] or params[2]
-                    elif len(params) == 3 and params[1] is not None:
-                        t['assigned_to'] = params[1]
+                    elif len(params) == 4 and 'closure_reason' in q_low:
+                        if params[1] is not None:
+                            t['assigned_to'] = params[1]
+                        if params[2] is not None:
+                            t['closure_reason'] = params[2]
                     t['updated_at'] = datetime.datetime.now(datetime.timezone.utc)
                     t['last_message_at'] = t['updated_at']
                     if new_status == 'resolved':
                         t['resolved_at'] = t['updated_at']
-                    elif new_status == 'closed':
+                    elif new_status in ('closed', 'expired'):
                         t['closed_at'] = t['updated_at']
                     self._rows = [dict(t)]
             return
@@ -156,7 +192,7 @@ class FakeSupportCursor:
             uid = str(params[0])
             matches = [
                 dict(t) for t in reversed(self.store.tickets)
-                if str(t.get('user_id') or '') == uid and t.get('status') not in ('resolved', 'closed')
+                if str(t.get('user_id') or '') == uid and t.get('status') not in ('resolved', 'closed', 'expired')
             ]
             self._rows = matches[:1]
             return
@@ -248,7 +284,7 @@ class SupportChatIntegrationTests(unittest.TestCase):
         other_headers = {'Authorization': f'Bearer {self.other_token}'}
         admin_headers = {'Authorization': f'Bearer {self.admin_token}'}
 
-        # 1. Customer creates a ticket
+        # 1. Customer creates a ticket -> TKTC-YYMM-001 + automated acknowledgement
         r_create = self.client.post('/api/support/ticket/create', headers=cust_headers, json={
             'user_id': 'u_cust',
             'customer_name': 'Sakshi',
@@ -261,7 +297,10 @@ class SupportChatIntegrationTests(unittest.TestCase):
         d_create = r_create.get_json()
         self.assertTrue(d_create['success'])
         tid = d_create['ticket_id']
-        self.assertEqual(tid, 'TK-1001')
+        expected_yymm = datetime.datetime.now(server._IST_TZ).strftime('%y%m')
+        self.assertEqual(tid, f'TKTC-{expected_yymm}-001')
+        self.assertEqual(len(d_create['ticket']['messages']), 2)
+        self.assertEqual(d_create['ticket']['messages'][1]['sender_type'], 'system')
 
         # Another user cannot read or post to Sakshi's ticket
         self.assertEqual(self.client.get(f'/api/support/ticket/{tid}/messages', headers=other_headers).status_code, 403)
@@ -276,13 +315,13 @@ class SupportChatIntegrationTests(unittest.TestCase):
         self.assertEqual(r_s1.status_code, 200)
         self.assertEqual(r_s2.status_code, 200)
         self.assertNotEqual(r_s1.get_json()['message']['id'], r_s2.get_json()['message']['id'])
-        self.assertEqual(len(r_s2.get_json()['messages']), 3)
+        self.assertEqual(len(r_s2.get_json()['messages']), 4)
 
-        # 3. Active ticket lookup returns ticket + all 3 messages
+        # 3. Active ticket lookup returns ticket + all 4 messages
         r_act = self.client.get('/api/support/user/u_cust/active-ticket', headers=cust_headers)
         self.assertEqual(r_act.status_code, 200)
         self.assertTrue(r_act.get_json()['has_active_ticket'])
-        self.assertEqual(len(r_act.get_json()['ticket']['messages']), 3)
+        self.assertEqual(len(r_act.get_json()['ticket']['messages']), 4)
 
         # 4. Admin lists tickets & replies -> updates status to in_progress, emits Socket.IO + FCM
         r_list = self.client.get('/api/admin/support/tickets?status=open', headers=admin_headers)
@@ -303,7 +342,7 @@ class SupportChatIntegrationTests(unittest.TestCase):
         self.assertIn(f'support_ticket_{tid}', emitted_rooms)
         self.assertIn('support_admin_desk', emitted_rooms)
 
-        # 5. Admin resolves ticket -> active ticket lookup returns false -> next create opens TK-1002
+        # 5. Admin resolves ticket -> active ticket lookup returns false -> next create opens TKTC-YYMM-002
         r_stat = self.client.patch(f'/api/admin/support/tickets/{tid}/status', headers=admin_headers, json={
             'status': 'resolved',
         })
@@ -319,7 +358,17 @@ class SupportChatIntegrationTests(unittest.TestCase):
             'message': 'New question',
         })
         self.assertEqual(r_create2.status_code, 201)
-        self.assertEqual(r_create2.get_json()['ticket_id'], 'TK-1002')
+        tid2 = r_create2.get_json()['ticket_id']
+        self.assertEqual(tid2, f'TKTC-{expected_yymm}-002')
+
+        # 6. Simulate 24h expiry -> polling marks ticket expired and blocks further sends
+        self.store.tickets[-1]['expires_at'] = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=5)
+        r_poll = self.client.get(f'/api/support/ticket/{tid2}/messages', headers=cust_headers)
+        self.assertEqual(r_poll.status_code, 200)
+        self.assertEqual(r_poll.get_json()['status'], 'expired')
+        r_send_exp = self.client.post(f'/api/support/ticket/{tid2}/send', headers=cust_headers, json={'message': 'too late'})
+        self.assertEqual(r_send_exp.status_code, 400)
+        self.assertTrue(r_send_exp.get_json()['expired'])
 
     def test_internal_support_event_and_socket_room_join(self):
         # Missing or wrong X-AI-Token rejected

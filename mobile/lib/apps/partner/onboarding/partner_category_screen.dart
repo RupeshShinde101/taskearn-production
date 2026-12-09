@@ -126,13 +126,11 @@ class _PartnerCategoryScreenState extends State<PartnerCategoryScreen> {
       await PartnerApiService.saveLocalPartnerState(
         category: cat,
         subcategory: sub ?? '',
+        status: 'none',
         step: cat == 'delivery'
             ? 'vehicle'
             : (cat == 'store' ? 'store_details' : 'home_repair_info'),
       );
-      if (mounted) {
-        await context.read<AuthProvider>().refreshUser();
-      }
     } catch (_) {
     } finally {
       if (mounted) setState(() => _saving = false);

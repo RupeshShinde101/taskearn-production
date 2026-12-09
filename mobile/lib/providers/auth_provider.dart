@@ -1143,8 +1143,31 @@ class AuthProvider extends ChangeNotifier {
       return false;
     }
 
+    final connectivityResults = await Connectivity().checkConnectivity();
+    if (!connectivityResults.any((r) => r != ConnectivityResult.none)) {
+      _error =
+          'No internet connection. Please enable mobile data or Wi-Fi and try again.';
+      _loading = false;
+      notifyListeners();
+      return false;
+    }
+
     try {
-      final account = await _googleSignIn.signIn();
+      GoogleSignInAccount? account;
+      try {
+        account = await _googleSignIn.signIn();
+      } on PlatformException catch (e) {
+        if (e.code == 'network_error') {
+          debugPrint('[Google] signIn network_error, clearing cache & retrying once…');
+          try {
+            await _googleSignIn.signOut();
+          } catch (_) {}
+          await Future.delayed(const Duration(milliseconds: 500));
+          account = await _googleSignIn.signIn();
+        } else {
+          rethrow;
+        }
+      }
       if (account == null) {
         _loading = false;
         notifyListeners();
@@ -1271,7 +1294,8 @@ class AuthProvider extends ChangeNotifier {
           (e.message!.contains(': 10') || e.message!.contains('DEVELOPER_ERROR'))) {
         _error = 'Google sign-in is not configured for this app build. Please contact support.';
       } else if (e.code == 'network_error') {
-        _error = 'Network error. Please check your connection and try again.';
+        _error =
+            'Google Sign-In could not reach Google servers. Please check your Wi-Fi / mobile data or device date & time and try again.';
       } else {
         _error = 'Google sign-in failed. Please try again.';
       }

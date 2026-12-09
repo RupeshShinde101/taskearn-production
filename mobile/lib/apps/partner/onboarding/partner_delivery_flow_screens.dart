@@ -1294,12 +1294,13 @@ class _PartnerVehicleDocsScreenState extends State<PartnerVehicleDocsScreen> {
                       ],
 
                       const SizedBox(height: 18),
-                      Container(
-                        decoration: BoxDecoration(
-                          color: OnboardingPalette.card,
+                      Material(
+                        color: OnboardingPalette.card,
+                        shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: OnboardingPalette.border),
+                          side: const BorderSide(color: OnboardingPalette.border),
                         ),
+                        clipBehavior: Clip.antiAlias,
                         child: Column(
                           children: [
                             SwitchListTile.adaptive(

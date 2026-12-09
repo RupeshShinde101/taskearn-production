@@ -322,26 +322,29 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
                         ),
                         child: Column(
                           children: [
-                            SwitchListTile.adaptive(
-                              activeThumbColor: OnboardingPalette.black,
-                              contentPadding: EdgeInsets.zero,
-                              value: _gstEnabled,
-                              onChanged: (v) => setState(() => _gstEnabled = v),
-                              title: const Text(
-                                'GST Registered Business',
-                                style: TextStyle(
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: OnboardingPalette.black,
+                            Material(
+                              type: MaterialType.transparency,
+                              child: SwitchListTile.adaptive(
+                                activeThumbColor: OnboardingPalette.black,
+                                contentPadding: EdgeInsets.zero,
+                                value: _gstEnabled,
+                                onChanged: (v) => setState(() => _gstEnabled = v),
+                                title: const Text(
+                                  'GST Registered Business',
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: OnboardingPalette.black,
+                                  ),
                                 ),
-                              ),
-                              subtitle: Text(
-                                _gstEnabled
-                                    ? 'GST will be added to your store prices.'
-                                    : 'Off — skip GST number.',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: OnboardingPalette.subInk,
+                                subtitle: Text(
+                                  _gstEnabled
+                                      ? 'GST will be added to your store prices.'
+                                      : 'Off — skip GST number.',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: OnboardingPalette.subInk,
+                                  ),
                                 ),
                               ),
                             ),

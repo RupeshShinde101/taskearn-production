@@ -12240,6 +12240,25 @@ def _purge_user_records(cursor, uid: str):
     _safe_exec(f'DELETE FROM partner_stores WHERE owner_partner_id = {PH}', (uid,))
 
     # Verification & onboarding records
+    _safe_exec(
+        f'DELETE FROM onboarding_case_history WHERE case_id IN (SELECT id FROM onboarding_cases WHERE CAST(partner_user_id AS VARCHAR) = {PH})',
+        (uid,),
+    )
+    for _onb_tbl in (
+        'onboarding_verification_reports',
+        'onboarding_appointments',
+        'onboarding_case_assignments',
+        'onboarding_document_verifications',
+        'onboarding_verification_evidence',
+        'onboarding_correction_requests',
+        'onboarding_physical_verifications',
+        'onboarding_notifications',
+    ):
+        _safe_exec(
+            f'DELETE FROM {_onb_tbl} WHERE case_id IN (SELECT id FROM onboarding_cases WHERE CAST(partner_user_id AS VARCHAR) = {PH})',
+            (uid,),
+        )
+    _safe_exec(f'DELETE FROM onboarding_cases WHERE CAST(partner_user_id AS VARCHAR) = {PH}', (uid,))
     _safe_exec(f'DELETE FROM partner_vehicles WHERE partner_id = {PH}', (uid,))
     _safe_exec(f'DELETE FROM vehicle_verification_requests WHERE user_id = {PH}', (uid,))
     _safe_exec(f'DELETE FROM partner_skill_verifications WHERE partner_id = {PH}', (uid,))

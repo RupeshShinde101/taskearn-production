@@ -681,17 +681,20 @@ class _PartnerHomeRepairOnboardingScreenState
                                             color: OnboardingPalette.black),
                                       ],
                                     ),
-                                    CheckboxListTile(
-                                      activeColor: OnboardingPalette.black,
-                                      contentPadding: EdgeInsets.zero,
-                                      value: _photoConfirmed,
-                                      onChanged: (v) => setState(
-                                          () => _photoConfirmed = v == true),
-                                      controlAffinity:
-                                          ListTileControlAffinity.leading,
-                                      title: const Text(
-                                        'I confirm this live photo clearly shows my face.',
-                                        style: TextStyle(fontSize: 12),
+                                    Material(
+                                      type: MaterialType.transparency,
+                                      child: CheckboxListTile(
+                                        activeColor: OnboardingPalette.black,
+                                        contentPadding: EdgeInsets.zero,
+                                        value: _photoConfirmed,
+                                        onChanged: (v) => setState(
+                                            () => _photoConfirmed = v == true),
+                                        controlAffinity:
+                                            ListTileControlAffinity.leading,
+                                        title: const Text(
+                                          'I confirm this live photo clearly shows my face.',
+                                          style: TextStyle(fontSize: 12),
+                                        ),
                                       ),
                                     ),
                                   ],
@@ -742,19 +745,22 @@ class _PartnerHomeRepairOnboardingScreenState
                         ),
                       ),
                       const SizedBox(height: 12),
-                      CheckboxListTile(
-                        activeColor: OnboardingPalette.black,
-                        contentPadding: EdgeInsets.zero,
-                        value: _declarationAccepted,
-                        onChanged: (v) =>
-                            setState(() => _declarationAccepted = v == true),
-                        controlAffinity: ListTileControlAffinity.leading,
-                        title: const Text(
-                          'I confirm all details and documents belong solely to me and consent to Workmate4u Admin verification.',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            height: 1.4,
-                            color: OnboardingPalette.ink,
+                      Material(
+                        type: MaterialType.transparency,
+                        child: CheckboxListTile(
+                          activeColor: OnboardingPalette.black,
+                          contentPadding: EdgeInsets.zero,
+                          value: _declarationAccepted,
+                          onChanged: (v) =>
+                              setState(() => _declarationAccepted = v == true),
+                          controlAffinity: ListTileControlAffinity.leading,
+                          title: const Text(
+                            'I confirm all details and documents belong solely to me and consent to Workmate4u Admin verification.',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              height: 1.4,
+                              color: OnboardingPalette.ink,
+                            ),
                           ),
                         ),
                       ),

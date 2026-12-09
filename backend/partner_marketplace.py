@@ -337,53 +337,63 @@ def cleanup_unapproved_partner_account(user_id):
         if str(u_row.get('partner_onboarding_status') or '').lower() == 'verified':
             return False
 
+        sp_idx = 0
+
+        def _safe_clean(sql, params=()):
+            nonlocal sp_idx
+            sp_idx += 1
+            sp = f'sp_pclean_{sp_idx}'
+            try:
+                cursor.execute(f'SAVEPOINT {sp}')
+                cursor.execute(sql, params)
+                res_row = cursor.fetchone() if cursor.description else None
+                cursor.execute(f'RELEASE SAVEPOINT {sp}')
+                return res_row
+            except Exception:
+                try:
+                    cursor.execute(f'ROLLBACK TO SAVEPOINT {sp}')
+                except Exception:
+                    pass
+                return None
+
         # Clean up store products, store records & onboarding workspace cases for unverified partner
-        try:
-            cursor.execute(
-                f"DELETE FROM store_products WHERE store_id IN (SELECT id FROM partner_stores WHERE CAST(owner_partner_id AS VARCHAR) = {PH} AND is_verified = FALSE)",
-                (uid,),
-            )
-            cursor.execute(
-                f"DELETE FROM partner_stores WHERE CAST(owner_partner_id AS VARCHAR) = {PH} AND is_verified = FALSE",
-                (uid,),
-            )
-        except Exception:
-            pass
+        _safe_clean(
+            f"DELETE FROM store_products WHERE store_id IN (SELECT id FROM partner_stores WHERE CAST(owner_partner_id AS VARCHAR) = {PH} AND is_verified = FALSE)",
+            (uid,),
+        )
+        _safe_clean(
+            f"DELETE FROM partner_stores WHERE CAST(owner_partner_id AS VARCHAR) = {PH} AND is_verified = FALSE",
+            (uid,),
+        )
         for tbl, col in [
             ('onboarding_case_history', None),
-            ('onboarding_reports', None),
+            ('onboarding_verification_reports', None),
             ('onboarding_appointments', None),
+            ('onboarding_case_assignments', None),
+            ('onboarding_document_verifications', None),
+            ('onboarding_verification_evidence', None),
+            ('onboarding_correction_requests', None),
+            ('onboarding_physical_verifications', None),
+            ('onboarding_notifications', None),
             ('onboarding_cases', 'partner_user_id'),
             ('partner_vehicles', 'partner_id'),
             ('vehicle_verification_requests', 'user_id'),
             ('physical_onboarding_requests', 'user_id'),
             ('partner_skill_verifications', 'partner_id'),
         ]:
-            try:
-                if col is None:
-                    cursor.execute(
-                        f"DELETE FROM {tbl} WHERE case_id IN (SELECT id FROM onboarding_cases WHERE CAST(partner_user_id AS VARCHAR) = {PH})",
-                        (uid,),
-                    )
-                else:
-                    cursor.execute(f"DELETE FROM {tbl} WHERE CAST({col} AS VARCHAR) = {PH}", (uid,))
-            except Exception:
-                pass
+            if col is None:
+                _safe_clean(
+                    f"DELETE FROM {tbl} WHERE case_id IN (SELECT id FROM onboarding_cases WHERE CAST(partner_user_id AS VARCHAR) = {PH})",
+                    (uid,),
+                )
+            else:
+                _safe_clean(f"DELETE FROM {tbl} WHERE CAST({col} AS VARCHAR) = {PH}", (uid,))
 
         # Check if user has an independent active Poster profile / posted tasks
-        has_poster = False
-        try:
-            cursor.execute(f"SELECT 1 FROM poster_profiles WHERE CAST(user_id AS VARCHAR) = {PH} LIMIT 1", (uid,))
-            if cursor.fetchone():
-                has_poster = True
-        except Exception:
-            pass
-        try:
-            cursor.execute(f"SELECT 1 FROM tasks WHERE CAST(posted_by AS VARCHAR) = {PH} LIMIT 1", (uid,))
-            if cursor.fetchone():
-                has_poster = True
-        except Exception:
-            pass
+        has_poster = bool(
+            _safe_clean(f"SELECT 1 FROM poster_profiles WHERE CAST(user_id AS VARCHAR) = {PH} LIMIT 1", (uid,))
+            or _safe_clean(f"SELECT 1 FROM tasks WHERE CAST(posted_by AS VARCHAR) = {PH} LIMIT 1", (uid,))
+        )
 
         if has_poster:
             cursor.execute(
@@ -409,28 +419,10 @@ def cleanup_unapproved_partner_account(user_id):
                     WHERE id = {PH}''',
                 (uid,),
             )
-            try:
-                cursor.execute(f"DELETE FROM partner_profiles WHERE CAST(user_id AS VARCHAR) = {PH}", (uid,))
-                cursor.execute(f"DELETE FROM wallets WHERE CAST(user_id AS VARCHAR) = {PH} AND wallet_role IN ('partner', 'store')", (uid,))
-            except Exception:
-                pass
+            _safe_clean(f"DELETE FROM partner_profiles WHERE CAST(user_id AS VARCHAR) = {PH}", (uid,))
+            _safe_clean(f"DELETE FROM wallets WHERE CAST(user_id AS VARCHAR) = {PH} AND wallet_role IN ('partner', 'store')", (uid,))
         else:
-            try:
-                s._purge_user_records(cursor, uid)
-            except Exception:
-                for tbl, col in [
-                    ('partner_profiles', 'user_id'),
-                    ('wallets', 'user_id'),
-                    ('password_resets', 'user_id'),
-                    ('notifications', 'user_id'),
-                    ('push_subscriptions', 'user_id'),
-                    ('referrals', 'referred_id'),
-                ]:
-                    try:
-                        cursor.execute(f"DELETE FROM {tbl} WHERE CAST({col} AS VARCHAR) = {PH}", (uid,))
-                    except Exception:
-                        pass
-                cursor.execute(f"DELETE FROM users WHERE id = {PH}", (uid,))
+            s._purge_user_records(cursor, uid)
             deleted_user = True
         conn.commit()
     return deleted_user

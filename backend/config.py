@@ -52,8 +52,8 @@ class Config:
     else:
         print("🔐 SECRET_KEY loaded from environment")
     
-    # JWT Settings — default 4h; set JWT_EXPIRATION_HOURS env var to override
-    JWT_EXPIRATION_HOURS = int(os.environ.get('JWT_EXPIRATION_HOURS', 4))
+    # JWT Settings — default 30 days (720h) so mobile users stay signed in across app restarts
+    JWT_EXPIRATION_HOURS = max(int(os.environ.get('JWT_EXPIRATION_HOURS', 720) or 720), 720)
     
     # Database URL (required)
     # Format: postgresql://user:password@host:port/database

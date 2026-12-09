@@ -7,12 +7,12 @@ import 'package:provider/provider.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import '../../apps/partner/onboarding/partner_onboarding_helpers.dart';
+import '../../apps/poster/partner_store_order_screen.dart';
 import '../../core/services/partner_api_service.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
 import '../../models/task.dart';
 import '../../models/grocery_item.dart';
-import 'grocery_item_picker_screen.dart';
 import 'package:geolocator/geolocator.dart';
 import '../../services/delivery_acceptance_monitor.dart';
 import '../../services/location_service.dart';
@@ -31,7 +31,6 @@ import '../../utils/task_validation.dart';
 import 'delivery_location_sheet.dart';
 import 'category_location_sheet.dart';
 import 'category_price_breakdown_screen.dart';
-import 'grocery_task_details_screen.dart';
 import 'grocery_shopping_location_screen.dart';
 import 'repair_location_screen.dart';
 
@@ -4134,36 +4133,18 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     if (_isOpeningGroceryPicker || !mounted) return;
     _isOpeningGroceryPicker = true;
     try {
-      final result = await Navigator.of(context).push<List<SelectedGroceryItem>>(
+      await Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => GroceryItemPickerScreen(
-            initialSelected: _selectedGroceryItems,
+          builder: (_) => PartnerStoreOrderScreen(
+            category: Task.normalizeCategoryKey(_selectedCategory) == 'shopping'
+                ? 'shopping'
+                : 'grocery',
+            initialDropAddress: _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
+            initialDropLat: _dropLocation?.latitude ?? _location?.latitude,
+            initialDropLng: _dropLocation?.longitude ?? _location?.longitude,
           ),
         ),
       );
-      if (result != null && mounted) {
-        setState(() {
-          _selectedGroceryItems = result;
-        });
-        _compileDescriptionFromForm();
-        if (_dropLocation != null && _dropAddrCtrl.text.isNotEmpty) {
-          _updateSuggestedStoresForDrop(_dropAddrCtrl.text, _dropLocation);
-        } else {
-          _initGroceryDefaults();
-        }
-        if (result.isNotEmpty) {
-          await Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => GroceryTaskDetailsScreen(
-                initialItems: result,
-                taskTitle: _buildAutoTaskTitle(),
-                initialDropAddress: _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
-                initialDropLocation: _dropLocation ?? _location,
-              ),
-            ),
-          );
-        }
-      }
     } catch (e) {
       debugPrint('[PostTask] _openGroceryItemPicker error: $e');
     } finally {
@@ -5883,7 +5864,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       lat: dropLoc.latitude,
       lng: dropLoc.longitude,
       isShopping: isShoppingCat,
-      radiusKm: 10.0,
+      radiusKm: 5.0,
     ).then((partnerStores) {
       if (!mounted || seq != _storeFetchSeq) return;
       setState(() {
@@ -5891,7 +5872,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         _hasFetchedNearbyStores = true;
         _suggestedGroceryStoresList = partnerStores.where((s) {
           final d = parseSafeDouble(s['distanceKm'] ?? s['straightKm']) ?? 0.0;
-          return d <= 10.0;
+          return d <= 5.0;
         }).toList();
         if (!_userPickedStoreManually && _selectedGroceryStoreName == null && _suggestedGroceryStoresList.isNotEmpty) {
           _selectGroceryStore(_suggestedGroceryStoresList.first, isManual: false);
@@ -6037,6 +6018,20 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     _compileDescriptionFromForm();
     if (_dropLocation != null && _pickupLocation != null) {
       _recalcDistance();
+    }
+    final dropLoc = _dropLocation ?? _location;
+    if (store['isPartnerStore'] == true &&
+        parseSafeInt(store['id']) != null &&
+        dropLoc != null &&
+        isManual) {
+      PartnerStoreOrderScreen.openForStore(
+        context,
+        store: store,
+        dropAddress: _dropAddrCtrl.text.trim(),
+        dropLat: dropLoc.latitude,
+        dropLng: dropLoc.longitude,
+        category: store['category']?.toString(),
+      );
     }
   }
 
@@ -7379,12 +7374,11 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                   onDismiss: () => setState(() => _pickupSuggestions = []),
                 ),
                 if (_pickupLocation != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 3, left: 12),
+                  const Padding(
+                    padding: EdgeInsets.only(top: 3, left: 12),
                     child: Text(
-                      'Pinned: ${_pickupLocation!.latitude.toStringAsFixed(5)}, '
-                      '${_pickupLocation!.longitude.toStringAsFixed(5)}',
-                      style: const TextStyle(color: AppColors.success, fontSize: 11),
+                      'Pickup Location Pinned',
+                      style: TextStyle(color: AppColors.success, fontSize: 11),
                     ),
                   ),
                 const SizedBox(height: 8),
@@ -7522,12 +7516,11 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                   onDismiss: () => setState(() => _dropSuggestions = []),
                 ),
                 if (_dropLocation != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 3, left: 12),
+                  const Padding(
+                    padding: EdgeInsets.only(top: 3, left: 12),
                     child: Text(
-                      'Pinned: ${_dropLocation!.latitude.toStringAsFixed(5)}, '
-                      '${_dropLocation!.longitude.toStringAsFixed(5)}',
-                      style: const TextStyle(
+                      'Drop Location Pinned',
+                      style: TextStyle(
                           color: AppColors.danger, fontSize: 11),
                     ),
                   ),
@@ -7863,7 +7856,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                                             child: Text(
                                               _locationLabel != null
                                                   ? 'Pinned: $_locationLabel'
-                                                  : 'Pinned GPS Location (${_location!.latitude.toStringAsFixed(4)}, ${_location!.longitude.toStringAsFixed(4)})',
+                                                  : 'Pinned GPS Location',
                                               style: const TextStyle(
                                                 fontSize: 11.5,
                                                 fontWeight: FontWeight.w600,

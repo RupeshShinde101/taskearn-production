@@ -1,20 +1,53 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:go_router/go_router.dart';
-import 'package:provider/provider.dart';
-import 'package:razorpay_flutter/razorpay_flutter.dart';
+import 'package:socket_io_client/socket_io_client.dart' as io;
+import '../../core/services/app_socket_helper.dart';
 import '../../core/services/partner_api_service.dart';
-import '../../providers/auth_provider.dart';
 import '../../theme/app_theme.dart';
 import '../partner/onboarding/partner_onboarding_helpers.dart';
+import 'partner_store_cart_screen.dart';
 
-/// Poster flow for ordering from verified Partner Stores strictly within 5 km:
-/// 1. Enter delivery address & detect GPS
-/// 2. Browse Partner-only stores within 5 km (sorted by reliability rank)
-/// 3. Pick items from store catalog -> Server Quote -> Prepaid Razorpay / Wallet Checkout
+/// Poster flow for browsing verified Partner Stores within 5 km and ordering
+/// directly from their live store catalog (synced in real time with Store Owner edits).
 class PartnerStoreOrderScreen extends StatefulWidget {
   final String category;
-  const PartnerStoreOrderScreen({super.key, this.category = 'grocery'});
+  final Map<String, dynamic>? initialStore;
+  final String? initialDropAddress;
+  final double? initialDropLat;
+  final double? initialDropLng;
+
+  const PartnerStoreOrderScreen({
+    super.key,
+    this.category = 'grocery',
+    this.initialStore,
+    this.initialDropAddress,
+    this.initialDropLat,
+    this.initialDropLng,
+  });
+
+  /// Open live catalog directly for a selected verified Partner Store.
+  static Future<void> openForStore(
+    BuildContext context, {
+    required Map<String, dynamic> store,
+    String? dropAddress,
+    double? dropLat,
+    double? dropLng,
+    String? category,
+  }) {
+    return Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PartnerStoreOrderScreen(
+          category: category ?? store['category']?.toString() ?? 'grocery',
+          initialStore: store,
+          initialDropAddress: dropAddress,
+          initialDropLat: dropLat,
+          initialDropLng: dropLng,
+        ),
+      ),
+    );
+  }
 
   @override
   State<PartnerStoreOrderScreen> createState() =>
@@ -22,9 +55,7 @@ class PartnerStoreOrderScreen extends StatefulWidget {
 }
 
 class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
-  final _addressCtrl = TextEditingController();
-  late final Razorpay _razorpay;
-
+  String _resolvedDropAddress = '';
   double? _dropLat;
   double? _dropLng;
   bool _loadingStores = false;
@@ -36,24 +67,121 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
   String _catalogSearch = '';
   String _selectedCatalogCategory = 'All';
   final Map<int, int> _cartQty = {};
-  Map<String, dynamic>? _quote;
-  bool _quoting = false;
-  bool _checkingOut = false;
+  io.Socket? _catalogSocket;
+  Timer? _catalogPollTimer;
 
   @override
   void initState() {
     super.initState();
-    _razorpay = Razorpay();
-    _razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, _onRazorpaySuccess);
-    _razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _onRazorpayError);
-    _detectGpsAndLoadStores();
+
+    if (widget.initialDropAddress != null &&
+        widget.initialDropAddress!.trim().isNotEmpty) {
+      _resolvedDropAddress = widget.initialDropAddress!.trim();
+    }
+    _dropLat = widget.initialDropLat;
+    _dropLng = widget.initialDropLng;
+
+    if (widget.initialStore != null) {
+      _selectStore(widget.initialStore!);
+      if (_dropLat == null || _dropLng == null) {
+        _detectGpsSilently();
+      }
+    } else {
+      _detectGpsAndLoadStores();
+    }
+
+    _catalogPollTimer = Timer.periodic(const Duration(seconds: 6), (_) {
+      if (mounted && _selectedStore != null) {
+        _refreshCatalogSilently();
+      }
+    });
   }
 
   @override
   void dispose() {
-    _razorpay.clear();
-    _addressCtrl.dispose();
+    _catalogPollTimer?.cancel();
+    _catalogSocket?.dispose();
     super.dispose();
+  }
+
+  Future<void> _reverseGeocodeSilently(double lat, double lng) async {
+    if (_resolvedDropAddress.isNotEmpty) return;
+    try {
+      final places = await placemarkFromCoordinates(lat, lng)
+          .timeout(const Duration(seconds: 4));
+      if (places.isNotEmpty && _resolvedDropAddress.isEmpty) {
+        final p = places.first;
+        final parts = [p.name, p.subLocality, p.locality]
+            .where((s) => s != null && s.trim().isNotEmpty)
+            .map((s) => s!.trim())
+            .toList();
+        if (parts.isNotEmpty) {
+          _resolvedDropAddress = parts.join(', ');
+          return;
+        }
+      }
+    } catch (_) {}
+    if (_resolvedDropAddress.isEmpty) {
+      _resolvedDropAddress = 'Selected Delivery Location';
+    }
+  }
+
+  Future<void> _detectGpsSilently() async {
+    try {
+      final pos = await Geolocator.getCurrentPosition();
+      _dropLat ??= pos.latitude;
+      _dropLng ??= pos.longitude;
+    } catch (_) {
+      _dropLat ??= 18.5204;
+      _dropLng ??= 73.8567;
+    }
+    if (_dropLat != null && _dropLng != null) {
+      await _reverseGeocodeSilently(_dropLat!, _dropLng!);
+    }
+  }
+
+  void _connectStoreCatalogSocket(int storeId) {
+    _catalogSocket?.dispose();
+    try {
+      final socket = createAuthenticatedSocket();
+      socket.onConnect((_) {
+        socket.emit('join_store', socketJoinPayload({'storeId': storeId}));
+      });
+      socket.on('store_catalog_updated', (data) {
+        if (!mounted || _selectedStore == null) return;
+        _refreshCatalogSilently();
+      });
+      socket.connect();
+      _catalogSocket = socket;
+    } catch (_) {}
+  }
+
+  Future<void> _refreshCatalogSilently() async {
+    final st = _selectedStore;
+    if (st == null) return;
+    final storeId = parseSafeInt(st['id']) ?? 0;
+    if (storeId <= 0) return;
+    try {
+      final res = await PartnerApiService.getPosterStoreCatalog(storeId);
+      if (!mounted || _selectedStore == null) return;
+      final products = ((res['products'] as List?) ?? const [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+      final updatedStore = res['store'] is Map
+          ? Map<String, dynamic>.from(res['store'] as Map)
+          : st;
+      // Remove out-of-stock items from active cart if owner disabled stock
+      for (final p in products) {
+        if (p['in_stock'] == false) {
+          final pid = parseSafeInt(p['id']);
+          if (pid != null) _cartQty.remove(pid);
+        }
+      }
+      setState(() {
+        _selectedStore = {...st, ...updatedStore};
+        _catalog = products;
+      });
+    } catch (_) {}
   }
 
   Future<void> _detectGpsAndLoadStores() async {
@@ -62,33 +190,31 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
       final pos = await Geolocator.getCurrentPosition();
       _dropLat = pos.latitude;
       _dropLng = pos.longitude;
-      if (_addressCtrl.text.trim().isEmpty) {
-        _addressCtrl.text =
-            'Current GPS (${pos.latitude.toStringAsFixed(4)}, ${pos.longitude.toStringAsFixed(4)})';
-      }
-      await _fetchNearbyStores();
     } catch (_) {
       _dropLat = 18.5204;
       _dropLng = 73.8567;
-      if (_addressCtrl.text.trim().isEmpty) {
-        _addressCtrl.text = 'Delivery Location (18.5204, 73.8567)';
-      }
-      await _fetchNearbyStores();
     }
+    unawaited(_reverseGeocodeSilently(_dropLat!, _dropLng!));
+    await _fetchNearbyStores();
   }
 
   Future<void> _fetchNearbyStores() async {
     if (_dropLat == null || _dropLng == null) return;
     setState(() => _loadingStores = true);
     try {
-      final stores = await PartnerApiService.getNearbyPartnerStores(
+      final raw = await PartnerApiService.getNearbyPartnerStores(
         lat: _dropLat!,
         lng: _dropLng!,
         category: widget.category,
+        radiusKm: 5.0,
       );
+      final strict5Km = raw.where((s) {
+        final d = parseSafeDouble(s['distanceKm']) ?? 0.0;
+        return d <= 5.0;
+      }).toList();
       if (!mounted) return;
       setState(() {
-        _stores = stores;
+        _stores = strict5Km;
         _loadingStores = false;
       });
     } catch (e) {
@@ -106,14 +232,18 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
       _selectedStore = store;
       _loadingCatalog = true;
       _cartQty.clear();
-      _quote = null;
       _catalogSearch = '';
       _selectedCatalogCategory = 'All';
     });
+    _connectStoreCatalogSocket(storeId);
     try {
       final res = await PartnerApiService.getPosterStoreCatalog(storeId);
       if (!mounted) return;
+      final updatedStore = res['store'] is Map
+          ? Map<String, dynamic>.from(res['store'] as Map)
+          : store;
       setState(() {
+        _selectedStore = {...store, ...updatedStore};
         _catalog = ((res['products'] as List?) ?? const [])
             .map((e) => Map<String, dynamic>.from(e as Map))
             .toList();
@@ -132,194 +262,91 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
         _cartQty[pid] = nextQty;
       }
     });
-    _refreshQuote();
   }
 
-  List<Map<String, dynamic>> get _cartPayload => _cartQty.entries
-      .where((e) => e.value > 0)
-      .map((e) => {'productId': e.key, 'quantity': e.value})
-      .toList();
+  int get _cartTotalUnits => _cartQty.values.fold<int>(0, (s, q) => s + q);
 
-  Future<void> _refreshQuote() async {
-    if (_selectedStore == null || _cartPayload.isEmpty) {
-      setState(() => _quote = null);
-      return;
+  double get _cartSubtotal {
+    final priceMap = <int, double>{};
+    for (final p in _catalog) {
+      final pid = parseSafeInt(p['id']);
+      if (pid != null) {
+        priceMap[pid] = double.tryParse(p['price']?.toString() ?? '0') ?? 0.0;
+      }
     }
-    setState(() => _quoting = true);
-    try {
-      final res = await PartnerApiService.quoteStoreOrder(
-        storeId: parseSafeInt(_selectedStore!['id']) ?? 0,
-        items: _cartPayload,
-        dropLat: _dropLat!,
-        dropLng: _dropLng!,
-      );
-      if (!mounted) return;
-      setState(() {
-        _quote = Map<String, dynamic>.from(res['quote'] as Map);
-        _quoting = false;
-      });
-    } catch (e) {
-      if (mounted) setState(() => _quoting = false);
+    var sum = 0.0;
+    for (final e in _cartQty.entries) {
+      if (e.value > 0) {
+        sum += (priceMap[e.key] ?? 0.0) * e.value;
+      }
     }
+    return sum;
   }
 
-  Future<void> _payWithWallet() async {
-    if (_selectedStore == null || _quote == null || _checkingOut) return;
-    setState(() => _checkingOut = true);
-    try {
-      final res = await PartnerApiService.checkoutStoreOrder(
-        storeId: parseSafeInt(_selectedStore!['id']) ?? 0,
-        items: _cartPayload,
-        dropLat: _dropLat!,
-        dropLng: _dropLng!,
-        dropAddress: _addressCtrl.text.trim(),
-        paymentMethod: 'wallet',
-      );
-      if (!mounted) return;
-      setState(() => _checkingOut = false);
-      _showOrderPlacedDialog(res['taskId']);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _checkingOut = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
-      );
+  Future<void> _openCartScreen() async {
+    if (_selectedStore == null || _cartTotalUnits <= 0) return;
+    if (_dropLat == null || _dropLng == null) {
+      await _detectGpsSilently();
     }
-  }
-
-  Future<void> _payWithRazorpay() async {
-    if (_selectedStore == null || _quote == null || _checkingOut) return;
-    setState(() => _checkingOut = true);
-    try {
-      final orderRes = await PartnerApiService.createStoreRazorpayOrder(
-        storeId: parseSafeInt(_selectedStore!['id']) ?? 0,
-        items: _cartPayload,
-        dropLat: _dropLat!,
-        dropLng: _dropLng!,
-      );
-      if (!mounted) return;
-      final user = context.read<AuthProvider>().user;
-      _razorpay.open({
-        'key': orderRes['razorpayKeyId'],
-        'amount': orderRes['amountPaise'],
-        'order_id': orderRes['razorpayOrderId'],
-        'name': 'Workmate4u',
-        'description': 'Prepaid Partner Store Order',
-        'prefill': {
-          'email': user?.email ?? '',
-          'contact': user?.phone ?? '',
-        },
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _checkingOut = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
-      );
+    if (_resolvedDropAddress.isEmpty && _dropLat != null && _dropLng != null) {
+      await _reverseGeocodeSilently(_dropLat!, _dropLng!);
     }
-  }
-
-  Future<void> _onRazorpaySuccess(PaymentSuccessResponse resp) async {
-    try {
-      final res = await PartnerApiService.checkoutStoreOrder(
-        storeId: parseSafeInt(_selectedStore!['id']) ?? 0,
-        items: _cartPayload,
-        dropLat: _dropLat!,
-        dropLng: _dropLng!,
-        dropAddress: _addressCtrl.text.trim(),
-        paymentMethod: 'razorpay',
-        razorpayOrderId: resp.orderId,
-        razorpayPaymentId: resp.paymentId,
-        razorpaySignature: resp.signature,
-      );
-      if (!mounted) return;
-      setState(() => _checkingOut = false);
-      _showOrderPlacedDialog(res['taskId']);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _checkingOut = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
-      );
-    }
-  }
-
-  void _onRazorpayError(PaymentFailureResponse resp) {
-    if (!mounted) return;
-    setState(() => _checkingOut = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(resp.message ?? 'Payment cancelled'),
-        backgroundColor: AppColors.danger,
-      ),
-    );
-  }
-
-  void _showOrderPlacedDialog(dynamic taskId) {
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Prepaid Order Sent to Store!'),
-        content: const Text(
-          'Your payment is safely held in Workmate4u escrow. The Partner Store has 120 seconds to accept & start packing before a Bike Delivery Partner picks it up.',
+    if (!mounted || _dropLat == null || _dropLng == null) return;
+    final addr = _resolvedDropAddress.isNotEmpty
+        ? _resolvedDropAddress
+        : 'Selected Delivery Location';
+    final updated = await Navigator.of(context).push<Map<int, int>>(
+      MaterialPageRoute(
+        builder: (_) => PartnerStoreCartScreen(
+          store: _selectedStore!,
+          catalog: _catalog,
+          initialCartQty: _cartQty,
+          dropAddress: addr,
+          dropLat: _dropLat!,
+          dropLng: _dropLng!,
         ),
-        actions: [
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              if (taskId != null) {
-                context.go('/poster-task-in-progress/$taskId');
-              } else {
-                context.go('/my-tasks');
-              }
-            },
-            child: const Text('Track Order'),
-          ),
-        ],
       ),
     );
+    if (!mounted || updated == null) return;
+    setState(() {
+      _cartQty
+        ..clear()
+        ..addAll(updated);
+    });
   }
 
   @override
   Widget build(BuildContext context) {
+    final openedDirectly = widget.initialStore != null;
     return Scaffold(
       appBar: AppBar(
         title: Text(
           _selectedStore == null
-              ? 'Partner Stores (Within 5 km)'
+              ? 'Partner Stores'
               : _selectedStore!['store_name'].toString(),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
-        leading: _selectedStore != null
+        leading: _selectedStore != null && !openedDirectly
             ? IconButton(
                 icon: const Icon(Icons.arrow_back),
-                onPressed: () => setState(() {
-                  _selectedStore = null;
-                  _quote = null;
-                  _cartQty.clear();
-                }),
+                onPressed: () {
+                  _catalogSocket?.dispose();
+                  _catalogSocket = null;
+                  setState(() {
+                    _selectedStore = null;
+                    _cartQty.clear();
+                  });
+                },
               )
             : null,
       ),
       body: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: TextField(
-              controller: _addressCtrl,
-              decoration: InputDecoration(
-                labelText: 'Delivery Address (Strictly 5 km Partner Stores)',
-                suffixIcon: IconButton(
-                  icon: const Icon(Icons.my_location),
-                  onPressed: _detectGpsAndLoadStores,
-                ),
-              ),
-            ),
-          ),
           Expanded(
             child: _selectedStore == null ? _buildStoreList() : _buildCatalog(),
           ),
-          if (_selectedStore != null && _quote != null) _buildCheckoutBar(),
+          if (_selectedStore != null && _cartTotalUnits > 0) _buildCheckoutBar(),
         ],
       ),
     );
@@ -535,20 +562,22 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                     style: TextStyle(color: Color(0xFF64748B)),
                   ),
                 )
-              : GridView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 2,
-                    mainAxisSpacing: 10,
-                    crossAxisSpacing: 10,
-                    childAspectRatio: 0.76,
-                  ),
-                  itemCount: filtered.length,
-                  itemBuilder: (_, i) {
-                    final p = filtered[i];
-                    final pid = int.tryParse(p['id'].toString()) ?? i;
-                    final qty = _cartQty[pid] ?? 0;
-                    final inStock = p['in_stock'] != false;
+              : RefreshIndicator(
+                  onRefresh: _refreshCatalogSilently,
+                  child: GridView.builder(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      mainAxisSpacing: 10,
+                      crossAxisSpacing: 10,
+                      childAspectRatio: 0.65,
+                    ),
+                    itemCount: filtered.length,
+                    itemBuilder: (_, i) {
+                      final p = filtered[i];
+                      final pid = parseSafeInt(p['id']) ?? i;
+                      final qty = _cartQty[pid] ?? 0;
+                      final inStock = p['in_stock'] != false;
                     return Container(
                       padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
@@ -568,7 +597,7 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                             child: StoreProductThumbnail(
                               storeCategory: storeCategory,
                               item: p,
-                              size: 74,
+                              size: 64,
                               borderRadius: 12,
                             ),
                           ),
@@ -597,16 +626,20 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                           ),
                           const Spacer(),
                           Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text(
-                                '₹${p['price']}',
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w900,
-                                  color: Color(0xFF0F172A),
+                              Expanded(
+                                child: Text(
+                                  '₹${p['price']}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w900,
+                                    color: Color(0xFF0F172A),
+                                  ),
                                 ),
                               ),
+                              const SizedBox(width: 4),
                               if (!inStock)
                                 const Text(
                                   'Out',
@@ -652,27 +685,31 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                                         onTap: () => _setQty(pid, qty - 1),
                                         child: const Padding(
                                           padding: EdgeInsets.symmetric(
-                                              horizontal: 6, vertical: 4),
+                                              horizontal: 5, vertical: 4),
                                           child: Icon(Icons.remove,
-                                              size: 14,
+                                              size: 13,
                                               color: AppColors.primary),
                                         ),
                                       ),
-                                      Text(
-                                        '$qty',
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w800,
-                                          color: AppColors.primary,
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 2),
+                                        child: Text(
+                                          '$qty',
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w800,
+                                            color: AppColors.primary,
+                                          ),
                                         ),
                                       ),
                                       InkWell(
                                         onTap: () => _setQty(pid, qty + 1),
                                         child: const Padding(
                                           padding: EdgeInsets.symmetric(
-                                              horizontal: 6, vertical: 4),
+                                              horizontal: 5, vertical: 4),
                                           child: Icon(Icons.add,
-                                              size: 14,
+                                              size: 13,
                                               color: AppColors.primary),
                                         ),
                                       ),
@@ -686,69 +723,62 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                     );
                   },
                 ),
+              ),
         ),
       ],
     );
   }
 
   Widget _buildCheckoutBar() {
-    final q = _quote!;
+    final units = _cartTotalUnits;
+    final sub = _cartSubtotal;
+    final subStr = sub % 1 == 0 ? sub.toInt().toString() : sub.toStringAsFixed(2);
     return SafeArea(
       child: Container(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
         decoration: const BoxDecoration(
           color: Colors.white,
           boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 10)],
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: Row(
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Items: ₹${q['itemsAmount']} • Delivery: ₹${q['deliveryFee']} • Fee: ₹${q['posterPlatformFee']}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '$units ${units == 1 ? 'item' : 'items'} in Cart',
                     style: const TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.w600),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF64748B),
+                    ),
                   ),
-                ),
-                if (_quoting)
-                  const Padding(
-                    padding: EdgeInsets.only(left: 8),
-                    child: SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2)),
+                  Text(
+                    '₹$subStr',
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF0F172A),
+                    ),
                   ),
-              ],
+                ],
+              ),
             ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: _checkingOut ? null : _payWithWallet,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text('Wallet (₹${q['totalPaid']})', maxLines: 1),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 2,
-                  child: ElevatedButton(
-                    onPressed: _checkingOut ? null : _payWithRazorpay,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text('Pay ₹${q['totalPaid']} (Razorpay)',
-                          maxLines: 1),
-                    ),
-                  ),
-                ),
-              ],
+            const SizedBox(width: 12),
+            ElevatedButton.icon(
+              onPressed: _openCartScreen,
+              icon: const Icon(Icons.shopping_cart_checkout_rounded, size: 19),
+              label: const Text(
+                'View Cart',
+                style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
+              ),
+              style: ElevatedButton.styleFrom(
+                minimumSize: const Size(0, 46),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              ),
             ),
           ],
         ),

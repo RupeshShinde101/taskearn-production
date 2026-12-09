@@ -64,6 +64,16 @@ Future<void> _bgMessageHandler(RemoteMessage message) async {
   final type = data['type']?.toString() ?? '';
   if (type.isEmpty) return;
 
+  // Strictly suppress pushes when logged out on this device.
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString('auth_token') ?? '';
+    if (token.isEmpty) {
+      debugPrint('[FCM bg] Suppressed ($type) because user is logged out');
+      return;
+    }
+  } catch (_) {}
+
   final String? bgTaskId = data['task_id']?.toString() ?? data['taskId']?.toString();
   if (_shouldSuppressBgDuplicate(type, bgTaskId)) {
     return;
@@ -107,6 +117,11 @@ Future<void> _bgMessageHandler(RemoteMessage message) async {
     await androidPlugin.createNotificationChannel(const AndroidNotificationChannel(
       'workmate4u_payment', 'Payments',
       description: 'Payment alerts and confirmations',
+      importance: Importance.max,
+    ));
+    await androidPlugin.createNotificationChannel(const AndroidNotificationChannel(
+      'workmate4u_store_alarm', 'Store Order Alerts',
+      description: 'Urgent incoming store order popups',
       importance: Importance.max,
     ));
     await androidPlugin.createNotificationChannel(const AndroidNotificationChannel(
@@ -222,6 +237,27 @@ Future<void> _bgMessageHandler(RemoteMessage message) async {
       body = data['body'] ?? 'Waiting for the poster to confirm and pay.';
       channelId = 'workmate4u_main';
       importance = Importance.high;
+      break;
+
+    case 'new_store_order':
+      title = data['title'] ?? 'New Store Order! 🔔';
+      body = data['body'] ?? 'New prepaid store order waiting. Accept within 120s.';
+      channelId = 'workmate4u_store_alarm';
+      channelName = 'Store Order Alerts';
+      channelDesc = 'Urgent incoming store order popups';
+      importance = Importance.max;
+      break;
+
+    case 'store_order_accepted':
+    case 'store_order_packed':
+    case 'delivery_reached_store':
+    case 'store_otp_verified':
+    case 'order_picked_up':
+    case 'order_picked_up_partner':
+      title = data['title'] ?? 'Store Order Update 📦';
+      body = data['body'] ?? 'Your store delivery order status has updated.';
+      channelId = 'workmate4u_main';
+      importance = Importance.max;
       break;
 
     // ── Payment released to helper ─────────────────────────────────────────
@@ -560,6 +596,11 @@ class NotificationService {
   static final StreamController<Map<String, dynamic>> onVerificationUpdated =
       StreamController.broadcast();
 
+  /// Emits incoming `new_store_order` payloads so Store Partners see the
+  /// 120-second alarm popup immediately from any screen in the Partner app.
+  static final StreamController<Map<String, dynamic>> onNewStoreOrder =
+      StreamController.broadcast();
+
   static const Set<String> _vehicleVerificationTypes = {
     'vehicle_verification_approved',
     'vehicle_verification_rejected',
@@ -576,6 +617,10 @@ class NotificationService {
     'kyc_rejected',
     'kyc_result',
     'store_verification',
+    'partner_onboarding_approved',
+    'partner_onboarding_rejected',
+    'skill_verification',
+    'onboarding_status',
   };
 
   static bool isVerificationNotification(String type) =>
@@ -585,10 +630,14 @@ class NotificationService {
 
   /// Resolves the GoRouter destination path for verification notifications,
   /// returning null if [type] is not a verification notification.
-  static String? resolveVerificationRoute(String type) {
+  static String? resolveVerificationRoute(String type, {String? status}) {
     if (!isVerificationNotification(type)) return null;
+    final st = (status ?? '').trim().toLowerCase();
+    final isApproved = st == 'verified' ||
+        st == 'approved' ||
+        type.contains('approved');
     if (AppConfig.isPartnerApp) {
-      return '/partner-verification-pending';
+      return isApproved ? '/home' : '/partner-verification-pending';
     }
     if (_vehicleVerificationTypes.contains(type)) {
       return '/vehicle-verification';
@@ -707,6 +756,11 @@ class NotificationService {
     // ── Foreground messages ────────────────────────────────────────────────
     FirebaseMessaging.onMessage.listen((message) {
       debugPrint('[FCM] Foreground message: type=${message.data['type']} hasNotif=${message.notification != null}');
+      final token = StorageService.getToken() ?? '';
+      if (token.isEmpty) {
+        debugPrint('[FCM fg] Suppressed push because user is logged out');
+        return;
+      }
       final notification = message.notification;
       final type = message.data['type']?.toString() ?? '';
 
@@ -824,8 +878,40 @@ class NotificationService {
               msgBody ??= 'Your payment was processed successfully.';
               break;
             case 'payment_released':
-              msgTitle ??= 'Payment Released! 🎉';
-              msgBody ??= 'Payment released. Mark the task as completed.';
+              msgTitle ??= 'Payment Received! 💸';
+              msgBody ??= 'Your payout has been credited to your wallet.';
+              break;
+            case 'payment_received':
+              msgTitle ??= 'Payment Received! 💰';
+              msgBody ??= 'Store payout credited to your Workmate4u wallet.';
+              break;
+            case 'new_store_order':
+              msgTitle ??= 'New Store Order! 🔔';
+              msgBody ??= 'New prepaid store order waiting. Accept within 120s.';
+              break;
+            case 'store_order_accepted':
+              msgTitle ??= 'Store Accepted Order! 🛍️';
+              msgBody ??= 'Store is packing your order. Delivery partner will be assigned shortly.';
+              break;
+            case 'store_order_packed':
+              msgTitle ??= 'Order Packed! 📦';
+              msgBody ??= 'Your order is packed and ready for pickup.';
+              break;
+            case 'delivery_reached_store':
+              msgTitle ??= 'Delivery Partner Reached Store! 🛵';
+              msgBody ??= 'Delivery partner arrived at the store.';
+              break;
+            case 'store_otp_verified':
+              msgTitle ??= 'Pickup OTP Verified! ✅';
+              msgBody ??= 'Delivery partner verified OTP. Tap Handover to release store payout.';
+              break;
+            case 'order_picked_up':
+              msgTitle ??= 'Order Picked Up! 🛵';
+              msgBody ??= 'Delivery partner picked your order and is heading to your location.';
+              break;
+            case 'order_picked_up_partner':
+              msgTitle ??= 'Handover Confirmed! 📦';
+              msgBody ??= 'Order handed over to you. Proceed to delivery location.';
               break;
             case 'task_completed':
               msgTitle ??= 'Task Completed! 💰 Pay Now';
@@ -1024,6 +1110,13 @@ class NotificationService {
           'type': type,
           if (notification?.title != null) 'title': notification!.title,
           if (notification?.body != null) 'body': notification!.body,
+        });
+      }
+
+      if (type == 'new_store_order') {
+        onNewStoreOrder.add({
+          ...message.data,
+          'type': type,
         });
       }
 

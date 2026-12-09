@@ -7,6 +7,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
 
 import '../../apps/partner/onboarding/partner_onboarding_helpers.dart';
+import '../../apps/poster/partner_store_order_screen.dart';
 import '../../core/services/partner_api_service.dart';
 import '../../models/task.dart';
 import '../../models/grocery_item.dart';
@@ -20,7 +21,6 @@ import '../../widgets/task_posted_success_dialog.dart';
 import '../../widgets/map_location_picker.dart';
 import '../../widgets/profile_mode_switch_dialog.dart';
 import '../../widgets/location_suggestions_dropdown.dart';
-import 'grocery_item_picker_screen.dart';
 
 class GroceryTaskDetailsScreen extends StatefulWidget {
   final List<SelectedGroceryItem> initialItems;
@@ -174,14 +174,12 @@ class _GroceryTaskDetailsScreenState extends State<GroceryTaskDetailsScreen> {
               .join(', ');
           _dropAddrCtrl.text = addr.isNotEmpty
               ? addr
-              : '${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)}';
+              : 'Pinned Delivery Location';
         } else {
-          _dropAddrCtrl.text =
-              'Current Location (${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)})';
+          _dropAddrCtrl.text = 'Current Location';
         }
       } catch (_) {
-        _dropAddrCtrl.text =
-            'Current Location (${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)})';
+        _dropAddrCtrl.text = 'Current Location';
       }
       _fetchStoresForLocation(_dropAddrCtrl.text, loc);
     } catch (e) {
@@ -304,6 +302,18 @@ class _GroceryTaskDetailsScreenState extends State<GroceryTaskDetailsScreen> {
       _pickupLocation = storeLoc;
       _calculatedDistanceKm = distKm;
     });
+    if (store['isPartnerStore'] == true &&
+        parseSafeInt(store['id']) != null &&
+        _dropLocation != null) {
+      PartnerStoreOrderScreen.openForStore(
+        context,
+        store: store,
+        dropAddress: _dropAddrCtrl.text.trim(),
+        dropLat: _dropLocation!.latitude,
+        dropLng: _dropLocation!.longitude,
+        category: store['category']?.toString(),
+      );
+    }
   }
 
   Future<void> _pickStoreFromMap() async {
@@ -493,14 +503,11 @@ class _GroceryTaskDetailsScreenState extends State<GroceryTaskDetailsScreen> {
   }
 
   Future<void> _editGroceryItems() async {
-    final updated = await Navigator.of(context).push<List<SelectedGroceryItem>>(
+    await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => GroceryItemPickerScreen(initialSelected: _items),
+        builder: (_) => const PartnerStoreOrderScreen(category: 'grocery'),
       ),
     );
-    if (updated != null && mounted) {
-      setState(() => _items = updated);
-    }
   }
 
   Future<void> _submitTask() async {

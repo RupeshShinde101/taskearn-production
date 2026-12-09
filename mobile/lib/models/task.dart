@@ -68,6 +68,22 @@ class Task {
   final bool isPrepaid;
   final int? storeId;
   final int? storeOrderId;
+  final Map<String, dynamic>? storeOrder;
+
+  String? get storeOrderStatus => storeOrder?['status']?.toString();
+  bool get isStoreOrderPacked =>
+      storeOrder?['packed_at'] != null ||
+      storeOrderStatus == 'packed' ||
+      isStoreOrderPickedUp;
+  bool get isDeliveryReachedStore =>
+      storeOrder?['reached_store_at'] != null || isStoreOrderPickedUp;
+  bool get isStoreOtpVerified =>
+      storeOrder?['otp_verified_at'] != null || isStoreOrderPickedUp;
+  bool get isStoreOrderPickedUp =>
+      storeOrderStatus == 'picked_up' ||
+      storeOrderStatus == 'delivered' ||
+      storeOrder?['picked_up_at'] != null;
+  String? get storeOrderName => storeOrder?['store_name']?.toString();
 
   Task({
     required this.id,
@@ -111,6 +127,7 @@ class Task {
     this.isPrepaid = false,
     this.storeId,
     this.storeOrderId,
+    this.storeOrder,
   });
 
   // ── Timestamp parsing ────────────────────────────────────────────────────
@@ -372,6 +389,9 @@ class Task {
       isPrepaid: json['is_prepaid'] == true || json['isPrepaid'] == true,
       storeId: int.tryParse((json['store_id'] ?? json['storeId'] ?? '').toString()),
       storeOrderId: int.tryParse((json['store_order_id'] ?? json['storeOrderId'] ?? '').toString()),
+      storeOrder: json['store_order'] is Map
+          ? Map<String, dynamic>.from(json['store_order'] as Map)
+          : null,
       posterHasRatedHelper: json['poster_has_rated_helper'] == true,
       helperHasRatedPoster: json['helper_has_rated_poster'] == true,
       pickupAddress: _unescapeNullable((() {

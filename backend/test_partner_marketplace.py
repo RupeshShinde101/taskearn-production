@@ -159,10 +159,11 @@ class PartnerMarketplaceTests(unittest.TestCase):
             pm._apply_store_score_event(cur, 7, accepted=True)
             pm._apply_store_score_event(cur, 7, accepted=False, is_timeout=True)
 
-        self.assertEqual(len(executed), 2)
-        self.assertIn('consecutive_accepts = consecutive_accepts + 1', executed[0][0])
-        self.assertIn('timeout_count = timeout_count + 1', executed[1][0])
-        self.assertIn('reliability_score = GREATEST(0.0, reliability_score - 6.0)', executed[1][0])
+        updates = [(sql, params) for sql, params in executed if 'UPDATE partner_stores' in sql]
+        self.assertEqual(len(updates), 2)
+        self.assertIn('COALESCE(consecutive_accepts, 0) + 1', updates[0][0])
+        self.assertIn('timeout_count = COALESCE(timeout_count, 0) + 1', updates[1][0])
+        self.assertIn('reliability_score = GREATEST(0.0, COALESCE(reliability_score, 80.0) - 6.0)', updates[1][0])
 
     def test_migration_commits_per_statement_and_server_exposes_wsgi_app(self):
         with open(os.path.join(os.path.dirname(__file__), 'database.py'), 'r', encoding='utf-8') as f:
@@ -216,6 +217,64 @@ class PartnerMarketplaceTests(unittest.TestCase):
             for cat in ('Grocery & Shopping', 'Shopping', 'Delivery', 'Moving & Packing'):
                 ok, _, code = pm.partner_can_accept_category(cur2, 'P_AUTO', cat)
                 self.assertTrue(ok, f'Expected {cat} allowed for legacy verified Auto, got code={code}')
+
+    def test_tasks_status_widened_and_webhook_guards_list_notes(self):
+        with open(os.path.join(os.path.dirname(__file__), 'database.py'), 'r', encoding='utf-8') as f:
+            db_src = f.read()
+        with open(os.path.join(os.path.dirname(__file__), 'server.py'), 'r', encoding='utf-8') as f:
+            srv_src = f.read()
+        with open(os.path.join(os.path.dirname(__file__), 'partner_marketplace.py'), 'r', encoding='utf-8') as f:
+            pm_src = f.read()
+
+        # 'pending_store_acceptance' (24 chars) requires tasks.status > VARCHAR(20)
+        self.assertIn('ALTER TABLE tasks ALTER COLUMN status TYPE VARCHAR(50)', db_src)
+        self.assertIn('ALTER TABLE tasks ALTER COLUMN status TYPE VARCHAR(50)', pm_src)
+        self.assertIn("'notes': {", pm_src)
+        # Webhook must coerce list notes ([]) safely instead of calling list.get()
+        self.assertIn('isinstance(raw_notes, dict)', srv_src)
+        self.assertIn("('payment.authorized', 'payment.captured', 'order.paid')", srv_src)
+
+    def test_store_order_locking_uses_for_update_of_so(self):
+        with open(os.path.join(os.path.dirname(__file__), 'partner_marketplace.py'), 'r', encoding='utf-8') as f:
+            pm_src = f.read()
+
+        # PostgreSQL rejects bare FOR UPDATE when paired with LEFT JOIN
+        self.assertIn('FOR UPDATE OF so', pm_src)
+        for line in pm_src.splitlines():
+            stripped = line.strip()
+            if 'FOR UPDATE' in stripped and not stripped.startswith(('"""', '#', "'''")):
+                self.assertTrue(
+                    stripped in ('FOR UPDATE OF so', 'FOR UPDATE SKIP LOCKED')
+                    or 'FROM task_escrow WHERE task_id =' in stripped,
+                    f'Unexpected FOR UPDATE clause that may fail on LEFT JOIN: {stripped}',
+                )
+
+    def test_purge_user_records_cleans_all_fk_tables(self):
+        with open(os.path.join(os.path.dirname(__file__), 'server.py'), 'r', encoding='utf-8') as f:
+            srv_src = f.read()
+
+        purge_block = srv_src.split('def _purge_user_records(', 1)[1].split('def admin_delete_user(', 1)[0]
+        for expected in (
+            'partner_stores',
+            'store_orders',
+            'task_escrow',
+            'partner_vehicles',
+            'partner_skill_verifications',
+            'poster_profiles',
+            'partner_profiles',
+            'disputes',
+            'bookmarks',
+            'user_reports',
+            'user_blocks',
+            'scheduled_tasks',
+            'rated_id',
+            'poster_id',
+            'DELETE FROM tasks WHERE posted_by =',
+            'DELETE FROM users WHERE id =',
+        ):
+            self.assertIn(expected, purge_block)
+        self.assertNotIn('SET posted_by = NULL', srv_src)
+        self.assertNotIn('WHERE helper_id =', purge_block)
 
 
 if __name__ == '__main__':

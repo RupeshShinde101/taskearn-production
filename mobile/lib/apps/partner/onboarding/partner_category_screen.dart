@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../../core/services/partner_api_service.dart';
@@ -180,10 +179,9 @@ class _PartnerCategoryScreenState extends State<PartnerCategoryScreen> {
       Navigator.of(context).pop();
       return;
     }
-    final exit = await showLeaveOnboardingDialog(context);
-    if (exit && mounted) {
-      await context.read<AuthProvider>().resubmitPartnerAndReturnToLogin();
-      SystemNavigator.pop();
+    await context.read<AuthProvider>().logout();
+    if (mounted) {
+      context.go('/login');
     }
   }
 
@@ -212,26 +210,12 @@ class _PartnerCategoryScreenState extends State<PartnerCategoryScreen> {
             title: const FittedBox(
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerLeft,
-              child: Text('Choose Your Role'),
-            ),
-            actions: [
-              TextButton.icon(
-                onPressed: () async {
-                  await context.read<AuthProvider>().logout();
-                  if (context.mounted) context.go('/login');
-                },
-                icon: const Icon(Icons.logout_rounded,
-                    size: 18, color: OnboardingPalette.black),
-                label: const Text(
-                  'Switch',
-                  style: TextStyle(
-                    color: OnboardingPalette.black,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 12.5,
-                  ),
-                ),
+              child: Text(
+                'Choose Your Role',
+                maxLines: 1,
+                softWrap: false,
               ),
-            ],
+            ),
           ),
           body: SafeArea(
             child: Column(
@@ -287,7 +271,7 @@ class _PartnerCategoryScreenState extends State<PartnerCategoryScreen> {
                           physics: const NeverScrollableScrollPhysics(),
                           mainAxisSpacing: 12,
                           crossAxisSpacing: 12,
-                          childAspectRatio: 0.78,
+                          childAspectRatio: 0.68,
                           children: [
                             _Category2DCard(
                               title: 'Store Partner',
@@ -421,10 +405,14 @@ class _PartnerCategoryScreenState extends State<PartnerCategoryScreen> {
                           : Row(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Text(
-                                  _selectedCategory == 'delivery'
-                                      ? 'Continue to Select Vehicle'
-                                      : 'Continue',
+                                Flexible(
+                                  child: Text(
+                                    _selectedCategory == 'delivery'
+                                        ? 'Continue to Select Vehicle'
+                                        : 'Continue',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 ),
                                 const SizedBox(width: 8),
                                 const Icon(Icons.arrow_forward_rounded,
@@ -467,7 +455,7 @@ class _Category2DCard extends StatelessWidget {
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
         curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           color: selected ? OnboardingPalette.black : OnboardingPalette.card,
           borderRadius: BorderRadius.circular(18),
@@ -490,13 +478,13 @@ class _Category2DCard extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Container(
-              width: 58,
-              height: 58,
+              width: 48,
+              height: 48,
               decoration: BoxDecoration(
                 color: selected
                     ? Colors.white.withValues(alpha: 0.14)
                     : OnboardingPalette.bg,
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(14),
                 border: Border.all(
                   color: selected
                       ? Colors.white.withValues(alpha: 0.25)
@@ -505,7 +493,7 @@ class _Category2DCard extends StatelessWidget {
               ),
               child: Icon(
                 icon,
-                size: 30,
+                size: 26,
                 color: selected ? Colors.white : OnboardingPalette.black,
               ),
             ),

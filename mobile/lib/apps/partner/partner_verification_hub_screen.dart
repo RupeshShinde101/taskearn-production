@@ -256,7 +256,7 @@ class _PartnerVerificationHubScreenState
           title: const FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text('Account & Verification'),
+            child: Text('Account & Verification', maxLines: 1, softWrap: false),
           ),
         ),
         body: RefreshIndicator(

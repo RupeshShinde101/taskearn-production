@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import '../../core/services/partner_api_service.dart';
 import '../../services/alarm_sound_service.dart';
@@ -23,6 +24,8 @@ class StoreOrderAlarmDialog extends StatefulWidget {
     this.expiresAt,
   });
 
+  static final Set<int> _shownOrActiveOrderIds = {};
+
   static Future<Map<String, dynamic>?> show(
     BuildContext context, {
     required int storeOrderId,
@@ -31,6 +34,7 @@ class StoreOrderAlarmDialog extends StatefulWidget {
     required List<Map<String, dynamic>> items,
     DateTime? expiresAt,
   }) {
+    _shownOrActiveOrderIds.add(storeOrderId);
     return showDialog<Map<String, dynamic>>(
       context: context,
       barrierDismissible: false,
@@ -42,6 +46,69 @@ class StoreOrderAlarmDialog extends StatefulWidget {
         expiresAt: expiresAt,
       ),
     );
+  }
+
+  /// Shows the Store Order Alarm dialog at most once per [storeOrderId] so
+  /// foreground FCM, global user Socket.IO, and store polling never stack duplicates.
+  static Future<Map<String, dynamic>?> showOnceIfUnseen(
+    BuildContext context,
+    Map<String, dynamic> rawData,
+  ) async {
+    final oid = int.tryParse(
+          (rawData['storeOrderId'] ?? rawData['store_order_id'] ?? rawData['id'] ?? '').toString(),
+        ) ??
+        0;
+    final tid = int.tryParse(
+          (rawData['taskId'] ?? rawData['task_id'] ?? '').toString(),
+        ) ??
+        0;
+    if (oid <= 0 || _shownOrActiveOrderIds.contains(oid) || !context.mounted) {
+      return null;
+    }
+    final total = double.tryParse(
+          (rawData['itemsTotal'] ?? rawData['items_total'] ?? '0').toString(),
+        ) ??
+        0;
+    final items = parseItemsJson(rawData['itemsJson'] ?? rawData['items_json']);
+    final exp = parseUtcDateTime(rawData['offerExpiresAt'] ?? rawData['offer_expires_at']);
+    return show(
+      context,
+      storeOrderId: oid,
+      taskId: tid,
+      itemsTotal: total,
+      items: items,
+      expiresAt: exp,
+    );
+  }
+
+  /// Parses ISO-8601 (with or without Z/+00:00) and RFC-2822 GMT strings strictly as UTC
+  /// so timezone-naive PostgreSQL timestamps are never shifted by IST (+5:30).
+  static DateTime? parseUtcDateTime(dynamic raw) {
+    final s = (raw ?? '').toString().trim();
+    if (s.isEmpty) return null;
+    try {
+      final hasOffset = s.endsWith('Z') ||
+          RegExp(r'[+-]\d{2}:?\d{2}$').hasMatch(s);
+      if (hasOffset) {
+        return DateTime.tryParse(s)?.toUtc();
+      }
+      final iso = DateTime.tryParse(s.replaceFirst(' ', 'T'));
+      if (iso != null) {
+        return DateTime.utc(
+          iso.year,
+          iso.month,
+          iso.day,
+          iso.hour,
+          iso.minute,
+          iso.second,
+          iso.millisecond,
+          iso.microsecond,
+        );
+      }
+      return HttpDate.parse(s).toUtc();
+    } catch (_) {
+      return null;
+    }
   }
 
   static List<Map<String, dynamic>> parseItemsJson(dynamic raw) {
@@ -68,9 +135,10 @@ class _StoreOrderAlarmDialogState extends State<StoreOrderAlarmDialog> {
   void initState() {
     super.initState();
     final diff = widget.expiresAt != null
-        ? widget.expiresAt!.difference(DateTime.now().toUtc()).inSeconds
+        ? widget.expiresAt!.toUtc().difference(DateTime.now().toUtc()).inSeconds
         : 120;
-    _secondsLeft = diff.clamp(1, 120);
+    // Never auto-dismiss in 1 second on clock/format skew; guarantee usable window.
+    _secondsLeft = diff <= 10 ? 120 : diff.clamp(20, 120);
     AlarmSoundService.startAlarm();
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted) {
@@ -113,7 +181,7 @@ class _StoreOrderAlarmDialogState extends State<StoreOrderAlarmDialog> {
       if (!mounted) return;
       setState(() {
         _submitting = false;
-        _error = e.toString();
+        _error = e.toString().replaceFirst('Exception: ', '');
       });
     }
   }
@@ -269,13 +337,18 @@ class _StoreOrderAlarmDialogState extends State<StoreOrderAlarmDialog> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    'Your Store Payout (0% Fee)',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF065F46),
+                  const Expanded(
+                    child: Text(
+                      'Your Store Payout (0% Fee)',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF065F46),
+                      ),
                     ),
                   ),
+                  const SizedBox(width: 8),
                   Text(
                     '₹${widget.itemsTotal.toStringAsFixed(2)}',
                     style: const TextStyle(

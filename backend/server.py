@@ -80,11 +80,12 @@ def rate_limit(limit_string):
         return limiter.limit(limit_string)
     return lambda f: f
 
-# Socket.IO for real-time chat
+# Socket.IO for real-time chat, task offers & store order alarms
+# Allow '*' origins so native mobile clients (no Origin header / null Origin) never get dropped on polling->ws upgrade
 socketio = Server(
     async_mode='threading',
-    cors_allowed_origins=config.CORS_ORIGINS,
-    ping_timeout=60,
+    cors_allowed_origins='*',
+    ping_timeout=120,
     ping_interval=25
 )
 
@@ -231,6 +232,7 @@ def _bg_init_db():
     try:
         print("🔄 Initializing database (background)...")
         init_db()
+        _ensure_kyc_columns()
         print("✅ Database initialized successfully")
         ensure_platform_account()
     except Exception as e:
@@ -450,6 +452,19 @@ def send_fcm_to_user(user_id, title, body, data=None, channel='workmate4u_main',
     try:
         token = None
         with get_db() as (cursor, _):
+            sess_col = _session_col_for_app(app_type or 'poster')
+            try:
+                if app_type in ('poster', 'partner'):
+                    cursor.execute(
+                        f'SELECT COALESCE({sess_col}, \'\') AS st FROM users WHERE CAST(id AS VARCHAR) = {PH} LIMIT 1',
+                        (str(user_id),),
+                    )
+                    srow = cursor.fetchone()
+                    if srow and str(dict_from_row(srow).get('st') or '').upper() == 'LOGGED_OUT':
+                        print(f'[FCM] Skipped push for logged-out user_id={user_id} app_type={app_type}')
+                        return False
+            except Exception:
+                pass
             if app_type in ('poster', 'partner'):
                 try:
                     cursor.execute(
@@ -463,12 +478,25 @@ def send_fcm_to_user(user_id, title, body, data=None, channel='workmate4u_main',
                     token = None
             if not token and app_type is None:
                 if PH == '%s':
-                    cursor.execute('SELECT fcm_token FROM users WHERE id::text = %s', (str(user_id),))
+                    cursor.execute('SELECT fcm_token, COALESCE(session_token, \'\') AS st FROM users WHERE id::text = %s', (str(user_id),))
                 else:
-                    cursor.execute(f'SELECT fcm_token FROM users WHERE id = {PH}', (str(user_id),))
+                    cursor.execute(f'SELECT fcm_token, COALESCE(session_token, \'\') AS st FROM users WHERE id = {PH}', (str(user_id),))
                 row = cursor.fetchone()
                 if row:
-                    token = dict_from_row(row).get('fcm_token') if hasattr(row, 'keys') else row[0]
+                    rdict = dict_from_row(row) if hasattr(row, 'keys') else {'fcm_token': row[0], 'st': row[1]}
+                    if str(rdict.get('st') or '').upper() != 'LOGGED_OUT':
+                        token = rdict.get('fcm_token')
+                if not token:
+                    try:
+                        cursor.execute(
+                            f'SELECT fcm_token FROM push_subscriptions WHERE user_id = {PH} AND fcm_token IS NOT NULL AND fcm_token != \'\' ORDER BY updated_at DESC LIMIT 1',
+                            (str(user_id),),
+                        )
+                        sub_fallback = cursor.fetchone()
+                        if sub_fallback:
+                            token = dict_from_row(sub_fallback).get('fcm_token')
+                    except Exception:
+                        pass
         if not token:
             print(f'[FCM] ⚠️ No FCM token registered for user_id={user_id} app_type={app_type} — skipping push')
             return False
@@ -695,6 +723,7 @@ def _ensure_kyc_columns():
                 ('kyc_flag_reason', 'TEXT'),
                 ('kyc_acknowledged_at', 'TIMESTAMP'),
                 ('kyc_rejected_at', 'TIMESTAMP'),
+                ('kyc_app_scope', 'VARCHAR(20)'),
             ])
         _kyc_columns_ensured = True
         print("✅ KYC columns verified")
@@ -819,39 +848,97 @@ def _configure_pytesseract():
     return pytesseract
 
 
-def _extract_ocr_text_variants(b64_image):
-    """Run multi-orientation OCR with contrast & binary thresholding so IDs scan reliably."""
+_OCR_TEXT_CACHE = {}
+_OCR_CACHE_LOCK = _threading.Lock()
+
+
+def _extract_ocr_text_variants(b64_image, target_key=None, target_num=''):
+    """Run bounded multi-orientation OCR with caching so IDs scan in <6s."""
+    import base64, hashlib, io, time
     pytesseract = _configure_pytesseract()
-    from PIL import Image, ImageEnhance, ImageFilter
-    import base64, io
+    from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 
     s = str(b64_image or '')
     if ',' in s:
         s = s.split(',', 1)[1]
     raw = base64.b64decode(s, validate=False)
+    norm_target = re.sub(r'[\s\-]+', '', str(target_num or '').upper())
+    cache_key = f"{hashlib.sha256(raw).hexdigest()}:{target_key or ''}:{norm_target}"
+    now_ts = time.time()
+    with _OCR_CACHE_LOCK:
+        cached = _OCR_TEXT_CACHE.get(cache_key)
+        if cached and (now_ts - cached[0]) < 300.0:
+            return cached[1]
+
     img = Image.open(io.BytesIO(raw)).convert('RGB')
     w, h = img.size
-    if w < 1100:
-        scale = 1100 / max(w, 1)
-        img = img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
+    if w > 1200:
+        scale = 1200.0 / w
+        img = img.resize((1200, max(1, int(h * scale))), Image.LANCZOS)
+    elif w < 900:
+        scale = 900.0 / max(w, 1)
+        img = img.resize((900, max(1, int(h * scale))), Image.LANCZOS)
 
     texts = []
-    # Check upright first, then sideways rotations (90/270) only if needed inside caller
-    for angle in (0, 90, 270, 180):
-        cand = img.rotate(angle, expand=True) if angle else img
-        gray = ImageEnhance.Contrast(cand.convert('L')).enhance(2.4).filter(ImageFilter.SHARPEN)
-        for psm in ('--psm 6 --oem 3', '--psm 11 --oem 3'):
+    deadline = time.monotonic() + 6.0
+
+    def _has_target_hit(chunk_text):
+        if not chunk_text:
+            return False
+        up = chunk_text.upper()
+        cl = re.sub(r'[\s\-\.\n]+', '', up)
+        if norm_target and norm_target in cl:
+            return True
+        if target_key == 'pan' and re.search(r'(?<![A-Z0-9])[A-Z]{3}[ABCFGHLJPT][A-Z][0-9]{4}[A-Z](?![A-Z0-9])', up):
+            return True
+        if target_key == 'aadhaar':
+            digs = re.sub(r'[^0-9]', '', up)
+            if any(_aadhaar_verhoeff_valid(m) for m in re.findall(r'\d{12}', digs)):
+                return True
+        if target_key == 'driving_license' and re.search(r'[A-Z]{2}[0-9]{2}[0-9A-Z]{6,13}', cl):
+            return True
+        return False
+
+    # Pass 1 & 2: upright orientation first (covers ~95% of captures in <2s)
+    gray0 = ImageOps.autocontrast(img.convert('L'))
+    sharp0 = ImageEnhance.Contrast(gray0).enhance(2.0).filter(ImageFilter.SHARPEN)
+    bin0 = gray0.point(lambda p: 255 if p > 140 else 0)
+    for img_variant, psm in ((sharp0, '--psm 6 --oem 3'), (bin0, '--psm 11 --oem 3')):
+        if time.monotonic() >= deadline:
+            break
+        try:
+            txt = pytesseract.image_to_string(img_variant, config=psm, timeout=3)
+            if txt and txt.strip():
+                texts.append(txt)
+                if _has_target_hit('\n'.join(texts)):
+                    break
+        except Exception:
+            pass
+
+    # Pass 3: try 90 / 270 rotation only if upright pass got little text and budget remains
+    joined = '\n'.join(texts)
+    if not _has_target_hit(joined) and len(re.sub(r'\s+', '', joined)) < 35:
+        for angle in (90, 270):
+            if time.monotonic() >= deadline:
+                break
+            cand = img.rotate(angle, expand=True)
+            gray_r = ImageOps.autocontrast(cand.convert('L'))
+            sharp_r = ImageEnhance.Contrast(gray_r).enhance(2.0).filter(ImageFilter.SHARPEN)
             try:
-                txt = pytesseract.image_to_string(gray, config=psm, timeout=6)
+                txt = pytesseract.image_to_string(sharp_r, config='--psm 6 --oem 3', timeout=2)
                 if txt and txt.strip():
                     texts.append(txt)
+                    if _has_target_hit('\n'.join(texts)):
+                        break
             except Exception:
                 pass
-        if angle == 0 and texts:
-            joined0 = '\n'.join(texts)
-            if len(re.sub(r'\s+', '', joined0)) >= 25:
-                break
-    return '\n'.join(texts)
+        joined = '\n'.join(texts)
+
+    with _OCR_CACHE_LOCK:
+        if len(_OCR_TEXT_CACHE) >= 64:
+            _OCR_TEXT_CACHE.clear()
+        _OCR_TEXT_CACHE[cache_key] = (time.time(), joined)
+    return joined
 
 
 def _ocr_extract_document_number(b64_image, doc_type):
@@ -859,13 +946,12 @@ def _ocr_extract_document_number(b64_image, doc_type):
     status: 'matched'|'extracted'|'none'|'unavailable'
     """
     try:
-        import re
-        text = _extract_ocr_text_variants(b64_image)
-        clean = re.sub(r'[\s\-\.\n]+', '', text.upper())
         key = _normalize_doc_type_key(doc_type)
+        text = _extract_ocr_text_variants(b64_image, target_key=key)
+        clean = re.sub(r'[\s\-\.\n]+', '', text.upper())
 
         if key == 'pan':
-            matches = re.findall(r'[A-Z]{5}[0-9]{4}[A-Z]', clean)
+            matches = re.findall(r'(?<![A-Z0-9])[A-Z]{3}[ABCFGHLJPT][A-Z][0-9]{4}[A-Z](?![A-Z0-9])', text.upper())
         elif key == 'aadhaar':
             digits_only = re.sub(r'[^0-9]', '', text)
             matches = [m for m in re.findall(r'\d{12}', digits_only) if _aadhaar_verhoeff_valid(m)]
@@ -946,27 +1032,59 @@ def _scan_and_verify_document_image(b64_image, expected_type, expected_number=''
     note = q_reason or ''
 
     try:
-        text = _extract_ocr_text_variants(b64_image)
+        text = _extract_ocr_text_variants(b64_image, target_key=key, target_num=norm_num)
         upper = text.upper()
         clean = re.sub(r'[\s\-\.\n]+', '', upper)
 
-        pan_hits = re.findall(r'[A-Z]{5}[0-9]{4}[A-Z]', clean)
-        aadhaar_digits = re.sub(r'[^0-9]', '', text)
-        aadhaar_hits = [m for m in re.findall(r'\d{12}', aadhaar_digits) if _aadhaar_verhoeff_valid(m)]
+        # Match PAN strictly at token boundaries (never glue across spaces like INDIA1995M)
+        pan_hits = re.findall(
+            r'(?<![A-Z0-9])[A-Z]{3}[ABCFGHLJPT][A-Z][0-9]{4}[A-Z](?![A-Z0-9])',
+            upper,
+        )
+        aadhaar_spaced_hits = [
+            re.sub(r'\D', '', m)
+            for m in re.findall(r'\b\d{4}[\s\-]?\d{4}[\s\-]?\d{4}\b', upper)
+        ]
+        aadhaar_digits = re.sub(r'[^0-9]', '', upper)
+        aadhaar_seq_hits = re.findall(r'\d{12}', aadhaar_digits)
+        aadhaar_hits = []
+        for cand_a in aadhaar_spaced_hits + aadhaar_seq_hits:
+            if len(cand_a) == 12 and _aadhaar_verhoeff_valid(cand_a) and cand_a not in aadhaar_hits:
+                aadhaar_hits.append(cand_a)
+        dl_hits = re.findall(r'[A-Z]{2}[0-9]{2}[0-9A-Z]{6,13}', clean)
 
-        has_pan_kw = ('INCOMETAX' in clean or 'PERMANENTACCOUNTNUMBER' in clean or 'INCOME TAX' in upper or 'GOVT.OFINDIA' in clean and 'PAN' in clean)
-        has_aadhaar_kw = ('AADHAAR' in clean or 'AADHAR' in clean or 'UIDAI' in clean or 'UNIQUEIDENTIFICATION' in clean or 'MERA' in clean and 'PEHCHAN' in clean)
+        has_pan_kw = (
+            'INCOMETAX' in clean
+            or 'PERMANENTACCOUNTNUMBER' in clean
+            or 'INCOME TAX' in upper
+            or bool(re.search(r'\bPAN\s*CARD\b|\bE-?PAN\b', upper))
+        )
+        has_aadhaar_kw = (
+            'AADHAAR' in clean
+            or 'AADHAR' in clean
+            or 'UIDAI' in clean
+            or 'UNIQUEIDENTIFICATION' in clean
+            or ('MERA' in clean and 'PEHCHAN' in clean)
+            or bool(re.search(r'\bVID\s*:?\s*\d{4}', upper))
+        )
+        has_dl_kw = ('DRIVINGLICEN' in clean or 'INDIANUNION' in clean)
 
-        if has_pan_kw or (pan_hits and not has_aadhaar_kw):
+        if has_pan_kw:
             detected_type = 'pan'
             detected_num = pan_hits[0] if pan_hits else None
-        elif has_aadhaar_kw or (aadhaar_hits and not has_pan_kw):
+        elif has_aadhaar_kw or (aadhaar_hits and not has_dl_kw):
             detected_type = 'aadhaar'
             detected_num = aadhaar_hits[0] if aadhaar_hits else None
+        elif pan_hits and not has_dl_kw:
+            detected_type = 'pan'
+            detected_num = pan_hits[0]
+        elif has_dl_kw or (dl_hits and key == 'driving_license'):
+            detected_type = 'driving_license'
+            detected_num = dl_hits[0] if dl_hits else None
 
         if detected_type and detected_type != key:
-            label_map = {'pan': 'PAN Card', 'aadhaar': 'Aadhaar Card', 'driving_license': 'Driving License'}
-            msg = f'Uploaded image appears to be a {label_map.get(detected_type, detected_type)}, not a {label_map.get(key, key)}. Please upload the correct document.'
+            label_map = {'pan': 'a PAN Card', 'aadhaar': 'an Aadhaar Card', 'driving_license': 'a Driving License'}
+            msg = f'Uploaded image appears to be {label_map.get(detected_type, detected_type)}, not {label_map.get(key, key)}. Please upload the correct document.'
             return {
                 'ok': False,
                 'mismatch': True,
@@ -976,7 +1094,9 @@ def _scan_and_verify_document_image(b64_image, expected_type, expected_number=''
                 'note': msg,
             }
 
-        hits_for_expected = pan_hits if key == 'pan' else (aadhaar_hits if key == 'aadhaar' else [])
+        hits_for_expected = pan_hits if key == 'pan' else (
+            aadhaar_hits if key == 'aadhaar' else (dl_hits if key == 'driving_license' else [])
+        )
         if hits_for_expected and norm_num:
             if norm_num in hits_for_expected:
                 return {
@@ -985,7 +1105,31 @@ def _scan_and_verify_document_image(b64_image, expected_type, expected_number=''
                     'ocrStatus': 'matched',
                     'detectedType': key,
                     'detectedNumber': norm_num,
-                    'note': 'Document type and number verified via scan.',
+                    'note': 'Document type and number matched. Sent for Admin review.',
+                }
+            # Allow a single-character OCR lookalike confusion (e.g. J vs U, O vs 0, S vs 5)
+            # and route to Admin manual verification instead of blocking valid cards.
+            _lookalike_groups = (
+                'JU', 'OQ0D', 'IL1T', 'S5', 'B83', 'Z2', 'G6C', 'EF', 'PRF', 'MNW', 'VY', 'KX', 'A4',
+            )
+
+            def _single_ocr_confusable(a, b):
+                if len(a) != len(b) or len(a) < 8:
+                    return False
+                diffs = [(ca, cb) for ca, cb in zip(a, b) if ca != cb]
+                if len(diffs) != 1:
+                    return False
+                ca, cb = diffs[0]
+                return any(ca in grp and cb in grp for grp in _lookalike_groups)
+
+            if any(_single_ocr_confusable(norm_num, h) for h in hits_for_expected):
+                return {
+                    'ok': True,
+                    'mismatch': False,
+                    'ocrStatus': 'matched_fuzzy',
+                    'detectedType': key,
+                    'detectedNumber': norm_num,
+                    'note': 'Document verified (minor OCR character tolerance) and sent for Admin review.',
                 }
             detected_num = hits_for_expected[0]
             return {
@@ -1023,71 +1167,137 @@ def _normalize_phone_10(raw):
     return digits if len(digits) == 10 else ''
 
 
-def _check_identity_duplicates(cursor, exclude_uid=None, phone='', aadhaar_number='', pan_number=''):
-    """Prevent creating duplicate accounts using an existing Mobile Number, Aadhaar, or PAN."""
+def _check_identity_duplicates(
+    cursor,
+    exclude_uid=None,
+    phone='',
+    aadhaar_number='',
+    pan_number='',
+    app_type=None,
+    target_category=None,
+    check_phone=True,
+):
+    """Enforce account identity uniqueness:
+    - Poster app: max 1 Poster account per Aadhaar/PAN/phone.
+    - Partner app: same Aadhaar & PAN may be used once per Partner category
+      (delivery, home, repair, store), blocking a duplicate account in the same category.
+    """
+    if not _kyc_columns_ensured:
+        _ensure_kyc_columns()
     ex = str(exclude_uid) if exclude_uid else None
-    p10 = _normalize_phone_10(phone)
+    scope_app = (app_type or 'poster').strip().lower()
+    if scope_app not in ('poster', 'partner'):
+        scope_app = 'poster'
+    scope_cat = (target_category or '').strip().lower()
+
+    def _is_active_partner_row(r):
+        pcat = str(r.get('partner_category') or '').strip().lower()
+        pstat = str(r.get('partner_onboarding_status') or 'none').strip().lower()
+        return pcat, pstat in (
+            'pending', 'verified', 'approved', 'new request',
+            'under review', 'in_progress', 'submitted', 'scheduled', 'final_review',
+        )
+
+    def _is_poster_conflict_row(r):
+        kstat = str(r.get('kyc_status') or 'none').strip().lower()
+        if kstat not in ('pending', 'verified', 'approved'):
+            return False
+        scope = str(r.get('kyc_app_scope') or '').strip().lower()
+        if scope in ('poster', 'both'):
+            return True
+        if scope == 'partner':
+            return False
+        # Legacy rows without kyc_app_scope: treat rows without partner_category as Poster
+        return not str(r.get('partner_category') or '').strip()
+
+    p10 = _normalize_phone_10(phone) if check_phone else ''
     if p10:
         if ex:
             cursor.execute(
-                f"SELECT id FROM users WHERE RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = {PH} AND CAST(id AS VARCHAR) != {PH} LIMIT 1",
+                f"""SELECT id, partner_category, partner_onboarding_status, kyc_app_scope, kyc_status
+                    FROM users
+                    WHERE RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = {PH}
+                      AND CAST(id AS VARCHAR) != {PH}""",
                 (p10, ex),
             )
         else:
             cursor.execute(
-                f"SELECT id FROM users WHERE RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = {PH} LIMIT 1",
+                f"""SELECT id, partner_category, partner_onboarding_status, kyc_app_scope, kyc_status
+                    FROM users
+                    WHERE RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = {PH}""",
                 (p10,),
             )
-        if cursor.fetchone():
-            return False, 'An account with this mobile number already exists. Duplicate accounts with the same mobile number are not allowed.'
+        for raw_r in (cursor.fetchall() or []):
+            r = dict_from_row(raw_r)
+            pcat, pactive = _is_active_partner_row(r)
+            if scope_app == 'poster':
+                if not pcat or str(r.get('kyc_app_scope') or '').lower() in ('poster', 'both'):
+                    return False, 'A Poster account with this mobile number already exists.'
+            elif scope_cat and pcat == scope_cat and pactive:
+                return False, f'An account with this mobile number already exists in the {scope_cat.title()} Partner category.'
+
+    def _check_gov_doc_duplicate(doc_clean, doc_label, user_col, phy_col):
+        if not doc_clean:
+            return None
+        params = [doc_clean, doc_clean]
+        excl_u = f" AND CAST(id AS VARCHAR) != {PH}" if ex else ""
+        if ex:
+            params.append(ex)
+        cursor.execute(
+            f"""SELECT id, partner_category, partner_onboarding_status, kyc_status, kyc_app_scope
+                FROM users
+                WHERE (UPPER(REPLACE(COALESCE({user_col}, ''), ' ', '')) = {PH}
+                       OR UPPER(REPLACE(COALESCE(kyc_document_number, ''), ' ', '')) = {PH}){excl_u}""",
+            tuple(params),
+        )
+        for raw_r in (cursor.fetchall() or []):
+            r = dict_from_row(raw_r)
+            if scope_app == 'poster':
+                if _is_poster_conflict_row(r):
+                    return f'This {doc_label} number is already linked to a Poster account.'
+            else:
+                pcat, pactive = _is_active_partner_row(r)
+                if scope_cat:
+                    if pcat == scope_cat and pactive:
+                        return (
+                            f'This {doc_label} number is already used in the '
+                            f'{scope_cat.title()} Partner category. You can use the same Aadhaar & PAN once per Partner category.'
+                        )
+                elif pactive and pcat:
+                    return f'This {doc_label} number is already linked to another Partner account ({pcat.title()}).'
+
+        if scope_app == 'partner':
+            try:
+                p2 = [doc_clean, doc_clean] + ([ex] if ex else [])
+                ex2 = f" AND CAST(user_id AS VARCHAR) != {PH}" if ex else ""
+                cat_clause = ""
+                if scope_cat:
+                    cat_clause = f" AND LOWER(COALESCE(partner_category, '')) = {PH}"
+                    p2.append(scope_cat)
+                cursor.execute(
+                    f"""SELECT id FROM physical_onboarding_requests
+                        WHERE status NOT IN ('rejected', 'cancelled')
+                          AND (UPPER(REPLACE(COALESCE({phy_col}, ''), ' ', '')) = {PH}
+                               OR UPPER(REPLACE(COALESCE(govt_id_number, ''), ' ', '')) = {PH}){ex2}{cat_clause}
+                        LIMIT 1""",
+                    tuple(p2),
+                )
+                if cursor.fetchone():
+                    cat_lbl = f'{scope_cat.title()} ' if scope_cat else ''
+                    return f'This {doc_label} number is already registered in the {cat_lbl}Partner category.'
+            except Exception:
+                pass
+        return None
 
     a_clean = re.sub(r'[\s\-]+', '', str(aadhaar_number or '').upper())
-    if a_clean:
-        params = [a_clean, a_clean]
-        excl_u = f" AND CAST(id AS VARCHAR) != {PH}" if ex else ""
-        if ex:
-            params.append(ex)
-        cursor.execute(
-            f"SELECT id FROM users WHERE (UPPER(REPLACE(COALESCE(aadhaar_number,''), ' ', '')) = {PH} OR UPPER(REPLACE(COALESCE(kyc_document_number,''), ' ', '')) = {PH}){excl_u} LIMIT 1",
-            tuple(params),
-        )
-        if cursor.fetchone():
-            return False, 'This Aadhaar Card number is already linked to another account. Duplicate accounts are not allowed.'
-        try:
-            p2 = [a_clean, a_clean] + ([ex] if ex else [])
-            ex2 = f" AND CAST(user_id AS VARCHAR) != {PH}" if ex else ""
-            cursor.execute(
-                f"SELECT id FROM physical_onboarding_requests WHERE status != 'rejected' AND (UPPER(REPLACE(COALESCE(aadhaar_number,''), ' ', '')) = {PH} OR UPPER(REPLACE(COALESCE(govt_id_number,''), ' ', '')) = {PH}){ex2} LIMIT 1",
-                tuple(p2),
-            )
-            if cursor.fetchone():
-                return False, 'This Aadhaar Card number is already registered on another account.'
-        except Exception:
-            pass
+    a_err = _check_gov_doc_duplicate(a_clean, 'Aadhaar Card', 'aadhaar_number', 'aadhaar_number')
+    if a_err:
+        return False, a_err
 
     p_clean = re.sub(r'[\s\-]+', '', str(pan_number or '').upper())
-    if p_clean:
-        params = [p_clean, p_clean]
-        excl_u = f" AND CAST(id AS VARCHAR) != {PH}" if ex else ""
-        if ex:
-            params.append(ex)
-        cursor.execute(
-            f"SELECT id FROM users WHERE (UPPER(REPLACE(COALESCE(pan_number,''), ' ', '')) = {PH} OR UPPER(REPLACE(COALESCE(kyc_document_number,''), ' ', '')) = {PH}){excl_u} LIMIT 1",
-            tuple(params),
-        )
-        if cursor.fetchone():
-            return False, 'This PAN Card number is already linked to another account. Duplicate accounts are not allowed.'
-        try:
-            p2 = [p_clean, p_clean] + ([ex] if ex else [])
-            ex2 = f" AND CAST(user_id AS VARCHAR) != {PH}" if ex else ""
-            cursor.execute(
-                f"SELECT id FROM physical_onboarding_requests WHERE status != 'rejected' AND (UPPER(REPLACE(COALESCE(pan_number,''), ' ', '')) = {PH} OR UPPER(REPLACE(COALESCE(govt_id_number,''), ' ', '')) = {PH}){ex2} LIMIT 1",
-                tuple(p2),
-            )
-            if cursor.fetchone():
-                return False, 'This PAN Card number is already registered on another account.'
-        except Exception:
-            pass
+    p_err = _check_gov_doc_duplicate(p_clean, 'PAN Card', 'pan_number', 'pan_number')
+    if p_err:
+        return False, p_err
 
     return True, None
 
@@ -1576,6 +1786,137 @@ def get_user_by_id(user_id):
         return dict_from_row(row)
 
 
+def _normalize_partner_onboarding_status(user, app_type='poster'):
+    """Normalize heterogeneous onboarding status strings and self-heal approved Partner accounts."""
+    raw = str(user.get('partner_onboarding_status') or 'none').strip().lower()
+    pcat = str(user.get('partner_category') or '').strip().lower()
+    if raw in ('approved', 'verified'):
+        return 'verified'
+    if raw == 'rejected':
+        return 'rejected'
+
+    # Check category-specific verification truth (in case an admin queue verified only the category record)
+    if app_type == 'partner' or pcat:
+        veh_st = str(user.get('vehicle_verification_status') or '').strip().lower()
+        phy_st = str(user.get('physical_verification_status') or '').strip().lower()
+        resolved = None
+        if pcat == 'delivery' and veh_st in ('verified', 'approved'):
+            resolved = 'verified'
+        elif pcat in ('home', 'repair') and phy_st in ('verified', 'approved'):
+            resolved = 'verified'
+        elif pcat == 'store':
+            try:
+                with get_db() as (cursor, conn):
+                    cursor.execute(
+                        f"SELECT is_verified, reject_reason FROM partner_stores WHERE CAST(owner_partner_id AS VARCHAR) = {PH} ORDER BY id DESC LIMIT 1",
+                        (str(user['id']),),
+                    )
+                    st = cursor.fetchone()
+                    if st:
+                        st_d = dict_from_row(st)
+                        if st_d.get('is_verified'):
+                            resolved = 'verified'
+                        elif (st_d.get('reject_reason') or '').strip():
+                            resolved = 'rejected'
+                        elif raw in ('none', ''):
+                            resolved = 'pending'
+            except Exception:
+                pass
+        if resolved == 'verified':
+            try:
+                with get_db() as (cursor, conn):
+                    cursor.execute(
+                        f"UPDATE users SET partner_onboarding_status = 'verified' WHERE id = {PH} AND LOWER(COALESCE(partner_onboarding_status, 'none')) != 'verified'",
+                        (user['id'],),
+                    )
+                    conn.commit()
+            except Exception:
+                pass
+            return 'verified'
+        if resolved:
+            return resolved
+
+    if raw in (
+        'pending', 'new request', 'submitted', 'submitted by partner',
+        'awaiting assignment', 'assigned', 'appointment scheduled',
+        'visit started', 'physical verification in progress',
+        'verification submitted', 'awaiting team leader review',
+        'correction required', 'reverification required',
+        'team review completed', 'awaiting admin decision',
+        'under review', 'under_review', 'in_progress', 'scheduled',
+        'final_review', 'action_required', 'on hold',
+    ):
+        return 'pending'
+    return raw or 'none'
+
+
+def _find_partner_accounts_for_user(user_row):
+    """Return all active/onboarded Partner category accounts belonging to this user's Aadhaar/PAN/phone."""
+    if not user_row:
+        return []
+    uid = str(user_row.get('id') or '')
+    aadhaar = re.sub(r'[\s\-]+', '', str(user_row.get('aadhaar_number') or '').upper())
+    if not aadhaar and str(user_row.get('kyc_document_type') or '').lower() == 'aadhaar':
+        aadhaar = re.sub(r'[\s\-]+', '', str(user_row.get('kyc_document_number') or '').upper())
+    pan = re.sub(r'[\s\-]+', '', str(user_row.get('pan_number') or '').upper())
+    if not pan and str(user_row.get('kyc_document_type') or '').lower() == 'pan':
+        pan = re.sub(r'[\s\-]+', '', str(user_row.get('kyc_document_number') or '').upper())
+    p10 = _normalize_phone_10(user_row.get('phone'))
+
+    conds = [f"CAST(u.id AS VARCHAR) = {PH}"]
+    params = [uid]
+    if len(aadhaar) == 12:
+        conds.append(f"UPPER(REPLACE(COALESCE(u.aadhaar_number, ''), ' ', '')) = {PH}")
+        params.append(aadhaar)
+    if len(pan) == 10:
+        conds.append(f"UPPER(REPLACE(COALESCE(u.pan_number, ''), ' ', '')) = {PH}")
+        params.append(pan)
+    if p10:
+        conds.append(f"RIGHT(REGEXP_REPLACE(COALESCE(u.phone, ''), '[^0-9]', '', 'g'), 10) = {PH}")
+        params.append(p10)
+
+    accounts = []
+    try:
+        with get_db() as (cursor, _):
+            cursor.execute(
+                f"""SELECT u.id, u.name, u.email, u.phone, u.partner_category, u.partner_subcategory,
+                           u.partner_onboarding_status, u.kyc_status,
+                           u.vehicle_verification_status, u.physical_verification_status,
+                           ps.store_name
+                    FROM users u
+                    LEFT JOIN partner_stores ps ON CAST(ps.owner_partner_id AS VARCHAR) = CAST(u.id AS VARCHAR)
+                    WHERE COALESCE(u.is_banned, FALSE) = FALSE
+                      AND LOWER(COALESCE(u.partner_category, '')) IN ('delivery', 'home', 'repair', 'store')
+                      AND ({' OR '.join(conds)})""",
+                tuple(params),
+            )
+            seen = set()
+            cat_order = {'delivery': 0, 'home': 1, 'repair': 2, 'store': 3}
+            for raw in (cursor.fetchall() or []):
+                r = dict_from_row(raw)
+                rid = str(r['id'])
+                if rid in seen:
+                    continue
+                norm_st = _normalize_partner_onboarding_status(r, app_type='partner')
+                if norm_st not in ('verified', 'pending', 'rejected'):
+                    continue
+                seen.add(rid)
+                pcat = str(r.get('partner_category') or '').lower()
+                accounts.append({
+                    'id': rid,
+                    'name': r.get('name') or 'Partner',
+                    'email': r.get('email') or '',
+                    'partnerCategory': pcat,
+                    'partnerSubcategory': r.get('partner_subcategory') or '',
+                    'storeName': r.get('store_name') or '',
+                    'onboardingStatus': norm_st,
+                })
+            accounts.sort(key=lambda a: (cat_order.get(a['partnerCategory'], 9), 0 if a['onboardingStatus'] == 'verified' else 1))
+    except Exception as _pa_err:
+        print(f'[PARTNER ACCOUNTS LOOKUP] note: {_pa_err}')
+    return accounts
+
+
 def user_to_response(user, app_type=None):
     """Convert user dict to safe response (no password), scoped to app_type."""
     if not user:
@@ -1704,7 +2045,7 @@ def user_to_response(user, app_type=None):
         'vehicleVerificationRejectedAt': user.get('vehicle_verification_rejected_at').isoformat() if hasattr(user.get('vehicle_verification_rejected_at'), 'isoformat') else (str(user.get('vehicle_verification_rejected_at')) if user.get('vehicle_verification_rejected_at') else None),
         'partnerCategory': user.get('partner_category'),
         'partnerSubcategory': user.get('partner_subcategory'),
-        'partnerOnboardingStatus': user.get('partner_onboarding_status') or 'none',
+        'partnerOnboardingStatus': _normalize_partner_onboarding_status(user, app_type=app_type),
         'partnerOnboardingNotes': user.get('partner_onboarding_notes'),
         'partnerOnboardingSubmittedAt': user.get('partner_onboarding_submitted_at').isoformat() if hasattr(user.get('partner_onboarding_submitted_at'), 'isoformat') else (str(user.get('partner_onboarding_submitted_at')) if user.get('partner_onboarding_submitted_at') else None),
         'partnerAddress': user.get('partner_address'),
@@ -1719,6 +2060,20 @@ def user_to_response(user, app_type=None):
 # ========================================
 # AUTH MIDDLEWARE
 # ========================================
+
+def _ensure_partner_session_col():
+    """Ensure separate partner_session_token column exists so Poster and Partner logins never clobber each other."""
+    try:
+        with get_db() as (cursor, conn):
+            cursor.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS partner_session_token VARCHAR(128)")
+            conn.commit()
+    except Exception:
+        pass
+
+
+def _session_col_for_app(app_type: str) -> str:
+    return 'partner_session_token' if str(app_type or '').lower() == 'partner' else 'session_token'
+
 
 def require_auth(f):
     """Decorator to require authentication"""
@@ -1735,20 +2090,23 @@ def require_auth(f):
         if not payload:
             return jsonify({'success': False, 'message': 'Invalid or expired token'}), 401
         
-        # Verify session is still active (not logged out)
         user_id = payload['user_id']
+        app_type = 'partner' if str(payload.get('app_type', 'poster')).lower() == 'partner' else 'poster'
+        sess_col = _session_col_for_app(app_type)
+        # Only reject if this specific app session was explicitly logged out
         try:
+            _ensure_partner_session_col()
             with get_db() as (cursor, conn):
-                cursor.execute(f'SELECT session_token FROM users WHERE id = {PH}', (user_id,))
+                cursor.execute(f'SELECT {sess_col} FROM users WHERE id = {PH}', (user_id,))
                 row = cursor.fetchone()
-                if row and row[0] is None:
+                if row and row[0] == 'LOGGED_OUT':
                     return jsonify({'success': False, 'message': 'Session expired. Please login again.'}), 401
         except Exception:
             pass  # If DB check fails, allow request (don't lock out users on DB hiccup)
         
         request.user_id = user_id
         request.user_email = payload['email']
-        request.app_type = 'partner' if str(payload.get('app_type', 'poster')).lower() == 'partner' else 'poster'
+        request.app_type = app_type
         return f(*args, **kwargs)
     return decorated
 
@@ -1810,8 +2168,23 @@ def require_admin(f):
 # SOCKET.IO EVENT HANDLERS - REAL-TIME CHAT
 # ========================================
 
-# Track active chat connections per task
+# Track active chat connections & authenticated socket sessions
 task_users = {}  # {task_id: {user_id: sid}}
+authenticated_sids = {}  # {sid: user_id}
+
+
+def _resolve_socket_user_id(sid, data=None):
+    data = data if isinstance(data, dict) else {}
+    token = data.get('token')
+    if token:
+        payload = verify_jwt_token(token)
+        if payload and payload.get('user_id') is not None:
+            uid = str(payload['user_id'])
+            authenticated_sids[sid] = uid
+            socketio.enter_room(sid, f'user_{uid}')
+            return uid
+    return authenticated_sids.get(sid)
+
 
 @socketio.event
 def connect(sid, environ, auth=None):
@@ -1824,9 +2197,12 @@ def connect(sid, environ, auth=None):
         if token:
             payload = verify_jwt_token(token)
             if not payload:
-                return False
+                # Allow anonymous upgrade fallback instead of hard-failing socket reconnects
+                print(f"⚠️ Socket.IO token expired/invalid for ({sid}); joined as unauthenticated")
+                return True
 
             user_id = str(payload['user_id'])
+            authenticated_sids[sid] = user_id
             socketio.enter_room(sid, f'user_{user_id}')
 
             if task_id:
@@ -1845,25 +2221,31 @@ def connect(sid, environ, auth=None):
         return True
     except Exception as e:
         print(f"❌ Connection error: {e}")
-        return False
+        return True
+
+
+@socketio.event
+def join_user(sid, data=None):
+    """Authenticate an existing Socket.IO session into user_<id> room."""
+    uid = _resolve_socket_user_id(sid, data)
+    if uid:
+        socketio.emit('notification', {'type': 'user_joined', 'userId': uid}, to=sid)
+
 
 @socketio.event
 def join_task(sid, data=None):
-    """Join a task chat room"""
+    """Join a task live-tracking / chat room."""
     data = data if isinstance(data, dict) else {}
-    task_id = data.get('taskId')
-    token = data.get('token')
-    
-    payload = verify_jwt_token(token)
-    if not payload or not task_id:
+    task_id = data.get('taskId') or data.get('task_id')
+    if not task_id:
         return
-    
-    user_id = payload['user_id']
+
+    _resolve_socket_user_id(sid, data)
     room = f'task_{task_id}'
     socketio.enter_room(sid, room)
-    
+
     socketio.emit('notification', {
-        'message': 'Connected to task chat',
+        'message': 'Connected to task updates',
         'type': 'connected'
     }, to=sid)
 
@@ -2018,19 +2400,21 @@ def typing_indicator(sid, data=None):
 @socketio.event
 def disconnect(sid):
     """User disconnected"""
+    authenticated_sids.pop(sid, None)
     for tid, members in list(task_users.items()):
         for uid, tracked_sid in list(members.items()):
             if tracked_sid == sid:
                 members.pop(uid, None)
         if not members:
             task_users.pop(tid, None)
-    print(f"❌ Socket.IO client {sid} disconnected")
+    print(f"🔌 Socket.IO client {sid} disconnected")
 
 
 @socketio.event
 def join_store(sid, data=None):
     """Store Partner joins room to receive real-time 120s order alarms."""
     data = data if isinstance(data, dict) else {}
+    _resolve_socket_user_id(sid, data)
     store_id = data.get('storeId') or data.get('store_id')
     if store_id:
         socketio.enter_room(sid, f'store_{store_id}')
@@ -2181,10 +2565,11 @@ def register():
         gender_raw = (data.get('gender') or '').strip().lower()
         gender_val = gender_raw if gender_raw in ('male', 'female', 'other') else None
 
-        # Prevent duplicate accounts using the same mobile number across Poster & Partner
-        if phone:
+        # Prevent duplicate accounts using the same mobile number on Poster app
+        # (Partner app allows same Aadhaar/PAN/phone once per category, validated at category/KYC onboarding)
+        if phone and app_type != 'partner':
             with get_db() as (cursor, _):
-                ok_dup, dup_msg = _check_identity_duplicates(cursor, None, phone=phone)
+                ok_dup, dup_msg = _check_identity_duplicates(cursor, None, phone=phone, app_type='poster')
                 if not ok_dup:
                     return jsonify({'success': False, 'message': dup_msg}), 409
 
@@ -2197,12 +2582,15 @@ def register():
             try:
                 _ensure_terms_columns()
                 _ensure_gender_column()
+                _ensure_partner_session_col()
+                sess_col = _session_col_for_app(app_type)
+                sess_tok = secrets.token_hex(32)
                 terms_at = data.get('terms_accepted_at') or joined_at
                 terms_ver = (data.get('terms_version') or TERMS_VERSION).strip() or TERMS_VERSION
                 cursor.execute(f'''
-                    INSERT INTO users (id, name, email, password_hash, phone, dob, gender, joined_at, terms_accepted_at, terms_version)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
-                ''', (user_id, name, email, password_hash, phone, dob, gender_val, joined_at, terms_at, terms_ver))
+                    INSERT INTO users (id, name, email, password_hash, phone, dob, gender, {sess_col}, joined_at, terms_accepted_at, terms_version)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                ''', (user_id, name, email, password_hash, phone, dob, gender_val, sess_tok, joined_at, terms_at, terms_ver))
                 conn.commit()  # Explicitly commit the transaction
             except Exception as e:
                 conn.rollback()  # Rollback on error
@@ -2215,51 +2603,14 @@ def register():
         token = generate_jwt_token(user_id, email, app_type=app_type)
         user = get_user_by_id(user_id)
 
-        # Auto-send email verification OTP
-        otp = ''.join([str(secrets.randbelow(10)) for _ in range(6)])
-        otp_expires = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=10)).isoformat()
-
-        with get_db() as (cursor, conn):
-            cursor.execute(f'''
-                INSERT INTO password_resets (user_id, token, otp, created_at, expires_at)
-                VALUES ({PH}, {PH}, {PH}, {PH}, {PH})
-            ''', (user_id, 'email_verify_' + secrets.token_hex(16), otp,
-                  datetime.datetime.now(datetime.timezone.utc).isoformat(), otp_expires))
-    
-        if config.SENDGRID_API_KEY:
-            try:
-                from sendgrid import SendGridAPIClient
-                from sendgrid.helpers.mail import Mail
-                message = Mail(
-                    from_email=config.FROM_EMAIL,
-                    to_emails=email,
-                    subject=f'{config.APP_NAME} - Verify Your Email',
-                    html_content=f'''
-                        <div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;padding:24px;">
-                            <h2 style="color:#6366f1;">Welcome to Workmate4u!</h2>
-                            <p>Hi {name},</p>
-                            <p>Your email verification code is:</p>
-                            <h1 style="color:#6366f1;font-size:36px;letter-spacing:6px;text-align:center;
-                                background:#f0f0ff;padding:16px;border-radius:10px;">{otp}</h1>
-                            <p>This code expires in <strong>10 minutes</strong>.</p>
-                            <p style="color:#888;font-size:13px;">If you didn't create this account, please ignore this email.</p>
-                        </div>
-                    '''
-                )
-                sg = SendGridAPIClient(config.SENDGRID_API_KEY)
-                sg.send(message)
-            except Exception as e:
-                print(f"⚠️ SendGrid email error: {e}")
-        else:
-            print(f"⚠️ SendGrid not configured — OTP email not sent for {email}")
-
+        # Email OTP verification is currently disabled (SendGrid plan paused).
         response = {
             'success': True,
-            'message': 'Registration successful. Please verify your email.',
+            'message': 'Registration successful.',
             'token': token,
             'appType': app_type,
             'user': user_to_response(user, app_type=app_type),
-            'requiresVerification': True
+            'requiresVerification': False
         }
         return jsonify(response), 201
 
@@ -2317,16 +2668,18 @@ def login():
         if is_confirmed_underage_user(user):
             return jsonify({'success': False, 'message': MIN_AGE_ERROR_MESSAGE}), 403
 
-        # Update last login
+        # Update last login for this app_type (scoped so Poster & Partner don't log each other out)
+        app_type = _extract_app_type(data)
+        sess_col = _session_col_for_app(app_type)
+        _ensure_partner_session_col()
         with get_db() as (cursor, conn):
             last_login = datetime.datetime.now(datetime.timezone.utc).isoformat()
             session_token = secrets.token_hex(32)
             cursor.execute(f'''
-                UPDATE users SET last_login = {PH}, session_token = {PH} WHERE id = {PH}
+                UPDATE users SET last_login = {PH}, {sess_col} = {PH} WHERE id = {PH}
             ''', (last_login, session_token, user['id']))
 
         # Generate token scoped to app_type & enforce 24h verification timeout
-        app_type = _extract_app_type(data)
         if app_type == 'partner':
             try:
                 from partner_marketplace import enforce_partner_verification_24h_timeout
@@ -2334,16 +2687,20 @@ def login():
             except Exception:
                 pass
         user = get_user_by_id(user['id'])
-        if app_type != 'partner' or (user and (user.get('partner_onboarding_status') or '').lower() == 'verified'):
+        resp_user = user_to_response(user, app_type=app_type)
+        if app_type != 'partner' or resp_user.get('partnerOnboardingStatus') == 'verified':
             _ensure_role_profile(user['id'], app_type, user.get('name'))
         token = generate_jwt_token(user['id'], email, app_type=app_type)
 
+        partner_accounts = _find_partner_accounts_for_user(user) if app_type == 'partner' else []
         return jsonify({
             'success': True,
             'message': 'Login successful',
             'token': token,
             'appType': app_type,
-            'user': user_to_response(user, app_type=app_type)
+            'user': resp_user,
+            'hasMultiplePartnerAccounts': len(partner_accounts) > 1,
+            'partnerAccounts': partner_accounts,
         })
 
     except Exception as e:
@@ -2356,6 +2713,48 @@ def login():
         ]):
             return jsonify({'success': False, 'message': 'Login service is starting up. Please try again in a few seconds.'}), 503
         return jsonify({'success': False, 'message': 'Login failed. Please try again.'}), 500
+
+
+@app.route('/api/auth/partner-select-account', methods=['POST'])
+@require_auth
+def select_partner_account():
+    """Switch login session between Partner category accounts verified for the same identity."""
+    data = request.get_json(silent=True) or {}
+    target_uid = str(data.get('targetUserId') or data.get('userId') or '').strip()
+    if not target_uid:
+        return jsonify({'success': False, 'message': 'targetUserId is required'}), 400
+
+    current_user = get_user_by_id(request.user_id)
+    if not current_user:
+        return jsonify({'success': False, 'message': 'User not found'}), 404
+
+    eligible = _find_partner_accounts_for_user(current_user)
+    if not any(str(a['id']) == target_uid for a in eligible):
+        return jsonify({'success': False, 'message': 'Selected partner account does not belong to your verified identity.'}), 403
+
+    target_user = get_user_by_id(target_uid)
+    if not target_user or target_user.get('is_banned'):
+        return jsonify({'success': False, 'message': 'Selected partner account is unavailable.'}), 403
+
+    _ensure_partner_session_col()
+    with get_db() as (cursor, conn):
+        cursor.execute(
+            f"UPDATE users SET last_login = {PH}, partner_session_token = {PH} WHERE id = {PH}",
+            (datetime.datetime.now(datetime.timezone.utc).isoformat(), secrets.token_hex(32), target_uid),
+        )
+        conn.commit()
+
+    resp_user = user_to_response(target_user, app_type='partner')
+    if resp_user.get('partnerOnboardingStatus') == 'verified':
+        _ensure_role_profile(target_uid, 'partner', target_user.get('name'))
+    new_token = generate_jwt_token(target_uid, target_user.get('email', ''), app_type='partner')
+    return jsonify({
+        'success': True,
+        'message': 'Partner account selected',
+        'token': new_token,
+        'appType': 'partner',
+        'user': resp_user,
+    })
 
 
 @app.route('/api/auth/me', methods=['GET'])
@@ -2445,8 +2844,14 @@ def get_current_user():
     except Exception as e:
         print(f'⚠️ Stats computation error: {e}')
     
+    fresh_token = generate_jwt_token(
+        request.user_id,
+        getattr(request, 'user_email', None) or (user.get('email') if isinstance(user, dict) else ''),
+        app_type=getattr(request, 'app_type', 'poster'),
+    )
     return jsonify({
         'success': True,
+        'token': fresh_token,
         'user': resp
     })
 
@@ -2454,129 +2859,55 @@ def get_current_user():
 @app.route('/api/auth/logout', methods=['POST'])
 @require_auth
 def logout():
-    """Logout user (invalidate session and clear FCM token)"""
+    """Logout user for the active app only (Poster vs Partner) and revoke its push token."""
+    data = request.get_json(silent=True) or {}
+    active_app = getattr(request, 'app_type', None) or _extract_app_type(data) or 'poster'
+    active_app = 'partner' if str(active_app).lower() == 'partner' else 'poster'
+    sess_col = _session_col_for_app(active_app)
+    _ensure_partner_session_col()
     with get_db() as (cursor, conn):
-        cursor.execute(
-            f'UPDATE users SET session_token = NULL, fcm_token = NULL WHERE id = {PH}',
-            (request.user_id,)
-        )
+        if active_app == 'poster':
+            cursor.execute(
+                f"UPDATE users SET {sess_col} = 'LOGGED_OUT', fcm_token = NULL WHERE id = {PH}",
+                (request.user_id,)
+            )
+        else:
+            cursor.execute(
+                f"UPDATE users SET {sess_col} = 'LOGGED_OUT' WHERE id = {PH}",
+                (request.user_id,)
+            )
+        try:
+            cursor.execute(
+                f"DELETE FROM push_subscriptions WHERE CAST(user_id AS VARCHAR) = {PH} AND app_type = {PH}",
+                (str(request.user_id), active_app),
+            )
+        except Exception:
+            pass
+        conn.commit()
     
     return jsonify({'success': True, 'message': 'Logged out successfully'})
 
 
 @app.route('/api/auth/send-verification-otp', methods=['POST'])
 @require_auth
-@rate_limit('3 per minute')
 def send_verification_otp():
-    """Generate and send email verification OTP — same pattern as forgot-password."""
-    with get_db() as (cursor, conn):
-        cursor.execute(f'SELECT email, name, email_verified FROM users WHERE id = {PH}', (request.user_id,))
-        user = cursor.fetchone()
-        if not user:
-            return jsonify({'success': False, 'message': 'User not found'}), 404
-        user = dict_from_row(user) if not isinstance(user, dict) else user
-
-        if user.get('email_verified'):
-            return jsonify({'success': False, 'message': 'Email already verified'}), 400
-
-        email = user['email']
-        name = user.get('name', 'User')
-
-        # Generate 6-digit OTP
-        otp = ''.join([str(secrets.randbelow(10)) for _ in range(6)])
-        expires_at = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=10)).isoformat()
-
-        # Store OTP in password_resets table (reuse existing table)
-        cursor.execute(f'''
-            INSERT INTO password_resets (user_id, token, otp, created_at, expires_at)
-            VALUES ({PH}, {PH}, {PH}, {PH}, {PH})
-        ''', (request.user_id, 'email_verify_' + secrets.token_hex(16), otp,
-              datetime.datetime.now(datetime.timezone.utc).isoformat(), expires_at))
-
-    # Send via SendGrid if configured
-    email_sent_server = False
-    if config.SENDGRID_API_KEY:
-        try:
-            from sendgrid import SendGridAPIClient
-            from sendgrid.helpers.mail import Mail
-            message = Mail(
-                from_email=config.FROM_EMAIL,
-                to_emails=email,
-                subject=f'{config.APP_NAME} - Email Verification OTP',
-                html_content=f'''
-                    <h2>Email Verification</h2>
-                    <p>Hi {name},</p>
-                    <p>Your verification code for Workmate4u is:</p>
-                    <h1 style="color: #6366f1; font-size: 32px; letter-spacing: 4px;">{otp}</h1>
-                    <p>This code expires in 10 minutes.</p>
-                    <p>If you didn't request this, please ignore this email.</p>
-                '''
-            )
-            sg = SendGridAPIClient(config.SENDGRID_API_KEY)
-            sg.send(message)
-            email_sent_server = True
-        except Exception as e:
-            print(f"⚠️ SendGrid email error: {e}")
-
-    if not email_sent_server:
-        print(f"⚠️ SendGrid not configured — verification OTP email not sent for {email}")
-
-    response = {
-        'success': True,
-        'message': 'Verification code sent to your email'
-    }
-    return jsonify(response)
+    """Email OTP verification is currently disabled (SendGrid plan paused)."""
+    return jsonify({
+        'success': False,
+        'message': 'Email OTP verification is temporarily disabled.',
+        'disabled': True,
+    }), 410
 
 
 @app.route('/api/auth/verify-email', methods=['POST'])
 @require_auth
-@rate_limit('5 per minute')
 def verify_email():
-    """Verify email OTP and mark email as verified."""
-    data = request.get_json() or {}
-    otp = data.get('otp', '').strip()
-
-    if not otp or len(otp) != 6:
-        return jsonify({'success': False, 'message': 'Valid 6-digit OTP required'}), 400
-
-    with get_db() as (cursor, conn):
-        cursor.execute(f'''
-            SELECT otp, expires_at FROM password_resets
-            WHERE user_id = {PH} AND token LIKE {PH}
-            ORDER BY created_at DESC LIMIT 1
-        ''', (request.user_id, 'email_verify_%'))
-        row = cursor.fetchone()
-
-        if not row:
-            return jsonify({'success': False, 'message': 'No verification code found. Please request a new one.'}), 400
-
-        row = dict_from_row(row) if not isinstance(row, dict) else row
-        stored_otp = row['otp']
-        expires_at = row['expires_at']
-
-        # Check expiry
-        now = datetime.datetime.now(datetime.timezone.utc)
-        try:
-            if isinstance(expires_at, datetime.datetime):
-                exp = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=datetime.timezone.utc)
-            else:
-                exp = datetime.datetime.fromisoformat(str(expires_at).replace('Z', '+00:00'))
-            if now > exp:
-                return jsonify({'success': False, 'message': 'Verification code has expired. Please request a new one.'}), 400
-        except Exception as e:
-            print(f"⚠️ Expiry check error: {e}")
-
-        if otp != stored_otp:
-            return jsonify({'success': False, 'message': 'Invalid verification code'}), 400
-
-        # Mark email as verified
-        cursor.execute(f'UPDATE users SET email_verified = TRUE WHERE id = {PH}', (request.user_id,))
-
-        # Clean up used tokens
-        cursor.execute(f"DELETE FROM password_resets WHERE user_id = {PH} AND token LIKE {PH}",
-                       (request.user_id, 'email_verify_%'))
-
-    return jsonify({'success': True, 'message': 'Email verified successfully'})
+    """Email OTP verification is currently disabled."""
+    return jsonify({
+        'success': False,
+        'message': 'Email OTP verification is temporarily disabled.',
+        'disabled': True,
+    }), 410
 
 
 # ========================================
@@ -2635,71 +2966,13 @@ def migrate_local_suspension():
 # ========================================
 
 @app.route('/api/auth/forgot-password', methods=['POST'])
-@rate_limit('3 per minute')
 def forgot_password():
-    """Find account for password reset"""
-    data = request.get_json()
-    email = data.get('email', '').strip().lower()
-    
-    if not email:
-        return jsonify({'success': False, 'message': 'Email is required'}), 400
-    
-    user = get_user_by_email(email)
-    if not user:
-        # Return same success response to prevent account enumeration
-        return jsonify({
-            'success': True,
-            'message': 'If an account exists with this email, an OTP has been sent',
-            'resetToken': secrets.token_hex(32),
-            'maskedEmail': email[:3] + '***@' + email.split('@')[1] if '@' in email else '***'
-        })
-    
-    # Generate OTP (6 digits)
-    otp = ''.join([str(secrets.randbelow(10)) for _ in range(6)])
-    reset_token = secrets.token_hex(32)
-    
-    # Store reset token
-    with get_db() as (cursor, conn):
-        created_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        expires_at = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=10)).isoformat()
-        
-        cursor.execute(f'''
-            INSERT INTO password_resets (user_id, token, otp, created_at, expires_at)
-            VALUES ({PH}, {PH}, {PH}, {PH}, {PH})
-        ''', (user['id'], reset_token, otp, created_at, expires_at))
-    
-    # In production, send OTP via email using SendGrid
-    if config.SENDGRID_API_KEY:
-        try:
-            from sendgrid import SendGridAPIClient
-            from sendgrid.helpers.mail import Mail
-            
-            message = Mail(
-                from_email=config.FROM_EMAIL,
-                to_emails=email,
-                subject=f'{config.APP_NAME} - Password Reset OTP',
-                html_content=f'''
-                    <h2>Password Reset</h2>
-                    <p>Your OTP for password reset is:</p>
-                    <h1 style="color: #667eea; font-size: 32px;">{otp}</h1>
-                    <p>This code expires in 10 minutes.</p>
-                    <p>If you didn't request this, please ignore this email.</p>
-                '''
-            )
-            sg = SendGridAPIClient(config.SENDGRID_API_KEY)
-            sg.send(message)
-        except Exception as e:
-            print(f"⚠️ SendGrid email error: {e}")
-    else:
-        print(f"⚠️ SendGrid not configured — forgot-password OTP not sent for {email}")
-    
+    """Password reset OTP is temporarily disabled (SendGrid plan paused)."""
     return jsonify({
-        'success': True,
-        'message': 'If an account exists with this email, an OTP has been sent',
-        'resetToken': reset_token,
-        'maskedEmail': email[:3] + '***@' + email.split('@')[1],
-        'userName': user['name']
-    })
+        'success': False,
+        'message': 'OTP password reset is temporarily unavailable. Please contact Workmate4u support.',
+        'disabled': True,
+    }), 410
 
 
 # ============================================================
@@ -3847,11 +4120,12 @@ def accept_task(task_id):
 
             if task.get('order_type') == 'store_delivery':
                 cursor.execute(
-                    f'SELECT status FROM store_orders WHERE task_id = {PH}',
+                    f'SELECT status, store_id, id FROM store_orders WHERE task_id = {PH}',
                     (task_id,),
                 )
                 so_row = cursor.fetchone()
-                if not so_row or dict_from_row(so_row).get('status') != 'accepted_packing':
+                so_dict = dict_from_row(so_row) if so_row else {}
+                if not so_row or so_dict.get('status') not in ('accepted_packing', 'packed'):
                     return jsonify({
                         'success': False,
                         'message': 'This store order is awaiting store confirmation.',
@@ -3929,13 +4203,32 @@ def accept_task(task_id):
 
         # FCM push to poster (Android/iOS)
         try:
+            if task.get('order_type') == 'store_delivery':
+                p_title = 'Delivery Partner Assigned! 🛵'
+                p_body = f'{helper_name} has accepted your store delivery "{task["title"]}".'
+            else:
+                p_title = 'Task Accepted! 🎉'
+                p_body = f'{helper_name} accepted your task "{task["title"]}". Budget: ₹{task["price"]}'
             send_fcm_to_user(
                 poster_id,
-                'Task Accepted! 🎉',
-                f'{helper_name} accepted your task "{task["title"]}". Budget: ₹{task["price"]}',
+                p_title,
+                p_body,
                 data={'type': 'task_accepted', 'task_id': str(task_id)},
                 channel='workmate4u_main',
+                app_type='poster',
             )
+            if task.get('order_type') == 'store_delivery':
+                socketio.emit('store_order_updated', {
+                    'taskId': task_id,
+                    'status': 'delivery_partner_assigned',
+                    'deliveryPartnerName': helper_name,
+                }, room=f'task_{task_id}')
+                if task.get('store_id'):
+                    socketio.emit('store_order_updated', {
+                        'taskId': task_id,
+                        'status': 'delivery_partner_assigned',
+                        'deliveryPartnerName': helper_name,
+                    }, room=f'store_{task.get("store_id")}')
         except Exception:
             pass
 
@@ -4378,6 +4671,43 @@ def get_task(task_id):
                   AND t.status NOT IN ('removed', 'flagged', 'suspicious')
             ''', (task_id,))
             row = cursor.fetchone()
+            store_order_dict = None
+            if row:
+                try:
+                    from partner_marketplace import ensure_store_order_milestone_cols
+                    ensure_store_order_milestone_cols(cursor, conn)
+                    cursor.execute(f'''
+                        SELECT so.*, ps.store_name, ps.address AS store_address,
+                               ps.owner_partner_id, su.phone AS store_phone
+                        FROM store_orders so
+                        JOIN partner_stores ps ON ps.id = so.store_id
+                        LEFT JOIN users su ON su.id = ps.owner_partner_id
+                        WHERE so.task_id = {PH}
+                        LIMIT 1
+                    ''', (task_id,))
+                    so_r = cursor.fetchone()
+                    if so_r:
+                        so_d = dict_from_row(so_r)
+                        is_store_owner = str(so_d.get('owner_partner_id') or '') == str(request.user_id)
+                        store_order_dict = {
+                            'id': so_d.get('id'),
+                            'store_id': so_d.get('store_id'),
+                            'store_name': so_d.get('store_name'),
+                            'store_address': so_d.get('store_address'),
+                            'store_phone': so_d.get('store_phone') or '',
+                            'status': so_d.get('status'),
+                            'items_total': float(so_d.get('items_total') or 0),
+                            'items_json': so_d.get('items_json'),
+                            'accepted_at': _iso(so_d.get('accepted_at')),
+                            'packed_at': _iso(so_d.get('packed_at')),
+                            'reached_store_at': _iso(so_d.get('reached_store_at')),
+                            'otp_verified_at': _iso(so_d.get('otp_verified_at')),
+                            'picked_up_at': _iso(so_d.get('picked_up_at')),
+                            'offer_expires_at': _iso(so_d.get('offer_expires_at')),
+                            'pickup_otp': so_d.get('pickup_otp') if is_store_owner else None,
+                        }
+                except Exception:
+                    store_order_dict = None
         if not row:
             return jsonify({'success': False, 'message': 'Task not found'}), 404
         task = dict_from_row(row)
@@ -4424,6 +4754,11 @@ def get_task(task_id):
                 'is_paid': task.get('is_paid', False),
                 'status': task.get('status', 'active'),
                 'completion_proof': task.get('completion_proof'),
+                'order_type': task.get('order_type'),
+                'is_prepaid': bool(task.get('is_prepaid')),
+                'store_id': task.get('store_id'),
+                'store_order_id': store_order_dict.get('id') if store_order_dict else None,
+                'store_order': store_order_dict,
                 'postedAt': _iso(task.get('posted_at')),
                 'expiresAt': _iso(task.get('expires_at')),
                 'accepted_at': _iso(task.get('accepted_at')),
@@ -4909,15 +5244,25 @@ def complete_task(task_id):
             except Exception:
                 pass
 
-            # FCM push — tell poster to pay
+            # FCM push — tell poster to confirm/pay
             try:
-                send_fcm_to_user(
-                    poster_id,
-                    'Task Completed! 💰 Pay Now',
-                    f'{helper_name} completed "{task["title"]}". Please pay ₹{total_poster_cost:.2f}.',
-                    data={'type': 'task_completed', 'task_id': str(task_id), 'amount': str(round(total_poster_cost, 2))},
-                    channel='workmate4u_payment',
-                )
+                if is_prepaid_store:
+                    send_fcm_to_user(
+                        poster_id,
+                        'Order Delivered! 📦 Confirm Receipt',
+                        f'{helper_name} marked "{task["title"]}" delivered. Confirm received to release delivery payout.',
+                        data={'type': 'verify_and_pay', 'task_id': str(task_id)},
+                        channel='workmate4u_payment',
+                        app_type='poster',
+                    )
+                else:
+                    send_fcm_to_user(
+                        poster_id,
+                        'Task Completed! 💰 Pay Now',
+                        f'{helper_name} completed "{task["title"]}". Please pay ₹{total_poster_cost:.2f}.',
+                        data={'type': 'task_completed', 'task_id': str(task_id), 'amount': str(round(total_poster_cost, 2))},
+                        channel='workmate4u_payment',
+                    )
             except Exception:
                 pass
 
@@ -4925,10 +5270,11 @@ def complete_task(task_id):
             try:
                 send_fcm_to_user(
                     helper_id,
-                    'Task Done! ✅ Awaiting Payment',
-                    f'You completed "{task["title"]}". Waiting for poster to pay ₹{helper_net_receives:.2f}.',
+                    'Delivery Done! ✅' if is_prepaid_store else 'Task Done! ✅ Awaiting Payment',
+                    partner_msg if is_prepaid_store else f'You completed "{task["title"]}". Waiting for poster to pay ₹{helper_net_receives:.2f}.',
                     data={'type': 'task_completed_helper', 'task_id': str(task_id)},
                     channel='workmate4u_main',
+                    app_type='partner' if is_prepaid_store else None,
                 )
             except Exception:
                 pass
@@ -5351,6 +5697,21 @@ def pay_helper(task_id):
 
     try:
         _ensure_verify_columns()
+        with get_db() as (cursor, _read_conn):
+            cursor.execute(f'SELECT is_prepaid, order_type, status, posted_by FROM tasks WHERE id = {PH}', (task_id,))
+            pre_row = cursor.fetchone()
+            if pre_row:
+                pre_t = dict_from_row(pre_row)
+                if (bool(pre_t.get('is_prepaid')) or pre_t.get('order_type') == 'store_delivery') and pre_t.get('status') in ('verify_pending', 'completed') and str(pre_t.get('posted_by')) == str(request.user_id):
+                    pre_escrow = True
+                else:
+                    pre_escrow = False
+            else:
+                pre_escrow = False
+        if pre_escrow:
+            from partner_marketplace import _poster_confirm_received
+            return _poster_confirm_received(task_id)
+
         with get_db() as (cursor, conn):
             # Get task details
             cursor.execute(f'SELECT * FROM tasks WHERE id = {PH}', (task_id,))
@@ -8514,15 +8875,110 @@ except ImportError:
     print("⚠️ Razorpay library not available")
 
 # Initialize Razorpay client + dynamic credential helper
+def _clean_secret_val(raw_val) -> str:
+    """Strip quotes/whitespace and reject placeholder tokens."""
+    val = (str(raw_val or '')).strip().strip('"').strip("'").strip()
+    if not val:
+        return ''
+    upper = val.upper()
+    if upper.startswith('REPLACE_') or upper.endswith('_HERE') or 'XXXXXXXX' in upper:
+        return ''
+    return val
+
+
+def _load_settings_from_db(key_names):
+    """Safely read requested config keys if stored in a DB settings/config table."""
+    candidate_tables = ('app_settings', 'app_config', 'system_settings', 'settings', 'config', 'env_variables')
+    key_col_candidates = ('setting_key', 'config_key', 'key_name', 'var_name', 'name', 'key')
+    val_col_candidates = ('setting_value', 'config_value', 'var_value', 'value', 'val')
+    result = {}
+    keys_list = list(key_names or [])
+    if not keys_list:
+        return result
+    try:
+        with get_db() as (cursor, _):
+            cursor.execute(
+                """
+                SELECT table_name, column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = ANY(%s)
+                """,
+                (list(candidate_tables),),
+            )
+            rows = cursor.fetchall() or []
+            table_cols = {}
+            for r in rows:
+                tname = r['table_name'] if isinstance(r, dict) else r[0]
+                cname = r['column_name'] if isinstance(r, dict) else r[1]
+                table_cols.setdefault(tname, set()).add(cname)
+            for tname in candidate_tables:
+                cols = table_cols.get(tname)
+                if not cols:
+                    continue
+                kcol = next((c for c in key_col_candidates if c in cols), None)
+                vcol = next((c for c in val_col_candidates if c in cols), None)
+                if kcol and vcol:
+                    cursor.execute(
+                        f"SELECT {kcol} AS k, {vcol} AS v FROM {tname} WHERE {kcol} = ANY(%s)",
+                        (keys_list,),
+                    )
+                    for kr in cursor.fetchall() or []:
+                        k = kr['k'] if isinstance(kr, dict) else kr[0]
+                        v = kr['v'] if isinstance(kr, dict) else kr[1]
+                        cleaned = _clean_secret_val(v)
+                        if cleaned:
+                            result[k] = cleaned
+                    if result:
+                        return result
+                lower_map = {k.lower(): k for k in keys_list}
+                matched_cols = [c for c in cols if c.lower() in lower_map]
+                if matched_cols:
+                    select_expr = ', '.join(f"{c} AS {c}" for c in matched_cols)
+                    cursor.execute(f"SELECT {select_expr} FROM {tname} LIMIT 1")
+                    row = cursor.fetchone()
+                    if row:
+                        row_dict = dict_from_row(row) if not isinstance(row, dict) else row
+                        for c in matched_cols:
+                            cleaned = _clean_secret_val(row_dict.get(c))
+                            if cleaned:
+                                result[lower_map[c.lower()]] = cleaned
+                        if result:
+                            return result
+    except Exception:
+        pass
+    return result
+
+
+def _load_razorpay_keys_from_db():
+    """Safely read RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET if stored in a DB settings/config table."""
+    kv = _load_settings_from_db(('RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET'))
+    return kv.get('RAZORPAY_KEY_ID', ''), kv.get('RAZORPAY_KEY_SECRET', '')
+
+
 def get_razorpay_client_and_key():
-    """Return a clean Razorpay Client and Key ID using stripped environment/config secrets."""
-    key_id = config.clean_env_secret('RAZORPAY_KEY_ID') or (config.RAZORPAY_KEY_ID or '').strip().strip('"').strip("'")
-    key_secret = config.clean_env_secret('RAZORPAY_KEY_SECRET') or (config.RAZORPAY_KEY_SECRET or '').strip().strip('"').strip("'")
+    """Return a clean Razorpay Client and Key ID using DB variable overrides or environment/config secrets."""
+    db_key_id, db_key_secret = _load_razorpay_keys_from_db()
+    env_key_id = _clean_secret_val(os.environ.get('RAZORPAY_KEY_ID', '')) or _clean_secret_val(config.clean_env_secret('RAZORPAY_KEY_ID'))
+    env_key_secret = _clean_secret_val(os.environ.get('RAZORPAY_KEY_SECRET', '')) or _clean_secret_val(config.clean_env_secret('RAZORPAY_KEY_SECRET'))
+    key_id = db_key_id or env_key_id or _clean_secret_val(config.RAZORPAY_KEY_ID)
+    key_secret = db_key_secret or env_key_secret or _clean_secret_val(config.RAZORPAY_KEY_SECRET)
     config.RAZORPAY_KEY_ID = key_id
     config.RAZORPAY_KEY_SECRET = key_secret
     if not RAZORPAY_AVAILABLE or not key_id or not key_secret:
         return None, key_id
     return razorpay.Client(auth=(key_id, key_secret)), key_id
+
+
+@app.route('/api/config/public', methods=['GET'])
+def get_public_config():
+    """Return public client-safe configuration (NEVER returns secret keys)."""
+    _, key_id = get_razorpay_client_and_key()
+    return jsonify({
+        'success': True,
+        'razorpayKeyId': key_id,
+        'razorpay_key_id': key_id,
+    }), 200
 
 
 if RAZORPAY_AVAILABLE and config.RAZORPAY_KEY_ID and config.RAZORPAY_KEY_SECRET:
@@ -8550,7 +9006,8 @@ def verify_payment():
         "amount": 500 (in rupees)
     }
     """
-    if not razorpay_client:
+    client, _ = get_razorpay_client_and_key()
+    if not client:
         return jsonify({'success': False, 'message': 'Payment service not available'}), 503
     
     data = request.get_json()
@@ -9027,6 +9484,9 @@ def verify_wallet_topup():
         
         # Verify signature
         try:
+            get_razorpay_client_and_key()
+            if not config.RAZORPAY_KEY_SECRET:
+                return jsonify({'success': False, 'message': 'Payment gateway secret is not configured on the server'}), 503
             # Create signature verification string
             verify_string = f"{order_id}|{payment_id}"
             generated_signature = hmac.new(
@@ -9217,6 +9677,89 @@ def verify_wallet_topup():
         return jsonify({'success': False, 'message': f'Verification failed: {str(e)}'}), 500
 
 
+@app.route('/api/payments/wallet-topup-recover', methods=['POST'])
+@require_auth
+def recover_wallet_topup():
+    """Recover wallet top-up when Android UPI switch drops Razorpay SDK callback."""
+    try:
+        data = request.get_json(silent=True) or {}
+        order_id = (data.get('orderId') or '').strip()
+        if not order_id:
+            return jsonify({'success': False, 'message': 'orderId is required'}), 400
+
+        client, _ = get_razorpay_client_and_key()
+        if not client:
+            return jsonify({'success': False, 'message': 'Razorpay client unavailable'}), 503
+
+        captured = None
+        try:
+            pay_list = client.order.payments(order_id) or {}
+            for item in pay_list.get('items') or []:
+                st = (item.get('status') or '').lower()
+                if st in ('captured', 'authorized'):
+                    captured = item
+                    break
+        except Exception as err:
+            return jsonify({'success': False, 'status': 'pending', 'message': str(err)}), 200
+
+        if not captured:
+            return jsonify({'success': False, 'status': 'pending'}), 200
+
+        payment_id = captured.get('id')
+        amount = float(captured.get('amount') or 0)
+        if not payment_id or amount <= 0:
+            return jsonify({'success': False, 'status': 'pending'}), 200
+
+        wallet_role = _resolve_wallet_role_for_request()
+        with get_db() as (cursor, conn):
+            cursor.execute(f'''
+                SELECT id FROM wallet_transactions
+                WHERE reference_id = {PH} AND user_id = {PH} AND type = {PH}
+            ''', (payment_id, request.user_id, 'razorpay_topup'))
+            if cursor.fetchone():
+                wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
+                return jsonify({
+                    'success': True,
+                    'message': 'Wallet already credited',
+                    'newBalance': float(wallet.get('balance', 0)),
+                    'transactionId': payment_id,
+                    'recovered': True,
+                }), 200
+
+            wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
+            current_balance = float(wallet.get('balance', 0))
+            credit_amount = amount / 100.0
+            new_balance = current_balance + credit_amount
+            wallet_id = wallet.get('id')
+            cursor.execute(f'''
+                UPDATE wallets
+                SET balance = {PH}, total_added = total_added + {PH}
+                WHERE id = {PH}
+            ''', (new_balance, credit_amount, wallet_id))
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            cursor.execute(f'''
+                INSERT INTO wallet_transactions (
+                    wallet_id, user_id, type, amount, balance_after,
+                    description, reference_id, created_at
+                ) VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+            ''', (
+                wallet_id, request.user_id, 'razorpay_topup',
+                credit_amount, new_balance,
+                f'Wallet top-up via Razorpay - ₹{credit_amount:.2f}',
+                payment_id, now,
+            ))
+            conn.commit()
+        return jsonify({
+            'success': True,
+            'message': f'Wallet credited with ₹{credit_amount:.2f}',
+            'newBalance': float(new_balance),
+            'transactionId': payment_id,
+            'recovered': True,
+        }), 200
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
 @app.route('/api/payments/<payment_id>', methods=['GET'])
 @require_auth
 def get_payment_status(payment_id):
@@ -9318,8 +9861,9 @@ def payment_webhook():
     Signature verification is optional - works without webhook secret for testing.
     """
     try:
-        # Get webhook secret from environment (optional)
-        webhook_secret = os.getenv('RAZORPAY_WEBHOOK_SECRET', '')
+        # Get webhook secret from DB config override or environment
+        db_wh = _load_settings_from_db(('RAZORPAY_WEBHOOK_SECRET',))
+        webhook_secret = db_wh.get('RAZORPAY_WEBHOOK_SECRET') or _clean_secret_val(os.getenv('RAZORPAY_WEBHOOK_SECRET', ''))
         
         # Get request data
         raw_body = request.get_data(as_text=True)
@@ -9333,7 +9877,7 @@ def payment_webhook():
                 hashlib.sha256
             ).hexdigest()
             
-            if signature != expected_signature:
+            if not hmac.compare_digest(signature, expected_signature):
                 print(f"❌ Invalid webhook signature received")
                 return jsonify({'success': False, 'message': 'Invalid signature'}), 401
             
@@ -9348,42 +9892,60 @@ def payment_webhook():
         # Parse JSON payload
         data = json.loads(raw_body)
         event = data.get('event')
-        payload = data.get('payload', {})
+        payload = data.get('payload')
+        if not isinstance(payload, dict):
+            payload = {}
         
         print(f"📨 Razorpay Webhook Event: {event}")
         
-        if event == 'payment.authorized' or event == 'payment.captured':
-            payment_entity = payload.get('payment', {}).get('entity', {})
+        if event in ('payment.authorized', 'payment.captured', 'order.paid'):
+            payment_wrapper = payload.get('payment')
+            payment_entity = payment_wrapper.get('entity') if isinstance(payment_wrapper, dict) else {}
+            if not isinstance(payment_entity, dict):
+                payment_entity = {}
+            order_wrapper = payload.get('order')
+            order_entity = order_wrapper.get('entity') if isinstance(order_wrapper, dict) else {}
+            if not isinstance(order_entity, dict):
+                order_entity = {}
+
             payment_id = payment_entity.get('id')
-            order_id = payment_entity.get('order_id')
-            amount = payment_entity.get('amount', 0) / 100  # Convert paise to rupees
-            notes = payment_entity.get('notes', {})
+            order_id = payment_entity.get('order_id') or order_entity.get('id')
+            raw_amt = payment_entity.get('amount') if payment_entity.get('amount') is not None else order_entity.get('amount_paid', 0)
+            amount = float(raw_amt or 0) / 100.0  # Convert paise to rupees
+
+            # Razorpay sends "notes": [] (a list) when empty — guard before calling .get()
+            raw_notes = payment_entity.get('notes')
+            if not isinstance(raw_notes, dict):
+                raw_notes = order_entity.get('notes')
+            notes = raw_notes if isinstance(raw_notes, dict) else {}
             
-            print(f"💰 Payment captured: {payment_id} (Order: {order_id}, Amount: ₹{amount})")
+            print(f"💰 Webhook {event}: payment={payment_id}, order={order_id}, amount=₹{amount}")
             
             # Check if this is a wallet topup payment
             is_wallet_topup = notes.get('type') == 'wallet_topup'
             topup_user_id = notes.get('userId') or notes.get('user_id')
             
             with get_db() as (cursor, conn):
-                # Update payment status
-                cursor.execute(f'''
-                    UPDATE payments 
-                    SET status = {PH}
-                    WHERE razorpay_payment_id = {PH}
-                ''', ('captured', payment_id))
-                
-                # Also update task status to 'paid' if it's linked
-                cursor.execute(f'''
-                    UPDATE tasks 
-                    SET status = {PH}
-                    WHERE id IN (
-                        SELECT task_id FROM payments WHERE razorpay_payment_id = {PH}
-                    )
-                ''', ('paid', payment_id))
+                if payment_id:
+                    # Update payment status
+                    cursor.execute(f'''
+                        UPDATE payments 
+                        SET status = {PH}
+                        WHERE razorpay_payment_id = {PH}
+                    ''', ('captured' if event in ('payment.captured', 'order.paid') else 'authorized', payment_id))
+                    
+                    # Also update task status to 'paid' if it's a standard task linked in payments
+                    if notes.get('type') != 'store_order':
+                        cursor.execute(f'''
+                            UPDATE tasks 
+                            SET status = {PH}
+                            WHERE id IN (
+                                SELECT task_id FROM payments WHERE razorpay_payment_id = {PH}
+                            )
+                        ''', ('paid', payment_id))
                 
                 # Credit wallet for topup payments (idempotent — skip if already credited)
-                if is_wallet_topup and topup_user_id and event == 'payment.captured':
+                if is_wallet_topup and topup_user_id and payment_id and event in ('payment.captured', 'order.paid'):
                     # Check if this payment was already credited (prevent double-credit)
                     cursor.execute(f'''
                         SELECT id FROM wallet_transactions 
@@ -9395,8 +9957,7 @@ def payment_webhook():
                         print(f"⚠️ [WEBHOOK] Wallet already credited for {payment_id}, skipping")
                     else:
                         print(f"💳 [WEBHOOK] Crediting wallet for user {topup_user_id}: ₹{amount}")
-                        notes_obj = payment_entity.get('notes') if 'payment_entity' in locals() and isinstance(payment_entity, dict) else {}
-                        wh_role = str((notes_obj or {}).get('walletRole') or 'poster').strip().lower()
+                        wh_role = str(notes.get('walletRole') or 'poster').strip().lower()
                         if wh_role not in ('poster', 'partner', 'store'):
                             wh_role = 'poster'
                         wallet = get_or_create_wallet(topup_user_id, wallet_role=wh_role)
@@ -9440,13 +10001,15 @@ def payment_webhook():
 
                         # FCM push
                         try:
-                            print(f'[FCM] Sending wallet_topup (webhook) to user {topup_user_id}')
+                            wh_app_type = 'partner' if wh_role in ('partner', 'store') else 'poster'
+                            print(f'[FCM] Sending wallet_topup (webhook) to user {topup_user_id} app_type={wh_app_type}')
                             send_fcm_to_user(
                                 topup_user_id,
                                 'Wallet Topped Up! 💰',
                                 f'₹{amount:.2f} added to your wallet. New balance: ₹{new_balance:.2f}',
                                 data={'type': 'wallet_topup', 'amount': str(amount), 'new_balance': str(new_balance)},
                                 channel='workmate4u_payment',
+                                app_type=wh_app_type,
                             )
                         except Exception as _wh_fcm_err:
                             print(f'[FCM] ❌ webhook wallet_topup FCM failed: {_wh_fcm_err}')
@@ -9454,23 +10017,23 @@ def payment_webhook():
                 conn.commit()
         
         elif event == 'payment.failed':
-            payment_id = payload.get('payment', {}).get('entity', {}).get('id')
-            error_reason = payload.get('payment', {}).get('entity', {}).get('error_reason', 'Unknown')
+            payment_wrapper = payload.get('payment')
+            payment_entity = payment_wrapper.get('entity') if isinstance(payment_wrapper, dict) else {}
+            if not isinstance(payment_entity, dict):
+                payment_entity = {}
+            payment_id = payment_entity.get('id')
+            error_reason = payment_entity.get('error_reason', 'Unknown')
             
             print(f"❌ Payment failed: {payment_id} - Reason: {error_reason}")
             
-            with get_db() as (cursor, conn):
-                cursor.execute(f'''
-                    UPDATE payments 
-                    SET status = {PH}
-                    WHERE razorpay_payment_id = {PH}
-                ''', ('failed', payment_id))
-                conn.commit()
-        
-        elif event == 'payment.authorized':
-            # Razorpay sometimes sends authorization before capture
-            payment_id = payload.get('payment', {}).get('entity', {}).get('id')
-            print(f"⏳ Payment authorized (pending capture): {payment_id}")
+            if payment_id:
+                with get_db() as (cursor, conn):
+                    cursor.execute(f'''
+                        UPDATE payments 
+                        SET status = {PH}
+                        WHERE razorpay_payment_id = {PH}
+                    ''', ('failed', payment_id))
+                    conn.commit()
         
         return jsonify({'success': True, 'message': 'Webhook received'}), 200
         
@@ -10782,6 +11345,7 @@ def send_to_razorpay_upi(amount_in_paise, upi_handle="taskern"):
     try:
         import requests
         
+        get_razorpay_client_and_key()
         if not config.RAZORPAY_KEY_ID or not config.RAZORPAY_KEY_SECRET:
             print("⚠️  Razorpay keys not configured for UPI transfer")
             return {
@@ -10860,6 +11424,7 @@ def create_razorpay_payment_link(amount_in_paise, upi_handle):
     try:
         import requests
         
+        get_razorpay_client_and_key()
         url = 'https://api.razorpay.com/v1/payment_links'
         auth = (config.RAZORPAY_KEY_ID, config.RAZORPAY_KEY_SECRET)
         
@@ -10927,6 +11492,7 @@ def create_razorpay_payout(amount_in_paise, account_number, ifsc_code, account_h
     try:
         import requests
         
+        get_razorpay_client_and_key()
         if not config.RAZORPAY_KEY_ID or not config.RAZORPAY_KEY_SECRET:
             return {'success': False, 'message': 'Razorpay keys not configured', 'payout_id': None}
         
@@ -11903,6 +12469,109 @@ def admin_unban_user(user_id):
         return jsonify({'success': False, 'message': str(e)}), 500
 
 
+def _purge_user_records(cursor, uid: str):
+    """Delete a user's dependent records in FK-safe order across legacy, store, escrow, and role-profile tables."""
+    uid = str(uid)
+    sp_idx = 0
+
+    def _safe_exec(sql, params=()):
+        nonlocal sp_idx
+        sp_idx += 1
+        sp = f'sp_del_{sp_idx}'
+        try:
+            cursor.execute(f'SAVEPOINT {sp}')
+            cursor.execute(sql, params)
+            cursor.execute(f'RELEASE SAVEPOINT {sp}')
+        except Exception as _se:
+            print(f'[DELETE ACCOUNT] skipping statement: {_se}')
+            try:
+                cursor.execute(f'ROLLBACK TO SAVEPOINT {sp}')
+            except Exception:
+                pass
+
+    user_task_ids_sub = f'(SELECT id FROM tasks WHERE posted_by = {PH})'
+    user_store_ids_sub = f'(SELECT id FROM partner_stores WHERE owner_partner_id = {PH})'
+
+    # Nullable task references from third-party rows
+    _safe_exec(f'UPDATE notifications SET task_id = NULL WHERE task_id IN {user_task_ids_sub}', (uid,))
+    _safe_exec(f'UPDATE wallet_transactions SET task_id = NULL WHERE task_id IN {user_task_ids_sub}', (uid,))
+
+    # Task & Store order ledger children
+    _safe_exec(
+        f'DELETE FROM task_escrow WHERE poster_id = {PH} OR partner_id = {PH} OR store_id IN {user_store_ids_sub} OR task_id IN {user_task_ids_sub}',
+        (uid, uid, uid, uid),
+    )
+    _safe_exec(
+        f'DELETE FROM store_orders WHERE store_id IN {user_store_ids_sub} OR task_id IN {user_task_ids_sub}',
+        (uid, uid),
+    )
+    _safe_exec(f'DELETE FROM store_products WHERE store_id IN {user_store_ids_sub}', (uid,))
+    _safe_exec(f'DELETE FROM partner_stores WHERE owner_partner_id = {PH}', (uid,))
+
+    # Verification & onboarding records
+    _safe_exec(
+        f'DELETE FROM onboarding_case_history WHERE case_id IN (SELECT id FROM onboarding_cases WHERE CAST(partner_user_id AS VARCHAR) = {PH})',
+        (uid,),
+    )
+    for _onb_tbl in (
+        'onboarding_verification_reports',
+        'onboarding_appointments',
+        'onboarding_case_assignments',
+        'onboarding_document_verifications',
+        'onboarding_verification_evidence',
+        'onboarding_correction_requests',
+        'onboarding_physical_verifications',
+        'onboarding_notifications',
+    ):
+        _safe_exec(
+            f'DELETE FROM {_onb_tbl} WHERE case_id IN (SELECT id FROM onboarding_cases WHERE CAST(partner_user_id AS VARCHAR) = {PH})',
+            (uid,),
+        )
+    _safe_exec(f'DELETE FROM onboarding_cases WHERE CAST(partner_user_id AS VARCHAR) = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM partner_vehicles WHERE partner_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM vehicle_verification_requests WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM partner_skill_verifications WHERE partner_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM physical_onboarding_requests WHERE user_id = {PH}', (uid,))
+
+    # Task child records (both directly by user and on user-posted tasks)
+    _safe_exec(f'DELETE FROM chat_messages WHERE user_id = {PH} OR task_id IN {user_task_ids_sub}', (uid, uid))
+    _safe_exec(f'DELETE FROM chat_messages WHERE sender_id = {PH} OR receiver_id = {PH}', (uid, uid))
+    _safe_exec(f'DELETE FROM task_proofs WHERE user_id = {PH} OR task_id IN {user_task_ids_sub}', (uid, uid))
+    _safe_exec(f'DELETE FROM helper_ratings WHERE rated_id = {PH} OR rater_id = {PH} OR task_id IN {user_task_ids_sub}', (uid, uid, uid))
+    _safe_exec(f'DELETE FROM reviews WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM location_tracking WHERE user_id = {PH} OR task_id IN {user_task_ids_sub}', (uid, uid))
+    _safe_exec(f'DELETE FROM payments WHERE poster_id = {PH} OR helper_id = {PH} OR task_id IN {user_task_ids_sub}', (uid, uid, uid))
+    _safe_exec(f'DELETE FROM disputes WHERE filed_by = {PH} OR task_id IN {user_task_ids_sub}', (uid, uid))
+    _safe_exec(f'DELETE FROM bookmarks WHERE user_id = {PH} OR task_id IN {user_task_ids_sub}', (uid, uid))
+    _safe_exec(f'DELETE FROM user_reports WHERE reporter_id = {PH} OR reported_id = {PH} OR task_id IN {user_task_ids_sub}', (uid, uid, uid))
+    _safe_exec(f'DELETE FROM user_blocks WHERE blocker_id = {PH} OR blocked_id = {PH}', (uid, uid))
+    _safe_exec(f'DELETE FROM sos_alerts WHERE user_id = {PH} OR task_id IN {user_task_ids_sub}', (uid, uid))
+
+    # Account, notifications, wallets, support & role profiles
+    _safe_exec(f'DELETE FROM push_subscriptions WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM phone_otps WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM notifications WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM scheduled_tasks WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM password_resets WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM withdrawal_requests WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM wallet_transactions WHERE user_id = {PH} OR wallet_id IN (SELECT id FROM wallets WHERE user_id = {PH})', (uid, uid))
+    _safe_exec(f'DELETE FROM wallets WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM referrals WHERE referrer_id = {PH} OR referred_id = {PH}', (uid, uid))
+    _safe_exec(f'DELETE FROM contact_messages WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM kyc_documents WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM support_messages WHERE sender_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM support_tickets WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM poster_profiles WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM partner_profiles WHERE user_id = {PH}', (uid,))
+
+    # Unlink accepted tasks and delete user-posted tasks (posted_by is NOT NULL)
+    _safe_exec(f'UPDATE tasks SET accepted_by = NULL WHERE accepted_by = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM tasks WHERE posted_by = {PH}', (uid,))
+
+    # Delete user row last (outside _safe_exec so any unexpected constraint surfaces in logs)
+    cursor.execute(f'DELETE FROM users WHERE id = {PH}', (uid,))
+
+
 @app.route('/api/admin/users/<user_id>', methods=['DELETE'])
 @require_admin
 def admin_delete_user(user_id):
@@ -11918,20 +12587,15 @@ def admin_delete_user(user_id):
                 return jsonify({'success': False, 'message': 'User not found'}), 404
             user = dict_from_row(user) if not isinstance(user, dict) else user
 
-            # Delete in dependency order
-            cursor.execute(f'DELETE FROM notifications WHERE user_id = {PH}', (user_id,))
-            cursor.execute(f'DELETE FROM wallet_transactions WHERE user_id = {PH}', (user_id,))
-            cursor.execute(f'DELETE FROM withdrawal_requests WHERE user_id = {PH}', (user_id,))
-            cursor.execute(f'DELETE FROM wallets WHERE user_id = {PH}', (user_id,))
-            cursor.execute(f'DELETE FROM tasks WHERE posted_by = {PH} AND status = {PH}', (user_id, 'active'))
-            cursor.execute(f'UPDATE tasks SET accepted_by = NULL, status = {PH} WHERE accepted_by = {PH} AND status = {PH}', ('active', user_id, 'accepted'))
-            cursor.execute(f'DELETE FROM users WHERE id = {PH}', (user_id,))
+            _purge_user_records(cursor, user_id)
 
             log_admin_action(cursor, request.user_id, 'delete_user', 'user', user_id,
                            f'Deleted user: {user.get("name")} ({user.get("email")})', request.remote_addr)
 
         return jsonify({'success': True, 'message': f'User {user_id} permanently deleted'}), 200
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         return jsonify({'success': False, 'message': str(e)}), 500
 
 
@@ -12007,15 +12671,33 @@ def delete_account():
                 return jsonify({'success': False, 'message': 'User not found'}), 404
             user = dict_from_row(user)
 
-            auth_provider = user.get('auth_provider', 'email')
+            auth_provider = (user.get('auth_provider') or 'email').strip().lower()
             user_email = user.get('email')
             google_id = user.get('google_id')
+            google_cred = (data.get('googleCredential') or data.get('credential') or '').strip()
+            confirm_text = (data.get('confirmText') or '').strip().upper()
+            has_usable_password = bool(user.get('password_hash'))
 
-            # Password check: email users must provide correct password;
-            # Google-only users are already authenticated via JWT — skip password check
-            if auth_provider != 'google':
+            # Google Sign-In users (or accounts verified via fresh Google credential / no password)
+            # do not need a password to delete their account.
+            google_verified_now = False
+            if google_cred:
+                try:
+                    g_info = verify_google_id_token(google_cred)
+                    if g_info and (g_info.get('email', '').lower() == (user_email or '').lower() or (google_id and g_info.get('sub') == google_id)):
+                        google_verified_now = True
+                except Exception:
+                    pass
+
+            skip_password = (
+                auth_provider == 'google'
+                or google_verified_now
+                or (bool(google_id) and confirm_text == 'DELETE' and not password)
+                or not has_usable_password
+            )
+            if not skip_password:
                 if not password:
-                    return jsonify({'success': False, 'message': 'Password required to confirm deletion'}), 400
+                    return jsonify({'success': False, 'message': 'Password or Google verification is required to confirm deletion'}), 400
                 from werkzeug.security import check_password_hash
                 if not check_password_hash(user['password_hash'], password):
                     return jsonify({'success': False, 'message': 'Incorrect password'}), 401
@@ -12041,55 +12723,25 @@ def delete_account():
             uid = request.user_id
             now = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
-            def _safe_exec(sql, params=()):
-                """Run a single SQL statement inside its own SAVEPOINT so a
-                missing table or column never aborts the whole deletion."""
-                sp = f'sp_del_{abs(hash(sql)) % 100000}'
-                try:
-                    cursor.execute(f'SAVEPOINT {sp}')
-                    cursor.execute(sql, params)
-                    cursor.execute(f'RELEASE SAVEPOINT {sp}')
-                except Exception as _se:
-                    print(f'[DELETE ACCOUNT] skipping: {_se}')
-                    try:
-                        cursor.execute(f'ROLLBACK TO SAVEPOINT {sp}')
-                    except Exception:
-                        pass
-
             # Record self-deletion — does NOT block re-registration.
             # Only admin-deleted entries (deleted_by='admin') block sign-up.
             if user_email:
-                _safe_exec(
-                    f"INSERT INTO deleted_accounts (email, google_id, deleted_at, deleted_by) VALUES ({PH}, {PH}, {PH}, 'self') ON CONFLICT (email) DO UPDATE SET deleted_at = EXCLUDED.deleted_at, deleted_by = 'self'",
-                    (user_email, google_id, now)
-                )
+                try:
+                    cursor.execute('SAVEPOINT sp_del_rec')
+                    cursor.execute("ALTER TABLE deleted_accounts ADD COLUMN IF NOT EXISTS deleted_by VARCHAR(20) DEFAULT 'self'")
+                    cursor.execute(
+                        f"INSERT INTO deleted_accounts (email, google_id, deleted_at, deleted_by) VALUES ({PH}, {PH}, {PH}, 'self') ON CONFLICT (email) DO UPDATE SET deleted_at = EXCLUDED.deleted_at, deleted_by = 'self'",
+                        (user_email, google_id, now)
+                    )
+                    cursor.execute('RELEASE SAVEPOINT sp_del_rec')
+                except Exception as _de:
+                    print(f'[DELETE ACCOUNT] deleted_accounts log skipped: {_de}')
+                    try:
+                        cursor.execute('ROLLBACK TO SAVEPOINT sp_del_rec')
+                    except Exception:
+                        pass
 
-            # Delete user data in order (foreign key safe)
-            # chat_messages uses user_id (not sender_id/receiver_id)
-            _safe_exec(f'DELETE FROM push_subscriptions WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM phone_otps WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM notifications WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM chat_messages WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM helper_ratings WHERE helper_id = {PH} OR rater_id = {PH}', (uid, uid))
-            _safe_exec(f'DELETE FROM reviews WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM wallet_transactions WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM wallets WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM referrals WHERE referrer_id = {PH} OR referred_id = {PH}', (uid, uid))
-            _safe_exec(f'DELETE FROM location_tracking WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM task_proofs WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM password_resets WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM withdrawal_requests WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM sos_alerts WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM contact_messages WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM payments WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM kyc_documents WHERE user_id = {PH}', (uid,))
-
-            # Anonymize completed tasks (keep for records but remove PII)
-            _safe_exec(f"UPDATE tasks SET posted_by = NULL WHERE posted_by = {PH} AND status IN ('paid', 'expired', 'removed')", (uid,))
-            _safe_exec(f"UPDATE tasks SET accepted_by = NULL WHERE accepted_by = {PH} AND status IN ('paid', 'expired', 'removed')", (uid,))
-
-            # Delete the user (must be last)
-            cursor.execute(f'DELETE FROM users WHERE id = {PH}', (uid,))
+            _purge_user_records(cursor, uid)
 
             conn.commit()
 
@@ -12098,6 +12750,8 @@ def delete_account():
         return jsonify({'success': True, 'message': 'Account deleted successfully'}), 200
 
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         print(f"❌ Error deleting account: {e}")
         return jsonify({'success': False, 'message': 'Failed to delete account'}), 500
 
@@ -13635,7 +14289,13 @@ def api_scan_verify_document():
     data = request.get_json(silent=True) or {}
     doc_type = (data.get('docType') or data.get('documentType') or '').strip()
     doc_number = (data.get('docNumber') or data.get('documentNumber') or '').strip()
-    doc_image = (data.get('docImage') or data.get('documentImageFront') or '').strip()
+    doc_image = (
+        data.get('docImage')
+        or data.get('documentImage')
+        or data.get('documentImageFront')
+        or data.get('image')
+        or ''
+    ).strip()
 
     fmt_ok, norm_num, fmt_err = _validate_gov_id_format(doc_type, doc_number)
     if not fmt_ok:
@@ -13862,12 +14522,17 @@ def submit_kyc():
                 if row:
                     duplicate_user_id = row[0] if not isinstance(row, dict) else row.get('id')
                     break
-            # Same document number used by a different user (Aadhaar / PAN / KYC)
+            # Same document number used by another account in the SAME role/category
+            # (1 Poster + 1 account per Partner category is allowed with the same Aadhaar/PAN).
+            target_cat = (user_row.get('partner_category') if user_row else None) if is_partner_kyc else None
             ok_dup, dup_msg = _check_identity_duplicates(
                 cursor,
                 request.user_id,
                 aadhaar_number=doc_number_norm if doc_type == 'aadhaar' else '',
                 pan_number=pan_extra_norm or (doc_number_norm if doc_type == 'pan' else ''),
+                app_type=('partner' if is_partner_kyc else 'poster'),
+                target_category=target_cat,
+                check_phone=False,
             )
             num_dup = None if ok_dup else dup_msg
     except Exception as _e:
@@ -13915,9 +14580,10 @@ def submit_kyc():
         final_status = 'pending'
         ocr_flag = 'OCR could not read document number from image; admin verification required'
     elif ocr_number == doc_number_norm:
-        # Numbers match — auto-approve if image quality is also clean
-        final_status = 'pending' if flags else 'verified'
-        ocr_flag = None
+        # Numbers match: Poster KYC can auto-verify if image quality is clean,
+        # whereas Partner KYC MUST ALWAYS go to Admin Panel -> Partner Onboarding review.
+        final_status = 'pending' if (flags or is_partner_kyc) else 'verified'
+        ocr_flag = 'OCR matched; awaiting Partner Onboarding admin approval' if (is_partner_kyc and not flags) else None
     else:
         # Mismatch: the number typed doesn't match the number on the document
         final_status = 'pending'
@@ -13934,23 +14600,32 @@ def submit_kyc():
             aadhaar_b_col = doc_image_back if doc_type == 'aadhaar' else None
             pan_col = pan_extra_norm or (doc_number_norm if doc_type == 'pan' else None)
             pan_f_col = pan_image_front_extra or (doc_image_front if doc_type == 'pan' else None)
+            existing_scope = str((user_row or {}).get('kyc_app_scope') or '').strip().lower()
+            new_scope = 'partner' if is_partner_kyc else 'poster'
+            if existing_scope and existing_scope != new_scope:
+                new_scope = 'both'
             cursor.execute(f'''
                 UPDATE users SET kyc_document_type = {PH}, kyc_document_number = {PH},
                 kyc_document_image = {PH}, kyc_document_image_back = {PH},
                 kyc_document_image_hash = {PH},
+                kyc_app_scope = {PH},
                 aadhaar_number = COALESCE({PH}, aadhaar_number),
                 aadhaar_front_image = COALESCE({PH}, aadhaar_front_image),
                 aadhaar_back_image = COALESCE({PH}, aadhaar_back_image),
                 pan_number = COALESCE({PH}, pan_number),
                 pan_front_image = COALESCE({PH}, pan_front_image),
                 kyc_status = {PH}, kyc_verified_at = {PH},
-                kyc_flag_reason = {PH}, kyc_acknowledged_at = {PH}
+                kyc_flag_reason = {PH}, kyc_acknowledged_at = {PH},
+                partner_onboarding_status = CASE WHEN {PH} AND COALESCE(partner_onboarding_status, 'none') IN ('none', 'rejected', '') THEN 'pending' ELSE partner_onboarding_status END,
+                partner_onboarding_submitted_at = CASE WHEN {PH} AND partner_onboarding_submitted_at IS NULL THEN {PH} ELSE partner_onboarding_submitted_at END
                 WHERE id = {PH}
             ''', (doc_type, doc_number_norm, doc_image_front, doc_image_back or None,
                   front_hash,
+                  new_scope,
                   aadhaar_col, aadhaar_f_col, aadhaar_b_col, pan_col, pan_f_col,
                   final_status, (now if final_status == 'verified' else None),
                   flag_reason_text, now,
+                  bool(is_partner_kyc), bool(is_partner_kyc), now,
                   request.user_id))
 
             # Notify user
@@ -13963,17 +14638,23 @@ def submit_kyc():
                 VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH})
             ''', (request.user_id, 'kyc_result', 'KYC Verification Update', user_msg, 'unread', now))
 
-            # Admin notification
-            if final_status == 'verified':
+            # Admin notification (route Partner KYC strictly to Partner Onboarding, never Poster KYC)
+            if is_partner_kyc:
+                admin_notif_type = 'partner_onboarding_kyc'
+                admin_title = '🏪 Partner Onboarding KYC Submitted'
+                admin_msg = f'Partner {request.user_id} submitted {doc_type} ({doc_number_norm}) — {flag_reason_text or "Ready for Partner Onboarding review."}'
+            elif final_status == 'verified':
+                admin_notif_type = 'kyc_request'
                 admin_title = '✅ KYC Auto-Verified'
                 admin_msg = f'User {request.user_id} submitted {doc_type} ({doc_number_norm}) — OCR matched, auto-approved.'
             else:
+                admin_notif_type = 'kyc_request'
                 admin_title = '⚠️ KYC Needs Review'
                 admin_msg = f'User {request.user_id} submitted {doc_type} ({doc_number_norm}) — {flag_reason_text}'
             cursor.execute(f'''
                 INSERT INTO notifications (user_id, notification_type, title, message, status, created_at)
                 VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH})
-            ''', ('1', 'kyc_request', admin_title, admin_msg, 'unread', now))
+            ''', ('1', admin_notif_type, admin_title, admin_msg, 'unread', now))
 
         if final_status == 'verified':
             return jsonify({'success': True, 'message': 'KYC verified successfully! Your identity has been confirmed.', 'status': 'verified'})
@@ -14389,7 +15070,15 @@ def request_helper_physical_verification():
                     cursor.execute(col_sql)
                 except Exception:
                     pass
-            ok_dup, dup_msg = _check_identity_duplicates(cursor, uid, phone=primary_phone, aadhaar_number=aadhaar_num, pan_number=pan_num)
+            ok_dup, dup_msg = _check_identity_duplicates(
+                cursor,
+                uid,
+                phone=primary_phone,
+                aadhaar_number=aadhaar_num,
+                pan_number=pan_num,
+                app_type='partner',
+                target_category=(partner_cat or 'home'),
+            )
             if not ok_dup:
                 return jsonify({'success': False, 'message': dup_msg}), 409
             cursor.execute(f'''
@@ -14634,9 +15323,15 @@ def admin_approve_physical_verification(request_id=None):
 
                 cursor.execute(f'''
                     UPDATE users
-                    SET skills = {PH}, physical_verification_status = 'verified'
+                    SET skills = {PH},
+                        physical_verification_status = 'verified',
+                        partner_onboarding_status = 'verified',
+                        partner_onboarding_notes = NULL,
+                        partner_category = COALESCE(NULLIF(partner_category, ''), 'home'),
+                        kyc_status = CASE WHEN LOWER(COALESCE(kyc_status, 'none')) IN ('approved', 'verified') THEN kyc_status ELSE 'verified' END
                     WHERE id = {PH}
                 ''', (_json_pv.dumps(merged_skills), user_id))
+                _ensure_role_profile(user_id, 'partner', user_name)
 
             # 3. Send notification to helper (savepoint-protected)
             notif_title = 'Skills Verification Approved! 🛡️'
@@ -14661,6 +15356,7 @@ def admin_approve_physical_verification(request_id=None):
             notif_title,
             notif_body,
             {'type': 'physical_onboarding_approved', 'status': 'verified'},
+            app_type='partner',
         )
 
         return jsonify({
@@ -15150,6 +15846,7 @@ def admin_approve_vehicle_verification(request_id=None):
             notif_title,
             notif_body,
             {'type': 'vehicle_verification_approved', 'status': 'verified'},
+            app_type='partner',
         )
 
         return jsonify({'success': True, 'message': 'Vehical verification request approved successfully.'})
@@ -15819,6 +16516,14 @@ def google_login():
                 raise
 
         app_type = _extract_app_type(data)
+        sess_col = _session_col_for_app(app_type)
+        _ensure_partner_session_col()
+        with get_db() as (cursor, conn):
+            cursor.execute(
+                f'UPDATE users SET last_login = {PH}, {sess_col} = {PH} WHERE id = {PH}',
+                (datetime.datetime.now(datetime.timezone.utc).isoformat(), secrets.token_hex(32), user_id),
+            )
+            conn.commit()
         if app_type == 'partner':
             try:
                 from partner_marketplace import enforce_partner_verification_24h_timeout
@@ -15826,17 +16531,21 @@ def google_login():
             except Exception:
                 pass
         user = get_user_by_id(user_id)
-        if app_type != 'partner' or (user and (user.get('partner_onboarding_status') or '').lower() == 'verified'):
+        resp_user = user_to_response(user, app_type=app_type)
+        if app_type != 'partner' or resp_user.get('partnerOnboardingStatus') == 'verified':
             _ensure_role_profile(user_id, app_type, name)
         token = generate_jwt_token(user_id, email, app_type=app_type)
 
+        partner_accounts = _find_partner_accounts_for_user(user) if app_type == 'partner' else []
         return jsonify({
             'success': True,
             'message': 'Google login successful',
             'token': token,
             'appType': app_type,
-            'user': user_to_response(user, app_type=app_type),
-            'isNewUser': is_new_user
+            'user': resp_user,
+            'isNewUser': is_new_user,
+            'hasMultiplePartnerAccounts': len(partner_accounts) > 1,
+            'partnerAccounts': partner_accounts,
         })
 
     except urllib.error.URLError:

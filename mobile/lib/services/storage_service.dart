@@ -140,4 +140,25 @@ class StorageService {
     list.removeWhere((e) => e['id'] == id);
     await _prefs.setString(_kSavedLocations, jsonEncode(list));
   }
+
+  // ─── Pending Razorpay store checkout (survives UPI app-switch recreation) ─
+  static const _kPendingStoreCheckout = 'pending_store_checkout_json';
+
+  static Future<void> savePendingStoreCheckout(Map<String, dynamic> data) async {
+    await _prefs.setString(_kPendingStoreCheckout, jsonEncode(data));
+  }
+
+  static Map<String, dynamic>? getPendingStoreCheckout() {
+    final raw = _prefs.getString(_kPendingStoreCheckout);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return Map<String, dynamic>.from(jsonDecode(raw) as Map);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> clearPendingStoreCheckout() async {
+    await _prefs.remove(_kPendingStoreCheckout);
+  }
 }

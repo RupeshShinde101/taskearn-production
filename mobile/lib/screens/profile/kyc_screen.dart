@@ -343,6 +343,15 @@ class _KycScreenState extends State<KycScreen> {
     setState(() => _loading = false);
 
     if (ok) {
+      if (AppConfig.isPartnerApp) {
+        await PartnerApiService.saveLocalPartnerState(
+          category: auth.user?.partnerCategory ?? 'partner',
+          status: 'pending',
+          step: 'pending',
+        );
+        await auth.refreshUser();
+      }
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('KYC submitted! Verification review completes within 24 hours.'),
@@ -350,7 +359,14 @@ class _KycScreenState extends State<KycScreen> {
           duration: Duration(seconds: 4),
         ),
       );
-      context.pop();
+      if (AppConfig.isPartnerApp) {
+        context.go(
+          '/partner-verification-pending',
+          extra: auth.user?.partnerCategory ?? 'Partner Verification',
+        );
+      } else {
+        context.pop();
+      }
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

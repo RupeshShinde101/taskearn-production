@@ -254,7 +254,6 @@ class _PartnerHomeRepairOnboardingScreenState
 
       final label =
           '${formatPartnerCategoryTitle(widget.partnerCategory)} (${widget.serviceOption.label})';
-      Navigator.of(context).popUntil((r) => r.isFirst);
       if (mounted) {
         context.go('/partner-verification-pending', extra: label);
       }

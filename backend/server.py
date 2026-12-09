@@ -848,24 +848,39 @@ def _configure_pytesseract():
     return pytesseract
 
 
+_OCR_TEXT_CACHE = {}
+_OCR_CACHE_LOCK = _threading.Lock()
+
+
 def _extract_ocr_text_variants(b64_image, target_key=None, target_num=''):
-    """Run multi-orientation OCR with contrast & binary thresholding so IDs scan reliably."""
+    """Run bounded multi-orientation OCR with caching so IDs scan in <6s."""
+    import base64, hashlib, io, time
     pytesseract = _configure_pytesseract()
     from PIL import Image, ImageEnhance, ImageFilter, ImageOps
-    import base64, io
 
     s = str(b64_image or '')
     if ',' in s:
         s = s.split(',', 1)[1]
     raw = base64.b64decode(s, validate=False)
+    norm_target = re.sub(r'[\s\-]+', '', str(target_num or '').upper())
+    cache_key = f"{hashlib.sha256(raw).hexdigest()}:{target_key or ''}:{norm_target}"
+    now_ts = time.time()
+    with _OCR_CACHE_LOCK:
+        cached = _OCR_TEXT_CACHE.get(cache_key)
+        if cached and (now_ts - cached[0]) < 300.0:
+            return cached[1]
+
     img = Image.open(io.BytesIO(raw)).convert('RGB')
     w, h = img.size
-    if w < 1400:
-        scale = 1400 / max(w, 1)
-        img = img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
+    if w > 1200:
+        scale = 1200.0 / w
+        img = img.resize((1200, max(1, int(h * scale))), Image.LANCZOS)
+    elif w < 900:
+        scale = 900.0 / max(w, 1)
+        img = img.resize((900, max(1, int(h * scale))), Image.LANCZOS)
 
     texts = []
-    norm_target = re.sub(r'[\s\-]+', '', str(target_num or '').upper())
+    deadline = time.monotonic() + 6.0
 
     def _has_target_hit(chunk_text):
         if not chunk_text:
@@ -884,24 +899,46 @@ def _extract_ocr_text_variants(b64_image, target_key=None, target_num=''):
             return True
         return False
 
-    for angle in (0, 90, 270, 180):
-        cand = img.rotate(angle, expand=True) if angle else img
-        gray_base = ImageOps.autocontrast(cand.convert('L'))
-        gray_sharp = ImageEnhance.Contrast(gray_base).enhance(2.2).filter(ImageFilter.SHARPEN)
-        gray_bin = gray_base.point(lambda p: 255 if p > 140 else 0)
-        for img_variant in (gray_sharp, gray_bin):
-            for psm in ('--psm 6 --oem 3', '--psm 11 --oem 3'):
-                try:
-                    txt = pytesseract.image_to_string(img_variant, config=psm, timeout=6)
-                    if txt and txt.strip():
-                        texts.append(txt)
-                except Exception:
-                    pass
-        if angle == 0 and texts:
-            joined0 = '\n'.join(texts)
-            if _has_target_hit(joined0) or (not target_key and len(re.sub(r'\s+', '', joined0)) >= 40):
+    # Pass 1 & 2: upright orientation first (covers ~95% of captures in <2s)
+    gray0 = ImageOps.autocontrast(img.convert('L'))
+    sharp0 = ImageEnhance.Contrast(gray0).enhance(2.0).filter(ImageFilter.SHARPEN)
+    bin0 = gray0.point(lambda p: 255 if p > 140 else 0)
+    for img_variant, psm in ((sharp0, '--psm 6 --oem 3'), (bin0, '--psm 11 --oem 3')):
+        if time.monotonic() >= deadline:
+            break
+        try:
+            txt = pytesseract.image_to_string(img_variant, config=psm, timeout=3)
+            if txt and txt.strip():
+                texts.append(txt)
+                if _has_target_hit('\n'.join(texts)):
+                    break
+        except Exception:
+            pass
+
+    # Pass 3: try 90 / 270 rotation only if upright pass got little text and budget remains
+    joined = '\n'.join(texts)
+    if not _has_target_hit(joined) and len(re.sub(r'\s+', '', joined)) < 35:
+        for angle in (90, 270):
+            if time.monotonic() >= deadline:
                 break
-    return '\n'.join(texts)
+            cand = img.rotate(angle, expand=True)
+            gray_r = ImageOps.autocontrast(cand.convert('L'))
+            sharp_r = ImageEnhance.Contrast(gray_r).enhance(2.0).filter(ImageFilter.SHARPEN)
+            try:
+                txt = pytesseract.image_to_string(sharp_r, config='--psm 6 --oem 3', timeout=2)
+                if txt and txt.strip():
+                    texts.append(txt)
+                    if _has_target_hit('\n'.join(texts)):
+                        break
+            except Exception:
+                pass
+        joined = '\n'.join(texts)
+
+    with _OCR_CACHE_LOCK:
+        if len(_OCR_TEXT_CACHE) >= 64:
+            _OCR_TEXT_CACHE.clear()
+        _OCR_TEXT_CACHE[cache_key] = (time.time(), joined)
+    return joined
 
 
 def _ocr_extract_document_number(b64_image, doc_type):

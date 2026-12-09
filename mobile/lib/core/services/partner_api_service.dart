@@ -289,8 +289,11 @@ class PartnerApiService {
       final res = await ApiService.post(
         '/document/scan-verify',
         body: {
+          'docType': docType,
           'documentType': docType,
+          'docNumber': docNumber.trim().toUpperCase(),
           'documentNumber': docNumber.trim().toUpperCase(),
+          'docImage': docImage,
           'documentImage': docImage,
         },
         timeout: const Duration(seconds: 25),

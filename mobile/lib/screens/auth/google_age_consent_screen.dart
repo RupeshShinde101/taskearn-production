@@ -41,11 +41,13 @@ class _GoogleAgeConsentScreenState extends State<GoogleAgeConsentScreen> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final user = context.read<AuthProvider>().user;
-      if (user == null) return;
-      if (user.name.trim().isNotEmpty && _nameCtrl.text.isEmpty) {
-        _nameCtrl.text = user.name.trim();
+      final auth = context.read<AuthProvider>();
+      final user = auth.user;
+      final initialName = (user?.name ?? auth.pendingGoogleName ?? '').trim();
+      if (initialName.isNotEmpty && _nameCtrl.text.isEmpty) {
+        _nameCtrl.text = initialName;
       }
+      if (user == null) return;
       if ((user.phone ?? '').trim().isNotEmpty && _phoneCtrl.text.isEmpty) {
         _phoneCtrl.text = user.phone!.trim();
       }
@@ -57,6 +59,18 @@ class _GoogleAgeConsentScreenState extends State<GoogleAgeConsentScreen> {
         setState(() => _dob = user.dob);
       }
     });
+  }
+
+  Future<void> _handleBackToLogin() async {
+    if (_submitting) return;
+    await context.read<AuthProvider>().cancelPendingGoogleAuth();
+    if (!mounted) return;
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      context.go('/login');
+    } else {
+      Navigator.of(context).pop();
+    }
   }
 
   @override
@@ -181,7 +195,7 @@ class _GoogleAgeConsentScreenState extends State<GoogleAgeConsentScreen> {
   @override
   Widget build(BuildContext context) {
     final email = context.select<AuthProvider, String?>(
-      (a) => a.user?.email,
+      (a) => a.user?.email ?? a.pendingGoogleEmail,
     );
     final ageYears = _dob != null ? calculateAgeInYears(_dob!) : null;
     final ageValid = _dob != null && isEligibleAdultDob(_dob!);
@@ -190,35 +204,49 @@ class _GoogleAgeConsentScreenState extends State<GoogleAgeConsentScreen> {
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        _showError(
-          'Date of Birth (18+) and mandatory consents are required to continue.',
-        );
+        _handleBackToLogin();
       },
       child: Scaffold(
         backgroundColor: const Color(0xFFF2F0EF),
         body: SafeArea(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 24, 20, 28),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: Colors.black,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    _requirePosterProfileFields
-                        ? 'MANDATORY PROFILE & 18+ CONSENT'
-                        : '18+ ELIGIBILITY & MANDATORY CONSENT',
-                    style: const TextStyle(
-                      color: Color(0xFFF2F0EF),
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.6,
+                Row(
+                  children: [
+                    IconButton(
+                      onPressed: _submitting ? null : _handleBackToLogin,
+                      icon: const Icon(Icons.arrow_back_rounded,
+                          color: Colors.black),
+                      tooltip: 'Back to Login',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
                     ),
-                  ),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: Colors.black,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          _requirePosterProfileFields
+                              ? 'MANDATORY PROFILE & 18+ CONSENT'
+                              : '18+ ELIGIBILITY & MANDATORY CONSENT',
+                          style: const TextStyle(
+                            color: Color(0xFFF2F0EF),
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.6,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 14),
                 Text(

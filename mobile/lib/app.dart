@@ -103,9 +103,12 @@ class _Workmate4uAppState extends State<Workmate4uApp>
           return loc == '/auth-success' ? null : '/auth-success';
         }
 
-        // Auth-success is a post-login bridge screen — authenticated only.
+        // Auth-success is a post-login bridge screen.
         if (loc == '/auth-success') {
-          return status == AuthStatus.unauthenticated ? '/login' : null;
+          return (status == AuthStatus.unauthenticated &&
+                  !auth.requiresGoogleAgeConsent)
+              ? '/login'
+              : null;
         }
 
         final isAuthFlowRoute = loc.startsWith('/login') ||
@@ -118,7 +121,15 @@ class _Workmate4uAppState extends State<Workmate4uApp>
             loc.startsWith('/privacy') ||
             loc.startsWith('/grocery-picker');
 
-        if (status == AuthStatus.unauthenticated && !isAuthFlowRoute && !isPublicRoute) return '/login';
+        if (status == AuthStatus.unauthenticated) {
+          if (auth.requiresGoogleAgeConsent) {
+            final allowedConsentRoutes = loc == '/google-consent' ||
+                loc.startsWith('/terms') ||
+                loc.startsWith('/privacy');
+            return allowedConsentRoutes ? null : '/google-consent';
+          }
+          if (!isAuthFlowRoute && !isPublicRoute) return '/login';
+        }
 
         if (status == AuthStatus.authenticated) {
           if (auth.requiresPartnerAccountSelection) {

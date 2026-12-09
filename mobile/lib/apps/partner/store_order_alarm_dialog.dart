@@ -337,13 +337,18 @@ class _StoreOrderAlarmDialogState extends State<StoreOrderAlarmDialog> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    'Your Store Payout (0% Fee)',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF065F46),
+                  const Expanded(
+                    child: Text(
+                      'Your Store Payout (0% Fee)',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF065F46),
+                      ),
                     ),
                   ),
+                  const SizedBox(width: 8),
                   Text(
                     '₹${widget.itemsTotal.toStringAsFixed(2)}',
                     style: const TextStyle(

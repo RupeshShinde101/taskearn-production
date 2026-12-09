@@ -111,7 +111,7 @@ class _PartnerVehicleSelectScreenState
           title: const FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text('Select Vehicle'),
+            child: Text('Select Vehicle', maxLines: 1, softWrap: false),
           ),
         ),
         body: Column(
@@ -181,7 +181,13 @@ class _PartnerVehicleSelectScreenState
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Text('Continue with ${_selected.name}'),
+                      Flexible(
+                        child: Text(
+                          'Continue with ${_selected.name}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                       const SizedBox(width: 8),
                       const Icon(Icons.arrow_forward_rounded, size: 20),
                     ],
@@ -394,7 +400,7 @@ class _PartnerDeliveryInfoScreenState extends State<PartnerDeliveryInfoScreen> {
           title: const FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text('Partner Information'),
+            child: Text('Partner Information', maxLines: 1, softWrap: false),
           ),
         ),
         body: Form(
@@ -924,6 +930,13 @@ class _PartnerVehicleDocsScreenState extends State<PartnerVehicleDocsScreen> {
         locationConsent: _locationConsent,
       );
 
+      await PartnerApiService.saveLocalPartnerState(
+        category: 'delivery',
+        subcategory: widget.selectedVehicle.id,
+        status: 'pending',
+        step: 'pending',
+        address: widget.address,
+      );
       await auth.refreshUser();
       if (!mounted) return;
       Navigator.of(context, rootNavigator: true).pop();
@@ -961,7 +974,11 @@ class _PartnerVehicleDocsScreenState extends State<PartnerVehicleDocsScreen> {
           title: const FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text('Vehicle Registration & KYC'),
+            child: Text(
+              'Vehicle Registration & KYC',
+              maxLines: 1,
+              softWrap: false,
+            ),
           ),
         ),
         body: Form(

@@ -65,6 +65,8 @@ class PartnerApiService {
       StorageService.setString('partner_setup_step', ''),
       StorageService.setString('partner_setup_address', ''),
       StorageService.setString('partner_setup_pincode', ''),
+      StorageService.setString('partner_setup_lat', ''),
+      StorageService.setString('partner_setup_lng', ''),
       StorageService.setString('partner_setup_submitted_at', ''),
     ]);
   }
@@ -285,7 +287,7 @@ class PartnerApiService {
   }) async {
     try {
       final res = await ApiService.post(
-        '/api/document/scan-verify',
+        '/document/scan-verify',
         body: {
           'documentType': docType,
           'documentNumber': docNumber.trim().toUpperCase(),
@@ -914,6 +916,13 @@ class PartnerApiService {
       int taskId, String reason) async {
     final res = await ApiService.post('/tasks/$taskId/dispute-escrow',
         body: {'reason': reason});
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  static Future<Map<String, dynamic>> selectPartnerAccount(
+      String targetUserId) async {
+    final res = await ApiService.post('/auth/partner-select-account',
+        body: {'targetUserId': targetUserId});
     return Map<String, dynamic>.from(res as Map);
   }
 }

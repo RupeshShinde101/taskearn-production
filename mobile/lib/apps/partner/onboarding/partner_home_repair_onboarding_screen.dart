@@ -237,6 +237,14 @@ class _PartnerHomeRepairOnboardingScreenState
         notes: _notesCtrl.text.trim().isNotEmpty ? _notesCtrl.text.trim() : null,
       );
 
+      await PartnerApiService.saveLocalPartnerState(
+        category: widget.partnerCategory,
+        subcategory: widget.serviceOption.id,
+        status: 'pending',
+        step: 'pending',
+        address: _addressCtrl.text.trim(),
+        pincode: _pincodeCtrl.text.trim(),
+      );
       if (mounted) {
         await context.read<AuthProvider>().refreshUser();
       }
@@ -274,7 +282,11 @@ class _PartnerHomeRepairOnboardingScreenState
           title: FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text('${widget.serviceOption.label} Onboarding'),
+            child: Text(
+              '${widget.serviceOption.label} Onboarding',
+              maxLines: 1,
+              softWrap: false,
+            ),
           ),
         ),
         body: Form(

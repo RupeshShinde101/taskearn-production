@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
@@ -36,6 +37,8 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
   double _gstRate = 5.0;
   double _lat = 18.5204;
   double _lng = 73.8567;
+  bool _gpsPinned = false;
+  String _pinnedAreaLabel = '';
   bool _locating = false;
   CapturedImageResult? _storeOwnerPhoto;
 
@@ -48,7 +51,15 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
         user?.partnerAddress ?? StorageService.getString('partner_setup_address') ?? '';
     _pincodeCtrl.text =
         user?.partnerPincode ?? StorageService.getString('partner_setup_pincode') ?? '';
-    _fetchGps();
+    final savedLat = double.tryParse(StorageService.getString('partner_setup_lat') ?? '');
+    final savedLng = double.tryParse(StorageService.getString('partner_setup_lng') ?? '');
+    if (savedLat != null && savedLng != null) {
+      _lat = savedLat;
+      _lng = savedLng;
+      _gpsPinned = true;
+    } else {
+      _fetchGps(userInitiated: false);
+    }
   }
 
   @override
@@ -61,7 +72,7 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
     super.dispose();
   }
 
-  Future<void> _fetchGps() async {
+  Future<void> _fetchGps({bool userInitiated = true}) async {
     setState(() => _locating = true);
     try {
       var perm = await Geolocator.checkPermission();
@@ -73,14 +84,71 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
         final pos = await Geolocator.getCurrentPosition(
           desiredAccuracy: LocationAccuracy.high,
         );
+        String resolvedPin = '';
+        String resolvedArea = '';
+        try {
+          final places = await placemarkFromCoordinates(
+            pos.latitude,
+            pos.longitude,
+          ).timeout(const Duration(seconds: 6));
+          if (places.isNotEmpty) {
+            final p = places.first;
+            final rawPin = (p.postalCode ?? '').replaceAll(RegExp(r'\D'), '');
+            if (rawPin.length == 6) resolvedPin = rawPin;
+            resolvedArea = [p.subLocality, p.locality]
+                .where((s) => s != null && s.trim().isNotEmpty)
+                .join(', ');
+          }
+        } catch (_) {}
+
+        await StorageService.setString(
+            'partner_setup_lat', pos.latitude.toString());
+        await StorageService.setString(
+            'partner_setup_lng', pos.longitude.toString());
+        if (resolvedPin.isNotEmpty) {
+          await StorageService.setString('partner_setup_pincode', resolvedPin);
+        }
+
         if (mounted) {
           setState(() {
             _lat = pos.latitude;
             _lng = pos.longitude;
+            _gpsPinned = true;
+            _pinnedAreaLabel = resolvedArea;
+            if (resolvedPin.isNotEmpty) {
+              _pincodeCtrl.text = resolvedPin;
+            }
           });
+          if (userInitiated) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  resolvedPin.isNotEmpty
+                      ? 'Store location pinned permanently • Pincode $resolvedPin filled.'
+                      : 'Store location pinned permanently.',
+                ),
+                backgroundColor: OnboardingPalette.black,
+              ),
+            );
+          }
         }
+      } else if (userInitiated && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Location permission is required to pin your store location.'),
+            backgroundColor: OnboardingPalette.danger,
+          ),
+        );
       }
     } catch (_) {
+      if (userInitiated && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not fetch GPS location. Please enable GPS and try again.'),
+            backgroundColor: OnboardingPalette.danger,
+          ),
+        );
+      }
     } finally {
       if (mounted) setState(() => _locating = false);
     }
@@ -175,7 +243,7 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
           title: FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text('$catTitle Setup'),
+            child: Text('$catTitle Setup', maxLines: 1, softWrap: false),
           ),
         ),
         body: Form(
@@ -354,7 +422,7 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
                           SizedBox(
                             height: 52,
                             child: OutlinedButton.icon(
-                              onPressed: _locating ? null : _fetchGps,
+                              onPressed: _locating ? null : () => _fetchGps(userInitiated: true),
                               icon: _locating
                                   ? const SizedBox(
                                       width: 16,
@@ -363,18 +431,29 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
                                           strokeWidth: 2,
                                           color: OnboardingPalette.black),
                                     )
-                                  : const Icon(Icons.my_location_rounded,
-                                      size: 18),
-                              label: const Text('Pin GPS'),
+                                  : Icon(
+                                      _gpsPinned
+                                          ? Icons.check_circle_rounded
+                                          : Icons.my_location_rounded,
+                                      size: 18,
+                                    ),
+                              label: Text(_gpsPinned ? 'Pinned' : 'Pin GPS'),
                             ),
                           ),
                         ],
                       ),
                       Text(
-                        'Store GPS: ${_lat.toStringAsFixed(4)}, ${_lng.toStringAsFixed(4)}',
-                        style: const TextStyle(
+                        _gpsPinned
+                            ? (_pinnedAreaLabel.isNotEmpty
+                                ? 'Store location pinned permanently ($_pinnedAreaLabel)'
+                                : 'Store location pinned permanently')
+                            : 'Tap Pin GPS to save store location & auto-fill pincode',
+                        style: TextStyle(
                           fontSize: 11.5,
-                          color: OnboardingPalette.subInk,
+                          fontWeight: FontWeight.w600,
+                          color: _gpsPinned
+                              ? OnboardingPalette.success
+                              : OnboardingPalette.subInk,
                         ),
                       ),
                       const SizedBox(height: 16),
@@ -785,6 +864,14 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
         storeOwnerPhoto: widget.storeOwnerPhotoDataUri,
         products: chosenProducts,
       );
+      await PartnerApiService.saveLocalPartnerState(
+        category: 'store',
+        subcategory: widget.storeCategory,
+        status: 'pending',
+        step: 'pending',
+        address: widget.address,
+        pincode: widget.pincode,
+      );
       if (mounted) {
         await context.read<AuthProvider>().refreshUser();
       }
@@ -822,7 +909,7 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
           title: FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text('$catTitle Catalog'),
+            child: Text('$catTitle Catalog', maxLines: 1, softWrap: false),
           ),
           actions: [
             TextButton.icon(

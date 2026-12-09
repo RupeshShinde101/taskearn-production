@@ -1077,33 +1077,38 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                     ),
                   ),
                 ] else ...[
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: isPacked
-                          ? const Color(0xFFDCFCE7)
-                          : status == 'picked_up' || status == 'delivered'
-                              ? const Color(0xFFDCFCE7)
-                              : const Color(0xFFDBEAFE),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      isPacked
-                          ? 'Packed • Ready for Pickup'
-                          : status == 'accepted_packing'
-                              ? 'Accepted • Packing'
-                              : status == 'picked_up'
-                                  ? 'Handed Over'
-                                  : status.replaceAll('_', ' ').toUpperCase(),
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                        color: isPacked || status == 'picked_up' || status == 'delivered'
-                            ? const Color(0xFF166534)
-                            : const Color(0xFF1D4ED8),
+                  Flexible(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: isPacked
+                            ? const Color(0xFFDCFCE7)
+                            : status == 'picked_up' || status == 'delivered'
+                                ? const Color(0xFFDCFCE7)
+                                : const Color(0xFFDBEAFE),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        isPacked
+                            ? 'Packed • Ready for Pickup'
+                            : status == 'accepted_packing'
+                                ? 'Accepted • Packing'
+                                : status == 'picked_up'
+                                    ? 'Handed Over'
+                                    : status.replaceAll('_', ' ').toUpperCase(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color: isPacked || status == 'picked_up' || status == 'delivered'
+                              ? const Color(0xFF166534)
+                              : const Color(0xFF1D4ED8),
+                        ),
                       ),
                     ),
                   ),
+                  const SizedBox(width: 8),
                   Text(
                     'Order #${ord['id']}',
                     style: const TextStyle(
@@ -1403,12 +1408,16 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
         children: [
           Row(
             children: [
-              const Text(
-                'Incoming & Active Orders',
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w900,
-                  color: Color(0xFF0F172A),
+              const Flexible(
+                child: Text(
+                  'Incoming & Active Orders',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF0F172A),
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -1573,7 +1582,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                     crossAxisCount: 2,
                     mainAxisSpacing: 10,
                     crossAxisSpacing: 10,
-                    childAspectRatio: 0.72,
+                    childAspectRatio: 0.64,
                   ),
                   itemCount: filtered.length,
                   itemBuilder: (_, i) {
@@ -1600,7 +1609,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                               child: StoreProductThumbnail(
                                 storeCategory: storeCategory,
                                 item: p,
-                                size: 70,
+                                size: 60,
                                 borderRadius: 12,
                               ),
                             ),
@@ -1621,14 +1630,19 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(
-                                  '₹${p['price']}',
-                                  style: const TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w900,
-                                    color: Color(0xFF0F172A),
+                                Expanded(
+                                  child: Text(
+                                    '₹${p['price']}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w900,
+                                      color: Color(0xFF0F172A),
+                                    ),
                                   ),
                                 ),
+                                const SizedBox(width: 4),
                                 InkWell(
                                   onTap: () => _showEditProductSheet(p),
                                   child: const Row(
@@ -1655,14 +1669,18 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(
-                                  inStock ? 'In Stock' : 'Out of Stock',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w800,
-                                    color: inStock
-                                        ? const Color(0xFF166534)
-                                        : const Color(0xFF991B1B),
+                                Flexible(
+                                  child: Text(
+                                    inStock ? 'In Stock' : 'Out of Stock',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      color: inStock
+                                          ? const Color(0xFF166534)
+                                          : const Color(0xFF991B1B),
+                                    ),
                                   ),
                                 ),
                                 SizedBox(

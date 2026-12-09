@@ -669,8 +669,8 @@ Future<CapturedImageResult?> captureDocumentPhoto(
     final picker = ImagePicker();
     final picked = await picker.pickImage(
       source: ImageSource.gallery,
-      imageQuality: 70,
-      maxWidth: 1024,
+      imageQuality: 92,
+      maxWidth: 1600,
     );
     if (picked != null) {
       chosenPath = await cropDocumentToCardRatio(picked.path);

@@ -735,8 +735,7 @@ class _RepairLocationScreenState extends State<RepairLocationScreen> {
       ];
       final fullAddress = addrParts.isNotEmpty
           ? addrParts.join(', ')
-          : (_locationLabel ??
-              '${_location!.latitude.toStringAsFixed(4)}, ${_location!.longitude.toStringAsFixed(4)}');
+          : (_locationLabel ?? 'Pinned GPS Location');
 
       setState(() => _continuing = false);
 
@@ -1215,8 +1214,7 @@ class _RepairLocationScreenState extends State<RepairLocationScreen> {
                                       const SizedBox(width: 5),
                                       Expanded(
                                         child: Text(
-                                          _locationLabel ??
-                                              'Location pinned (${_location!.latitude.toStringAsFixed(4)}, ${_location!.longitude.toStringAsFixed(4)})',
+                                          _locationLabel ?? 'Location pinned',
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(

@@ -99,8 +99,15 @@ class User {
       (partnerCategory ?? '').trim().toLowerCase() == 'home';
   bool get isRepairPartner =>
       (partnerCategory ?? '').trim().toLowerCase() == 'repair';
-  bool get isPartnerOnboardingVerified =>
-      (partnerOnboardingStatus ?? 'none').trim().toLowerCase() == 'verified';
+  bool get isPartnerOnboardingVerified {
+    final onb = (partnerOnboardingStatus ?? 'none').trim().toLowerCase();
+    if (onb == 'verified' || onb == 'approved') return true;
+    final veh = (vehicleVerificationStatus ?? 'none').trim().toLowerCase();
+    final phy = (physicalVerificationStatus ?? 'none').trim().toLowerCase();
+    if (isDeliveryPartner && (veh == 'verified' || veh == 'approved')) return true;
+    if ((isHomePartner || isRepairPartner) && (phy == 'verified' || phy == 'approved')) return true;
+    return false;
+  }
   bool get isPartnerOnboardingRejected {
     if (isPartnerOnboardingVerified) return false;
     final onb = (partnerOnboardingStatus ?? 'none').trim().toLowerCase();
@@ -112,10 +119,34 @@ class User {
     if ((isHomePartner || isRepairPartner) && phy == 'rejected') return true;
     return false;
   }
-  bool get isPartnerOnboardingPending =>
-      !isPartnerOnboardingRejected &&
-      !isPartnerOnboardingVerified &&
-      (partnerOnboardingStatus ?? 'none').trim().toLowerCase() == 'pending';
+  bool get isPartnerOnboardingPending {
+    if (isPartnerOnboardingRejected || isPartnerOnboardingVerified) return false;
+    final onb = (partnerOnboardingStatus ?? 'none').trim().toLowerCase();
+    return const {
+      'pending',
+      'new request',
+      'submitted',
+      'submitted by partner',
+      'awaiting assignment',
+      'assigned',
+      'appointment scheduled',
+      'visit started',
+      'physical verification in progress',
+      'verification submitted',
+      'awaiting team leader review',
+      'correction required',
+      'reverification required',
+      'team review completed',
+      'awaiting admin decision',
+      'under review',
+      'under_review',
+      'in_progress',
+      'scheduled',
+      'final_review',
+      'action_required',
+      'on hold',
+    }.contains(onb);
+  }
 
   /// Remaining time inside the 24-hour admin review SLA before auto-rejection.
   Duration? get pendingReviewRemaining {

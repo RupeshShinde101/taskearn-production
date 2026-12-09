@@ -27,6 +27,8 @@ class AuthProvider extends ChangeNotifier {
   /// so it survives refreshUser() calls where the backend ignores the field.
   String? _localAvatarUri;
   String _profileMode = 'poster';
+  List<Map<String, dynamic>> _pendingPartnerAccounts = [];
+  bool _requiresPartnerAccountSelection = false;
 
   final GoogleSignIn _googleSignIn = GoogleSignIn(
     serverClientId: '874101147109-st0q2a3h1r2109vguko7g1cu0nmabcju.apps.googleusercontent.com',
@@ -41,6 +43,12 @@ class AuthProvider extends ChangeNotifier {
   bool get requiresGoogleAgeConsent => _googleAgeConsentRequired;
   bool get pendingSuccessScreen => _pendingSuccessScreen;
   bool get googleAuthPending => _googleAuthPending;
+  List<Map<String, dynamic>> get pendingPartnerAccounts =>
+      List.unmodifiable(_pendingPartnerAccounts);
+  bool get requiresPartnerAccountSelection =>
+      AppConfig.isPartnerApp &&
+      _requiresPartnerAccountSelection &&
+      _pendingPartnerAccounts.length > 1;
   String get profileMode => AppConfig.appType;
   bool get isPosterMode => AppConfig.isPosterApp;
   bool get isHelperMode => AppConfig.isPartnerApp;
@@ -245,6 +253,7 @@ class AuthProvider extends ChangeNotifier {
           StorageService.saveUserId(_user!.id),
           StorageService.saveUserJson(_user!.toJson()),
         ]);
+        _applyMultiPartnerAccounts(data);
         _status = AuthStatus.authenticated;
         _loading = false;
         notifyListeners();
@@ -259,6 +268,64 @@ class AuthProvider extends ChangeNotifier {
     } on ApiException catch (e) {
       _error = e.message;
       _loading = false;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  void _applyMultiPartnerAccounts(Map<String, dynamic> data) {
+    if (!AppConfig.isPartnerApp) {
+      _pendingPartnerAccounts = [];
+      _requiresPartnerAccountSelection = false;
+      return;
+    }
+    final rawList = data['partnerAccounts'];
+    if (rawList is List && rawList.length > 1) {
+      _pendingPartnerAccounts = rawList
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      _requiresPartnerAccountSelection =
+          data['hasMultiplePartnerAccounts'] == true ||
+              _pendingPartnerAccounts.length > 1;
+    } else {
+      _pendingPartnerAccounts = [];
+      _requiresPartnerAccountSelection = false;
+    }
+  }
+
+  Future<bool> selectPartnerAccount(String targetUserId) async {
+    _error = null;
+    try {
+      final data = await PartnerApiService.selectPartnerAccount(targetUserId);
+      final token = data['token'] ?? data['access_token'];
+      if (token == null) {
+        _error = data['message']?.toString() ?? 'Could not switch account';
+        notifyListeners();
+        return false;
+      }
+      await PartnerApiService.clearLocalPartnerState();
+      await StorageService.saveToken(token.toString());
+      final userJson = Map<String, dynamic>.from(data['user'] ?? data);
+      await _syncPartnerFields(userJson);
+      _user = User.fromJson(userJson);
+      await Future.wait([
+        StorageService.saveUserId(_user!.id),
+        StorageService.saveUserJson(_user!.toJson()),
+        StorageService.touchSessionActivity(),
+      ]);
+      _pendingPartnerAccounts = [];
+      _requiresPartnerAccountSelection = false;
+      _status = AuthStatus.authenticated;
+      notifyListeners();
+      unawaited(_registerFcmToken());
+      return true;
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return false;
+    } catch (e) {
+      _error = e.toString();
       notifyListeners();
       return false;
     }
@@ -369,6 +436,7 @@ class AuthProvider extends ChangeNotifier {
           await StorageService.setBool(
               'poster_profile_gate_pending', _googleAgeConsentRequired);
           _pendingSuccessScreen = true;
+          unawaited(_registerFcmToken());
         }
 
         _loading = false;
@@ -401,27 +469,34 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    final hadToken = StorageService.getToken();
     _user = null;
     _localAvatarUri = null;
     _pendingSuccessScreen = false;
     _googleAgeConsentRequired = false;
     _googleAuthPending = false;
+    _pendingPartnerAccounts = [];
+    _requiresPartnerAccountSelection = false;
     _status = AuthStatus.unauthenticated;
+    notifyListeners();
+
+    // Notify backend WHILE the JWT token is still attached so server revokes push_subscriptions!
+    if (hadToken != null && hadToken.isNotEmpty) {
+      try {
+        await ApiService.post('/auth/logout',
+            body: {'appType': AppConfig.appType}).timeout(const Duration(seconds: 4));
+      } catch (_) {}
+    }
+
     await PartnerApiService.clearLocalPartnerState();
     await StorageService.clearSession();
     await StorageService.setString('user_avatar_local', '');
     try {
       await _googleSignIn.signOut();
     } catch (_) {}
-    notifyListeners();
-
-    // Best-effort network clean-up runs in background without delaying navigation.
     unawaited(() async {
       try {
         await NotificationService.clearFcmToken();
-      } catch (_) {}
-      try {
-        await ApiService.post('/auth/logout');
       } catch (_) {}
     }());
   }
@@ -471,6 +546,7 @@ class AuthProvider extends ChangeNotifier {
       final res = await ApiService.post('/user/delete-account', body: body);
       if (res['success'] == true) {
         try { await _googleSignIn.signOut(); } catch (_) {}
+        try { await NotificationService.clearFcmToken(); } catch (_) {}
         // Preserve display preference then wipe all other local data.
         final themeMode = StorageService.getThemeMode();
         await StorageService.clear();
@@ -561,81 +637,116 @@ class AuthProvider extends ChangeNotifier {
       }
     }
 
-    final srvSt = userJson['partnerOnboardingStatus']?.toString() ??
-        userJson['partner_onboarding_status']?.toString();
-    if (srvSt != null && srvSt.isNotEmpty && srvSt != 'none') {
-      await StorageService.setString('partner_setup_status', srvSt);
-    } else {
-      final vehSt = (userJson['vehicleVerificationStatus'] ??
-              userJson['vehicle_verification_status'] ??
-              '')
-          .toString()
-          .toLowerCase();
-      final phySt = (userJson['physicalVerificationStatus'] ??
-              userJson['physical_verification_status'] ??
-              '')
-          .toString()
-          .toLowerCase();
-      final kycSt = (userJson['kycStatus'] ?? userJson['kyc_status'] ?? '')
-          .toString()
-          .toLowerCase();
-      final kycOk = (userJson['kyc_verified'] == true) ||
-          (userJson['kycVerified'] == true) ||
-          kycSt == 'approved' ||
-          kycSt == 'verified';
-      final localCat = (userJson['partnerCategory'] ?? '').toString().toLowerCase();
+    final rawSrvSt = (userJson['partnerOnboardingStatus']?.toString() ??
+            userJson['partner_onboarding_status']?.toString() ??
+            '')
+        .trim()
+        .toLowerCase();
+    final srvSt = rawSrvSt == 'approved'
+        ? 'verified'
+        : (const {
+            'new request',
+            'submitted',
+            'submitted by partner',
+            'awaiting assignment',
+            'assigned',
+            'appointment scheduled',
+            'visit started',
+            'physical verification in progress',
+            'verification submitted',
+            'awaiting team leader review',
+            'correction required',
+            'reverification required',
+            'team review completed',
+            'awaiting admin decision',
+            'under review',
+            'under_review',
+            'in_progress',
+            'scheduled',
+            'final_review',
+            'action_required',
+            'on hold',
+          }.contains(rawSrvSt)
+            ? 'pending'
+            : rawSrvSt);
 
-      if (kycSt == 'rejected' || vehSt == 'rejected' || phySt == 'rejected') {
-        userJson['partnerOnboardingStatus'] = 'rejected';
-        await StorageService.setString('partner_setup_status', 'rejected');
-      } else if (localCat == 'delivery' && vehSt == 'verified' && kycOk) {
-        userJson['partnerOnboardingStatus'] = 'verified';
-        await StorageService.setString('partner_setup_status', 'verified');
-      } else if ((localCat == 'home' || localCat == 'repair') &&
-          phySt == 'verified' &&
-          kycOk) {
-        userJson['partnerOnboardingStatus'] = 'verified';
-        await StorageService.setString('partner_setup_status', 'verified');
-      } else if (localCat == 'store') {
-        try {
-          final stores = await PartnerApiService.getMyStores();
-          final rejectedStore = stores.cast<Map<String, dynamic>?>().firstWhere(
-                (s) =>
-                    s != null &&
-                    s['is_verified'] != true &&
-                    (s['reject_reason'] ?? '').toString().trim().isNotEmpty,
-                orElse: () => null,
-              );
-          if (stores.any((s) => s['is_verified'] == true)) {
-            userJson['partnerOnboardingStatus'] = 'verified';
-            await StorageService.setString('partner_setup_status', 'verified');
-          } else if (rejectedStore != null) {
-            userJson['partnerOnboardingStatus'] = 'rejected';
-            userJson['partnerOnboardingNotes'] = rejectedStore['reject_reason'];
-            await StorageService.setString('partner_setup_status', 'rejected');
-          } else if (stores.isNotEmpty) {
-            userJson['partnerOnboardingStatus'] = 'pending';
-            await StorageService.setString('partner_setup_status', 'pending');
-          }
-        } catch (_) {
+    final vehSt = (userJson['vehicleVerificationStatus'] ??
+            userJson['vehicle_verification_status'] ??
+            '')
+        .toString()
+        .trim()
+        .toLowerCase();
+    final phySt = (userJson['physicalVerificationStatus'] ??
+            userJson['physical_verification_status'] ??
+            '')
+        .toString()
+        .trim()
+        .toLowerCase();
+    final kycSt = (userJson['kycStatus'] ?? userJson['kyc_status'] ?? '')
+        .toString()
+        .trim()
+        .toLowerCase();
+    final localCat =
+        (userJson['partnerCategory'] ?? '').toString().trim().toLowerCase();
+
+    if (srvSt == 'verified' ||
+        (localCat == 'delivery' &&
+            (vehSt == 'verified' || vehSt == 'approved')) ||
+        ((localCat == 'home' || localCat == 'repair') &&
+            (phySt == 'verified' || phySt == 'approved'))) {
+      userJson['partnerOnboardingStatus'] = 'verified';
+      await StorageService.setString('partner_setup_status', 'verified');
+    } else if (localCat == 'store') {
+      try {
+        final stores = await PartnerApiService.getMyStores();
+        final rejectedStore = stores.cast<Map<String, dynamic>?>().firstWhere(
+              (s) =>
+                  s != null &&
+                  s['is_verified'] != true &&
+                  (s['reject_reason'] ?? '').toString().trim().isNotEmpty,
+              orElse: () => null,
+            );
+        if (stores.any((s) => s['is_verified'] == true)) {
+          userJson['partnerOnboardingStatus'] = 'verified';
+          await StorageService.setString('partner_setup_status', 'verified');
+        } else if (rejectedStore != null) {
+          userJson['partnerOnboardingStatus'] = 'rejected';
+          userJson['partnerOnboardingNotes'] = rejectedStore['reject_reason'];
+          await StorageService.setString('partner_setup_status', 'rejected');
+        } else if (stores.isNotEmpty) {
+          userJson['partnerOnboardingStatus'] = 'pending';
+          await StorageService.setString('partner_setup_status', 'pending');
+        } else if (srvSt.isNotEmpty && srvSt != 'none') {
+          userJson['partnerOnboardingStatus'] = srvSt;
+          await StorageService.setString('partner_setup_status', srvSt);
+        }
+      } catch (_) {
+        if (srvSt.isNotEmpty && srvSt != 'none') {
+          userJson['partnerOnboardingStatus'] = srvSt;
+          await StorageService.setString('partner_setup_status', srvSt);
+        } else {
           final localSt = StorageService.getString('partner_setup_status');
-          // Never trust local cache for 'verified' — only 'pending' / 'in_progress' / 'rejected'
           if (localSt != null && localSt.isNotEmpty && localSt != 'verified') {
             userJson['partnerOnboardingStatus'] = localSt;
           }
         }
-      } else if (localCat == 'delivery' && vehSt == 'pending') {
-        userJson['partnerOnboardingStatus'] = 'pending';
-        await StorageService.setString('partner_setup_status', 'pending');
-      } else if ((localCat == 'home' || localCat == 'repair') && phySt == 'pending') {
-        userJson['partnerOnboardingStatus'] = 'pending';
-        await StorageService.setString('partner_setup_status', 'pending');
-      } else {
-        final localSt = StorageService.getString('partner_setup_status');
-        // Never allow local cache alone to grant 'verified' status
-        if (localSt != null && localSt.isNotEmpty && localSt != 'verified') {
-          userJson['partnerOnboardingStatus'] = localSt;
-        }
+      }
+    } else if (srvSt == 'rejected' ||
+        kycSt == 'rejected' ||
+        vehSt == 'rejected' ||
+        phySt == 'rejected') {
+      userJson['partnerOnboardingStatus'] = 'rejected';
+      await StorageService.setString('partner_setup_status', 'rejected');
+    } else if (srvSt == 'pending' ||
+        (localCat == 'delivery' && vehSt == 'pending') ||
+        ((localCat == 'home' || localCat == 'repair') && phySt == 'pending')) {
+      userJson['partnerOnboardingStatus'] = 'pending';
+      await StorageService.setString('partner_setup_status', 'pending');
+    } else {
+      final localSt = StorageService.getString('partner_setup_status');
+      // Never allow local cache alone to grant 'verified' status
+      if (localSt != null && localSt.isNotEmpty && localSt != 'verified') {
+        userJson['partnerOnboardingStatus'] = localSt;
       }
     }
     if ((userJson['partnerOnboardingSubmittedAt'] ??
@@ -1095,6 +1206,7 @@ class AuthProvider extends ChangeNotifier {
         await StorageService.saveUserId(_user!.id);
         await StorageService.saveUserJson(_user!.toJson());
         await StorageService.touchSessionActivity();
+        _applyMultiPartnerAccounts(data);
         _status = AuthStatus.authenticated;
 
         final isNewUser = data['isNewUser'] == true;

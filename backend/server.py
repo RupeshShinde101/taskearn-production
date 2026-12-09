@@ -874,7 +874,7 @@ def _extract_ocr_text_variants(b64_image, target_key=None, target_num=''):
         cl = re.sub(r'[\s\-\.\n]+', '', up)
         if norm_target and norm_target in cl:
             return True
-        if target_key == 'pan' and re.search(r'[A-Z]{5}[0-9]{4}[A-Z]', cl):
+        if target_key == 'pan' and re.search(r'(?<![A-Z0-9])[A-Z]{3}[ABCFGHLJPT][A-Z][0-9]{4}[A-Z](?![A-Z0-9])', up):
             return True
         if target_key == 'aadhaar':
             digs = re.sub(r'[^0-9]', '', up)
@@ -914,7 +914,7 @@ def _ocr_extract_document_number(b64_image, doc_type):
         clean = re.sub(r'[\s\-\.\n]+', '', text.upper())
 
         if key == 'pan':
-            matches = re.findall(r'[A-Z]{5}[0-9]{4}[A-Z]', clean)
+            matches = re.findall(r'(?<![A-Z0-9])[A-Z]{3}[ABCFGHLJPT][A-Z][0-9]{4}[A-Z](?![A-Z0-9])', text.upper())
         elif key == 'aadhaar':
             digits_only = re.sub(r'[^0-9]', '', text)
             matches = [m for m in re.findall(r'\d{12}', digits_only) if _aadhaar_verhoeff_valid(m)]
@@ -999,7 +999,11 @@ def _scan_and_verify_document_image(b64_image, expected_type, expected_number=''
         upper = text.upper()
         clean = re.sub(r'[\s\-\.\n]+', '', upper)
 
-        pan_hits = re.findall(r'[A-Z]{5}[0-9]{4}[A-Z]', clean)
+        # Match PAN strictly at token boundaries (never glue across spaces like INDIA1995M)
+        pan_hits = re.findall(
+            r'(?<![A-Z0-9])[A-Z]{3}[ABCFGHLJPT][A-Z][0-9]{4}[A-Z](?![A-Z0-9])',
+            upper,
+        )
         aadhaar_spaced_hits = [
             re.sub(r'\D', '', m)
             for m in re.findall(r'\b\d{4}[\s\-]?\d{4}[\s\-]?\d{4}\b', upper)
@@ -1012,23 +1016,38 @@ def _scan_and_verify_document_image(b64_image, expected_type, expected_number=''
                 aadhaar_hits.append(cand_a)
         dl_hits = re.findall(r'[A-Z]{2}[0-9]{2}[0-9A-Z]{6,13}', clean)
 
-        has_pan_kw = ('INCOMETAX' in clean or 'PERMANENTACCOUNTNUMBER' in clean or 'INCOME TAX' in upper or ('GOVT' in clean and 'PAN' in clean))
-        has_aadhaar_kw = ('AADHAAR' in clean or 'AADHAR' in clean or 'UIDAI' in clean or 'UNIQUEIDENTIFICATION' in clean or ('MERA' in clean and 'PEHCHAN' in clean))
+        has_pan_kw = (
+            'INCOMETAX' in clean
+            or 'PERMANENTACCOUNTNUMBER' in clean
+            or 'INCOME TAX' in upper
+            or bool(re.search(r'\bPAN\s*CARD\b|\bE-?PAN\b', upper))
+        )
+        has_aadhaar_kw = (
+            'AADHAAR' in clean
+            or 'AADHAR' in clean
+            or 'UIDAI' in clean
+            or 'UNIQUEIDENTIFICATION' in clean
+            or ('MERA' in clean and 'PEHCHAN' in clean)
+            or bool(re.search(r'\bVID\s*:?\s*\d{4}', upper))
+        )
         has_dl_kw = ('DRIVINGLICEN' in clean or 'INDIANUNION' in clean)
 
-        if has_pan_kw or (pan_hits and not has_aadhaar_kw and not has_dl_kw):
+        if has_pan_kw:
             detected_type = 'pan'
             detected_num = pan_hits[0] if pan_hits else None
-        elif has_aadhaar_kw or (aadhaar_hits and not has_pan_kw and not has_dl_kw):
+        elif has_aadhaar_kw or (aadhaar_hits and not has_dl_kw):
             detected_type = 'aadhaar'
             detected_num = aadhaar_hits[0] if aadhaar_hits else None
+        elif pan_hits and not has_dl_kw:
+            detected_type = 'pan'
+            detected_num = pan_hits[0]
         elif has_dl_kw or (dl_hits and key == 'driving_license'):
             detected_type = 'driving_license'
             detected_num = dl_hits[0] if dl_hits else None
 
         if detected_type and detected_type != key:
-            label_map = {'pan': 'PAN Card', 'aadhaar': 'Aadhaar Card', 'driving_license': 'Driving License'}
-            msg = f'Uploaded image appears to be a {label_map.get(detected_type, detected_type)}, not a {label_map.get(key, key)}. Please upload the correct document.'
+            label_map = {'pan': 'a PAN Card', 'aadhaar': 'an Aadhaar Card', 'driving_license': 'a Driving License'}
+            msg = f'Uploaded image appears to be {label_map.get(detected_type, detected_type)}, not {label_map.get(key, key)}. Please upload the correct document.'
             return {
                 'ok': False,
                 'mismatch': True,

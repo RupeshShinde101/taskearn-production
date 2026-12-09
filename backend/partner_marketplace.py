@@ -620,6 +620,7 @@ def _select_partner_onboarding_category():
             UPDATE users
             SET partner_category = {PH},
                 partner_subcategory = {PH},
+                partner_onboarding_status = CASE WHEN COALESCE(partner_onboarding_status, 'none') = 'verified' THEN 'verified' ELSE 'none' END,
                 location_tracking_consent = CASE WHEN {PH} THEN TRUE ELSE COALESCE(location_tracking_consent, FALSE) END
             WHERE id = {PH}
             ''',

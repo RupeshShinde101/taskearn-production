@@ -249,6 +249,33 @@ class PartnerMarketplaceTests(unittest.TestCase):
                     f'Unexpected FOR UPDATE clause that may fail on LEFT JOIN: {stripped}',
                 )
 
+    def test_purge_user_records_cleans_all_fk_tables(self):
+        with open(os.path.join(os.path.dirname(__file__), 'server.py'), 'r', encoding='utf-8') as f:
+            srv_src = f.read()
+
+        purge_block = srv_src.split('def _purge_user_records(', 1)[1].split('def admin_delete_user(', 1)[0]
+        for expected in (
+            'partner_stores',
+            'store_orders',
+            'task_escrow',
+            'partner_vehicles',
+            'partner_skill_verifications',
+            'poster_profiles',
+            'partner_profiles',
+            'disputes',
+            'bookmarks',
+            'user_reports',
+            'user_blocks',
+            'scheduled_tasks',
+            'rated_id',
+            'poster_id',
+            'DELETE FROM tasks WHERE posted_by =',
+            'DELETE FROM users WHERE id =',
+        ):
+            self.assertIn(expected, purge_block)
+        self.assertNotIn('SET posted_by = NULL', srv_src)
+        self.assertNotIn('WHERE helper_id =', purge_block)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

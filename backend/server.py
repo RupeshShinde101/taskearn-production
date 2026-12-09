@@ -14020,7 +14020,13 @@ def api_scan_verify_document():
     data = request.get_json(silent=True) or {}
     doc_type = (data.get('docType') or data.get('documentType') or '').strip()
     doc_number = (data.get('docNumber') or data.get('documentNumber') or '').strip()
-    doc_image = (data.get('docImage') or data.get('documentImageFront') or '').strip()
+    doc_image = (
+        data.get('docImage')
+        or data.get('documentImage')
+        or data.get('documentImageFront')
+        or data.get('image')
+        or ''
+    ).strip()
 
     fmt_ok, norm_num, fmt_err = _validate_gov_id_format(doc_type, doc_number)
     if not fmt_ok:

@@ -6165,6 +6165,43 @@ def get_user_tasks():
         ''', (request.user_id,))
         posted = [dict_from_row(t) for t in cursor.fetchall()]
 
+        # Attach store_order status/metadata to posted store_delivery tasks so
+        # Poster's Posted Tasks tab opens Task In Progress immediately once Store accepts.
+        try:
+            posted_ids = [r['id'] for r in posted if r.get('id') is not None]
+            if posted_ids:
+                placeholders = ','.join([PH] * len(posted_ids))
+                cursor.execute(f'''
+                    SELECT so.task_id, so.id AS store_order_id, so.status AS store_order_status,
+                           so.accepted_at, so.packed_at, so.reached_store_at,
+                           so.otp_verified_at, so.picked_up_at,
+                           ps.store_name, ps.address AS store_address
+                    FROM store_orders so
+                    LEFT JOIN partner_stores ps ON ps.id = so.store_id
+                    WHERE so.task_id IN ({placeholders})
+                ''', tuple(posted_ids))
+                so_by_task = {}
+                for sor in cursor.fetchall():
+                    sod = dict_from_row(sor)
+                    so_by_task[sod['task_id']] = sod
+                for row in posted:
+                    sod = so_by_task.get(row.get('id'))
+                    if sod:
+                        row['store_order_id'] = sod.get('store_order_id')
+                        row['store_order'] = {
+                            'id': sod.get('store_order_id'),
+                            'status': sod.get('store_order_status'),
+                            'store_name': sod.get('store_name'),
+                            'store_address': sod.get('store_address'),
+                            'accepted_at': sod.get('accepted_at').isoformat() if hasattr(sod.get('accepted_at'), 'isoformat') else sod.get('accepted_at'),
+                            'packed_at': sod.get('packed_at').isoformat() if hasattr(sod.get('packed_at'), 'isoformat') else sod.get('packed_at'),
+                            'reached_store_at': sod.get('reached_store_at').isoformat() if hasattr(sod.get('reached_store_at'), 'isoformat') else sod.get('reached_store_at'),
+                            'otp_verified_at': sod.get('otp_verified_at').isoformat() if hasattr(sod.get('otp_verified_at'), 'isoformat') else sod.get('otp_verified_at'),
+                            'picked_up_at': sod.get('picked_up_at').isoformat() if hasattr(sod.get('picked_up_at'), 'isoformat') else sod.get('picked_up_at'),
+                        }
+        except Exception as _so_e:
+            print(f'[/api/user/tasks] store_order attach note: {_so_e}')
+
         # Accepted tasks — active only for helper; exclude fully finished and cancelled tasks.
         cursor.execute(f'''
             SELECT t.*, u.name as poster_name, u.phone as poster_phone,

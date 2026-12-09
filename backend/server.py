@@ -12075,6 +12075,90 @@ def admin_unban_user(user_id):
         return jsonify({'success': False, 'message': str(e)}), 500
 
 
+def _purge_user_records(cursor, uid: str):
+    """Delete a user's dependent records in FK-safe order across legacy, store, escrow, and role-profile tables."""
+    uid = str(uid)
+    sp_idx = 0
+
+    def _safe_exec(sql, params=()):
+        nonlocal sp_idx
+        sp_idx += 1
+        sp = f'sp_del_{sp_idx}'
+        try:
+            cursor.execute(f'SAVEPOINT {sp}')
+            cursor.execute(sql, params)
+            cursor.execute(f'RELEASE SAVEPOINT {sp}')
+        except Exception as _se:
+            print(f'[DELETE ACCOUNT] skipping statement: {_se}')
+            try:
+                cursor.execute(f'ROLLBACK TO SAVEPOINT {sp}')
+            except Exception:
+                pass
+
+    user_task_ids_sub = f'(SELECT id FROM tasks WHERE posted_by = {PH})'
+    user_store_ids_sub = f'(SELECT id FROM partner_stores WHERE owner_partner_id = {PH})'
+
+    # Nullable task references from third-party rows
+    _safe_exec(f'UPDATE notifications SET task_id = NULL WHERE task_id IN {user_task_ids_sub}', (uid,))
+    _safe_exec(f'UPDATE wallet_transactions SET task_id = NULL WHERE task_id IN {user_task_ids_sub}', (uid,))
+
+    # Task & Store order ledger children
+    _safe_exec(
+        f'DELETE FROM task_escrow WHERE poster_id = {PH} OR partner_id = {PH} OR store_id IN {user_store_ids_sub} OR task_id IN {user_task_ids_sub}',
+        (uid, uid, uid, uid),
+    )
+    _safe_exec(
+        f'DELETE FROM store_orders WHERE store_id IN {user_store_ids_sub} OR task_id IN {user_task_ids_sub}',
+        (uid, uid),
+    )
+    _safe_exec(f'DELETE FROM store_products WHERE store_id IN {user_store_ids_sub}', (uid,))
+    _safe_exec(f'DELETE FROM partner_stores WHERE owner_partner_id = {PH}', (uid,))
+
+    # Verification & onboarding records
+    _safe_exec(f'DELETE FROM partner_vehicles WHERE partner_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM vehicle_verification_requests WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM partner_skill_verifications WHERE partner_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM physical_onboarding_requests WHERE user_id = {PH}', (uid,))
+
+    # Task child records (both directly by user and on user-posted tasks)
+    _safe_exec(f'DELETE FROM chat_messages WHERE user_id = {PH} OR task_id IN {user_task_ids_sub}', (uid, uid))
+    _safe_exec(f'DELETE FROM chat_messages WHERE sender_id = {PH} OR receiver_id = {PH}', (uid, uid))
+    _safe_exec(f'DELETE FROM task_proofs WHERE user_id = {PH} OR task_id IN {user_task_ids_sub}', (uid, uid))
+    _safe_exec(f'DELETE FROM helper_ratings WHERE rated_id = {PH} OR rater_id = {PH} OR task_id IN {user_task_ids_sub}', (uid, uid, uid))
+    _safe_exec(f'DELETE FROM reviews WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM location_tracking WHERE user_id = {PH} OR task_id IN {user_task_ids_sub}', (uid, uid))
+    _safe_exec(f'DELETE FROM payments WHERE poster_id = {PH} OR helper_id = {PH} OR task_id IN {user_task_ids_sub}', (uid, uid, uid))
+    _safe_exec(f'DELETE FROM disputes WHERE filed_by = {PH} OR task_id IN {user_task_ids_sub}', (uid, uid))
+    _safe_exec(f'DELETE FROM bookmarks WHERE user_id = {PH} OR task_id IN {user_task_ids_sub}', (uid, uid))
+    _safe_exec(f'DELETE FROM user_reports WHERE reporter_id = {PH} OR reported_id = {PH} OR task_id IN {user_task_ids_sub}', (uid, uid, uid))
+    _safe_exec(f'DELETE FROM user_blocks WHERE blocker_id = {PH} OR blocked_id = {PH}', (uid, uid))
+    _safe_exec(f'DELETE FROM sos_alerts WHERE user_id = {PH} OR task_id IN {user_task_ids_sub}', (uid, uid))
+
+    # Account, notifications, wallets, support & role profiles
+    _safe_exec(f'DELETE FROM push_subscriptions WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM phone_otps WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM notifications WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM scheduled_tasks WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM password_resets WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM withdrawal_requests WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM wallet_transactions WHERE user_id = {PH} OR wallet_id IN (SELECT id FROM wallets WHERE user_id = {PH})', (uid, uid))
+    _safe_exec(f'DELETE FROM wallets WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM referrals WHERE referrer_id = {PH} OR referred_id = {PH}', (uid, uid))
+    _safe_exec(f'DELETE FROM contact_messages WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM kyc_documents WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM support_messages WHERE sender_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM support_tickets WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM poster_profiles WHERE user_id = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM partner_profiles WHERE user_id = {PH}', (uid,))
+
+    # Unlink accepted tasks and delete user-posted tasks (posted_by is NOT NULL)
+    _safe_exec(f'UPDATE tasks SET accepted_by = NULL WHERE accepted_by = {PH}', (uid,))
+    _safe_exec(f'DELETE FROM tasks WHERE posted_by = {PH}', (uid,))
+
+    # Delete user row last (outside _safe_exec so any unexpected constraint surfaces in logs)
+    cursor.execute(f'DELETE FROM users WHERE id = {PH}', (uid,))
+
+
 @app.route('/api/admin/users/<user_id>', methods=['DELETE'])
 @require_admin
 def admin_delete_user(user_id):
@@ -12090,20 +12174,15 @@ def admin_delete_user(user_id):
                 return jsonify({'success': False, 'message': 'User not found'}), 404
             user = dict_from_row(user) if not isinstance(user, dict) else user
 
-            # Delete in dependency order
-            cursor.execute(f'DELETE FROM notifications WHERE user_id = {PH}', (user_id,))
-            cursor.execute(f'DELETE FROM wallet_transactions WHERE user_id = {PH}', (user_id,))
-            cursor.execute(f'DELETE FROM withdrawal_requests WHERE user_id = {PH}', (user_id,))
-            cursor.execute(f'DELETE FROM wallets WHERE user_id = {PH}', (user_id,))
-            cursor.execute(f'DELETE FROM tasks WHERE posted_by = {PH} AND status = {PH}', (user_id, 'active'))
-            cursor.execute(f'UPDATE tasks SET accepted_by = NULL, status = {PH} WHERE accepted_by = {PH} AND status = {PH}', ('active', user_id, 'accepted'))
-            cursor.execute(f'DELETE FROM users WHERE id = {PH}', (user_id,))
+            _purge_user_records(cursor, user_id)
 
             log_admin_action(cursor, request.user_id, 'delete_user', 'user', user_id,
                            f'Deleted user: {user.get("name")} ({user.get("email")})', request.remote_addr)
 
         return jsonify({'success': True, 'message': f'User {user_id} permanently deleted'}), 200
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         return jsonify({'success': False, 'message': str(e)}), 500
 
 
@@ -12231,55 +12310,25 @@ def delete_account():
             uid = request.user_id
             now = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
-            def _safe_exec(sql, params=()):
-                """Run a single SQL statement inside its own SAVEPOINT so a
-                missing table or column never aborts the whole deletion."""
-                sp = f'sp_del_{abs(hash(sql)) % 100000}'
-                try:
-                    cursor.execute(f'SAVEPOINT {sp}')
-                    cursor.execute(sql, params)
-                    cursor.execute(f'RELEASE SAVEPOINT {sp}')
-                except Exception as _se:
-                    print(f'[DELETE ACCOUNT] skipping: {_se}')
-                    try:
-                        cursor.execute(f'ROLLBACK TO SAVEPOINT {sp}')
-                    except Exception:
-                        pass
-
             # Record self-deletion — does NOT block re-registration.
             # Only admin-deleted entries (deleted_by='admin') block sign-up.
             if user_email:
-                _safe_exec(
-                    f"INSERT INTO deleted_accounts (email, google_id, deleted_at, deleted_by) VALUES ({PH}, {PH}, {PH}, 'self') ON CONFLICT (email) DO UPDATE SET deleted_at = EXCLUDED.deleted_at, deleted_by = 'self'",
-                    (user_email, google_id, now)
-                )
+                try:
+                    cursor.execute('SAVEPOINT sp_del_rec')
+                    cursor.execute("ALTER TABLE deleted_accounts ADD COLUMN IF NOT EXISTS deleted_by VARCHAR(20) DEFAULT 'self'")
+                    cursor.execute(
+                        f"INSERT INTO deleted_accounts (email, google_id, deleted_at, deleted_by) VALUES ({PH}, {PH}, {PH}, 'self') ON CONFLICT (email) DO UPDATE SET deleted_at = EXCLUDED.deleted_at, deleted_by = 'self'",
+                        (user_email, google_id, now)
+                    )
+                    cursor.execute('RELEASE SAVEPOINT sp_del_rec')
+                except Exception as _de:
+                    print(f'[DELETE ACCOUNT] deleted_accounts log skipped: {_de}')
+                    try:
+                        cursor.execute('ROLLBACK TO SAVEPOINT sp_del_rec')
+                    except Exception:
+                        pass
 
-            # Delete user data in order (foreign key safe)
-            # chat_messages uses user_id (not sender_id/receiver_id)
-            _safe_exec(f'DELETE FROM push_subscriptions WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM phone_otps WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM notifications WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM chat_messages WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM helper_ratings WHERE helper_id = {PH} OR rater_id = {PH}', (uid, uid))
-            _safe_exec(f'DELETE FROM reviews WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM wallet_transactions WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM wallets WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM referrals WHERE referrer_id = {PH} OR referred_id = {PH}', (uid, uid))
-            _safe_exec(f'DELETE FROM location_tracking WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM task_proofs WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM password_resets WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM withdrawal_requests WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM sos_alerts WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM contact_messages WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM payments WHERE user_id = {PH}', (uid,))
-            _safe_exec(f'DELETE FROM kyc_documents WHERE user_id = {PH}', (uid,))
-
-            # Anonymize completed tasks (keep for records but remove PII)
-            _safe_exec(f"UPDATE tasks SET posted_by = NULL WHERE posted_by = {PH} AND status IN ('paid', 'expired', 'removed')", (uid,))
-            _safe_exec(f"UPDATE tasks SET accepted_by = NULL WHERE accepted_by = {PH} AND status IN ('paid', 'expired', 'removed')", (uid,))
-
-            # Delete the user (must be last)
-            cursor.execute(f'DELETE FROM users WHERE id = {PH}', (uid,))
+            _purge_user_records(cursor, uid)
 
             conn.commit()
 
@@ -12288,6 +12337,8 @@ def delete_account():
         return jsonify({'success': True, 'message': 'Account deleted successfully'}), 200
 
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         print(f"❌ Error deleting account: {e}")
         return jsonify({'success': False, 'message': 'Failed to delete account'}), 500
 

@@ -378,7 +378,13 @@ class _PartnerVerificationPendingScreenState
                                       ),
                                     )
                                   : const Icon(Icons.login_rounded),
-                              label: const Text('Resubmit'),
+                              label: const Flexible(
+                                child: Text(
+                                  'Resubmit',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
                             ),
                           ),
                           const SizedBox(height: 10),
@@ -389,7 +395,13 @@ class _PartnerVerificationPendingScreenState
                               onPressed:
                                   _checking ? null : () => _checkStatus(),
                               icon: const Icon(Icons.refresh_rounded, size: 18),
-                              label: const Text('Refresh Status'),
+                              label: const Flexible(
+                                child: Text(
+                                  'Refresh Status',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
                             ),
                           ),
                         ] else

@@ -942,7 +942,6 @@ class _PartnerVehicleDocsScreenState extends State<PartnerVehicleDocsScreen> {
       Navigator.of(context, rootNavigator: true).pop();
       setState(() => _submitting = false);
 
-      Navigator.of(context).popUntil((r) => r.isFirst);
       if (mounted) {
         context.go('/partner-verification-pending', extra: 'Delivery Partner');
       }

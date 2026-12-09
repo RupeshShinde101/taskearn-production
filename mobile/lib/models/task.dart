@@ -70,6 +70,8 @@ class Task {
   final int? storeOrderId;
   final Map<String, dynamic>? storeOrder;
 
+  bool get isStoreDeliveryOrder =>
+      orderType == 'store_delivery' || storeOrderId != null || storeOrder != null;
   String? get storeOrderStatus => storeOrder?['status']?.toString();
   bool get isStoreOrderPacked =>
       storeOrder?['packed_at'] != null ||
@@ -84,6 +86,13 @@ class Task {
       storeOrderStatus == 'delivered' ||
       storeOrder?['picked_up_at'] != null;
   String? get storeOrderName => storeOrder?['store_name']?.toString();
+  String? get storeOrderAddress => storeOrder?['store_address']?.toString();
+  String? get storeOrderPhone => storeOrder?['store_phone']?.toString();
+  String? get storePickupOtp =>
+      (storeOrder?['pickup_otp'] ?? storeOrder?['pickupOtp'])?.toString();
+  double? get storeItemsTotal => double.tryParse(
+      (storeOrder?['items_total'] ?? storeOrder?['itemsTotal'] ?? '').toString());
+  dynamic get storeItemsJson => storeOrder?['items_json'];
 
   Task({
     required this.id,

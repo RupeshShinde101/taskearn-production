@@ -753,57 +753,6 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     }
   }
 
-  Future<void> _promptPickupOtp(int storeOrderId) async {
-    final otpCtrl = TextEditingController();
-    final submitted = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Verify Store Pickup OTP'),
-        content: TextField(
-          controller: otpCtrl,
-          keyboardType: TextInputType.number,
-          maxLength: 4,
-          decoration: const InputDecoration(
-            labelText: 'Enter 4-digit OTP from Store Owner',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, otpCtrl.text.trim()),
-            child: const Text('Verify OTP'),
-          ),
-        ],
-      ),
-    );
-    otpCtrl.dispose();
-    if (submitted == null || submitted.isEmpty || !mounted) return;
-    try {
-      await PartnerApiService.verifyStorePickupOtp(storeOrderId, submitted);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'OTP Verified! Store Owner can now tap Handover.',
-          ),
-          backgroundColor: Color(0xFF16A34A),
-        ),
-      );
-      _load();
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.toString().replaceFirst('Exception: ', '')),
-          backgroundColor: AppColors.danger,
-        ),
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -920,37 +869,36 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                   if (!task.isDeliveryReachedStore)
                                     const SizedBox(width: 8),
                                   Expanded(
-                                    child: task.isStoreOtpVerified
-                                        ? OutlinedButton.icon(
-                                            onPressed: null,
-                                            icon: const Icon(Icons.verified_rounded,
-                                                size: 18, color: Color(0xFF15803D)),
-                                            label: const FittedBox(
-                                              fit: BoxFit.scaleDown,
-                                              child: Text(
-                                                'OTP Verified • Wait Handover',
-                                                maxLines: 1,
-                                                style: TextStyle(color: Color(0xFF15803D)),
-                                              ),
-                                            ),
-                                          )
-                                        : ElevatedButton.icon(
-                                            onPressed: busy
-                                                ? null
-                                                : () => _promptPickupOtp(task.storeOrderId!),
-                                            icon: const Icon(Icons.qr_code_2_rounded, size: 18),
-                                            label: const FittedBox(
-                                              fit: BoxFit.scaleDown,
-                                              child: Text('Verify Order OTP', maxLines: 1),
-                                            ),
-                                            style: ElevatedButton.styleFrom(
-                                              backgroundColor: const Color(0xFF059669),
-                                              foregroundColor: Colors.white,
-                                              shape: RoundedRectangleBorder(
-                                                borderRadius: BorderRadius.circular(24),
-                                              ),
-                                            ),
+                                    child: OutlinedButton.icon(
+                                      onPressed: null,
+                                      icon: Icon(
+                                        task.isStoreOtpVerified
+                                            ? Icons.verified_rounded
+                                            : Icons.pin_outlined,
+                                        size: 18,
+                                        color: task.isStoreOtpVerified
+                                            ? const Color(0xFF15803D)
+                                            : const Color(0xFF1D4ED8),
+                                      ),
+                                      label: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Text(
+                                          task.isStoreOtpVerified
+                                              ? 'OTP Verified ✓ • Wait Handover'
+                                              : ((task.storePickupOtp ?? '')
+                                                      .isNotEmpty
+                                                  ? 'Share OTP ${task.storePickupOtp} at Store'
+                                                  : 'Share Pickup OTP at Store'),
+                                          maxLines: 1,
+                                          style: TextStyle(
+                                            color: task.isStoreOtpVerified
+                                                ? const Color(0xFF15803D)
+                                                : const Color(0xFF1D4ED8),
+                                            fontWeight: FontWeight.w800,
                                           ),
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ],
                               ),
@@ -1594,6 +1542,12 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
 
               if (!_isVerifyPending && !_isDone) const SizedBox(height: 12),
 
+              if (task.orderType == 'store_delivery' && task.storeOrderId != null)
+                ...[
+                  _buildStoreOrderDeliveryCard(task),
+                  const SizedBox(height: 12),
+                ],
+
               // ── Concept A Interactive Grocery / Shopping Items Card ─────────
               if (Task.isGroceryOrShoppingCategory(task.category))
                 Builder(builder: (context) {
@@ -1833,6 +1787,334 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
   }
 
   // ── Banner shown while waiting for poster to verify ───────────────────────
+  List<Map<String, dynamic>> _parseStoreOrderItems(dynamic raw) {
+    if (raw == null) return [];
+    dynamic data = raw;
+    if (raw is String && raw.trim().isNotEmpty) {
+      try {
+        data = jsonDecode(raw);
+      } catch (_) {
+        return [];
+      }
+    }
+    if (data is List) {
+      return data
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return [];
+  }
+
+  Widget _buildStoreOrderDeliveryCard(Task task) {
+    final storeName = task.storeOrderName ?? 'Partner Store';
+    final storeAddr = (task.storeOrderAddress ?? '').trim().isNotEmpty
+        ? task.storeOrderAddress!.trim()
+        : (task.pickupAddress ?? '');
+    final storePhone = (task.storeOrderPhone ?? '').trim();
+    final otp = (task.storePickupOtp ?? '').trim();
+    final isPacked = task.isStoreOrderPacked;
+    final isOtpVerified = task.isStoreOtpVerified;
+    final isPickedUp = task.isStoreOrderPickedUp;
+    final isDone = _isDone;
+    final items = _parseStoreOrderItems(task.storeItemsJson);
+    final itemsTotal = task.storeItemsTotal ?? 0.0;
+
+    final statusLabel = isDone
+        ? 'Delivered'
+        : isPickedUp
+            ? 'Handed Over • Out for Delivery'
+            : isOtpVerified
+                ? 'OTP Verified • Ready for Handover'
+                : isPacked
+                    ? 'Packed • Ready for Pickup'
+                    : 'Accepted • Packing';
+
+    final statusColor = (isPickedUp || isOtpVerified || isDone)
+        ? const Color(0xFF15803D)
+        : const Color(0xFF1D4ED8);
+    final statusBg = (isPickedUp || isOtpVerified || isDone)
+        ? const Color(0xFFDCFCE7)
+        : const Color(0xFFDBEAFE);
+
+    Widget stepRow(String title, String sub, {required bool done, bool active = false}) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(
+          children: [
+            Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                color: done
+                    ? const Color(0xFF16A34A)
+                    : active
+                        ? const Color(0xFF2563EB)
+                        : const Color(0xFFE2E8F0),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                done ? Icons.check_rounded : Icons.circle,
+                size: done ? 14 : 8,
+                color: done || active ? Colors.white : const Color(0xFF94A3B8),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: done || active
+                          ? const Color(0xFF0F172A)
+                          : const Color(0xFF64748B),
+                    ),
+                  ),
+                  Text(
+                    sub,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      storeName,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    if (storeAddr.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        storeAddr,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (storePhone.isNotEmpty)
+                IconButton(
+                  tooltip: 'Call Store',
+                  onPressed: () async {
+                    final uri = Uri.parse('tel:$storePhone');
+                    if (await canLaunchUrl(uri)) await launchUrl(uri);
+                  },
+                  icon: const Icon(Icons.call_rounded, color: Color(0xFF16A34A)),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: statusBg,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  statusLabel,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: statusColor,
+                  ),
+                ),
+              ),
+              const Spacer(),
+              Text(
+                'Order #${task.storeOrderId}',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF64748B),
+                ),
+              ),
+            ],
+          ),
+          if (!isPickedUp && otp.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEFF6FF),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFF3B82F6), width: 1.4),
+              ),
+              child: Column(
+                children: [
+                  Text(
+                    'Pickup OTP: $otp',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontSize: 24,
+                      color: Color(0xFF0F172A),
+                      letterSpacing: 1.2,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    isOtpVerified
+                        ? 'OTP verified by Store Partner ✓ • Wait for Handover'
+                        : 'Share this 4-digit OTP with Store Partner to verify & collect order',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: isOtpVerified
+                          ? const Color(0xFF15803D)
+                          : const Color(0xFF475569),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
+          stepRow(
+            'Order Accepted & Packing',
+            '$storeName is preparing the order',
+            done: isPacked || isPickedUp || isDone,
+            active: !isPacked && !isPickedUp && !isDone,
+          ),
+          stepRow(
+            'Order Packed',
+            'Ready at store for pickup',
+            done: isPacked || isPickedUp || isDone,
+          ),
+          stepRow(
+            'OTP Verified & Handed Over',
+            isPickedUp
+                ? 'Handed over by store — head to drop location'
+                : isOtpVerified
+                    ? 'OTP verified — store tapping Handover'
+                    : 'Show Pickup OTP to Store Partner',
+            done: isPickedUp || isDone,
+            active: isPacked && !isPickedUp,
+          ),
+          stepRow(
+            'Delivered to Customer',
+            'Deliver & upload proof photo',
+            done: isDone,
+            active: isPickedUp && !isDone,
+          ),
+          if (items.isNotEmpty) ...[
+            const Divider(height: 18, color: Color(0xFFE2E8F0)),
+            const Text(
+              'Order Items',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF0F172A),
+              ),
+            ),
+            const SizedBox(height: 6),
+            ...items.map((it) {
+              final qty = it['quantity'] ?? it['qty'] ?? 1;
+              final name = (it['name'] ?? 'Item').toString();
+              final unit = (it['unit'] ?? '').toString();
+              final price = (it['lineTotal'] ?? it['price'] ?? 0).toString();
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${qty}x $name${unit.isNotEmpty ? " ($unit)" : ""}',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: Color(0xFF334155),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '₹$price',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+            if (itemsTotal > 0) ...[
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  const Text(
+                    'Items Subtotal (Prepaid)',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    '₹${itemsTotal.toStringAsFixed(0)}',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildWaitingBanner(Task task) {
     return Container(
       width: double.infinity,

@@ -33,6 +33,8 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
   Timer? _pollTimer;
   io.Socket? _socket;
   final Set<int> _shownAlarmOrderIds = {};
+  final Map<int, TextEditingController> _otpCtrls = {};
+  final Map<int, bool> _verifyingOtp = {};
 
   @override
   void initState() {
@@ -50,6 +52,9 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
   void dispose() {
     _pollTimer?.cancel();
     _socket?.dispose();
+    for (final c in _otpCtrls.values) {
+      c.dispose();
+    }
     _tabCtrl.dispose();
     super.dispose();
   }
@@ -900,62 +905,53 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
     }
   }
 
+  Future<void> _verifyDeliveryOtp(int orderId) async {
+    final otp = (_otpCtrls[orderId]?.text ?? '').trim();
+    if (otp.length != 4) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter the 4-digit OTP from Delivery Partner.'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
+    setState(() => _verifyingOtp[orderId] = true);
+    try {
+      await PartnerApiService.verifyStorePickupOtp(orderId, otp);
+      if (!mounted) return;
+      _otpCtrls[orderId]?.clear();
+      setState(() => _verifyingOtp[orderId] = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('OTP Verified! Tap Handover to complete and release payment.'),
+          backgroundColor: Color(0xFF059669),
+        ),
+      );
+      await _loadOrders(silent: true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _verifyingOtp[orderId] = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
   Future<void> _handoverOrder(Map<String, dynamic> ord) async {
     final orderId = parseSafeInt(ord['id']) ?? 0;
     if (orderId <= 0) return;
     final otpVerified = ord['otp_verified_at'] != null;
     if (!otpVerified) {
-      final otp = await showDialog<String>(
-        context: context,
-        builder: (ctx) {
-          final ctrl = TextEditingController();
-          return AlertDialog(
-            title: const Text('Verify OTP & Handover'),
-            content: Text(
-              'Normally the Delivery Partner verifies OTP #${ord['pickup_otp'] ?? ''} first.\n\nEnter OTP below only if handing over manually:',
-            ),
-            actions: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: TextField(
-                  controller: ctrl,
-                  keyboardType: TextInputType.number,
-                  maxLength: 4,
-                  decoration: const InputDecoration(labelText: '4-digit Pickup OTP'),
-                ),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel'),
-              ),
-              ElevatedButton(
-                onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-                child: const Text('Handover & Receive Payout'),
-              ),
-            ],
-          );
-        },
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please verify the Delivery Partner\'s 4-digit OTP first.'),
+          backgroundColor: AppColors.warning,
+        ),
       );
-      if (otp == null || otp.isEmpty || !mounted) return;
-      try {
-        final res = await PartnerApiService.handoverStoreOrder(orderId, pickupOtp: otp);
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Handover complete! ₹${res['storeCredited']} credited to your Store wallet.'),
-            backgroundColor: const Color(0xFF059669),
-          ),
-        );
-        await _loadAll();
-      } catch (e) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(e.toString().replaceFirst('Exception: ', '')),
-            backgroundColor: AppColors.danger,
-          ),
-        );
-      }
       return;
     }
 
@@ -1012,7 +1008,6 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
     Widget buildOrderCard(Map<String, dynamic> ord) {
       final orderId = parseSafeInt(ord['id']) ?? 0;
       final status = ord['status']?.toString() ?? '';
-      final otp = ord['pickup_otp']?.toString() ?? '';
       final items = StoreOrderAlarmDialog.parseItemsJson(ord['items_json']);
       final isPending = status == 'pending_store_acceptance';
       final isPacked = ord['packed_at'] != null || status == 'packed';
@@ -1303,37 +1298,94 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                   ],
                 ),
               ),
-              if (otp.isNotEmpty) ...[
+              if (!otpVerified) ...[
                 const SizedBox(height: 10),
-                // Light-Blue Centered OTP Box (Mockup 2)
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+                  padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     color: const Color(0xFFEFF6FF),
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: const Color(0xFF3B82F6), width: 1.4),
+                    border: Border.all(color: const Color(0xFF3B82F6), width: 1.2),
                   ),
                   child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'OTP: $otp',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w900,
-                          fontSize: 24,
-                          color: Color(0xFF0F172A),
-                          letterSpacing: 1.2,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
                       const Text(
-                        'Delivery rider verification code',
+                        'Verify Delivery Partner OTP',
                         style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF475569),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF1E3A8A),
                         ),
                       ),
+                      const SizedBox(height: 3),
+                      Text(
+                        hasDp
+                            ? 'Ask the Delivery Partner for their 4-digit Pickup OTP to unlock Handover.'
+                            : 'Waiting for a Delivery Partner to accept this order.',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: Color(0xFF475569),
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      if (hasDp) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _otpCtrls.putIfAbsent(
+                                    orderId, () => TextEditingController()),
+                                keyboardType: TextInputType.number,
+                                maxLength: 4,
+                                decoration: InputDecoration(
+                                  hintText: 'Enter 4-digit OTP',
+                                  counterText: '',
+                                  isDense: true,
+                                  filled: true,
+                                  fillColor: Colors.white,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 10),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                    borderSide: const BorderSide(
+                                        color: Color(0xFF93C5FD)),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            ElevatedButton(
+                              onPressed: (_verifyingOtp[orderId] == true)
+                                  ? null
+                                  : () => _verifyDeliveryOtp(orderId),
+                              style: ElevatedButton.styleFrom(
+                                minimumSize: const Size(0, 42),
+                                backgroundColor: const Color(0xFF2563EB),
+                                foregroundColor: Colors.white,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              child: (_verifyingOtp[orderId] == true)
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Text(
+                                      'Verify OTP',
+                                      style: TextStyle(fontWeight: FontWeight.w800),
+                                    ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -1372,27 +1424,27 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                             ),
                           ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      onPressed: hasDp ? () => _handoverOrder(ord) : null,
-                      icon: const Icon(Icons.handshake_rounded, size: 17),
-                      label: const FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text('Mark Handed Over', maxLines: 1),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        minimumSize: const Size(0, 44),
-                        backgroundColor: otpVerified
-                            ? const Color(0xFF059669)
-                            : const Color(0xFF2563EB),
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(24),
+                  if (otpVerified) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        onPressed: hasDp ? () => _handoverOrder(ord) : null,
+                        icon: const Icon(Icons.handshake_rounded, size: 17),
+                        label: const FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text('Handover', maxLines: 1),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          minimumSize: const Size(0, 44),
+                          backgroundColor: const Color(0xFF059669),
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(24),
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ],

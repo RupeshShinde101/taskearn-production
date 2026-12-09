@@ -4692,7 +4692,7 @@ def get_task(task_id):
                     so_r = cursor.fetchone()
                     if so_r:
                         so_d = dict_from_row(so_r)
-                        is_store_owner = str(so_d.get('owner_partner_id') or '') == str(request.user_id)
+                        is_assigned_delivery = bool(row) and str(dict_from_row(row).get('accepted_by') or '') == str(request.user_id)
                         store_order_dict = {
                             'id': so_d.get('id'),
                             'store_id': so_d.get('store_id'),
@@ -4708,7 +4708,7 @@ def get_task(task_id):
                             'otp_verified_at': _iso(so_d.get('otp_verified_at')),
                             'picked_up_at': _iso(so_d.get('picked_up_at')),
                             'offer_expires_at': _iso(so_d.get('offer_expires_at')),
-                            'pickup_otp': so_d.get('pickup_otp') if is_store_owner else None,
+                            'pickup_otp': so_d.get('pickup_otp') if is_assigned_delivery else None,
                         }
                 except Exception:
                     store_order_dict = None

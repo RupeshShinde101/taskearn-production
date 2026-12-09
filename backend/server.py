@@ -1107,6 +1107,30 @@ def _scan_and_verify_document_image(b64_image, expected_type, expected_number=''
                     'detectedNumber': norm_num,
                     'note': 'Document type and number matched. Sent for Admin review.',
                 }
+            # Allow a single-character OCR lookalike confusion (e.g. J vs U, O vs 0, S vs 5)
+            # and route to Admin manual verification instead of blocking valid cards.
+            _lookalike_groups = (
+                'JU', 'OQ0D', 'IL1T', 'S5', 'B83', 'Z2', 'G6C', 'EF', 'PRF', 'MNW', 'VY', 'KX', 'A4',
+            )
+
+            def _single_ocr_confusable(a, b):
+                if len(a) != len(b) or len(a) < 8:
+                    return False
+                diffs = [(ca, cb) for ca, cb in zip(a, b) if ca != cb]
+                if len(diffs) != 1:
+                    return False
+                ca, cb = diffs[0]
+                return any(ca in grp and cb in grp for grp in _lookalike_groups)
+
+            if any(_single_ocr_confusable(norm_num, h) for h in hits_for_expected):
+                return {
+                    'ok': True,
+                    'mismatch': False,
+                    'ocrStatus': 'matched_fuzzy',
+                    'detectedType': key,
+                    'detectedNumber': norm_num,
+                    'note': 'Document verified (minor OCR character tolerance) and sent for Admin review.',
+                }
             detected_num = hits_for_expected[0]
             return {
                 'ok': False,

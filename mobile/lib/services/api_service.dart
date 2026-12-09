@@ -33,7 +33,8 @@ class ApiService {
       'taskearn-production-production.up.railway.app';
   // Last-resort IP confirmed working via direct TCP+TLS test.
   // Update if Railway migrates the deployment to a new IP.
-  static const String _railwayFallbackIp = '66.33.22.54';
+  static const String _railwayFallbackIp = '153.52.255.78';
+  static InternetAddress? _cachedRailwayAddr;
 
   static String get baseUrl => _prodUrl;
 
@@ -104,6 +105,11 @@ class ApiService {
       } catch (_) {}
 
       addr ??= await DohHelper.resolve(host);
+      if (addr != null) {
+        _cachedRailwayAddr = addr;
+      } else if (_cachedRailwayAddr != null) {
+        addr = _cachedRailwayAddr;
+      }
 
       // Absolute last resort: hardcoded known IP.
       // TCP+TLS to this IP with SNI=hostname is confirmed working.
@@ -344,13 +350,15 @@ class ApiService {
         }
       }
 
+      final mpClient = IOClient(_buildDartClient());
       try {
-        final streamed = await _httpClient.send(request).timeout(timeout);
+        final streamed = await mpClient.send(request).timeout(timeout);
         final response = await http.Response.fromStream(streamed);
         return _handleResponse(response);
       } on SocketException catch (e) {
         debugPrint('[API] postMultipart SocketException (attempt $attempt): $e');
         if (attempt == 0) {
+          _cachedRailwayAddr = null;
           _resetHttpClient();
           continue;
         }
@@ -386,9 +394,17 @@ class ApiService {
       } on ApiException {
         rethrow;
       } catch (e) {
-        debugPrint('[API] postMultipart error: ${e.runtimeType}: $e');
+        debugPrint('[API] postMultipart error (attempt $attempt): ${e.runtimeType}: $e');
+        if (attempt == 0) {
+          _resetHttpClient();
+          continue;
+        }
         throw ApiException('Connection error. Please try again.',
             statusCode: null);
+      } finally {
+        try {
+          mpClient.close();
+        } catch (_) {}
       }
     }
   }

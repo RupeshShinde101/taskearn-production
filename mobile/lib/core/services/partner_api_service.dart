@@ -296,7 +296,7 @@ class PartnerApiService {
           'docImage': docImage,
           'documentImage': docImage,
         },
-        timeout: const Duration(seconds: 25),
+        timeout: const Duration(seconds: 35),
       );
       if (res is Map) {
         return {

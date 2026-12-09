@@ -14426,7 +14426,9 @@ def submit_kyc():
                 pan_number = COALESCE({PH}, pan_number),
                 pan_front_image = COALESCE({PH}, pan_front_image),
                 kyc_status = {PH}, kyc_verified_at = {PH},
-                kyc_flag_reason = {PH}, kyc_acknowledged_at = {PH}
+                kyc_flag_reason = {PH}, kyc_acknowledged_at = {PH},
+                partner_onboarding_status = CASE WHEN {PH} AND COALESCE(partner_onboarding_status, 'none') IN ('none', 'rejected', '') THEN 'pending' ELSE partner_onboarding_status END,
+                partner_onboarding_submitted_at = CASE WHEN {PH} AND partner_onboarding_submitted_at IS NULL THEN {PH} ELSE partner_onboarding_submitted_at END
                 WHERE id = {PH}
             ''', (doc_type, doc_number_norm, doc_image_front, doc_image_back or None,
                   front_hash,
@@ -14434,6 +14436,7 @@ def submit_kyc():
                   aadhaar_col, aadhaar_f_col, aadhaar_b_col, pan_col, pan_f_col,
                   final_status, (now if final_status == 'verified' else None),
                   flag_reason_text, now,
+                  bool(is_partner_kyc), bool(is_partner_kyc), now,
                   request.user_id))
 
             # Notify user

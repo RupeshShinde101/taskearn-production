@@ -882,7 +882,6 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
       Navigator.of(context, rootNavigator: true).pop();
       setState(() => _submitting = false);
 
-      Navigator.of(context).popUntil((r) => r.isFirst);
       if (mounted) {
         context.go('/partner-verification-pending', extra: 'Store Partner');
       }

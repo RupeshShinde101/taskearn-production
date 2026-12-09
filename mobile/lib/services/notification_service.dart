@@ -64,6 +64,16 @@ Future<void> _bgMessageHandler(RemoteMessage message) async {
   final type = data['type']?.toString() ?? '';
   if (type.isEmpty) return;
 
+  // Strictly suppress pushes when logged out on this device.
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString('auth_token') ?? '';
+    if (token.isEmpty) {
+      debugPrint('[FCM bg] Suppressed ($type) because user is logged out');
+      return;
+    }
+  } catch (_) {}
+
   final String? bgTaskId = data['task_id']?.toString() ?? data['taskId']?.toString();
   if (_shouldSuppressBgDuplicate(type, bgTaskId)) {
     return;
@@ -607,6 +617,10 @@ class NotificationService {
     'kyc_rejected',
     'kyc_result',
     'store_verification',
+    'partner_onboarding_approved',
+    'partner_onboarding_rejected',
+    'skill_verification',
+    'onboarding_status',
   };
 
   static bool isVerificationNotification(String type) =>
@@ -616,10 +630,14 @@ class NotificationService {
 
   /// Resolves the GoRouter destination path for verification notifications,
   /// returning null if [type] is not a verification notification.
-  static String? resolveVerificationRoute(String type) {
+  static String? resolveVerificationRoute(String type, {String? status}) {
     if (!isVerificationNotification(type)) return null;
+    final st = (status ?? '').trim().toLowerCase();
+    final isApproved = st == 'verified' ||
+        st == 'approved' ||
+        type.contains('approved');
     if (AppConfig.isPartnerApp) {
-      return '/partner-verification-pending';
+      return isApproved ? '/home' : '/partner-verification-pending';
     }
     if (_vehicleVerificationTypes.contains(type)) {
       return '/vehicle-verification';
@@ -738,6 +756,11 @@ class NotificationService {
     // ── Foreground messages ────────────────────────────────────────────────
     FirebaseMessaging.onMessage.listen((message) {
       debugPrint('[FCM] Foreground message: type=${message.data['type']} hasNotif=${message.notification != null}');
+      final token = StorageService.getToken() ?? '';
+      if (token.isEmpty) {
+        debugPrint('[FCM fg] Suppressed push because user is logged out');
+        return;
+      }
       final notification = message.notification;
       final type = message.data['type']?.toString() ?? '';
 

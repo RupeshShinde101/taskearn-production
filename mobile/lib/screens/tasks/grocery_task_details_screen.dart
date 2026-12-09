@@ -174,14 +174,12 @@ class _GroceryTaskDetailsScreenState extends State<GroceryTaskDetailsScreen> {
               .join(', ');
           _dropAddrCtrl.text = addr.isNotEmpty
               ? addr
-              : '${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)}';
+              : 'Pinned Delivery Location';
         } else {
-          _dropAddrCtrl.text =
-              'Current Location (${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)})';
+          _dropAddrCtrl.text = 'Current Location';
         }
       } catch (_) {
-        _dropAddrCtrl.text =
-            'Current Location (${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)})';
+        _dropAddrCtrl.text = 'Current Location';
       }
       _fetchStoresForLocation(_dropAddrCtrl.text, loc);
     } catch (e) {

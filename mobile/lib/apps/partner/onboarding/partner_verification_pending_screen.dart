@@ -174,6 +174,8 @@ class _PartnerVerificationPendingScreenState
               alignment: Alignment.centerLeft,
               child: Text(
                 rejected ? 'Admin Rejected Verification' : 'Verification Under Process',
+                maxLines: 1,
+                softWrap: false,
               ),
             ),
           ),

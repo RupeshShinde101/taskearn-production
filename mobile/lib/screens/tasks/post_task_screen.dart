@@ -7374,12 +7374,11 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                   onDismiss: () => setState(() => _pickupSuggestions = []),
                 ),
                 if (_pickupLocation != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 3, left: 12),
+                  const Padding(
+                    padding: EdgeInsets.only(top: 3, left: 12),
                     child: Text(
-                      'Pinned: ${_pickupLocation!.latitude.toStringAsFixed(5)}, '
-                      '${_pickupLocation!.longitude.toStringAsFixed(5)}',
-                      style: const TextStyle(color: AppColors.success, fontSize: 11),
+                      'Pickup Location Pinned',
+                      style: TextStyle(color: AppColors.success, fontSize: 11),
                     ),
                   ),
                 const SizedBox(height: 8),
@@ -7517,12 +7516,11 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                   onDismiss: () => setState(() => _dropSuggestions = []),
                 ),
                 if (_dropLocation != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 3, left: 12),
+                  const Padding(
+                    padding: EdgeInsets.only(top: 3, left: 12),
                     child: Text(
-                      'Pinned: ${_dropLocation!.latitude.toStringAsFixed(5)}, '
-                      '${_dropLocation!.longitude.toStringAsFixed(5)}',
-                      style: const TextStyle(
+                      'Drop Location Pinned',
+                      style: TextStyle(
                           color: AppColors.danger, fontSize: 11),
                     ),
                   ),
@@ -7858,7 +7856,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                                             child: Text(
                                               _locationLabel != null
                                                   ? 'Pinned: $_locationLabel'
-                                                  : 'Pinned GPS Location (${_location!.latitude.toStringAsFixed(4)}, ${_location!.longitude.toStringAsFixed(4)})',
+                                                  : 'Pinned GPS Location',
                                               style: const TextStyle(
                                                 fontSize: 11.5,
                                                 fontWeight: FontWeight.w600,

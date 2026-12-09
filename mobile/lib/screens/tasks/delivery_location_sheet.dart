@@ -975,12 +975,12 @@ class _DeliveryLocationSheetState extends State<DeliveryLocationSheet> {
           final addr = [p.name, p.subLocality, p.locality, p.administrativeArea]
               .where((s) => s != null && s.isNotEmpty)
               .join(', ');
-          _pickupCtrl.text = addr.isNotEmpty ? addr : '${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)}';
+          _pickupCtrl.text = addr.isNotEmpty ? addr : 'Pinned Pickup Location';
         } else {
-          _pickupCtrl.text = 'Current Location (${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)})';
+          _pickupCtrl.text = 'Current Location';
         }
       } catch (_) {
-        _pickupCtrl.text = 'Current Location (${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)})';
+        _pickupCtrl.text = 'Current Location';
       }
       setState(() {
         _gettingPickupGps = false;
@@ -1010,12 +1010,12 @@ class _DeliveryLocationSheetState extends State<DeliveryLocationSheet> {
           final addr = [p.name, p.subLocality, p.locality, p.administrativeArea]
               .where((s) => s != null && s.isNotEmpty)
               .join(', ');
-          _dropCtrl.text = addr.isNotEmpty ? addr : '${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)}';
+          _dropCtrl.text = addr.isNotEmpty ? addr : 'Pinned Drop Location';
         } else {
-          _dropCtrl.text = 'Current Location (${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)})';
+          _dropCtrl.text = 'Current Location';
         }
       } catch (_) {
-        _dropCtrl.text = 'Current Location (${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)})';
+        _dropCtrl.text = 'Current Location';
       }
       setState(() {
         _gettingDropGps = false;

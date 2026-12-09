@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'core/app_config.dart';
+import 'apps/partner/partner_account_chooser_screen.dart';
 import 'apps/partner/partner_dashboard_screen.dart';
 import 'apps/partner/partner_verification_hub_screen.dart';
 import 'apps/partner/store_partner_hub_screen.dart';
@@ -120,6 +121,11 @@ class _Workmate4uAppState extends State<Workmate4uApp>
         if (status == AuthStatus.unauthenticated && !isAuthFlowRoute && !isPublicRoute) return '/login';
 
         if (status == AuthStatus.authenticated) {
+          if (auth.requiresPartnerAccountSelection) {
+            return loc == '/partner-choose-account'
+                ? null
+                : '/partner-choose-account';
+          }
           if (auth.requiresGoogleAgeConsent) {
             final allowedConsentRoutes = loc == '/google-consent' ||
                 loc.startsWith('/terms') ||
@@ -215,6 +221,10 @@ class _Workmate4uAppState extends State<Workmate4uApp>
               builder: (_, __) => const ProfileScreen(),
             ),
           ],
+        ),
+        GoRoute(
+          path: '/partner-choose-account',
+          builder: (_, __) => const PartnerAccountChooserScreen(),
         ),
         GoRoute(
           path: '/partner-onboarding',
@@ -531,7 +541,7 @@ class _Workmate4uAppState extends State<Workmate4uApp>
     });
   }
 
-  void _handleNotifTap(Map<String, dynamic> data) {
+  Future<void> _handleNotifTap(Map<String, dynamic> data) async {
     // Resolve task ID — check all common key names the backend may send.
     final taskId = data['task_id']?.toString()
         ?? data['taskId']?.toString()
@@ -640,9 +650,18 @@ class _Workmate4uAppState extends State<Workmate4uApp>
       return;
     }
 
-    final verificationRoute = NotificationService.resolveVerificationRoute(type);
-    if (verificationRoute != null && _authProvider?.status == AuthStatus.authenticated) {
-      unawaited(_authProvider!.refreshUser());
+    var verificationRoute = NotificationService.resolveVerificationRoute(
+      type,
+      status: data['status']?.toString(),
+    );
+    if (verificationRoute != null &&
+        _authProvider?.status == AuthStatus.authenticated) {
+      await _authProvider!.refreshUser();
+      if (!mounted) return;
+      if (AppConfig.isPartnerApp &&
+          _authProvider?.user?.isPartnerOnboardingVerified == true) {
+        verificationRoute = '/home';
+      }
     }
 
     const chatTypes = {'chat', 'chat_message'};
@@ -688,7 +707,7 @@ class _Workmate4uAppState extends State<Workmate4uApp>
       if (taskId != null && taskId.isNotEmpty) {
         try {
           final ctx = _router.routerDelegate.navigatorKey.currentContext;
-          if (ctx != null) {
+          if (ctx != null && ctx.mounted) {
             ctx.read<NotificationProvider>().markReadByTaskId(taskId);
           }
         } catch (_) {}

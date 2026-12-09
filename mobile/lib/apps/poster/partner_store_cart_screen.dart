@@ -407,14 +407,19 @@ class _PartnerStoreCartScreenState extends State<PartnerStoreCartScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            'Items Subtotal ($_totalUnits items)',
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF475569),
+                          Expanded(
+                            child: Text(
+                              'Items Subtotal ($_totalUnits items)',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF475569),
+                              ),
                             ),
                           ),
+                          const SizedBox(width: 8),
                           Text(
                             '₹${_itemsSubtotal.toStringAsFixed(_itemsSubtotal % 1 == 0 ? 0 : 2)}',
                             style: const TextStyle(

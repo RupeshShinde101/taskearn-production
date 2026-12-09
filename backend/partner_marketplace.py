@@ -252,8 +252,9 @@ def enforce_partner_verification_24h_timeout(user_id=None):
                                 (uid,),
                             )
                             tr = cursor.fetchone()
-                            if tr and tr[0]:
-                                sub_dt = _parse_dt_utc(tr[0])
+                            tr_d = s.dict_from_row(tr) if tr else None
+                            if tr_d and tr_d.get('created_at'):
+                                sub_dt = _parse_dt_utc(tr_d['created_at'])
                                 break
                         except Exception:
                             pass
@@ -291,7 +292,7 @@ def enforce_partner_verification_24h_timeout(user_id=None):
                         pass
                 try:
                     cursor.execute(
-                        f'''INSERT INTO notifications (user_id, type, title, message, status, created_at)
+                        f'''INSERT INTO notifications (user_id, notification_type, title, message, status, created_at)
                             VALUES ({PH}, 'partner_onboarding_rejected', 'Verification Rejected (24h Timeout)', {PH}, 'unread', {PH})''',
                         (uid, auto_reason, now_iso),
                     )
@@ -329,49 +330,70 @@ def cleanup_unapproved_partner_account(user_id):
             f"SELECT partner_onboarding_status FROM users WHERE id = {PH}",
             (uid,),
         )
-        u_row = cursor.fetchone()
-        if not u_row:
+        raw_u = cursor.fetchone()
+        if not raw_u:
             return True
-        if (u_row[0] or '').lower() == 'verified':
+        u_row = s.dict_from_row(raw_u) or {}
+        if str(u_row.get('partner_onboarding_status') or '').lower() == 'verified':
             return False
 
-        # Clean up store products & store records for unverified stores
-        try:
-            cursor.execute(
-                f"DELETE FROM store_products WHERE store_id IN (SELECT id FROM partner_stores WHERE CAST(owner_partner_id AS VARCHAR) = {PH} AND is_verified = FALSE)",
-                (uid,),
-            )
-            cursor.execute(
-                f"DELETE FROM partner_stores WHERE CAST(owner_partner_id AS VARCHAR) = {PH} AND is_verified = FALSE",
-                (uid,),
-            )
-        except Exception:
-            pass
+        sp_idx = 0
+
+        def _safe_clean(sql, params=()):
+            nonlocal sp_idx
+            sp_idx += 1
+            sp = f'sp_pclean_{sp_idx}'
+            try:
+                cursor.execute(f'SAVEPOINT {sp}')
+                cursor.execute(sql, params)
+                res_row = cursor.fetchone() if cursor.description else None
+                cursor.execute(f'RELEASE SAVEPOINT {sp}')
+                return res_row
+            except Exception:
+                try:
+                    cursor.execute(f'ROLLBACK TO SAVEPOINT {sp}')
+                except Exception:
+                    pass
+                return None
+
+        # Clean up store products, store records & onboarding workspace cases for unverified partner
+        _safe_clean(
+            f"DELETE FROM store_products WHERE store_id IN (SELECT id FROM partner_stores WHERE CAST(owner_partner_id AS VARCHAR) = {PH} AND is_verified = FALSE)",
+            (uid,),
+        )
+        _safe_clean(
+            f"DELETE FROM partner_stores WHERE CAST(owner_partner_id AS VARCHAR) = {PH} AND is_verified = FALSE",
+            (uid,),
+        )
         for tbl, col in [
+            ('onboarding_case_history', None),
+            ('onboarding_verification_reports', None),
+            ('onboarding_appointments', None),
+            ('onboarding_case_assignments', None),
+            ('onboarding_document_verifications', None),
+            ('onboarding_verification_evidence', None),
+            ('onboarding_correction_requests', None),
+            ('onboarding_physical_verifications', None),
+            ('onboarding_notifications', None),
+            ('onboarding_cases', 'partner_user_id'),
             ('partner_vehicles', 'partner_id'),
             ('vehicle_verification_requests', 'user_id'),
             ('physical_onboarding_requests', 'user_id'),
             ('partner_skill_verifications', 'partner_id'),
         ]:
-            try:
-                cursor.execute(f"DELETE FROM {tbl} WHERE CAST({col} AS VARCHAR) = {PH}", (uid,))
-            except Exception:
-                pass
+            if col is None:
+                _safe_clean(
+                    f"DELETE FROM {tbl} WHERE case_id IN (SELECT id FROM onboarding_cases WHERE CAST(partner_user_id AS VARCHAR) = {PH})",
+                    (uid,),
+                )
+            else:
+                _safe_clean(f"DELETE FROM {tbl} WHERE CAST({col} AS VARCHAR) = {PH}", (uid,))
 
         # Check if user has an independent active Poster profile / posted tasks
-        has_poster = False
-        try:
-            cursor.execute(f"SELECT 1 FROM poster_profiles WHERE CAST(user_id AS VARCHAR) = {PH} LIMIT 1", (uid,))
-            if cursor.fetchone():
-                has_poster = True
-        except Exception:
-            pass
-        try:
-            cursor.execute(f"SELECT 1 FROM tasks WHERE CAST(posted_by AS VARCHAR) = {PH} LIMIT 1", (uid,))
-            if cursor.fetchone():
-                has_poster = True
-        except Exception:
-            pass
+        has_poster = bool(
+            _safe_clean(f"SELECT 1 FROM poster_profiles WHERE CAST(user_id AS VARCHAR) = {PH} LIMIT 1", (uid,))
+            or _safe_clean(f"SELECT 1 FROM tasks WHERE CAST(posted_by AS VARCHAR) = {PH} LIMIT 1", (uid,))
+        )
 
         if has_poster:
             cursor.execute(
@@ -381,6 +403,9 @@ def cleanup_unapproved_partner_account(user_id):
                         partner_onboarding_status = 'none',
                         partner_onboarding_notes = NULL,
                         partner_onboarding_submitted_at = NULL,
+                        partner_address = NULL,
+                        partner_pincode = NULL,
+                        partner_live_photo = NULL,
                         physical_verification_status = 'none',
                         physical_verification_rejected_at = NULL,
                         physical_verification_reject_reason = NULL,
@@ -390,28 +415,14 @@ def cleanup_unapproved_partner_account(user_id):
                         kyc_status = CASE WHEN kyc_status IN ('approved', 'verified') THEN kyc_status ELSE 'none' END,
                         kyc_rejected_at = CASE WHEN kyc_status IN ('approved', 'verified') THEN kyc_rejected_at ELSE NULL END,
                         kyc_flag_reason = CASE WHEN kyc_status IN ('approved', 'verified') THEN kyc_flag_reason ELSE NULL END,
-                        session_token = NULL
+                        partner_session_token = NULL
                     WHERE id = {PH}''',
                 (uid,),
             )
-            try:
-                cursor.execute(f"DELETE FROM partner_profiles WHERE CAST(user_id AS VARCHAR) = {PH}", (uid,))
-                cursor.execute(f"DELETE FROM wallets WHERE CAST(user_id AS VARCHAR) = {PH} AND wallet_role IN ('partner', 'store')", (uid,))
-            except Exception:
-                pass
+            _safe_clean(f"DELETE FROM partner_profiles WHERE CAST(user_id AS VARCHAR) = {PH}", (uid,))
+            _safe_clean(f"DELETE FROM wallets WHERE CAST(user_id AS VARCHAR) = {PH} AND wallet_role IN ('partner', 'store')", (uid,))
         else:
-            for tbl, col in [
-                ('partner_profiles', 'user_id'),
-                ('wallets', 'user_id'),
-                ('password_resets', 'user_id'),
-                ('notifications', 'user_id'),
-                ('referrals', 'referred_id'),
-            ]:
-                try:
-                    cursor.execute(f"DELETE FROM {tbl} WHERE CAST({col} AS VARCHAR) = {PH}", (uid,))
-                except Exception:
-                    pass
-            cursor.execute(f"DELETE FROM users WHERE id = {PH}", (uid,))
+            s._purge_user_records(cursor, uid)
             deleted_user = True
         conn.commit()
     return deleted_user
@@ -588,6 +599,23 @@ def _select_partner_onboarding_category():
 
     with s.get_db() as (cursor, conn):
         cursor.execute(
+            f'SELECT aadhaar_number, pan_number, phone FROM users WHERE id = {PH}',
+            (str(request.user_id),),
+        )
+        u_id_row = s.dict_from_row(cursor.fetchone()) or {}
+        if u_id_row.get('aadhaar_number') or u_id_row.get('pan_number'):
+            ok_dup, dup_msg = s._check_identity_duplicates(
+                cursor,
+                str(request.user_id),
+                aadhaar_number=u_id_row.get('aadhaar_number') or '',
+                pan_number=u_id_row.get('pan_number') or '',
+                app_type='partner',
+                target_category=p_cat,
+                check_phone=False,
+            )
+            if not ok_dup:
+                return jsonify({'success': False, 'message': dup_msg}), 409
+        cursor.execute(
             f'''
             UPDATE users
             SET partner_category = {PH},
@@ -644,11 +672,12 @@ def _get_partner_onboarding_status():
         )
         skills = [s.dict_from_row(r) for r in cursor.fetchall()]
 
+    norm_onb = s._normalize_partner_onboarding_status(u, app_type='partner')
     return jsonify({
         'success': True,
         'partnerCategory': u.get('partner_category'),
         'partnerSubcategory': u.get('partner_subcategory'),
-        'onboardingStatus': u.get('partner_onboarding_status') or 'none',
+        'onboardingStatus': norm_onb,
         'onboardingNotes': u.get('partner_onboarding_notes'),
         'onboardingSubmittedAt': u.get('partner_onboarding_submitted_at'),
         'kycStatus': u.get('kyc_status') or 'none',
@@ -753,7 +782,8 @@ def _submit_home_repair_onboarding():
 
     with s.get_db() as (cursor, conn):
         ok_dup, dup_msg = s._check_identity_duplicates(
-            cursor, uid, phone=phone, aadhaar_number=aadhaar_num, pan_number=pan_num
+            cursor, uid, phone=phone, aadhaar_number=aadhaar_num, pan_number=pan_num,
+            app_type='partner', target_category=p_cat,
         )
         if not ok_dup:
             return jsonify({'success': False, 'message': dup_msg}), 409
@@ -942,7 +972,10 @@ def _submit_partner_vehicle_verification():
                     'success': False,
                     'message': 'Both Aadhaar Card (number, front & back) and PAN Card (number & front) are mandatory for Partner onboarding.',
                 }), 400
-        ok_dup, dup_msg = s._check_identity_duplicates(cursor, uid, phone=phone, aadhaar_number=aadhaar_num, pan_number=pan_num)
+        ok_dup, dup_msg = s._check_identity_duplicates(
+            cursor, uid, phone=phone, aadhaar_number=aadhaar_num, pan_number=pan_num,
+            app_type='partner', target_category='delivery',
+        )
         if not ok_dup:
             return jsonify({'success': False, 'message': dup_msg}), 409
         cursor.execute(
@@ -1428,7 +1461,10 @@ def _create_or_update_store():
                 return jsonify({'success': False, 'message': sp['note'], 'ocrStatus': sp['ocrStatus']}), 400
 
     with s.get_db() as (cursor, conn):
-        ok_dup, dup_msg = s._check_identity_duplicates(cursor, uid, aadhaar_number=aadhaar_num, pan_number=pan_num)
+        ok_dup, dup_msg = s._check_identity_duplicates(
+            cursor, uid, aadhaar_number=aadhaar_num, pan_number=pan_num,
+            app_type='partner', target_category='store', check_phone=False,
+        )
         if not ok_dup:
             return jsonify({'success': False, 'message': dup_msg}), 409
         cursor.execute(

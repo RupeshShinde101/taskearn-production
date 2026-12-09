@@ -743,9 +743,9 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
               children: [
                 const Icon(Icons.check_circle_rounded, size: 12, color: Color(0xFF10B981)),
                 const SizedBox(width: 4),
-                Text(
-                  'Pinned: ${pinnedLocation.latitude.toStringAsFixed(4)}, ${pinnedLocation.longitude.toStringAsFixed(4)}',
-                  style: const TextStyle(color: Color(0xFF10B981), fontSize: 11, fontWeight: FontWeight.w600),
+                const Text(
+                  'GPS Location Pinned',
+                  style: TextStyle(color: Color(0xFF10B981), fontSize: 11, fontWeight: FontWeight.w600),
                 ),
               ],
             ),

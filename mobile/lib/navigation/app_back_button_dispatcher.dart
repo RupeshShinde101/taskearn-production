@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+import '../providers/auth_provider.dart';
 import '../screens/browse/browse_screen.dart';
 import '../widgets/app_exit_dialog.dart';
 
@@ -122,6 +124,18 @@ class AppNavigationHandler {
           _isExitDialogShowing = false;
         }
       }
+      return true;
+    }
+
+    // 7b. When on Choose Your Role or Account Chooser, Back returns cleanly to /login.
+    if (location == '/partner-onboarding' || location == '/partner-choose-account') {
+      final ctx = router.routerDelegate.navigatorKey.currentContext;
+      if (ctx != null && ctx.mounted) {
+        try {
+          await ctx.read<AuthProvider>().logout();
+        } catch (_) {}
+      }
+      router.go('/login');
       return true;
     }
 

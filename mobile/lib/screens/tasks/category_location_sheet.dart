@@ -291,14 +291,12 @@ class _CategoryLocationSheetState extends State<CategoryLocationSheet> {
               .join(', ');
           _addressCtrl.text = addr.isNotEmpty
               ? addr
-              : '${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)}';
+              : 'Pinned GPS Location';
         } else {
-          _addressCtrl.text =
-              'Current Location (${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)})';
+          _addressCtrl.text = 'Current Location';
         }
       } catch (_) {
-        _addressCtrl.text =
-            'Current Location (${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)})';
+        _addressCtrl.text = 'Current Location';
       }
       setState(() {
         _gettingGps = false;

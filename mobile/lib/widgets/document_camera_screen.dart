@@ -23,7 +23,7 @@ Future<String> cropDocumentToCardRatio(
   ui.Image? outImg;
   try {
     final bytes = await File(sourcePath).readAsBytes();
-    codec = await ui.instantiateImageCodec(bytes, targetWidth: 1280);
+    codec = await ui.instantiateImageCodec(bytes, targetWidth: 1600);
     final frame = await codec.getNextFrame();
     src = frame.image;
 
@@ -39,7 +39,7 @@ Future<String> cropDocumentToCardRatio(
     final left = (srcW - cropW) / 2.0;
     final top = (srcH - cropH) / 2.0;
 
-    const outW = 1110;
+    const outW = 1400;
     final outH = (outW / aspectRatio).round();
 
     final recorder = ui.PictureRecorder();

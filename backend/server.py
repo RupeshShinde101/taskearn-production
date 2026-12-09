@@ -232,6 +232,7 @@ def _bg_init_db():
     try:
         print("🔄 Initializing database (background)...")
         init_db()
+        _ensure_kyc_columns()
         print("✅ Database initialized successfully")
         ensure_platform_account()
     except Exception as e:
@@ -451,6 +452,19 @@ def send_fcm_to_user(user_id, title, body, data=None, channel='workmate4u_main',
     try:
         token = None
         with get_db() as (cursor, _):
+            sess_col = _session_col_for_app(app_type or 'poster')
+            try:
+                if app_type in ('poster', 'partner'):
+                    cursor.execute(
+                        f'SELECT COALESCE({sess_col}, \'\') AS st FROM users WHERE CAST(id AS VARCHAR) = {PH} LIMIT 1',
+                        (str(user_id),),
+                    )
+                    srow = cursor.fetchone()
+                    if srow and str(dict_from_row(srow).get('st') or '').upper() == 'LOGGED_OUT':
+                        print(f'[FCM] Skipped push for logged-out user_id={user_id} app_type={app_type}')
+                        return False
+            except Exception:
+                pass
             if app_type in ('poster', 'partner'):
                 try:
                     cursor.execute(
@@ -464,12 +478,14 @@ def send_fcm_to_user(user_id, title, body, data=None, channel='workmate4u_main',
                     token = None
             if not token and app_type is None:
                 if PH == '%s':
-                    cursor.execute('SELECT fcm_token FROM users WHERE id::text = %s', (str(user_id),))
+                    cursor.execute('SELECT fcm_token, COALESCE(session_token, \'\') AS st FROM users WHERE id::text = %s', (str(user_id),))
                 else:
-                    cursor.execute(f'SELECT fcm_token FROM users WHERE id = {PH}', (str(user_id),))
+                    cursor.execute(f'SELECT fcm_token, COALESCE(session_token, \'\') AS st FROM users WHERE id = {PH}', (str(user_id),))
                 row = cursor.fetchone()
                 if row:
-                    token = dict_from_row(row).get('fcm_token') if hasattr(row, 'keys') else row[0]
+                    rdict = dict_from_row(row) if hasattr(row, 'keys') else {'fcm_token': row[0], 'st': row[1]}
+                    if str(rdict.get('st') or '').upper() != 'LOGGED_OUT':
+                        token = rdict.get('fcm_token')
                 if not token:
                     try:
                         cursor.execute(
@@ -707,6 +723,7 @@ def _ensure_kyc_columns():
                 ('kyc_flag_reason', 'TEXT'),
                 ('kyc_acknowledged_at', 'TIMESTAMP'),
                 ('kyc_rejected_at', 'TIMESTAMP'),
+                ('kyc_app_scope', 'VARCHAR(20)'),
             ])
         _kyc_columns_ensured = True
         print("✅ KYC columns verified")
@@ -831,10 +848,10 @@ def _configure_pytesseract():
     return pytesseract
 
 
-def _extract_ocr_text_variants(b64_image):
+def _extract_ocr_text_variants(b64_image, target_key=None, target_num=''):
     """Run multi-orientation OCR with contrast & binary thresholding so IDs scan reliably."""
     pytesseract = _configure_pytesseract()
-    from PIL import Image, ImageEnhance, ImageFilter
+    from PIL import Image, ImageEnhance, ImageFilter, ImageOps
     import base64, io
 
     s = str(b64_image or '')
@@ -843,25 +860,46 @@ def _extract_ocr_text_variants(b64_image):
     raw = base64.b64decode(s, validate=False)
     img = Image.open(io.BytesIO(raw)).convert('RGB')
     w, h = img.size
-    if w < 1100:
-        scale = 1100 / max(w, 1)
+    if w < 1400:
+        scale = 1400 / max(w, 1)
         img = img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
 
     texts = []
-    # Check upright first, then sideways rotations (90/270) only if needed inside caller
+    norm_target = re.sub(r'[\s\-]+', '', str(target_num or '').upper())
+
+    def _has_target_hit(chunk_text):
+        if not chunk_text:
+            return False
+        up = chunk_text.upper()
+        cl = re.sub(r'[\s\-\.\n]+', '', up)
+        if norm_target and norm_target in cl:
+            return True
+        if target_key == 'pan' and re.search(r'[A-Z]{5}[0-9]{4}[A-Z]', cl):
+            return True
+        if target_key == 'aadhaar':
+            digs = re.sub(r'[^0-9]', '', up)
+            if any(_aadhaar_verhoeff_valid(m) for m in re.findall(r'\d{12}', digs)):
+                return True
+        if target_key == 'driving_license' and re.search(r'[A-Z]{2}[0-9]{2}[0-9A-Z]{6,13}', cl):
+            return True
+        return False
+
     for angle in (0, 90, 270, 180):
         cand = img.rotate(angle, expand=True) if angle else img
-        gray = ImageEnhance.Contrast(cand.convert('L')).enhance(2.4).filter(ImageFilter.SHARPEN)
-        for psm in ('--psm 6 --oem 3', '--psm 11 --oem 3'):
-            try:
-                txt = pytesseract.image_to_string(gray, config=psm, timeout=6)
-                if txt and txt.strip():
-                    texts.append(txt)
-            except Exception:
-                pass
+        gray_base = ImageOps.autocontrast(cand.convert('L'))
+        gray_sharp = ImageEnhance.Contrast(gray_base).enhance(2.2).filter(ImageFilter.SHARPEN)
+        gray_bin = gray_base.point(lambda p: 255 if p > 140 else 0)
+        for img_variant in (gray_sharp, gray_bin):
+            for psm in ('--psm 6 --oem 3', '--psm 11 --oem 3'):
+                try:
+                    txt = pytesseract.image_to_string(img_variant, config=psm, timeout=6)
+                    if txt and txt.strip():
+                        texts.append(txt)
+                except Exception:
+                    pass
         if angle == 0 and texts:
             joined0 = '\n'.join(texts)
-            if len(re.sub(r'\s+', '', joined0)) >= 25:
+            if _has_target_hit(joined0) or (not target_key and len(re.sub(r'\s+', '', joined0)) >= 40):
                 break
     return '\n'.join(texts)
 
@@ -871,10 +909,9 @@ def _ocr_extract_document_number(b64_image, doc_type):
     status: 'matched'|'extracted'|'none'|'unavailable'
     """
     try:
-        import re
-        text = _extract_ocr_text_variants(b64_image)
-        clean = re.sub(r'[\s\-\.\n]+', '', text.upper())
         key = _normalize_doc_type_key(doc_type)
+        text = _extract_ocr_text_variants(b64_image, target_key=key)
+        clean = re.sub(r'[\s\-\.\n]+', '', text.upper())
 
         if key == 'pan':
             matches = re.findall(r'[A-Z]{5}[0-9]{4}[A-Z]', clean)
@@ -958,23 +995,36 @@ def _scan_and_verify_document_image(b64_image, expected_type, expected_number=''
     note = q_reason or ''
 
     try:
-        text = _extract_ocr_text_variants(b64_image)
+        text = _extract_ocr_text_variants(b64_image, target_key=key, target_num=norm_num)
         upper = text.upper()
         clean = re.sub(r'[\s\-\.\n]+', '', upper)
 
         pan_hits = re.findall(r'[A-Z]{5}[0-9]{4}[A-Z]', clean)
-        aadhaar_digits = re.sub(r'[^0-9]', '', text)
-        aadhaar_hits = [m for m in re.findall(r'\d{12}', aadhaar_digits) if _aadhaar_verhoeff_valid(m)]
+        aadhaar_spaced_hits = [
+            re.sub(r'\D', '', m)
+            for m in re.findall(r'\b\d{4}[\s\-]?\d{4}[\s\-]?\d{4}\b', upper)
+        ]
+        aadhaar_digits = re.sub(r'[^0-9]', '', upper)
+        aadhaar_seq_hits = re.findall(r'\d{12}', aadhaar_digits)
+        aadhaar_hits = []
+        for cand_a in aadhaar_spaced_hits + aadhaar_seq_hits:
+            if len(cand_a) == 12 and _aadhaar_verhoeff_valid(cand_a) and cand_a not in aadhaar_hits:
+                aadhaar_hits.append(cand_a)
+        dl_hits = re.findall(r'[A-Z]{2}[0-9]{2}[0-9A-Z]{6,13}', clean)
 
-        has_pan_kw = ('INCOMETAX' in clean or 'PERMANENTACCOUNTNUMBER' in clean or 'INCOME TAX' in upper or 'GOVT.OFINDIA' in clean and 'PAN' in clean)
-        has_aadhaar_kw = ('AADHAAR' in clean or 'AADHAR' in clean or 'UIDAI' in clean or 'UNIQUEIDENTIFICATION' in clean or 'MERA' in clean and 'PEHCHAN' in clean)
+        has_pan_kw = ('INCOMETAX' in clean or 'PERMANENTACCOUNTNUMBER' in clean or 'INCOME TAX' in upper or ('GOVT' in clean and 'PAN' in clean))
+        has_aadhaar_kw = ('AADHAAR' in clean or 'AADHAR' in clean or 'UIDAI' in clean or 'UNIQUEIDENTIFICATION' in clean or ('MERA' in clean and 'PEHCHAN' in clean))
+        has_dl_kw = ('DRIVINGLICEN' in clean or 'INDIANUNION' in clean)
 
-        if has_pan_kw or (pan_hits and not has_aadhaar_kw):
+        if has_pan_kw or (pan_hits and not has_aadhaar_kw and not has_dl_kw):
             detected_type = 'pan'
             detected_num = pan_hits[0] if pan_hits else None
-        elif has_aadhaar_kw or (aadhaar_hits and not has_pan_kw):
+        elif has_aadhaar_kw or (aadhaar_hits and not has_pan_kw and not has_dl_kw):
             detected_type = 'aadhaar'
             detected_num = aadhaar_hits[0] if aadhaar_hits else None
+        elif has_dl_kw or (dl_hits and key == 'driving_license'):
+            detected_type = 'driving_license'
+            detected_num = dl_hits[0] if dl_hits else None
 
         if detected_type and detected_type != key:
             label_map = {'pan': 'PAN Card', 'aadhaar': 'Aadhaar Card', 'driving_license': 'Driving License'}
@@ -988,7 +1038,9 @@ def _scan_and_verify_document_image(b64_image, expected_type, expected_number=''
                 'note': msg,
             }
 
-        hits_for_expected = pan_hits if key == 'pan' else (aadhaar_hits if key == 'aadhaar' else [])
+        hits_for_expected = pan_hits if key == 'pan' else (
+            aadhaar_hits if key == 'aadhaar' else (dl_hits if key == 'driving_license' else [])
+        )
         if hits_for_expected and norm_num:
             if norm_num in hits_for_expected:
                 return {
@@ -997,7 +1049,7 @@ def _scan_and_verify_document_image(b64_image, expected_type, expected_number=''
                     'ocrStatus': 'matched',
                     'detectedType': key,
                     'detectedNumber': norm_num,
-                    'note': 'Document type and number verified via scan.',
+                    'note': 'Document type and number matched. Sent for Admin review.',
                 }
             detected_num = hits_for_expected[0]
             return {
@@ -1035,71 +1087,137 @@ def _normalize_phone_10(raw):
     return digits if len(digits) == 10 else ''
 
 
-def _check_identity_duplicates(cursor, exclude_uid=None, phone='', aadhaar_number='', pan_number=''):
-    """Prevent creating duplicate accounts using an existing Mobile Number, Aadhaar, or PAN."""
+def _check_identity_duplicates(
+    cursor,
+    exclude_uid=None,
+    phone='',
+    aadhaar_number='',
+    pan_number='',
+    app_type=None,
+    target_category=None,
+    check_phone=True,
+):
+    """Enforce account identity uniqueness:
+    - Poster app: max 1 Poster account per Aadhaar/PAN/phone.
+    - Partner app: same Aadhaar & PAN may be used once per Partner category
+      (delivery, home, repair, store), blocking a duplicate account in the same category.
+    """
+    if not _kyc_columns_ensured:
+        _ensure_kyc_columns()
     ex = str(exclude_uid) if exclude_uid else None
-    p10 = _normalize_phone_10(phone)
+    scope_app = (app_type or 'poster').strip().lower()
+    if scope_app not in ('poster', 'partner'):
+        scope_app = 'poster'
+    scope_cat = (target_category or '').strip().lower()
+
+    def _is_active_partner_row(r):
+        pcat = str(r.get('partner_category') or '').strip().lower()
+        pstat = str(r.get('partner_onboarding_status') or 'none').strip().lower()
+        return pcat, pstat in (
+            'pending', 'verified', 'approved', 'new request',
+            'under review', 'in_progress', 'submitted', 'scheduled', 'final_review',
+        )
+
+    def _is_poster_conflict_row(r):
+        kstat = str(r.get('kyc_status') or 'none').strip().lower()
+        if kstat not in ('pending', 'verified', 'approved'):
+            return False
+        scope = str(r.get('kyc_app_scope') or '').strip().lower()
+        if scope in ('poster', 'both'):
+            return True
+        if scope == 'partner':
+            return False
+        # Legacy rows without kyc_app_scope: treat rows without partner_category as Poster
+        return not str(r.get('partner_category') or '').strip()
+
+    p10 = _normalize_phone_10(phone) if check_phone else ''
     if p10:
         if ex:
             cursor.execute(
-                f"SELECT id FROM users WHERE RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = {PH} AND CAST(id AS VARCHAR) != {PH} LIMIT 1",
+                f"""SELECT id, partner_category, partner_onboarding_status, kyc_app_scope, kyc_status
+                    FROM users
+                    WHERE RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = {PH}
+                      AND CAST(id AS VARCHAR) != {PH}""",
                 (p10, ex),
             )
         else:
             cursor.execute(
-                f"SELECT id FROM users WHERE RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = {PH} LIMIT 1",
+                f"""SELECT id, partner_category, partner_onboarding_status, kyc_app_scope, kyc_status
+                    FROM users
+                    WHERE RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = {PH}""",
                 (p10,),
             )
-        if cursor.fetchone():
-            return False, 'An account with this mobile number already exists. Duplicate accounts with the same mobile number are not allowed.'
+        for raw_r in (cursor.fetchall() or []):
+            r = dict_from_row(raw_r)
+            pcat, pactive = _is_active_partner_row(r)
+            if scope_app == 'poster':
+                if not pcat or str(r.get('kyc_app_scope') or '').lower() in ('poster', 'both'):
+                    return False, 'A Poster account with this mobile number already exists.'
+            elif scope_cat and pcat == scope_cat and pactive:
+                return False, f'An account with this mobile number already exists in the {scope_cat.title()} Partner category.'
+
+    def _check_gov_doc_duplicate(doc_clean, doc_label, user_col, phy_col):
+        if not doc_clean:
+            return None
+        params = [doc_clean, doc_clean]
+        excl_u = f" AND CAST(id AS VARCHAR) != {PH}" if ex else ""
+        if ex:
+            params.append(ex)
+        cursor.execute(
+            f"""SELECT id, partner_category, partner_onboarding_status, kyc_status, kyc_app_scope
+                FROM users
+                WHERE (UPPER(REPLACE(COALESCE({user_col}, ''), ' ', '')) = {PH}
+                       OR UPPER(REPLACE(COALESCE(kyc_document_number, ''), ' ', '')) = {PH}){excl_u}""",
+            tuple(params),
+        )
+        for raw_r in (cursor.fetchall() or []):
+            r = dict_from_row(raw_r)
+            if scope_app == 'poster':
+                if _is_poster_conflict_row(r):
+                    return f'This {doc_label} number is already linked to a Poster account.'
+            else:
+                pcat, pactive = _is_active_partner_row(r)
+                if scope_cat:
+                    if pcat == scope_cat and pactive:
+                        return (
+                            f'This {doc_label} number is already used in the '
+                            f'{scope_cat.title()} Partner category. You can use the same Aadhaar & PAN once per Partner category.'
+                        )
+                elif pactive and pcat:
+                    return f'This {doc_label} number is already linked to another Partner account ({pcat.title()}).'
+
+        if scope_app == 'partner':
+            try:
+                p2 = [doc_clean, doc_clean] + ([ex] if ex else [])
+                ex2 = f" AND CAST(user_id AS VARCHAR) != {PH}" if ex else ""
+                cat_clause = ""
+                if scope_cat:
+                    cat_clause = f" AND LOWER(COALESCE(partner_category, '')) = {PH}"
+                    p2.append(scope_cat)
+                cursor.execute(
+                    f"""SELECT id FROM physical_onboarding_requests
+                        WHERE status NOT IN ('rejected', 'cancelled')
+                          AND (UPPER(REPLACE(COALESCE({phy_col}, ''), ' ', '')) = {PH}
+                               OR UPPER(REPLACE(COALESCE(govt_id_number, ''), ' ', '')) = {PH}){ex2}{cat_clause}
+                        LIMIT 1""",
+                    tuple(p2),
+                )
+                if cursor.fetchone():
+                    cat_lbl = f'{scope_cat.title()} ' if scope_cat else ''
+                    return f'This {doc_label} number is already registered in the {cat_lbl}Partner category.'
+            except Exception:
+                pass
+        return None
 
     a_clean = re.sub(r'[\s\-]+', '', str(aadhaar_number or '').upper())
-    if a_clean:
-        params = [a_clean, a_clean]
-        excl_u = f" AND CAST(id AS VARCHAR) != {PH}" if ex else ""
-        if ex:
-            params.append(ex)
-        cursor.execute(
-            f"SELECT id FROM users WHERE (UPPER(REPLACE(COALESCE(aadhaar_number,''), ' ', '')) = {PH} OR UPPER(REPLACE(COALESCE(kyc_document_number,''), ' ', '')) = {PH}){excl_u} LIMIT 1",
-            tuple(params),
-        )
-        if cursor.fetchone():
-            return False, 'This Aadhaar Card number is already linked to another account. Duplicate accounts are not allowed.'
-        try:
-            p2 = [a_clean, a_clean] + ([ex] if ex else [])
-            ex2 = f" AND CAST(user_id AS VARCHAR) != {PH}" if ex else ""
-            cursor.execute(
-                f"SELECT id FROM physical_onboarding_requests WHERE status != 'rejected' AND (UPPER(REPLACE(COALESCE(aadhaar_number,''), ' ', '')) = {PH} OR UPPER(REPLACE(COALESCE(govt_id_number,''), ' ', '')) = {PH}){ex2} LIMIT 1",
-                tuple(p2),
-            )
-            if cursor.fetchone():
-                return False, 'This Aadhaar Card number is already registered on another account.'
-        except Exception:
-            pass
+    a_err = _check_gov_doc_duplicate(a_clean, 'Aadhaar Card', 'aadhaar_number', 'aadhaar_number')
+    if a_err:
+        return False, a_err
 
     p_clean = re.sub(r'[\s\-]+', '', str(pan_number or '').upper())
-    if p_clean:
-        params = [p_clean, p_clean]
-        excl_u = f" AND CAST(id AS VARCHAR) != {PH}" if ex else ""
-        if ex:
-            params.append(ex)
-        cursor.execute(
-            f"SELECT id FROM users WHERE (UPPER(REPLACE(COALESCE(pan_number,''), ' ', '')) = {PH} OR UPPER(REPLACE(COALESCE(kyc_document_number,''), ' ', '')) = {PH}){excl_u} LIMIT 1",
-            tuple(params),
-        )
-        if cursor.fetchone():
-            return False, 'This PAN Card number is already linked to another account. Duplicate accounts are not allowed.'
-        try:
-            p2 = [p_clean, p_clean] + ([ex] if ex else [])
-            ex2 = f" AND CAST(user_id AS VARCHAR) != {PH}" if ex else ""
-            cursor.execute(
-                f"SELECT id FROM physical_onboarding_requests WHERE status != 'rejected' AND (UPPER(REPLACE(COALESCE(pan_number,''), ' ', '')) = {PH} OR UPPER(REPLACE(COALESCE(govt_id_number,''), ' ', '')) = {PH}){ex2} LIMIT 1",
-                tuple(p2),
-            )
-            if cursor.fetchone():
-                return False, 'This PAN Card number is already registered on another account.'
-        except Exception:
-            pass
+    p_err = _check_gov_doc_duplicate(p_clean, 'PAN Card', 'pan_number', 'pan_number')
+    if p_err:
+        return False, p_err
 
     return True, None
 
@@ -1588,6 +1706,137 @@ def get_user_by_id(user_id):
         return dict_from_row(row)
 
 
+def _normalize_partner_onboarding_status(user, app_type='poster'):
+    """Normalize heterogeneous onboarding status strings and self-heal approved Partner accounts."""
+    raw = str(user.get('partner_onboarding_status') or 'none').strip().lower()
+    pcat = str(user.get('partner_category') or '').strip().lower()
+    if raw in ('approved', 'verified'):
+        return 'verified'
+    if raw == 'rejected':
+        return 'rejected'
+
+    # Check category-specific verification truth (in case an admin queue verified only the category record)
+    if app_type == 'partner' or pcat:
+        veh_st = str(user.get('vehicle_verification_status') or '').strip().lower()
+        phy_st = str(user.get('physical_verification_status') or '').strip().lower()
+        resolved = None
+        if pcat == 'delivery' and veh_st in ('verified', 'approved'):
+            resolved = 'verified'
+        elif pcat in ('home', 'repair') and phy_st in ('verified', 'approved'):
+            resolved = 'verified'
+        elif pcat == 'store':
+            try:
+                with get_db() as (cursor, conn):
+                    cursor.execute(
+                        f"SELECT is_verified, reject_reason FROM partner_stores WHERE CAST(owner_partner_id AS VARCHAR) = {PH} ORDER BY id DESC LIMIT 1",
+                        (str(user['id']),),
+                    )
+                    st = cursor.fetchone()
+                    if st:
+                        st_d = dict_from_row(st)
+                        if st_d.get('is_verified'):
+                            resolved = 'verified'
+                        elif (st_d.get('reject_reason') or '').strip():
+                            resolved = 'rejected'
+                        elif raw in ('none', ''):
+                            resolved = 'pending'
+            except Exception:
+                pass
+        if resolved == 'verified':
+            try:
+                with get_db() as (cursor, conn):
+                    cursor.execute(
+                        f"UPDATE users SET partner_onboarding_status = 'verified' WHERE id = {PH} AND LOWER(COALESCE(partner_onboarding_status, 'none')) != 'verified'",
+                        (user['id'],),
+                    )
+                    conn.commit()
+            except Exception:
+                pass
+            return 'verified'
+        if resolved:
+            return resolved
+
+    if raw in (
+        'pending', 'new request', 'submitted', 'submitted by partner',
+        'awaiting assignment', 'assigned', 'appointment scheduled',
+        'visit started', 'physical verification in progress',
+        'verification submitted', 'awaiting team leader review',
+        'correction required', 'reverification required',
+        'team review completed', 'awaiting admin decision',
+        'under review', 'under_review', 'in_progress', 'scheduled',
+        'final_review', 'action_required', 'on hold',
+    ):
+        return 'pending'
+    return raw or 'none'
+
+
+def _find_partner_accounts_for_user(user_row):
+    """Return all active/onboarded Partner category accounts belonging to this user's Aadhaar/PAN/phone."""
+    if not user_row:
+        return []
+    uid = str(user_row.get('id') or '')
+    aadhaar = re.sub(r'[\s\-]+', '', str(user_row.get('aadhaar_number') or '').upper())
+    if not aadhaar and str(user_row.get('kyc_document_type') or '').lower() == 'aadhaar':
+        aadhaar = re.sub(r'[\s\-]+', '', str(user_row.get('kyc_document_number') or '').upper())
+    pan = re.sub(r'[\s\-]+', '', str(user_row.get('pan_number') or '').upper())
+    if not pan and str(user_row.get('kyc_document_type') or '').lower() == 'pan':
+        pan = re.sub(r'[\s\-]+', '', str(user_row.get('kyc_document_number') or '').upper())
+    p10 = _normalize_phone_10(user_row.get('phone'))
+
+    conds = [f"CAST(u.id AS VARCHAR) = {PH}"]
+    params = [uid]
+    if len(aadhaar) == 12:
+        conds.append(f"UPPER(REPLACE(COALESCE(u.aadhaar_number, ''), ' ', '')) = {PH}")
+        params.append(aadhaar)
+    if len(pan) == 10:
+        conds.append(f"UPPER(REPLACE(COALESCE(u.pan_number, ''), ' ', '')) = {PH}")
+        params.append(pan)
+    if p10:
+        conds.append(f"RIGHT(REGEXP_REPLACE(COALESCE(u.phone, ''), '[^0-9]', '', 'g'), 10) = {PH}")
+        params.append(p10)
+
+    accounts = []
+    try:
+        with get_db() as (cursor, _):
+            cursor.execute(
+                f"""SELECT u.id, u.name, u.email, u.phone, u.partner_category, u.partner_subcategory,
+                           u.partner_onboarding_status, u.kyc_status,
+                           u.vehicle_verification_status, u.physical_verification_status,
+                           ps.store_name
+                    FROM users u
+                    LEFT JOIN partner_stores ps ON CAST(ps.owner_partner_id AS VARCHAR) = CAST(u.id AS VARCHAR)
+                    WHERE COALESCE(u.is_banned, FALSE) = FALSE
+                      AND LOWER(COALESCE(u.partner_category, '')) IN ('delivery', 'home', 'repair', 'store')
+                      AND ({' OR '.join(conds)})""",
+                tuple(params),
+            )
+            seen = set()
+            cat_order = {'delivery': 0, 'home': 1, 'repair': 2, 'store': 3}
+            for raw in (cursor.fetchall() or []):
+                r = dict_from_row(raw)
+                rid = str(r['id'])
+                if rid in seen:
+                    continue
+                norm_st = _normalize_partner_onboarding_status(r, app_type='partner')
+                if norm_st not in ('verified', 'pending', 'rejected'):
+                    continue
+                seen.add(rid)
+                pcat = str(r.get('partner_category') or '').lower()
+                accounts.append({
+                    'id': rid,
+                    'name': r.get('name') or 'Partner',
+                    'email': r.get('email') or '',
+                    'partnerCategory': pcat,
+                    'partnerSubcategory': r.get('partner_subcategory') or '',
+                    'storeName': r.get('store_name') or '',
+                    'onboardingStatus': norm_st,
+                })
+            accounts.sort(key=lambda a: (cat_order.get(a['partnerCategory'], 9), 0 if a['onboardingStatus'] == 'verified' else 1))
+    except Exception as _pa_err:
+        print(f'[PARTNER ACCOUNTS LOOKUP] note: {_pa_err}')
+    return accounts
+
+
 def user_to_response(user, app_type=None):
     """Convert user dict to safe response (no password), scoped to app_type."""
     if not user:
@@ -1716,7 +1965,7 @@ def user_to_response(user, app_type=None):
         'vehicleVerificationRejectedAt': user.get('vehicle_verification_rejected_at').isoformat() if hasattr(user.get('vehicle_verification_rejected_at'), 'isoformat') else (str(user.get('vehicle_verification_rejected_at')) if user.get('vehicle_verification_rejected_at') else None),
         'partnerCategory': user.get('partner_category'),
         'partnerSubcategory': user.get('partner_subcategory'),
-        'partnerOnboardingStatus': user.get('partner_onboarding_status') or 'none',
+        'partnerOnboardingStatus': _normalize_partner_onboarding_status(user, app_type=app_type),
         'partnerOnboardingNotes': user.get('partner_onboarding_notes'),
         'partnerOnboardingSubmittedAt': user.get('partner_onboarding_submitted_at').isoformat() if hasattr(user.get('partner_onboarding_submitted_at'), 'isoformat') else (str(user.get('partner_onboarding_submitted_at')) if user.get('partner_onboarding_submitted_at') else None),
         'partnerAddress': user.get('partner_address'),
@@ -2236,10 +2485,11 @@ def register():
         gender_raw = (data.get('gender') or '').strip().lower()
         gender_val = gender_raw if gender_raw in ('male', 'female', 'other') else None
 
-        # Prevent duplicate accounts using the same mobile number across Poster & Partner
-        if phone:
+        # Prevent duplicate accounts using the same mobile number on Poster app
+        # (Partner app allows same Aadhaar/PAN/phone once per category, validated at category/KYC onboarding)
+        if phone and app_type != 'partner':
             with get_db() as (cursor, _):
-                ok_dup, dup_msg = _check_identity_duplicates(cursor, None, phone=phone)
+                ok_dup, dup_msg = _check_identity_duplicates(cursor, None, phone=phone, app_type='poster')
                 if not ok_dup:
                     return jsonify({'success': False, 'message': dup_msg}), 409
 
@@ -2273,51 +2523,14 @@ def register():
         token = generate_jwt_token(user_id, email, app_type=app_type)
         user = get_user_by_id(user_id)
 
-        # Auto-send email verification OTP
-        otp = ''.join([str(secrets.randbelow(10)) for _ in range(6)])
-        otp_expires = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=10)).isoformat()
-
-        with get_db() as (cursor, conn):
-            cursor.execute(f'''
-                INSERT INTO password_resets (user_id, token, otp, created_at, expires_at)
-                VALUES ({PH}, {PH}, {PH}, {PH}, {PH})
-            ''', (user_id, 'email_verify_' + secrets.token_hex(16), otp,
-                  datetime.datetime.now(datetime.timezone.utc).isoformat(), otp_expires))
-    
-        if config.SENDGRID_API_KEY:
-            try:
-                from sendgrid import SendGridAPIClient
-                from sendgrid.helpers.mail import Mail
-                message = Mail(
-                    from_email=config.FROM_EMAIL,
-                    to_emails=email,
-                    subject=f'{config.APP_NAME} - Verify Your Email',
-                    html_content=f'''
-                        <div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;padding:24px;">
-                            <h2 style="color:#6366f1;">Welcome to Workmate4u!</h2>
-                            <p>Hi {name},</p>
-                            <p>Your email verification code is:</p>
-                            <h1 style="color:#6366f1;font-size:36px;letter-spacing:6px;text-align:center;
-                                background:#f0f0ff;padding:16px;border-radius:10px;">{otp}</h1>
-                            <p>This code expires in <strong>10 minutes</strong>.</p>
-                            <p style="color:#888;font-size:13px;">If you didn't create this account, please ignore this email.</p>
-                        </div>
-                    '''
-                )
-                sg = SendGridAPIClient(config.SENDGRID_API_KEY)
-                sg.send(message)
-            except Exception as e:
-                print(f"⚠️ SendGrid email error: {e}")
-        else:
-            print(f"⚠️ SendGrid not configured — OTP email not sent for {email}")
-
+        # Email OTP verification is currently disabled (SendGrid plan paused).
         response = {
             'success': True,
-            'message': 'Registration successful. Please verify your email.',
+            'message': 'Registration successful.',
             'token': token,
             'appType': app_type,
             'user': user_to_response(user, app_type=app_type),
-            'requiresVerification': True
+            'requiresVerification': False
         }
         return jsonify(response), 201
 
@@ -2394,16 +2607,20 @@ def login():
             except Exception:
                 pass
         user = get_user_by_id(user['id'])
-        if app_type != 'partner' or (user and (user.get('partner_onboarding_status') or '').lower() == 'verified'):
+        resp_user = user_to_response(user, app_type=app_type)
+        if app_type != 'partner' or resp_user.get('partnerOnboardingStatus') == 'verified':
             _ensure_role_profile(user['id'], app_type, user.get('name'))
         token = generate_jwt_token(user['id'], email, app_type=app_type)
 
+        partner_accounts = _find_partner_accounts_for_user(user) if app_type == 'partner' else []
         return jsonify({
             'success': True,
             'message': 'Login successful',
             'token': token,
             'appType': app_type,
-            'user': user_to_response(user, app_type=app_type)
+            'user': resp_user,
+            'hasMultiplePartnerAccounts': len(partner_accounts) > 1,
+            'partnerAccounts': partner_accounts,
         })
 
     except Exception as e:
@@ -2416,6 +2633,48 @@ def login():
         ]):
             return jsonify({'success': False, 'message': 'Login service is starting up. Please try again in a few seconds.'}), 503
         return jsonify({'success': False, 'message': 'Login failed. Please try again.'}), 500
+
+
+@app.route('/api/auth/partner-select-account', methods=['POST'])
+@require_auth
+def select_partner_account():
+    """Switch login session between Partner category accounts verified for the same identity."""
+    data = request.get_json(silent=True) or {}
+    target_uid = str(data.get('targetUserId') or data.get('userId') or '').strip()
+    if not target_uid:
+        return jsonify({'success': False, 'message': 'targetUserId is required'}), 400
+
+    current_user = get_user_by_id(request.user_id)
+    if not current_user:
+        return jsonify({'success': False, 'message': 'User not found'}), 404
+
+    eligible = _find_partner_accounts_for_user(current_user)
+    if not any(str(a['id']) == target_uid for a in eligible):
+        return jsonify({'success': False, 'message': 'Selected partner account does not belong to your verified identity.'}), 403
+
+    target_user = get_user_by_id(target_uid)
+    if not target_user or target_user.get('is_banned'):
+        return jsonify({'success': False, 'message': 'Selected partner account is unavailable.'}), 403
+
+    _ensure_partner_session_col()
+    with get_db() as (cursor, conn):
+        cursor.execute(
+            f"UPDATE users SET last_login = {PH}, partner_session_token = {PH} WHERE id = {PH}",
+            (datetime.datetime.now(datetime.timezone.utc).isoformat(), secrets.token_hex(32), target_uid),
+        )
+        conn.commit()
+
+    resp_user = user_to_response(target_user, app_type='partner')
+    if resp_user.get('partnerOnboardingStatus') == 'verified':
+        _ensure_role_profile(target_uid, 'partner', target_user.get('name'))
+    new_token = generate_jwt_token(target_uid, target_user.get('email', ''), app_type='partner')
+    return jsonify({
+        'success': True,
+        'message': 'Partner account selected',
+        'token': new_token,
+        'appType': 'partner',
+        'user': resp_user,
+    })
 
 
 @app.route('/api/auth/me', methods=['GET'])
@@ -2520,131 +2779,55 @@ def get_current_user():
 @app.route('/api/auth/logout', methods=['POST'])
 @require_auth
 def logout():
-    """Logout user for the active app only (Poster vs Partner)"""
-    sess_col = _session_col_for_app(getattr(request, 'app_type', 'poster'))
+    """Logout user for the active app only (Poster vs Partner) and revoke its push token."""
+    data = request.get_json(silent=True) or {}
+    active_app = getattr(request, 'app_type', None) or _extract_app_type(data) or 'poster'
+    active_app = 'partner' if str(active_app).lower() == 'partner' else 'poster'
+    sess_col = _session_col_for_app(active_app)
     _ensure_partner_session_col()
     with get_db() as (cursor, conn):
-        cursor.execute(
-            f"UPDATE users SET {sess_col} = 'LOGGED_OUT', fcm_token = NULL WHERE id = {PH}",
-            (request.user_id,)
-        )
+        if active_app == 'poster':
+            cursor.execute(
+                f"UPDATE users SET {sess_col} = 'LOGGED_OUT', fcm_token = NULL WHERE id = {PH}",
+                (request.user_id,)
+            )
+        else:
+            cursor.execute(
+                f"UPDATE users SET {sess_col} = 'LOGGED_OUT' WHERE id = {PH}",
+                (request.user_id,)
+            )
+        try:
+            cursor.execute(
+                f"DELETE FROM push_subscriptions WHERE CAST(user_id AS VARCHAR) = {PH} AND app_type = {PH}",
+                (str(request.user_id), active_app),
+            )
+        except Exception:
+            pass
+        conn.commit()
     
     return jsonify({'success': True, 'message': 'Logged out successfully'})
 
 
 @app.route('/api/auth/send-verification-otp', methods=['POST'])
 @require_auth
-@rate_limit('3 per minute')
 def send_verification_otp():
-    """Generate and send email verification OTP — same pattern as forgot-password."""
-    with get_db() as (cursor, conn):
-        cursor.execute(f'SELECT email, name, email_verified FROM users WHERE id = {PH}', (request.user_id,))
-        user = cursor.fetchone()
-        if not user:
-            return jsonify({'success': False, 'message': 'User not found'}), 404
-        user = dict_from_row(user) if not isinstance(user, dict) else user
-
-        if user.get('email_verified'):
-            return jsonify({'success': False, 'message': 'Email already verified'}), 400
-
-        email = user['email']
-        name = user.get('name', 'User')
-
-        # Generate 6-digit OTP
-        otp = ''.join([str(secrets.randbelow(10)) for _ in range(6)])
-        expires_at = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=10)).isoformat()
-
-        # Store OTP in password_resets table (reuse existing table)
-        cursor.execute(f'''
-            INSERT INTO password_resets (user_id, token, otp, created_at, expires_at)
-            VALUES ({PH}, {PH}, {PH}, {PH}, {PH})
-        ''', (request.user_id, 'email_verify_' + secrets.token_hex(16), otp,
-              datetime.datetime.now(datetime.timezone.utc).isoformat(), expires_at))
-
-    # Send via SendGrid if configured
-    email_sent_server = False
-    if config.SENDGRID_API_KEY:
-        try:
-            from sendgrid import SendGridAPIClient
-            from sendgrid.helpers.mail import Mail
-            message = Mail(
-                from_email=config.FROM_EMAIL,
-                to_emails=email,
-                subject=f'{config.APP_NAME} - Email Verification OTP',
-                html_content=f'''
-                    <h2>Email Verification</h2>
-                    <p>Hi {name},</p>
-                    <p>Your verification code for Workmate4u is:</p>
-                    <h1 style="color: #6366f1; font-size: 32px; letter-spacing: 4px;">{otp}</h1>
-                    <p>This code expires in 10 minutes.</p>
-                    <p>If you didn't request this, please ignore this email.</p>
-                '''
-            )
-            sg = SendGridAPIClient(config.SENDGRID_API_KEY)
-            sg.send(message)
-            email_sent_server = True
-        except Exception as e:
-            print(f"⚠️ SendGrid email error: {e}")
-
-    if not email_sent_server:
-        print(f"⚠️ SendGrid not configured — verification OTP email not sent for {email}")
-
-    response = {
-        'success': True,
-        'message': 'Verification code sent to your email'
-    }
-    return jsonify(response)
+    """Email OTP verification is currently disabled (SendGrid plan paused)."""
+    return jsonify({
+        'success': False,
+        'message': 'Email OTP verification is temporarily disabled.',
+        'disabled': True,
+    }), 410
 
 
 @app.route('/api/auth/verify-email', methods=['POST'])
 @require_auth
-@rate_limit('5 per minute')
 def verify_email():
-    """Verify email OTP and mark email as verified."""
-    data = request.get_json() or {}
-    otp = data.get('otp', '').strip()
-
-    if not otp or len(otp) != 6:
-        return jsonify({'success': False, 'message': 'Valid 6-digit OTP required'}), 400
-
-    with get_db() as (cursor, conn):
-        cursor.execute(f'''
-            SELECT otp, expires_at FROM password_resets
-            WHERE user_id = {PH} AND token LIKE {PH}
-            ORDER BY created_at DESC LIMIT 1
-        ''', (request.user_id, 'email_verify_%'))
-        row = cursor.fetchone()
-
-        if not row:
-            return jsonify({'success': False, 'message': 'No verification code found. Please request a new one.'}), 400
-
-        row = dict_from_row(row) if not isinstance(row, dict) else row
-        stored_otp = row['otp']
-        expires_at = row['expires_at']
-
-        # Check expiry
-        now = datetime.datetime.now(datetime.timezone.utc)
-        try:
-            if isinstance(expires_at, datetime.datetime):
-                exp = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=datetime.timezone.utc)
-            else:
-                exp = datetime.datetime.fromisoformat(str(expires_at).replace('Z', '+00:00'))
-            if now > exp:
-                return jsonify({'success': False, 'message': 'Verification code has expired. Please request a new one.'}), 400
-        except Exception as e:
-            print(f"⚠️ Expiry check error: {e}")
-
-        if otp != stored_otp:
-            return jsonify({'success': False, 'message': 'Invalid verification code'}), 400
-
-        # Mark email as verified
-        cursor.execute(f'UPDATE users SET email_verified = TRUE WHERE id = {PH}', (request.user_id,))
-
-        # Clean up used tokens
-        cursor.execute(f"DELETE FROM password_resets WHERE user_id = {PH} AND token LIKE {PH}",
-                       (request.user_id, 'email_verify_%'))
-
-    return jsonify({'success': True, 'message': 'Email verified successfully'})
+    """Email OTP verification is currently disabled."""
+    return jsonify({
+        'success': False,
+        'message': 'Email OTP verification is temporarily disabled.',
+        'disabled': True,
+    }), 410
 
 
 # ========================================
@@ -2703,71 +2886,13 @@ def migrate_local_suspension():
 # ========================================
 
 @app.route('/api/auth/forgot-password', methods=['POST'])
-@rate_limit('3 per minute')
 def forgot_password():
-    """Find account for password reset"""
-    data = request.get_json()
-    email = data.get('email', '').strip().lower()
-    
-    if not email:
-        return jsonify({'success': False, 'message': 'Email is required'}), 400
-    
-    user = get_user_by_email(email)
-    if not user:
-        # Return same success response to prevent account enumeration
-        return jsonify({
-            'success': True,
-            'message': 'If an account exists with this email, an OTP has been sent',
-            'resetToken': secrets.token_hex(32),
-            'maskedEmail': email[:3] + '***@' + email.split('@')[1] if '@' in email else '***'
-        })
-    
-    # Generate OTP (6 digits)
-    otp = ''.join([str(secrets.randbelow(10)) for _ in range(6)])
-    reset_token = secrets.token_hex(32)
-    
-    # Store reset token
-    with get_db() as (cursor, conn):
-        created_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        expires_at = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=10)).isoformat()
-        
-        cursor.execute(f'''
-            INSERT INTO password_resets (user_id, token, otp, created_at, expires_at)
-            VALUES ({PH}, {PH}, {PH}, {PH}, {PH})
-        ''', (user['id'], reset_token, otp, created_at, expires_at))
-    
-    # In production, send OTP via email using SendGrid
-    if config.SENDGRID_API_KEY:
-        try:
-            from sendgrid import SendGridAPIClient
-            from sendgrid.helpers.mail import Mail
-            
-            message = Mail(
-                from_email=config.FROM_EMAIL,
-                to_emails=email,
-                subject=f'{config.APP_NAME} - Password Reset OTP',
-                html_content=f'''
-                    <h2>Password Reset</h2>
-                    <p>Your OTP for password reset is:</p>
-                    <h1 style="color: #667eea; font-size: 32px;">{otp}</h1>
-                    <p>This code expires in 10 minutes.</p>
-                    <p>If you didn't request this, please ignore this email.</p>
-                '''
-            )
-            sg = SendGridAPIClient(config.SENDGRID_API_KEY)
-            sg.send(message)
-        except Exception as e:
-            print(f"⚠️ SendGrid email error: {e}")
-    else:
-        print(f"⚠️ SendGrid not configured — forgot-password OTP not sent for {email}")
-    
+    """Password reset OTP is temporarily disabled (SendGrid plan paused)."""
     return jsonify({
-        'success': True,
-        'message': 'If an account exists with this email, an OTP has been sent',
-        'resetToken': reset_token,
-        'maskedEmail': email[:3] + '***@' + email.split('@')[1],
-        'userName': user['name']
-    })
+        'success': False,
+        'message': 'OTP password reset is temporarily unavailable. Please contact Workmate4u support.',
+        'disabled': True,
+    }), 410
 
 
 # ============================================================
@@ -12115,6 +12240,25 @@ def _purge_user_records(cursor, uid: str):
     _safe_exec(f'DELETE FROM partner_stores WHERE owner_partner_id = {PH}', (uid,))
 
     # Verification & onboarding records
+    _safe_exec(
+        f'DELETE FROM onboarding_case_history WHERE case_id IN (SELECT id FROM onboarding_cases WHERE CAST(partner_user_id AS VARCHAR) = {PH})',
+        (uid,),
+    )
+    for _onb_tbl in (
+        'onboarding_verification_reports',
+        'onboarding_appointments',
+        'onboarding_case_assignments',
+        'onboarding_document_verifications',
+        'onboarding_verification_evidence',
+        'onboarding_correction_requests',
+        'onboarding_physical_verifications',
+        'onboarding_notifications',
+    ):
+        _safe_exec(
+            f'DELETE FROM {_onb_tbl} WHERE case_id IN (SELECT id FROM onboarding_cases WHERE CAST(partner_user_id AS VARCHAR) = {PH})',
+            (uid,),
+        )
+    _safe_exec(f'DELETE FROM onboarding_cases WHERE CAST(partner_user_id AS VARCHAR) = {PH}', (uid,))
     _safe_exec(f'DELETE FROM partner_vehicles WHERE partner_id = {PH}', (uid,))
     _safe_exec(f'DELETE FROM vehicle_verification_requests WHERE user_id = {PH}', (uid,))
     _safe_exec(f'DELETE FROM partner_skill_verifications WHERE partner_id = {PH}', (uid,))
@@ -14103,12 +14247,17 @@ def submit_kyc():
                 if row:
                     duplicate_user_id = row[0] if not isinstance(row, dict) else row.get('id')
                     break
-            # Same document number used by a different user (Aadhaar / PAN / KYC)
+            # Same document number used by another account in the SAME role/category
+            # (1 Poster + 1 account per Partner category is allowed with the same Aadhaar/PAN).
+            target_cat = (user_row.get('partner_category') if user_row else None) if is_partner_kyc else None
             ok_dup, dup_msg = _check_identity_duplicates(
                 cursor,
                 request.user_id,
                 aadhaar_number=doc_number_norm if doc_type == 'aadhaar' else '',
                 pan_number=pan_extra_norm or (doc_number_norm if doc_type == 'pan' else ''),
+                app_type=('partner' if is_partner_kyc else 'poster'),
+                target_category=target_cat,
+                check_phone=False,
             )
             num_dup = None if ok_dup else dup_msg
     except Exception as _e:
@@ -14156,9 +14305,10 @@ def submit_kyc():
         final_status = 'pending'
         ocr_flag = 'OCR could not read document number from image; admin verification required'
     elif ocr_number == doc_number_norm:
-        # Numbers match — auto-approve if image quality is also clean
-        final_status = 'pending' if flags else 'verified'
-        ocr_flag = None
+        # Numbers match: Poster KYC can auto-verify if image quality is clean,
+        # whereas Partner KYC MUST ALWAYS go to Admin Panel -> Partner Onboarding review.
+        final_status = 'pending' if (flags or is_partner_kyc) else 'verified'
+        ocr_flag = 'OCR matched; awaiting Partner Onboarding admin approval' if (is_partner_kyc and not flags) else None
     else:
         # Mismatch: the number typed doesn't match the number on the document
         final_status = 'pending'
@@ -14175,10 +14325,15 @@ def submit_kyc():
             aadhaar_b_col = doc_image_back if doc_type == 'aadhaar' else None
             pan_col = pan_extra_norm or (doc_number_norm if doc_type == 'pan' else None)
             pan_f_col = pan_image_front_extra or (doc_image_front if doc_type == 'pan' else None)
+            existing_scope = str((user_row or {}).get('kyc_app_scope') or '').strip().lower()
+            new_scope = 'partner' if is_partner_kyc else 'poster'
+            if existing_scope and existing_scope != new_scope:
+                new_scope = 'both'
             cursor.execute(f'''
                 UPDATE users SET kyc_document_type = {PH}, kyc_document_number = {PH},
                 kyc_document_image = {PH}, kyc_document_image_back = {PH},
                 kyc_document_image_hash = {PH},
+                kyc_app_scope = {PH},
                 aadhaar_number = COALESCE({PH}, aadhaar_number),
                 aadhaar_front_image = COALESCE({PH}, aadhaar_front_image),
                 aadhaar_back_image = COALESCE({PH}, aadhaar_back_image),
@@ -14189,6 +14344,7 @@ def submit_kyc():
                 WHERE id = {PH}
             ''', (doc_type, doc_number_norm, doc_image_front, doc_image_back or None,
                   front_hash,
+                  new_scope,
                   aadhaar_col, aadhaar_f_col, aadhaar_b_col, pan_col, pan_f_col,
                   final_status, (now if final_status == 'verified' else None),
                   flag_reason_text, now,
@@ -14204,17 +14360,23 @@ def submit_kyc():
                 VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH})
             ''', (request.user_id, 'kyc_result', 'KYC Verification Update', user_msg, 'unread', now))
 
-            # Admin notification
-            if final_status == 'verified':
+            # Admin notification (route Partner KYC strictly to Partner Onboarding, never Poster KYC)
+            if is_partner_kyc:
+                admin_notif_type = 'partner_onboarding_kyc'
+                admin_title = '🏪 Partner Onboarding KYC Submitted'
+                admin_msg = f'Partner {request.user_id} submitted {doc_type} ({doc_number_norm}) — {flag_reason_text or "Ready for Partner Onboarding review."}'
+            elif final_status == 'verified':
+                admin_notif_type = 'kyc_request'
                 admin_title = '✅ KYC Auto-Verified'
                 admin_msg = f'User {request.user_id} submitted {doc_type} ({doc_number_norm}) — OCR matched, auto-approved.'
             else:
+                admin_notif_type = 'kyc_request'
                 admin_title = '⚠️ KYC Needs Review'
                 admin_msg = f'User {request.user_id} submitted {doc_type} ({doc_number_norm}) — {flag_reason_text}'
             cursor.execute(f'''
                 INSERT INTO notifications (user_id, notification_type, title, message, status, created_at)
                 VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH})
-            ''', ('1', 'kyc_request', admin_title, admin_msg, 'unread', now))
+            ''', ('1', admin_notif_type, admin_title, admin_msg, 'unread', now))
 
         if final_status == 'verified':
             return jsonify({'success': True, 'message': 'KYC verified successfully! Your identity has been confirmed.', 'status': 'verified'})
@@ -14630,7 +14792,15 @@ def request_helper_physical_verification():
                     cursor.execute(col_sql)
                 except Exception:
                     pass
-            ok_dup, dup_msg = _check_identity_duplicates(cursor, uid, phone=primary_phone, aadhaar_number=aadhaar_num, pan_number=pan_num)
+            ok_dup, dup_msg = _check_identity_duplicates(
+                cursor,
+                uid,
+                phone=primary_phone,
+                aadhaar_number=aadhaar_num,
+                pan_number=pan_num,
+                app_type='partner',
+                target_category=(partner_cat or 'home'),
+            )
             if not ok_dup:
                 return jsonify({'success': False, 'message': dup_msg}), 409
             cursor.execute(f'''
@@ -14875,9 +15045,15 @@ def admin_approve_physical_verification(request_id=None):
 
                 cursor.execute(f'''
                     UPDATE users
-                    SET skills = {PH}, physical_verification_status = 'verified'
+                    SET skills = {PH},
+                        physical_verification_status = 'verified',
+                        partner_onboarding_status = 'verified',
+                        partner_onboarding_notes = NULL,
+                        partner_category = COALESCE(NULLIF(partner_category, ''), 'home'),
+                        kyc_status = CASE WHEN LOWER(COALESCE(kyc_status, 'none')) IN ('approved', 'verified') THEN kyc_status ELSE 'verified' END
                     WHERE id = {PH}
                 ''', (_json_pv.dumps(merged_skills), user_id))
+                _ensure_role_profile(user_id, 'partner', user_name)
 
             # 3. Send notification to helper (savepoint-protected)
             notif_title = 'Skills Verification Approved! 🛡️'
@@ -14902,6 +15078,7 @@ def admin_approve_physical_verification(request_id=None):
             notif_title,
             notif_body,
             {'type': 'physical_onboarding_approved', 'status': 'verified'},
+            app_type='partner',
         )
 
         return jsonify({
@@ -15391,6 +15568,7 @@ def admin_approve_vehicle_verification(request_id=None):
             notif_title,
             notif_body,
             {'type': 'vehicle_verification_approved', 'status': 'verified'},
+            app_type='partner',
         )
 
         return jsonify({'success': True, 'message': 'Vehical verification request approved successfully.'})
@@ -16075,17 +16253,21 @@ def google_login():
             except Exception:
                 pass
         user = get_user_by_id(user_id)
-        if app_type != 'partner' or (user and (user.get('partner_onboarding_status') or '').lower() == 'verified'):
+        resp_user = user_to_response(user, app_type=app_type)
+        if app_type != 'partner' or resp_user.get('partnerOnboardingStatus') == 'verified':
             _ensure_role_profile(user_id, app_type, name)
         token = generate_jwt_token(user_id, email, app_type=app_type)
 
+        partner_accounts = _find_partner_accounts_for_user(user) if app_type == 'partner' else []
         return jsonify({
             'success': True,
             'message': 'Google login successful',
             'token': token,
             'appType': app_type,
-            'user': user_to_response(user, app_type=app_type),
-            'isNewUser': is_new_user
+            'user': resp_user,
+            'isNewUser': is_new_user,
+            'hasMultiplePartnerAccounts': len(partner_accounts) > 1,
+            'partnerAccounts': partner_accounts,
         })
 
     except urllib.error.URLError:

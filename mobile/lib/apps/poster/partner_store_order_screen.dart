@@ -570,7 +570,7 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                       crossAxisCount: 2,
                       mainAxisSpacing: 10,
                       crossAxisSpacing: 10,
-                      childAspectRatio: 0.72,
+                      childAspectRatio: 0.65,
                     ),
                     itemCount: filtered.length,
                     itemBuilder: (_, i) {
@@ -597,7 +597,7 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                             child: StoreProductThumbnail(
                               storeCategory: storeCategory,
                               item: p,
-                              size: 72,
+                              size: 64,
                               borderRadius: 12,
                             ),
                           ),

@@ -290,6 +290,12 @@ class _KycScreenState extends State<KycScreen> {
       return;
     }
 
+    // Require email to be verified before KYC submission
+    if (auth.user?.isEmailVerified == false) {
+      await _showEmailVerificationDialog(auth);
+      return;
+    }
+
     if (_frontImagePath == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -361,6 +367,153 @@ class _KycScreenState extends State<KycScreen> {
     }
   }
 
+  Future<void> _showEmailVerificationDialog(AuthProvider auth) async {
+    final otpCtrl = TextEditingController();
+
+    // Send OTP first
+    final sent = await auth.sendEmailVerificationOtp();
+    if (!mounted) return;
+    if (!sent) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(auth.error ?? 'Could not send verification email'),
+        backgroundColor: AppColors.danger,
+      ));
+      return;
+    }
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      content: Text('Verification OTP sent to your email'),
+      backgroundColor: AppColors.primary,
+    ));
+
+    final verified = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) => Dialog(
+        backgroundColor: Colors.transparent,
+        child: SingleChildScrollView(
+          child: Container(
+            padding: const EdgeInsets.all(22),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Container(
+                  width: 54,
+                  height: 54,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEEF2FF),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: const Icon(Icons.mark_email_read_rounded,
+                      color: Color(0xFF2563EB), size: 28),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Verify Email OTP',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Enter the 6-digit code sent to ${auth.user?.email ?? "your email"}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                      color: AppColors.gray, fontSize: 13, height: 1.4),
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: otpCtrl,
+                  keyboardType: TextInputType.number,
+                  textAlign: TextAlign.center,
+                  maxLength: 6,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 6,
+                  ),
+                  decoration: InputDecoration(
+                    hintText: '• • • • • •',
+                    counterText: '',
+                    filled: true,
+                    fillColor: const Color(0xFFF8FAFC),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.pop(dialogCtx, false),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          side: const BorderSide(color: Color(0xFFCBD5E1)),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14)),
+                        ),
+                        child: const Text('Cancel'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: () async {
+                          if (otpCtrl.text.trim().length != 6) return;
+                          final ok =
+                              await auth.verifyEmailOtp(otpCtrl.text.trim());
+                          if (!dialogCtx.mounted) return;
+                          Navigator.pop(dialogCtx, ok);
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14)),
+                        ),
+                        child: const Text('Verify OTP',
+                            style: TextStyle(fontWeight: FontWeight.w700)),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (!mounted) return;
+    if (verified == true) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Email verified! You can now submit KYC.'),
+        backgroundColor: AppColors.success,
+      ));
+      // Re-trigger submission now that email is verified
+      await _submit();
+    } else if (auth.error != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(auth.error!),
+        backgroundColor: AppColors.danger,
+      ));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = context.watch<AuthProvider>().user;
@@ -384,6 +537,31 @@ class _KycScreenState extends State<KycScreen> {
                 rejectedAt: user?.kycRejectedAt,
               ),
               const SizedBox(height: 12),
+
+              // Email verification warning
+              if (user?.isEmailVerified == false)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.warning.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppColors.warning.withValues(alpha: 0.4)),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.warning_amber_rounded, color: AppColors.warning, size: 20),
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Your email is not verified. Email verification is required before KYC submission.',
+                          style: TextStyle(color: AppColors.dark, fontSize: 12, height: 1.4),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 8),
 
               // Info card
               Container(

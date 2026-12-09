@@ -232,6 +232,7 @@ def _bg_init_db():
     try:
         print("🔄 Initializing database (background)...")
         init_db()
+        _ensure_kyc_columns()
         print("✅ Database initialized successfully")
         ensure_platform_account()
     except Exception as e:
@@ -1101,6 +1102,8 @@ def _check_identity_duplicates(
     - Partner app: same Aadhaar & PAN may be used once per Partner category
       (delivery, home, repair, store), blocking a duplicate account in the same category.
     """
+    if not _kyc_columns_ensured:
+        _ensure_kyc_columns()
     ex = str(exclude_uid) if exclude_uid else None
     scope_app = (app_type or 'poster').strip().lower()
     if scope_app not in ('poster', 'partner'):

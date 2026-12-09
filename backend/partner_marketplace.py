@@ -1333,7 +1333,7 @@ def _get_partner_eligible_tasks():
                     LEFT JOIN users u ON u.id = t.posted_by
                     LEFT JOIN partner_stores ps ON ps.id = t.store_id
                     LEFT JOIN store_orders so ON so.task_id = t.id
-                    WHERE t.status = 'active'
+                    WHERE t.status IN ('active', 'open', 'posted')
                       AND t.posted_by != {PH}
                     ORDER BY t.posted_at DESC
                     LIMIT 100
@@ -1352,7 +1352,7 @@ def _get_partner_eligible_tasks():
                            COALESCE(u.rating, 5.0) AS poster_rating
                     FROM tasks t
                     LEFT JOIN users u ON u.id = t.posted_by
-                    WHERE t.status = 'active'
+                    WHERE t.status IN ('active', 'open', 'posted')
                       AND t.posted_by != {PH}
                     ORDER BY t.posted_at DESC
                     LIMIT 100
@@ -1377,8 +1377,10 @@ def _get_partner_eligible_tasks():
                 )
                 if not ok:
                     continue
-                if lat is not None and lng is not None and task.get('location_lat') and task.get('location_lng'):
-                    dist = haversine_km(lat, lng, float(task['location_lat']), float(task['location_lng']))
+                t_lat = task.get('location_lat') or task.get('store_lat')
+                t_lng = task.get('location_lng') or task.get('store_lng')
+                if lat is not None and lng is not None and t_lat and t_lng:
+                    dist = haversine_km(lat, lng, float(t_lat), float(t_lng))
                     if dist > radius_km:
                         continue
                     task['distanceKm'] = round(dist, 2)
@@ -1397,6 +1399,7 @@ def _get_partner_eligible_tasks():
         traceback.print_exc()
         return jsonify({'success': False, 'message': f'Failed to load partner tasks: {e}', 'tasks': []}), 500
 
+    eligible_tasks.sort(key=lambda t: float(t.get('distanceKm')) if t.get('distanceKm') is not None else 999999.0)
     return jsonify({'success': True, 'tasks': eligible_tasks})
 
 
@@ -3133,12 +3136,17 @@ def _verify_store_pickup_otp(order_id):
             order = _fetch_locked_store_order(cursor, order_id)
             if not order:
                 return jsonify({'success': False, 'message': 'Store order not found'}), 404
-            if str(order.get('accepted_by')) != str(request.user_id):
-                return jsonify({'success': False, 'message': 'Only the assigned Delivery Partner can verify pickup OTP.'}), 403
+            uid = str(request.user_id)
+            is_owner = str(order.get('owner_partner_id') or '') == uid
+            is_dp = str(order.get('accepted_by') or '') == uid
+            if not is_owner and not is_dp:
+                return jsonify({'success': False, 'message': 'Only the Store Partner or assigned Delivery Partner can verify pickup OTP.'}), 403
+            if not order.get('accepted_by'):
+                return jsonify({'success': False, 'message': 'Wait for a Delivery Partner to accept this order first.'}), 409
             if order['status'] not in ('accepted_packing', 'packed'):
                 return jsonify({'success': False, 'message': f'Order cannot be verified in status {order["status"]}'}), 409
             if not otp or otp != str(order.get('pickup_otp') or ''):
-                return jsonify({'success': False, 'message': 'Invalid 4-digit Pickup OTP from store.'}), 400
+                return jsonify({'success': False, 'message': 'Invalid 4-digit Pickup OTP.'}), 400
 
             cursor.execute(
                 f"UPDATE store_orders SET otp_verified_at = COALESCE(otp_verified_at, {PH}), reached_store_at = COALESCE(reached_store_at, {PH}), updated_at = {PH} WHERE id = {PH}",
@@ -3154,14 +3162,24 @@ def _verify_store_pickup_otp(order_id):
         int(order['store_id']),
         {'taskId': order['task_id'], 'storeOrderId': order_id, 'otpVerifiedAt': now},
     )
-    s.send_fcm_to_user(
-        order['owner_partner_id'],
-        'Pickup OTP Verified! ✅',
-        f'Delivery partner verified OTP for Order #{order_id}. Tap Handover to release your store payment.',
-        data={'type': 'store_otp_verified', 'taskId': str(order['task_id']), 'storeOrderId': str(order_id)},
-        channel='workmate4u_main',
-        app_type='partner',
-    )
+    if order.get('accepted_by'):
+        s.send_fcm_to_user(
+            order['accepted_by'],
+            'Pickup OTP Verified! ✅',
+            f'Store verified your OTP for Order #{order_id}. Collect order upon handover.',
+            data={'type': 'store_otp_verified', 'taskId': str(order['task_id']), 'storeOrderId': str(order_id)},
+            channel='workmate4u_main',
+            app_type='partner',
+        )
+    if order.get('owner_partner_id') and str(order.get('owner_partner_id')) != str(request.user_id):
+        s.send_fcm_to_user(
+            order['owner_partner_id'],
+            'Pickup OTP Verified! ✅',
+            f'Delivery partner verified OTP for Order #{order_id}. Tap Handover to release your store payment.',
+            data={'type': 'store_otp_verified', 'taskId': str(order['task_id']), 'storeOrderId': str(order_id)},
+            channel='workmate4u_main',
+            app_type='partner',
+        )
     return jsonify({'success': True, 'otpVerifiedAt': now})
 
 

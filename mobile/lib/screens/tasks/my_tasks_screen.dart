@@ -167,6 +167,18 @@ class _PostedTaskList extends StatelessWidget {
         itemBuilder: (_, i) {
           final t = visibleTasks[i];
           final hasHelper = t.helperId != null && t.helperId!.isNotEmpty;
+          final stLower = t.status.toLowerCase();
+          final storeStLower = (t.storeOrderStatus ?? '').toLowerCase();
+          final openInProgress = hasHelper ||
+              stLower == 'in_progress' ||
+              stLower == 'assigned' ||
+              stLower == 'completed' ||
+              stLower == 'verify_pending' ||
+              (t.isStoreDeliveryOrder &&
+                  storeStLower.isNotEmpty &&
+                  storeStLower != 'pending_store_acceptance' &&
+                  storeStLower != 'rejected' &&
+                  storeStLower != 'expired');
           final canCancel = _cancellableStatuses.contains(t.status);
           final needsVerify = t.status == 'completed' || t.status == 'verify_pending';
           final canEdit = !hasHelper &&
@@ -187,7 +199,7 @@ class _PostedTaskList extends StatelessWidget {
             ),
             margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
             child: InkWell(
-              onTap: () => hasHelper
+              onTap: () => openInProgress
                   ? context.push('/poster-task-in-progress/${t.id}')
                   : context.push('/task/${t.id}'),
               borderRadius: BorderRadius.circular(16),

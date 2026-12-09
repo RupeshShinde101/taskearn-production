@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../core/services/partner_api_service.dart';
@@ -52,9 +53,33 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
       return;
     }
     setState(() => _loadingTasks = true);
+    double? lat;
+    double? lng;
+    try {
+      final pos = await Geolocator.getLastKnownPosition();
+      if (pos != null) {
+        lat = pos.latitude;
+        lng = pos.longitude;
+      } else {
+        final perm = await Geolocator.checkPermission();
+        if (perm == LocationPermission.always ||
+            perm == LocationPermission.whileInUse) {
+          final cur = await Geolocator.getCurrentPosition(
+            desiredAccuracy: LocationAccuracy.medium,
+          ).timeout(const Duration(seconds: 4));
+          lat = cur.latitude;
+          lng = cur.longitude;
+        }
+      }
+    } catch (_) {}
+
     List<Map<String, dynamic>> tasks = [];
     try {
-      tasks = await PartnerApiService.getPartnerEligibleTasks(radiusKm: 30.0);
+      tasks = await PartnerApiService.getPartnerEligibleTasks(
+        lat: lat,
+        lng: lng,
+        radiusKm: 30.0,
+      );
     } catch (_) {}
 
     if (tasks.isEmpty && mounted) {
@@ -63,22 +88,45 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
         await tp.fetchBrowseTasks(refresh: true);
         final myId = user?.id ?? '';
         tasks = tp.browseTasks
-            .where((t) =>
-                t.status == 'active' &&
-                t.posterId != myId &&
-                _matchesPartnerCategory(user, t.category))
+            .where((t) {
+              final st = t.status.toLowerCase();
+              if (st != 'active' && st != 'open' && st != 'posted') return false;
+              if (t.posterId == myId) return false;
+              if (t.isStoreDeliveryOrder) {
+                final sst = (t.storeOrderStatus ?? '').toLowerCase();
+                if (sst.isNotEmpty &&
+                    sst != 'accepted_packing' &&
+                    sst != 'packed') {
+                  return false;
+                }
+              }
+              return _matchesPartnerCategory(user, t.category);
+            })
             .take(30)
-            .map((t) => <String, dynamic>{
-                  'id': t.id,
-                  'title': t.title,
-                  'category': t.category,
-                  'price': t.budget % 1 == 0
-                      ? t.budget.toInt()
-                      : t.budget.toStringAsFixed(0),
-                  'location_address': t.pickupAddress ?? t.address,
-                  'drop_location_address': t.dropAddress,
-                  'order_type': t.orderType,
-                })
+            .map((t) {
+              double? distKm;
+              if (lat != null &&
+                  lng != null &&
+                  t.latitude != 0 &&
+                  t.longitude != 0) {
+                distKm = Geolocator.distanceBetween(
+                        lat, lng, t.latitude, t.longitude) /
+                    1000.0;
+              }
+              return <String, dynamic>{
+                'id': t.id,
+                'title': t.title,
+                'category': t.category,
+                'price': t.budget % 1 == 0
+                    ? t.budget.toInt()
+                    : t.budget.toStringAsFixed(0),
+                'location_address': t.pickupAddress ?? t.address,
+                'drop_location_address': t.dropAddress,
+                'order_type': t.orderType,
+                if (distKm != null)
+                  'distanceKm': double.parse(distKm.toStringAsFixed(2)),
+              };
+            })
             .toList();
       } catch (_) {}
     }

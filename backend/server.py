@@ -398,6 +398,7 @@ def _ensure_terms_columns():
             _ensure_table_columns(cursor, conn, 'users', [
                 ('terms_accepted_at', 'TIMESTAMPTZ' if PH == '%s' else 'TEXT'),
                 ('terms_version', 'TEXT'),
+                ('location_tracking_consent', 'BOOLEAN DEFAULT FALSE' if PH == '%s' else 'INTEGER DEFAULT 0'),
             ])
         _terms_columns_ensured = True
     except Exception as e:
@@ -2587,10 +2588,11 @@ def register():
                 sess_tok = secrets.token_hex(32)
                 terms_at = data.get('terms_accepted_at') or joined_at
                 terms_ver = (data.get('terms_version') or TERMS_VERSION).strip() or TERMS_VERSION
+                loc_consent = bool(data.get('location_tracking_consent', False))
                 cursor.execute(f'''
-                    INSERT INTO users (id, name, email, password_hash, phone, dob, gender, {sess_col}, joined_at, terms_accepted_at, terms_version)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
-                ''', (user_id, name, email, password_hash, phone, dob, gender_val, sess_tok, joined_at, terms_at, terms_ver))
+                    INSERT INTO users (id, name, email, password_hash, phone, dob, gender, {sess_col}, joined_at, terms_accepted_at, terms_version, location_tracking_consent)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                ''', (user_id, name, email, password_hash, phone, dob, gender_val, sess_tok, joined_at, terms_at, terms_ver, loc_consent))
                 conn.commit()  # Explicitly commit the transaction
             except Exception as e:
                 conn.rollback()  # Rollback on error
@@ -3318,6 +3320,8 @@ def update_profile():
 
     if 'terms_accepted_at' in updates and 'terms_version' not in updates:
         updates['terms_version'] = TERMS_VERSION
+    if 'location_tracking_consent' in updates:
+        updates['location_tracking_consent'] = bool(updates['location_tracking_consent'])
 
     # Validate email uniqueness if changing email
     if 'email' in updates:
@@ -16138,6 +16142,10 @@ def google_login():
     reg_terms_at = data.get('terms_accepted_at') or None
     reg_terms_ver = (data.get('terms_version') or TERMS_VERSION).strip() or TERMS_VERSION
     reg_name_override = (data.get('name') or '').strip()  # name confirmed in onboarding
+    reg_gender_raw = (data.get('gender') or '').strip().lower()
+    reg_gender_val = reg_gender_raw if reg_gender_raw in ('male', 'female', 'other') else None
+    reg_loc_consent = bool(data.get('location_tracking_consent', False))
+    defer_registration = bool(data.get('defer_registration', False))
 
     if not id_token:
         return jsonify({'success': False, 'message': 'Google credential is required'}), 400
@@ -16228,6 +16236,19 @@ def google_login():
                                 WHERE id = {PH}
                             ''', (google_id, user_id))
                         else:
+                            # Defer creating the DB user row until consent/DOB onboarding is completed
+                            if defer_registration and (not validated_reg_dob or not reg_terms_at):
+                                return jsonify({
+                                    'success': True,
+                                    'needsRegistration': True,
+                                    'isNewUser': True,
+                                    'pendingGoogleUser': {
+                                        'email': email,
+                                        'name': name,
+                                        'avatar': picture,
+                                        'googleId': google_id,
+                                    },
+                                }), 200
                             # Register new Google user
                             is_new_user = True
                             user_id = generate_user_id()
@@ -16246,17 +16267,18 @@ def google_login():
                                     return jsonify({'success': False, 'message': dup_msg}), 409
                             try:
                                 _ensure_terms_columns()
+                                _ensure_gender_column()
                             except Exception:
                                 pass
                             cursor.execute(f'''
                                 INSERT INTO users (id, name, email, password_hash, google_id, auth_provider,
                                                   email_verified, profile_photo, joined_at,
-                                                  phone, dob, terms_accepted_at, terms_version)
+                                                  phone, dob, gender, terms_accepted_at, terms_version, location_tracking_consent)
                                 VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
-                                        {PH}, {PH}, {PH}, {PH})
+                                        {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
                             ''', (user_id, final_name, email, random_pw, google_id, 'google',
                                   True, picture, joined_at,
-                                  reg_phone or None, dob_value, terms_at, reg_terms_ver))
+                                  reg_phone or None, dob_value, reg_gender_val, terms_at, reg_terms_ver, reg_loc_consent))
 
                             # Create wallet (for Partner, deferred until Admin approves onboarding)
                             _g_app_type = _extract_app_type(data)

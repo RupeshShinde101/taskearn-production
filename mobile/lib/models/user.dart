@@ -89,6 +89,8 @@ class User {
   });
 
   bool get isConfirmedUnderage => dob != null && !isEligibleAdultDob(dob!);
+  bool get isGoogleUser =>
+      (authProvider ?? '').trim().toLowerCase() == 'google';
   bool get hasSelectedPartnerCategory =>
       partnerCategory != null && partnerCategory!.trim().isNotEmpty;
   bool get isStorePartner =>
@@ -243,7 +245,7 @@ class User {
           : DateTime.now(),
       dailyReleaseCount: int.tryParse(
               (json['dailyReleaseCount'] ?? json['daily_release_count'] ?? 0).toString()) ?? 0,
-      authProvider: json['auth_provider']?.toString(),
+      authProvider: (json['auth_provider'] ?? json['authProvider'])?.toString(),
       profileMode: json['profile_mode']?.toString() ?? json['profileMode']?.toString() ?? 'poster',
       physicalVerificationStatus: json['physical_verification_status']?.toString() ?? json['physicalVerificationStatus']?.toString(),
       vehicleVerificationStatus: json['vehicle_verification_status']?.toString() ?? json['vehicleVerificationStatus']?.toString(),
@@ -295,6 +297,7 @@ class User {
         'referral_code': referralCode,
         'created_at': createdAt.toIso8601String(),
         'dailyReleaseCount': dailyReleaseCount,
+        'auth_provider': authProvider,
         'profile_mode': profileMode,
         'physical_verification_status': physicalVerificationStatus,
         'vehicle_verification_status': vehicleVerificationStatus,

@@ -183,33 +183,6 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
     );
 
     if (!mounted) return;
-    final auth = context.read<AuthProvider>();
-    final user = auth.user;
-    final kycSt = (user?.kycStatus ?? 'none').toLowerCase();
-    final needsKyc = kycSt != 'verified' &&
-        kycSt != 'approved' &&
-        kycSt != 'pending';
-
-    if (needsKyc) {
-      // KycScreen calls GoRouter's context.pop(), so push it via GoRouter!
-      await context.push('/kyc');
-      if (!mounted) return;
-      await auth.refreshUser();
-      final updatedKyc = (auth.user?.kycStatus ?? 'none').toLowerCase();
-      if (updatedKyc == 'none' || updatedKyc == 'rejected') {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Please complete User KYC to continue store setup.'),
-              backgroundColor: OnboardingPalette.danger,
-            ),
-          );
-        }
-        return;
-      }
-    }
-
-    if (!mounted) return;
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => PartnerStoreCatalogScreen(
@@ -584,7 +557,7 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
                   height: 54,
                   child: ElevatedButton(
                     onPressed: _onContinue,
-                    child: const Text('Continue to User KYC & Catalog'),
+                    child: const Text('Continue to Product Catalog'),
                   ),
                 ),
               ),
@@ -846,13 +819,13 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
     }
 
     setState(() => _submitting = true);
-    showPartnerAnimatedLoading(
-      context,
-      title: 'Submitting Store & Catalog…',
-      subtitle: 'Sending business proof, KYC & catalog for 24h verification',
-    );
 
     try {
+      final auth = context.read<AuthProvider>();
+      final kycSt = (auth.user?.kycStatus ?? 'none').toLowerCase();
+      final needsKyc =
+          kycSt != 'verified' && kycSt != 'approved' && kycSt != 'pending';
+
       await PartnerApiService.createStore(
         ownerName: widget.ownerName,
         storeName: widget.storeName,
@@ -871,23 +844,36 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
         category: 'store',
         subcategory: widget.storeCategory,
         status: 'pending',
-        step: 'pending',
+        step: needsKyc ? 'kyc' : 'pending',
         address: widget.address,
         pincode: widget.pincode,
       );
-      if (mounted) {
-        await context.read<AuthProvider>().refreshUser();
-      }
       if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
       setState(() => _submitting = false);
 
+      if (needsKyc) {
+        // Redirect to KYC verification screen right after catalog step
+        await context.push('/kyc');
+        if (!mounted) return;
+        await auth.refreshUser();
+        final updatedKyc = (auth.user?.kycStatus ?? 'none').toLowerCase();
+        if (updatedKyc == 'pending' ||
+            updatedKyc == 'verified' ||
+            updatedKyc == 'approved') {
+          if (mounted) {
+            context.go('/partner-verification-pending',
+                extra: 'Store Partner');
+          }
+        }
+        return;
+      }
+
+      await auth.refreshUser();
       if (mounted) {
         context.go('/partner-verification-pending', extra: 'Store Partner');
       }
     } catch (e) {
       if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
       setState(() => _submitting = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -1168,7 +1154,30 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
                 height: 54,
                 child: ElevatedButton(
                   onPressed: _submitting ? null : _submitStore,
-                  child: const Text('Submit Store & Catalog'),
+                  child: _submitting
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Text(
+                          (() {
+                            final kycSt = (context
+                                        .watch<AuthProvider>()
+                                        .user
+                                        ?.kycStatus ??
+                                    'none')
+                                .toLowerCase();
+                            return (kycSt != 'verified' &&
+                                    kycSt != 'approved' &&
+                                    kycSt != 'pending')
+                                ? 'Continue to KYC Verification'
+                                : 'Submit Store & Catalog';
+                          })(),
+                        ),
                 ),
               ),
             ),

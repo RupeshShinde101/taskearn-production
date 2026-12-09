@@ -29,6 +29,10 @@ class AuthProvider extends ChangeNotifier {
   String _profileMode = 'poster';
   List<Map<String, dynamic>> _pendingPartnerAccounts = [];
   bool _requiresPartnerAccountSelection = false;
+  String? _pendingGoogleCredential;
+  String? _pendingGoogleEmail;
+  String? _pendingGoogleName;
+  String? _pendingGoogleAvatar;
 
   final GoogleSignIn _googleSignIn = GoogleSignIn(
     serverClientId: '874101147109-st0q2a3h1r2109vguko7g1cu0nmabcju.apps.googleusercontent.com',
@@ -41,6 +45,9 @@ class AuthProvider extends ChangeNotifier {
   bool get isLoading => _loading;
   String? get error => _error;
   bool get requiresGoogleAgeConsent => _googleAgeConsentRequired;
+  bool get hasPendingGoogleRegistration => _pendingGoogleCredential != null;
+  String? get pendingGoogleEmail => _pendingGoogleEmail;
+  String? get pendingGoogleName => _pendingGoogleName;
   bool get pendingSuccessScreen => _pendingSuccessScreen;
   bool get googleAuthPending => _googleAuthPending;
   List<Map<String, dynamic>> get pendingPartnerAccounts =>
@@ -391,6 +398,7 @@ class AuthProvider extends ChangeNotifier {
         'referral_code': referralCode.trim(),
       if (termsAcceptedAt != null) 'terms_accepted_at': termsAcceptedAt,
       'terms_version': kTermsVersion,
+      'location_tracking_consent': true,
     };
 
     // ── Attempt registration (one auto-retry on transient network errors) ──
@@ -1174,6 +1182,7 @@ class AuthProvider extends ChangeNotifier {
             ? nameOverride
             : account.displayName,
         'avatar': account.photoUrl,
+        'defer_registration': dob == null && termsAcceptedAt == null,
         if (referralCode != null && referralCode.isNotEmpty)
           'referral_code': referralCode,
         if (dob != null)
@@ -1182,6 +1191,25 @@ class AuthProvider extends ChangeNotifier {
         if (termsAcceptedAt != null) 'terms_accepted_at': termsAcceptedAt,
         'terms_version': kTermsVersion,
       }, timeout: const Duration(seconds: 60));
+
+      if (data['needsRegistration'] == true) {
+        final pending = data['pendingGoogleUser'] is Map
+            ? Map<String, dynamic>.from(data['pendingGoogleUser'] as Map)
+            : const <String, dynamic>{};
+        _pendingGoogleCredential = idToken;
+        _pendingGoogleEmail =
+            (pending['email'] ?? account.email).toString();
+        _pendingGoogleName =
+            (pending['name'] ?? account.displayName ?? '').toString();
+        _pendingGoogleAvatar =
+            (pending['avatar'] ?? account.photoUrl)?.toString();
+        _googleAgeConsentRequired = true;
+        _pendingSuccessScreen = true;
+        _googleAuthPending = false;
+        _loading = false;
+        notifyListeners();
+        return true;
+      }
 
       final token = data['token'] ?? data['access_token'];
       if (token != null) {
@@ -1261,8 +1289,28 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  Future<void> cancelPendingGoogleAuth() async {
+    _pendingGoogleCredential = null;
+    _pendingGoogleEmail = null;
+    _pendingGoogleName = null;
+    _pendingGoogleAvatar = null;
+    _googleAgeConsentRequired = false;
+    _pendingSuccessScreen = false;
+    _googleAuthPending = false;
+    _error = null;
+    try {
+      await _googleSignIn.signOut();
+    } catch (_) {}
+    if (_status == AuthStatus.authenticated) {
+      await logout();
+      return;
+    }
+    notifyListeners();
+  }
+
   /// Saves mandatory profile fields (Name, Mobile, Gender on Poster) + 18+ DOB
-  /// and Terms/Privacy/Location consent after account creation.
+  /// and Terms/Privacy/Location consent after account creation (or completes
+  /// deferred Google account creation in DB once all consents are accepted).
   Future<bool> submitGoogleAgeAndConsent({
     required DateTime dob,
     required String termsAcceptedAt,
@@ -1280,13 +1328,65 @@ class AuthProvider extends ChangeNotifier {
       final cleanName = name?.trim();
       final cleanPhone = phone?.trim();
       final cleanGender = gender?.trim().toLowerCase();
+      final dobStr =
+          '${dob.year}-${dob.month.toString().padLeft(2, '0')}-${dob.day.toString().padLeft(2, '0')}';
+
+      if (_pendingGoogleCredential != null) {
+        final data = await ApiService.post('/auth/google', body: {
+          'credential': _pendingGoogleCredential!,
+          'appType': AppConfig.appType,
+          if (_pendingGoogleEmail != null) 'email': _pendingGoogleEmail,
+          'name': (cleanName != null && cleanName.isNotEmpty)
+              ? cleanName
+              : (_pendingGoogleName ?? ''),
+          if (_pendingGoogleAvatar != null) 'avatar': _pendingGoogleAvatar,
+          'dob': dobStr,
+          if (cleanPhone != null && cleanPhone.isNotEmpty) 'phone': cleanPhone,
+          if (cleanGender != null && cleanGender.isNotEmpty)
+            'gender': cleanGender,
+          'terms_accepted_at': termsAcceptedAt,
+          'terms_version': kTermsVersion,
+          'location_tracking_consent': true,
+        }, timeout: const Duration(seconds: 60));
+
+        final token = data['token'] ?? data['access_token'];
+        if (token == null) {
+          _error = data['message'] ?? 'Could not complete Google registration.';
+          notifyListeners();
+          return false;
+        }
+        await PartnerApiService.clearLocalPartnerState();
+        await StorageService.saveToken(token);
+        final userJson = Map<String, dynamic>.from(data['user'] ?? data);
+        if (cleanGender != null && cleanGender.isNotEmpty) {
+          userJson['gender'] ??= cleanGender;
+          await StorageService.saveGender(cleanGender);
+        }
+        await _syncPartnerFields(userJson);
+        _user = User.fromJson(userJson);
+        await StorageService.saveUserId(_user!.id);
+        await StorageService.saveUserJson(_user!.toJson());
+        await StorageService.touchSessionActivity();
+        await StorageService.setBool('poster_profile_gate_pending', false);
+        _applyMultiPartnerAccounts(data);
+        _status = AuthStatus.authenticated;
+        _pendingGoogleCredential = null;
+        _pendingGoogleEmail = null;
+        _pendingGoogleName = null;
+        _pendingGoogleAvatar = null;
+        _googleAgeConsentRequired = false;
+        _pendingSuccessScreen = false;
+        notifyListeners();
+        _registerFcmToken();
+        return true;
+      }
+
       final body = <String, dynamic>{
         if (cleanName != null && cleanName.isNotEmpty) 'name': cleanName,
         if (cleanPhone != null && cleanPhone.isNotEmpty) 'phone': cleanPhone,
         if (cleanGender != null && cleanGender.isNotEmpty)
           'gender': cleanGender,
-        'dob':
-            '${dob.year}-${dob.month.toString().padLeft(2, '0')}-${dob.day.toString().padLeft(2, '0')}',
+        'dob': dobStr,
         'terms_accepted_at': termsAcceptedAt,
         'terms_version': kTermsVersion,
         'location_tracking_consent': true,

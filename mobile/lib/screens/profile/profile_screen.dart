@@ -923,12 +923,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     title: 'Security',
                     onTap: () => _launch('https://workmate4u.com/safety'),
                   ),
-                  const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
-                  _MenuItem(
-                    icon: Icons.sync_lock_rounded,
-                    title: 'Change Password',
-                    onTap: () => _showChangePasswordDialog(context, auth),
-                  ),
+                  if (auth.user?.isGoogleUser != true) ...[
+                    const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+                    _MenuItem(
+                      icon: Icons.sync_lock_rounded,
+                      title: 'Change Password',
+                      onTap: () => _showChangePasswordDialog(context, auth),
+                    ),
+                  ],
                   const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
                   _MenuItem(
                     icon: Icons.help_outline_rounded,
@@ -1691,12 +1693,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     setState(() => _showAccountSettings = !_showAccountSettings),
               ),
               if (_showAccountSettings) ...[
-                const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
-                _MenuItem(
-                  icon: Icons.sync_lock_rounded,
-                  title: 'Change Password',
-                  onTap: () => _showChangePasswordDialog(context, auth),
-                ),
+                if (auth.user?.isGoogleUser != true) ...[
+                  const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+                  _MenuItem(
+                    icon: Icons.sync_lock_rounded,
+                    title: 'Change Password',
+                    onTap: () => _showChangePasswordDialog(context, auth),
+                  ),
+                ],
                 const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
                 _MenuItem(
                   icon: Icons.help_outline_rounded,
@@ -1928,8 +1932,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   // â”€â”€ Delete Account dialog â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   void _showDeleteAccountDialog(BuildContext context, AuthProvider auth) {
-    final isGoogleUser =
-        (auth.user?.authProvider ?? '').trim().toLowerCase() == 'google';
+    final isGoogleUser = auth.user?.isGoogleUser == true;
     final passwordCtrl = TextEditingController();
     final confirmCtrl = TextEditingController();
     bool obscure = true;

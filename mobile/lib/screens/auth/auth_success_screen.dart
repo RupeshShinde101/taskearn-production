@@ -53,7 +53,8 @@ class _AuthSuccessScreenState extends State<AuthSuccessScreen>
     if (!mounted) return;
 
     // Auth failed — redirect guard navigates to /login; show error and bail.
-    if (auth.status != AuthStatus.authenticated) {
+    if (auth.status != AuthStatus.authenticated &&
+        !auth.requiresGoogleAgeConsent) {
       if (auth.error != null) {
         // ignore: use_build_context_synchronously
         ScaffoldMessenger.of(context).showSnackBar(

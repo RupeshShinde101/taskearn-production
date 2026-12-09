@@ -1290,6 +1290,7 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> cancelPendingGoogleAuth() async {
+    final wasAuthenticated = _status == AuthStatus.authenticated;
     _pendingGoogleCredential = null;
     _pendingGoogleEmail = null;
     _pendingGoogleName = null;
@@ -1298,14 +1299,19 @@ class AuthProvider extends ChangeNotifier {
     _pendingSuccessScreen = false;
     _googleAuthPending = false;
     _error = null;
-    try {
-      await _googleSignIn.signOut();
-    } catch (_) {}
-    if (_status == AuthStatus.authenticated) {
+    if (wasAuthenticated) {
       await logout();
       return;
     }
     notifyListeners();
+    unawaited(() async {
+      try {
+        await StorageService.setBool('poster_profile_gate_pending', false);
+      } catch (_) {}
+      try {
+        await _googleSignIn.signOut();
+      } catch (_) {}
+    }());
   }
 
   /// Saves mandatory profile fields (Name, Mobile, Gender on Poster) + 18+ DOB

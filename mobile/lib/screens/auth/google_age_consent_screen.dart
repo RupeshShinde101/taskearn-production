@@ -61,10 +61,9 @@ class _GoogleAgeConsentScreenState extends State<GoogleAgeConsentScreen> {
     });
   }
 
-  Future<void> _handleBackToLogin() async {
+  void _handleBackToLogin() {
     if (_submitting) return;
-    await context.read<AuthProvider>().cancelPendingGoogleAuth();
-    if (!mounted) return;
+    context.read<AuthProvider>().cancelPendingGoogleAuth();
     final router = GoRouter.maybeOf(context);
     if (router != null) {
       context.go('/login');

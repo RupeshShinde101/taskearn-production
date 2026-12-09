@@ -87,6 +87,7 @@ class _Workmate4uAppState extends State<Workmate4uApp>
     WidgetsBinding.instance.addObserver(this);
     _router = GoRouter(
       initialLocation: '/splash',
+      refreshListenable: context.read<AuthProvider>(),
       redirect: (context, state) {
         final auth = context.read<AuthProvider>();
         final status = auth.status;

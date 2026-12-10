@@ -1209,7 +1209,7 @@ class _PartnerVehicleDocsScreenState extends State<PartnerVehicleDocsScreen> {
                           )
                         : Text(
                             needsKyc
-                                ? 'Continue to KYC Verification'
+                                ? 'Continue'
                                 : 'Submit for Verification (24 Hours)',
                           ),
                   ),

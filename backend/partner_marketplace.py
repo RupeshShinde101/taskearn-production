@@ -966,13 +966,8 @@ def _submit_partner_vehicle_verification():
             (uid,),
         )
         urow = s.dict_from_row(cursor.fetchone()) or {}
-        has_both_on_file = bool(urow.get('aadhaar_number') and urow.get('pan_number'))
-        if not has_both_on_file:
-            if not aadhaar_num or not aadhaar_front or not aadhaar_back or not pan_num or not pan_front:
-                return jsonify({
-                    'success': False,
-                    'message': 'Both Aadhaar Card (number, front & back) and PAN Card (number & front) are mandatory for Partner onboarding.',
-                }), 400
+        has_kyc_already = (urow.get('kyc_status') or '').lower() in ('verified', 'approved', 'pending')
+        next_onb_status = 'pending' if (has_kyc_already or (aadhaar_num and pan_num)) else 'none'
         ok_dup, dup_msg = s._check_identity_duplicates(
             cursor, uid, phone=phone, aadhaar_number=aadhaar_num, pan_number=pan_num,
             app_type='partner', target_category='delivery',
@@ -1020,12 +1015,13 @@ def _submit_partner_vehicle_verification():
         except Exception:
             pass
 
+        next_kyc_status = 'pending' if (has_kyc_already or (aadhaar_num and pan_num)) else (urow.get('kyc_status') or 'none')
         cursor.execute(
             f'''UPDATE users
                 SET vehicle_verification_status = 'pending',
                     partner_category = 'delivery',
                     partner_subcategory = {PH},
-                    partner_onboarding_status = 'pending',
+                    partner_onboarding_status = CASE WHEN COALESCE(partner_onboarding_status, 'none') = 'verified' THEN 'verified' ELSE {PH} END,
                     partner_onboarding_submitted_at = {PH},
                     partner_onboarding_notes = NULL,
                     location_tracking_consent = CASE WHEN {PH} THEN TRUE ELSE COALESCE(location_tracking_consent, FALSE) END,
@@ -1037,10 +1033,10 @@ def _submit_partner_vehicle_verification():
                     pan_number = COALESCE(NULLIF({PH}, ''), pan_number),
                     pan_front_image = COALESCE({PH}, pan_front_image),
                     kyc_live_selfie = COALESCE({PH}, kyc_live_selfie),
-                    kyc_status = CASE WHEN kyc_status IN ('approved', 'verified') THEN kyc_status ELSE 'pending' END
+                    kyc_status = CASE WHEN kyc_status IN ('approved', 'verified') THEN kyc_status ELSE {PH} END
                 WHERE id = {PH}''',
-            (v_cat, now, loc_consent, address, live_photo,
-             aadhaar_num, aadhaar_front, aadhaar_back, pan_num, pan_front, live_photo, uid),
+            (v_cat, next_onb_status, now, loc_consent, address, live_photo,
+             aadhaar_num, aadhaar_front, aadhaar_back, pan_num, pan_front, live_photo, next_kyc_status, uid),
         )
         conn.commit()
 

@@ -3150,9 +3150,12 @@ def _mark_delivery_reached_store(order_id):
             if order['status'] in ('picked_up', 'delivered', 'cancelled'):
                 return jsonify({'success': False, 'message': f'Order is already {order["status"]}'}), 409
 
+            pickup_otp = str(order.get('pickup_otp') or '').strip()
+            if not pickup_otp:
+                pickup_otp = ''.join(str(secrets.randbelow(10)) for _ in range(4))
             cursor.execute(
-                f"UPDATE store_orders SET reached_store_at = COALESCE(reached_store_at, {PH}), updated_at = {PH} WHERE id = {PH}",
-                (now, now, order_id),
+                f"UPDATE store_orders SET reached_store_at = COALESCE(reached_store_at, {PH}), pickup_otp = COALESCE(NULLIF(pickup_otp, ''), {PH}), updated_at = {PH} WHERE id = {PH}",
+                (now, pickup_otp, now, order_id),
             )
             conn.commit()
     except Exception as exc:
@@ -3182,7 +3185,7 @@ def _mark_delivery_reached_store(order_id):
         channel='workmate4u_main',
         app_type='partner',
     )
-    return jsonify({'success': True, 'reachedStoreAt': now})
+    return jsonify({'success': True, 'reachedStoreAt': now, 'pickupOtp': pickup_otp})
 
 
 @partner_bp.route('/api/partner/store-orders/<int:order_id>/verify-otp', methods=['POST'])

@@ -1852,29 +1852,12 @@ def _normalize_partner_onboarding_status(user, app_type='poster'):
 
 
 def _find_partner_accounts_for_user(user_row):
-    """Return all active/onboarded Partner category accounts belonging to this user's Aadhaar/PAN/phone."""
+    """Return all active/onboarded Partner category accounts belonging to this user's email."""
     if not user_row:
         return []
-    uid = str(user_row.get('id') or '')
-    aadhaar = re.sub(r'[\s\-]+', '', str(user_row.get('aadhaar_number') or '').upper())
-    if not aadhaar and str(user_row.get('kyc_document_type') or '').lower() == 'aadhaar':
-        aadhaar = re.sub(r'[\s\-]+', '', str(user_row.get('kyc_document_number') or '').upper())
-    pan = re.sub(r'[\s\-]+', '', str(user_row.get('pan_number') or '').upper())
-    if not pan and str(user_row.get('kyc_document_type') or '').lower() == 'pan':
-        pan = re.sub(r'[\s\-]+', '', str(user_row.get('kyc_document_number') or '').upper())
-    p10 = _normalize_phone_10(user_row.get('phone'))
-
-    conds = [f"CAST(u.id AS VARCHAR) = {PH}"]
-    params = [uid]
-    if len(aadhaar) == 12:
-        conds.append(f"UPPER(REPLACE(COALESCE(u.aadhaar_number, ''), ' ', '')) = {PH}")
-        params.append(aadhaar)
-    if len(pan) == 10:
-        conds.append(f"UPPER(REPLACE(COALESCE(u.pan_number, ''), ' ', '')) = {PH}")
-        params.append(pan)
-    if p10:
-        conds.append(f"RIGHT(REGEXP_REPLACE(COALESCE(u.phone, ''), '[^0-9]', '', 'g'), 10) = {PH}")
-        params.append(p10)
+    email = str(user_row.get('email') or '').strip().lower()
+    if not email or '@' not in email:
+        return []
 
     accounts = []
     try:
@@ -1888,8 +1871,8 @@ def _find_partner_accounts_for_user(user_row):
                     LEFT JOIN partner_stores ps ON CAST(ps.owner_partner_id AS VARCHAR) = CAST(u.id AS VARCHAR)
                     WHERE COALESCE(u.is_banned, FALSE) = FALSE
                       AND LOWER(COALESCE(u.partner_category, '')) IN ('delivery', 'home', 'repair', 'store')
-                      AND ({' OR '.join(conds)})""",
-                tuple(params),
+                      AND LOWER(TRIM(COALESCE(u.email, ''))) = {PH}""",
+                (email,),
             )
             seen = set()
             cat_order = {'delivery': 0, 'home': 1, 'repair': 2, 'store': 3}

@@ -2165,7 +2165,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
               ),
             ],
           ),
-          if (!isPickedUp && isReachedStore && otp.isNotEmpty) ...[
+          if (!isPickedUp && otp.isNotEmpty) ...[
             const SizedBox(height: 12),
             Container(
               width: double.infinity,
@@ -2212,26 +2212,6 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                 ],
               ),
             ),
-          ] else if (!isPickedUp && !isReachedStore) ...[
-            const SizedBox(height: 10),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF8FAFC),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-              ),
-              child: const Text(
-                'Head to store & tap "Reached to Store" below to get Pickup OTP',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFF475569),
-                ),
-              ),
-            ),
           ],
           const SizedBox(height: 14),
           stepRow(
@@ -2246,9 +2226,9 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
             '2. Share Pickup OTP',
             isOtpVerified
                 ? 'OTP verified by Store Partner ✓'
-                : isReachedStore
-                    ? 'Show Pickup OTP to Store Partner'
-                    : 'Unlocks when you reach store',
+                : otp.isNotEmpty
+                    ? 'Show Pickup OTP $otp to Store Partner'
+                    : 'Show Pickup OTP to Store Partner',
             done: isOtpVerified || isPickedUp || isDone,
             active: isReachedStore && !isOtpVerified,
           ),

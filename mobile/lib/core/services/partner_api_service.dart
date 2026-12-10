@@ -750,6 +750,25 @@ class PartnerApiService {
     return Map<String, dynamic>.from(res as Map);
   }
 
+  static Future<Map<String, dynamic>> markReachedDeliveryLocation(int taskId) async {
+    final res = await ApiService.post('/partner/delivery/$taskId/reached-delivery');
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  static Future<Map<String, dynamic>> posterVerifyProofGenerateOtp(int taskId) async {
+    final res = await ApiService.post('/poster/tasks/$taskId/verify-proof-otp');
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  static Future<Map<String, dynamic>> verifyDeliveryCompletionOtp(
+      int taskId, String deliveryOtp) async {
+    final res = await ApiService.post(
+      '/partner/delivery/$taskId/verify-delivery-otp',
+      body: {'deliveryOtp': deliveryOtp},
+    );
+    return Map<String, dynamic>.from(res as Map);
+  }
+
   // ── Poster: Strict <= 5 km Partner Store Discovery & Prepaid Checkout ───
 
   static Future<List<Map<String, dynamic>>> getNearbyPartnerStores({

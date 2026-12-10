@@ -1091,6 +1091,100 @@ class _PosterTaskInProgressScreenState
                 ),
               ),
             const SizedBox(height: 14),
+            if ((task.isDeliveryCategory || task.isStoreDeliveryOrder) &&
+                (task.deliveryOtp ?? '').isNotEmpty) ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFDCFCE7),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFF16A34A), width: 1.4),
+                ),
+                child: Column(
+                  children: [
+                    const Text(
+                      'Delivery Verification OTP',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF166534),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      task.deliveryOtp!.split('').join(' '),
+                      style: const TextStyle(
+                        fontSize: 28,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 3,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Share this 4-digit OTP with your Delivery Partner to complete the delivery & release payout.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF15803D),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ] else if (task.isDeliveryCategory || task.isStoreDeliveryOrder) ...[
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton.icon(
+                  onPressed: _paying
+                      ? null
+                      : () async {
+                          setState(() => _paying = true);
+                          try {
+                            await PartnerApiService.posterVerifyProofGenerateOtp(
+                                int.parse(task.id));
+                            await _loadAll();
+                          } catch (e) {
+                            if (!mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                    e.toString().replaceFirst('Exception: ', '')),
+                                backgroundColor: AppColors.danger,
+                              ),
+                            );
+                          } finally {
+                            if (mounted) setState(() => _paying = false);
+                          }
+                        },
+                  icon: _paying
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.verified_user_rounded, size: 19),
+                  label: const Text(
+                    'Verify Proof & Generate Delivery OTP',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF3B43E6),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
             SizedBox(
               width: double.infinity,
               height: 48,

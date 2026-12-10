@@ -152,6 +152,41 @@ def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     return 2 * r * math.asin(min(1.0, math.sqrt(a)))
 
 
+_ROAD_DIST_CACHE = {}
+
+
+def road_distance_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    """Actual road driving distance in km via OSRM, with cached 1.35x Haversine fallback."""
+    straight = haversine_km(lat1, lng1, lat2, lng2)
+    if straight <= 0.02:
+        return round(straight, 2)
+    key = (round(lat1, 4), round(lng1, 4), round(lat2, 4), round(lng2, 4))
+    cached = _ROAD_DIST_CACHE.get(key)
+    if cached is not None:
+        return cached
+    road_km = None
+    try:
+        import urllib.request
+        url = (
+            f'https://router.project-osrm.org/route/v1/driving/'
+            f'{lng1:.6f},{lat1:.6f};{lng2:.6f},{lat2:.6f}?overview=false'
+        )
+        req = urllib.request.Request(url, headers={'User-Agent': 'Workmate4u/1.0'})
+        with urllib.request.urlopen(req, timeout=2.5) as resp:
+            payload = json.loads(resp.read().decode('utf-8'))
+            routes = payload.get('routes') or []
+            if routes and routes[0].get('distance') is not None:
+                road_km = round(float(routes[0]['distance']) / 1000.0, 2)
+    except Exception:
+        road_km = None
+    if road_km is None or road_km < straight:
+        road_km = round(straight * 1.35, 2)
+    if len(_ROAD_DIST_CACHE) > 2000:
+        _ROAD_DIST_CACHE.clear()
+    _ROAD_DIST_CACHE[key] = road_km
+    return road_km
+
+
 def _srv():
     """Late import to avoid circular import with server.py."""
     import server
@@ -1867,8 +1902,9 @@ def _get_nearby_partner_stores():
 
         results = []
         for st in rows:
-            dist = haversine_km(lat, lng, float(st['lat']), float(st['lng']))
-            if dist <= radius_km:
+            straight_dist = haversine_km(lat, lng, float(st['lat']), float(st['lng']))
+            if straight_dist <= radius_km:
+                dist = road_distance_km(lat, lng, float(st['lat']), float(st['lng']))
                 rel = float(st.get('reliability_score') or 80.0)
                 rat = float(st.get('rating') or 4.8)
                 rank_score = (rel * 0.65) + (rat * 7.0) - (dist * 3.0)
@@ -1953,9 +1989,10 @@ def _compute_quote(cursor, store_id: int, items_req: list, drop_lat: float, drop
         float_keys=('lat', 'lng', 'reliability_score', 'rating', 'gst_rate'),
         int_keys=('id', 'consecutive_accepts', 'accepted_count', 'rejected_count', 'timeout_count'),
     )
-    dist_km = haversine_km(float(store['lat']), float(store['lng']), float(drop_lat), float(drop_lng))
-    if dist_km > MAX_STORE_RADIUS_KM:
-        return None, f'Store is {dist_km:.1f} km away, outside the strict {MAX_STORE_RADIUS_KM:.0f} km radius.'
+    straight_km = haversine_km(float(store['lat']), float(store['lng']), float(drop_lat), float(drop_lng))
+    if straight_km > MAX_STORE_RADIUS_KM:
+        return None, f'Store is {straight_km:.1f} km away, outside the strict {MAX_STORE_RADIUS_KM:.0f} km radius.'
+    dist_km = road_distance_km(float(store['lat']), float(store['lng']), float(drop_lat), float(drop_lng))
 
     locked_items = []
     items_amount = 0.0

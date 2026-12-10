@@ -1331,6 +1331,12 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
 
               const SizedBox(height: 12),
 
+              // ── Partner Order Type & Payout Strip (Store / Grocery / Shopping / Delivery)
+              if (task.isDeliveryCategory || task.isStoreDeliveryOrder) ...[
+                _buildDeliveryOrderSummaryStrip(task),
+                const SizedBox(height: 10),
+              ],
+
               // ── Concept A Connected Route Timeline Card ──────────────
               if (!_isVerifyPending && !_isDone)
                 Builder(builder: (context) {
@@ -1621,7 +1627,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                 ],
 
               // ── Concept A Interactive Grocery / Shopping Items Card ─────────
-              if (Task.isGroceryOrShoppingCategory(task.category))
+              if (Task.isGroceryOrShoppingCategory(task.category) &&
+                  !(task.isStoreDeliveryOrder && task.storeOrderId != null))
                 Builder(builder: (context) {
                   final groceryItems = (task.groceryItems != null &&
                           task.groceryItems!.isNotEmpty)
@@ -1882,6 +1889,109 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     return [];
   }
 
+  Widget _buildDeliveryOrderSummaryStrip(Task task) {
+    final bool isStore = task.isStoreDeliveryOrder && task.storeOrderId != null;
+    final String catKey = Task.normalizeCategoryKey(task.category);
+    final String badgeLabel = isStore
+        ? 'Store Partner Order'
+        : catKey == 'grocery'
+            ? 'Grocery Delivery'
+            : catKey == 'shopping'
+                ? 'Shopping Delivery'
+                : 'Express Delivery';
+    final IconData badgeIcon = isStore
+        ? Icons.storefront_rounded
+        : catKey == 'grocery'
+            ? Icons.local_grocery_store_rounded
+            : catKey == 'shopping'
+                ? Icons.shopping_bag_rounded
+                : Icons.local_shipping_rounded;
+    final Color accent = isStore
+        ? const Color(0xFF15803D)
+        : catKey == 'grocery' || catKey == 'shopping'
+            ? const Color(0xFF0F766E)
+            : const Color(0xFF2563EB);
+    final Color bgTint = isStore
+        ? const Color(0xFFDCFCE7)
+        : catKey == 'grocery' || catKey == 'shopping'
+            ? const Color(0xFFCCFBF1)
+            : const Color(0xFFDBEAFE);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: bgTint,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(badgeIcon, size: 14, color: accent),
+                const SizedBox(width: 5),
+                Text(
+                  badgeLabel,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: accent,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF1F5F9),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(
+              isStore ? 'Order #${task.storeOrderId}' : 'Task #${task.id}',
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF475569),
+              ),
+            ),
+          ),
+          const Spacer(),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                '₹${task.partnerNetPayout.toStringAsFixed(0)}',
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w900,
+                  color: Color(0xFF15803D),
+                ),
+              ),
+              const Text(
+                'Your Payout',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF64748B),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildStoreOrderDeliveryCard(Task task) {
     final storeName = task.storeOrderName ?? 'Partner Store';
     final storeAddr = (task.storeOrderAddress ?? '').trim().isNotEmpty
@@ -1890,6 +2000,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     final storePhone = (task.storeOrderPhone ?? '').trim();
     final otp = (task.storePickupOtp ?? '').trim();
     final isPacked = task.isStoreOrderPacked;
+    final isReachedStore = task.isDeliveryReachedStore;
     final isOtpVerified = task.isStoreOtpVerified;
     final isPickedUp = task.isStoreOrderPickedUp;
     final isDone = _isDone;
@@ -1899,12 +2010,14 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     final statusLabel = isDone
         ? 'Delivered'
         : isPickedUp
-            ? 'Handed Over • Out for Delivery'
+            ? 'Order Picked Up • Out for Delivery'
             : isOtpVerified
-                ? 'OTP Verified • Ready for Handover'
-                : isPacked
-                    ? 'Packed • Ready for Pickup'
-                    : 'Accepted • Packing';
+                ? 'OTP Verified • Tap Order Picked Up'
+                : isReachedStore
+                    ? 'At Store • Share Pickup OTP'
+                    : isPacked
+                        ? 'Packed • Head to Store'
+                        : 'Accepted • Packing';
 
     final statusColor = (isPickedUp || isOtpVerified || isDone)
         ? const Color(0xFF15803D)
@@ -2052,32 +2165,41 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
               ),
             ],
           ),
-          if (!isPickedUp && otp.isNotEmpty) ...[
+          if (!isPickedUp && isReachedStore && otp.isNotEmpty) ...[
             const SizedBox(height: 12),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
               decoration: BoxDecoration(
-                color: const Color(0xFFEFF6FF),
+                color: isOtpVerified
+                    ? const Color(0xFFDCFCE7)
+                    : const Color(0xFFEFF6FF),
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: const Color(0xFF3B82F6), width: 1.4),
+                border: Border.all(
+                  color: isOtpVerified
+                      ? const Color(0xFF16A34A)
+                      : const Color(0xFF3B82F6),
+                  width: 1.4,
+                ),
               ),
               child: Column(
                 children: [
                   Text(
-                    'Pickup OTP: $otp',
-                    style: const TextStyle(
+                    isOtpVerified ? 'OTP Verified ✓' : 'Pickup OTP: $otp',
+                    style: TextStyle(
                       fontWeight: FontWeight.w900,
-                      fontSize: 24,
-                      color: Color(0xFF0F172A),
+                      fontSize: 22,
+                      color: isOtpVerified
+                          ? const Color(0xFF15803D)
+                          : const Color(0xFF0F172A),
                       letterSpacing: 1.2,
                     ),
                   ),
                   const SizedBox(height: 3),
                   Text(
                     isOtpVerified
-                        ? 'OTP verified by Store Partner ✓ • Wait for Handover'
-                        : 'Share this 4-digit OTP with Store Partner to verify & collect order',
+                        ? 'Store Partner verified OTP • Tap "Order Picked Up" below'
+                        : 'Share this 4-digit OTP with Store Partner to verify order',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 12,
@@ -2090,32 +2212,59 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                 ],
               ),
             ),
+          ] else if (!isPickedUp && !isReachedStore) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: const Text(
+                'Head to store & tap "Reached to Store" below to get Pickup OTP',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF475569),
+                ),
+              ),
+            ),
           ],
           const SizedBox(height: 14),
           stepRow(
-            'Order Accepted & Packing',
-            '$storeName is preparing the order',
-            done: isPacked || isPickedUp || isDone,
-            active: !isPacked && !isPickedUp && !isDone,
+            '1. Reached to Store',
+            isReachedStore
+                ? 'Arrived at $storeName'
+                : 'Navigate to $storeName & tap Reached to Store',
+            done: isReachedStore || isPickedUp || isDone,
+            active: !isReachedStore && !isPickedUp && !isDone,
           ),
           stepRow(
-            'Order Packed',
-            'Ready at store for pickup',
-            done: isPacked || isPickedUp || isDone,
+            '2. Share Pickup OTP',
+            isOtpVerified
+                ? 'OTP verified by Store Partner ✓'
+                : isReachedStore
+                    ? 'Show Pickup OTP to Store Partner'
+                    : 'Unlocks when you reach store',
+            done: isOtpVerified || isPickedUp || isDone,
+            active: isReachedStore && !isOtpVerified,
           ),
           stepRow(
-            'OTP Verified & Handed Over',
+            '3. Order Picked Up',
             isPickedUp
-                ? 'Handed over by store — head to drop location'
+                ? 'Collected from store — head to delivery address'
                 : isOtpVerified
-                    ? 'OTP verified — store tapping Handover'
-                    : 'Show Pickup OTP to Store Partner',
+                    ? 'Tap "Order Picked Up" below'
+                    : 'Waiting for OTP verification',
             done: isPickedUp || isDone,
-            active: isPacked && !isPickedUp,
+            active: isOtpVerified && !isPickedUp,
           ),
           stepRow(
-            'Delivered to Customer',
-            'Deliver & upload proof photo',
+            '4. Delivered to Customer',
+            'Upload delivery proof photo & tap Delivered',
             done: isDone,
             active: isPickedUp && !isDone,
           ),

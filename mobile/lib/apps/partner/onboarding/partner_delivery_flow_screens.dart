@@ -698,12 +698,6 @@ class _PartnerVehicleDocsScreenState extends State<PartnerVehicleDocsScreen> {
   final _permitCtrl = TextEditingController();
   final _fitnessCtrl = TextEditingController();
 
-  final _aadhaarCtrl = TextEditingController();
-  final _panCtrl = TextEditingController();
-  CapturedImageResult? _aadhaarFront;
-  CapturedImageResult? _aadhaarBack;
-  CapturedImageResult? _panFront;
-
   CapturedImageResult? _dlPhoto;
   CapturedImageResult? _rcPhoto;
   CapturedImageResult? _insurancePhoto;
@@ -731,8 +725,6 @@ class _PartnerVehicleDocsScreenState extends State<PartnerVehicleDocsScreen> {
     _pucExpiryCtrl.dispose();
     _permitCtrl.dispose();
     _fitnessCtrl.dispose();
-    _aadhaarCtrl.dispose();
-    _panCtrl.dispose();
     super.dispose();
   }
 
@@ -768,39 +760,6 @@ class _PartnerVehicleDocsScreenState extends State<PartnerVehicleDocsScreen> {
       return;
     }
 
-    if (needsKyc &&
-        (_aadhaarCtrl.text.trim().isEmpty ||
-            _aadhaarFront == null ||
-            _aadhaarBack == null ||
-            _panCtrl.text.trim().isEmpty ||
-            _panFront == null)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-              'Both Aadhaar Card (number, front & back) and PAN Card (number & front) are mandatory.'),
-          backgroundColor: OnboardingPalette.danger,
-        ),
-      );
-      return;
-    }
-
-    if (needsKyc) {
-      final aErr = validateGovernmentIdNumber('aadhaar', _aadhaarCtrl.text);
-      if (aErr != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(aErr), backgroundColor: OnboardingPalette.danger),
-        );
-        return;
-      }
-      final pErr = validateGovernmentIdNumber('pan', _panCtrl.text);
-      if (pErr != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(pErr), backgroundColor: OnboardingPalette.danger),
-        );
-        return;
-      }
-    }
-
     if (!_locationConsent) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -824,79 +783,12 @@ class _PartnerVehicleDocsScreenState extends State<PartnerVehicleDocsScreen> {
     }
 
     setState(() => _submitting = true);
-    showPartnerAnimatedLoading(
-      context,
-      title: 'Submitting Vehicle Registration…',
-      subtitle: 'Uploading MV Act 1988 documents, Aadhaar & PAN for review',
-    );
 
     try {
       await StorageService.setBool('location_tracking_consent', true);
       if (!mounted) return;
 
       final auth = context.read<AuthProvider>();
-      final aadhaarNumClean =
-          _aadhaarCtrl.text.trim().replaceAll(RegExp(r'\s+'), '');
-      final panNumClean =
-          _panCtrl.text.trim().toUpperCase().replaceAll(RegExp(r'\s+'), '');
-
-      if (needsKyc && _aadhaarFront != null && _panFront != null) {
-        final scanA = await PartnerApiService.scanVerifyDocument(
-          docType: 'aadhaar',
-          docNumber: aadhaarNumClean,
-          docImage: _aadhaarFront!.dataUri,
-        );
-        if (!mounted) return;
-        if (scanA['ok'] == false) {
-          Navigator.of(context, rootNavigator: true).pop();
-          setState(() => _submitting = false);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text((scanA['message'] ?? 'Aadhaar document mismatch').toString()),
-              backgroundColor: OnboardingPalette.danger,
-            ),
-          );
-          return;
-        }
-        final scanP = await PartnerApiService.scanVerifyDocument(
-          docType: 'pan',
-          docNumber: panNumClean,
-          docImage: _panFront!.dataUri,
-        );
-        if (!mounted) return;
-        if (scanP['ok'] == false) {
-          Navigator.of(context, rootNavigator: true).pop();
-          setState(() => _submitting = false);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text((scanP['message'] ?? 'PAN document mismatch').toString()),
-              backgroundColor: OnboardingPalette.danger,
-            ),
-          );
-          return;
-        }
-
-        final kycOk = await auth.submitKyc(
-          docType: 'aadhaar',
-          docNumber: aadhaarNumClean,
-          frontImagePath: _aadhaarFront!.path,
-          backImagePath: _aadhaarBack?.path,
-          panNumber: panNumClean,
-          panFrontImagePath: _panFront!.path,
-        );
-        if (!mounted) return;
-        if (!kycOk) {
-          Navigator.of(context, rootNavigator: true).pop();
-          setState(() => _submitting = false);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(auth.error ?? 'KYC upload failed'),
-              backgroundColor: OnboardingPalette.danger,
-            ),
-          );
-          return;
-        }
-      }
 
       await PartnerApiService.submitVehicleVerification(
         vehicleType: widget.selectedVehicle.serverLabel,
@@ -922,11 +814,6 @@ class _PartnerVehicleDocsScreenState extends State<PartnerVehicleDocsScreen> {
         email: widget.email,
         address: widget.address,
         livePhoto: widget.livePhotoDataUri,
-        aadhaarNumber: aadhaarNumClean.isNotEmpty ? aadhaarNumClean : null,
-        aadhaarFrontImage: _aadhaarFront?.dataUri,
-        aadhaarBackImage: _aadhaarBack?.dataUri,
-        panNumber: panNumClean.isNotEmpty ? panNumClean : null,
-        panFrontImage: _panFront?.dataUri,
         locationConsent: _locationConsent,
       );
 
@@ -934,20 +821,34 @@ class _PartnerVehicleDocsScreenState extends State<PartnerVehicleDocsScreen> {
         category: 'delivery',
         subcategory: widget.selectedVehicle.id,
         status: 'pending',
-        step: 'pending',
+        step: needsKyc ? 'kyc' : 'pending',
         address: widget.address,
       );
-      await auth.refreshUser();
       if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
       setState(() => _submitting = false);
 
+      if (needsKyc) {
+        await context.push('/kyc');
+        if (!mounted) return;
+        await auth.refreshUser();
+        final updatedKyc = (auth.user?.kycStatus ?? 'none').toLowerCase();
+        if (updatedKyc == 'pending' ||
+            updatedKyc == 'verified' ||
+            updatedKyc == 'approved') {
+          if (mounted) {
+            context.go('/partner-verification-pending',
+                extra: 'Delivery Partner');
+          }
+        }
+        return;
+      }
+
+      await auth.refreshUser();
       if (mounted) {
         context.go('/partner-verification-pending', extra: 'Delivery Partner');
       }
     } catch (e) {
       if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
       setState(() => _submitting = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -1225,73 +1126,6 @@ class _PartnerVehicleDocsScreenState extends State<PartnerVehicleDocsScreen> {
                         ),
                       ],
 
-                      if (needsKyc) ...[
-                        const SizedBox(height: 18),
-                        const _SectionHeading(
-                            'Mandatory Identity KYC (Aadhaar + PAN)'),
-                        TextFormField(
-                          controller: _aadhaarCtrl,
-                          keyboardType: TextInputType.number,
-                          maxLength: 12,
-                          decoration: const InputDecoration(
-                            labelText: 'Aadhaar Card Number (12 digits) *',
-                            counterText: '',
-                          ),
-                          validator: (v) => needsKyc
-                              ? validateGovernmentIdNumber('aadhaar', v)
-                              : null,
-                        ),
-                        const SizedBox(height: 10),
-                        _DocUploadTile(
-                          label: 'Upload Aadhaar Front Photo *',
-                          captured: _aadhaarFront,
-                          onTap: () async {
-                            final res = await captureDocumentPhoto(context,
-                                title: 'Aadhaar Front');
-                            if (res != null && mounted) {
-                              setState(() => _aadhaarFront = res);
-                            }
-                          },
-                        ),
-                        const SizedBox(height: 10),
-                        _DocUploadTile(
-                          label: 'Upload Aadhaar Back Photo *',
-                          captured: _aadhaarBack,
-                          onTap: () async {
-                            final res = await captureDocumentPhoto(context,
-                                title: 'Aadhaar Back');
-                            if (res != null && mounted) {
-                              setState(() => _aadhaarBack = res);
-                            }
-                          },
-                        ),
-                        const SizedBox(height: 14),
-                        TextFormField(
-                          controller: _panCtrl,
-                          textCapitalization: TextCapitalization.characters,
-                          maxLength: 10,
-                          decoration: const InputDecoration(
-                            labelText: 'PAN Card Number (10 chars) *',
-                            counterText: '',
-                          ),
-                          validator: (v) => needsKyc
-                              ? validateGovernmentIdNumber('pan', v)
-                              : null,
-                        ),
-                        const SizedBox(height: 10),
-                        _DocUploadTile(
-                          label: 'Upload PAN Card Front Photo *',
-                          captured: _panFront,
-                          onTap: () async {
-                            final res = await captureDocumentPhoto(context,
-                                title: 'PAN Card Front');
-                            if (res != null && mounted) {
-                              setState(() => _panFront = res);
-                            }
-                          },
-                        ),
-                      ],
-
                       const SizedBox(height: 18),
                       Material(
                         color: OnboardingPalette.card,
@@ -1364,7 +1198,20 @@ class _PartnerVehicleDocsScreenState extends State<PartnerVehicleDocsScreen> {
                   height: 54,
                   child: ElevatedButton(
                     onPressed: _submitting ? null : _submit,
-                    child: const Text('Submit for Verification (24 Hours)'),
+                    child: _submitting
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.5,
+                              color: Colors.white,
+                            ),
+                          )
+                        : Text(
+                            needsKyc
+                                ? 'Continue to KYC Verification'
+                                : 'Submit for Verification (24 Hours)',
+                          ),
                   ),
                 ),
               ),

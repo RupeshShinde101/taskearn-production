@@ -742,9 +742,11 @@ class PartnerApiService {
   }
 
   static Future<Map<String, dynamic>> markOrderPickedUp(
-      int orderId, String pickupOtp) async {
+      int orderId, {String? pickupOtp}) async {
     final res = await ApiService.post('/partner/store-orders/$orderId/pickup',
-        body: {'pickupOtp': pickupOtp});
+        body: {
+          if (pickupOtp != null && pickupOtp.isNotEmpty) 'pickupOtp': pickupOtp,
+        });
     return Map<String, dynamic>.from(res as Map);
   }
 

@@ -3318,10 +3318,11 @@ def _mark_store_order_picked_up(order_id):
 
             if str(order.get('accepted_by')) != str(request.user_id):
                 return jsonify({'success': False, 'message': 'Only the assigned Delivery Partner can mark pickup.'}), 403
-            if order['status'] not in ('accepted_packing', 'packed'):
+            if order['status'] not in ('accepted_packing', 'packed', 'handed_over'):
                 return jsonify({'success': False, 'message': f'Cannot pick up order in status {order["status"]}'}), 409
-            if not otp or otp != str(order.get('pickup_otp') or ''):
-                return jsonify({'success': False, 'message': 'Invalid 4-digit Pickup OTP from store.'}), 400
+            if not order.get('otp_verified_at'):
+                if not otp or otp != str(order.get('pickup_otp') or ''):
+                    return jsonify({'success': False, 'message': 'Invalid 4-digit Pickup OTP from store.'}), 400
 
             cursor.execute(
                 f"UPDATE store_orders SET otp_verified_at = COALESCE(otp_verified_at, {PH}), reached_store_at = COALESCE(reached_store_at, {PH}) WHERE id = {PH}",

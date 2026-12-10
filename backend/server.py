@@ -4741,7 +4741,7 @@ def get_task(task_id):
                 'is_paid': task.get('is_paid', False),
                 'status': task.get('status', 'active'),
                 'completion_proof': task.get('completion_proof'),
-                'order_type': task.get('order_type'),
+                'order_type': task.get('order_type') or ('store_delivery' if store_order_dict else None),
                 'is_prepaid': bool(task.get('is_prepaid')),
                 'store_id': task.get('store_id'),
                 'store_order_id': store_order_dict.get('id') if store_order_dict else None,

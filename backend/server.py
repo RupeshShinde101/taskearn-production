@@ -4662,7 +4662,12 @@ def get_task(task_id):
             if row:
                 try:
                     from partner_marketplace import ensure_store_order_milestone_cols
-                    ensure_store_order_milestone_cols(cursor, conn)
+                    cursor.execute('SAVEPOINT sp_get_task_cols')
+                    try:
+                        ensure_store_order_milestone_cols(cursor, conn)
+                        cursor.execute('RELEASE SAVEPOINT sp_get_task_cols')
+                    except Exception:
+                        cursor.execute('ROLLBACK TO SAVEPOINT sp_get_task_cols')
                     cursor.execute(f'''
                         SELECT so.*, ps.store_name, ps.address AS store_address,
                                ps.owner_partner_id, su.phone AS store_phone

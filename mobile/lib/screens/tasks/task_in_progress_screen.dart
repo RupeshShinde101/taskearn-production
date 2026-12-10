@@ -78,6 +78,15 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
       _task != null && _doneStatuses.contains(_task!.status);
 
   bool _locationUpdatesStarted = false;
+  bool _localReachedStore = false;
+  bool _localPickedUp = false;
+
+  bool _isStoreOrder(Task t) => t.isStoreDeliveryOrder && t.storeOrderId != null;
+  bool _isDeliveryFlow(Task t) => _isStoreOrder(t) || t.isDeliveryCategory;
+  bool _hasReachedStore(Task t) =>
+      _isStoreOrder(t) ? t.isDeliveryReachedStore : _localReachedStore;
+  bool _hasPickedUp(Task t) =>
+      _isStoreOrder(t) ? t.isStoreOrderPickedUp : _localPickedUp;
 
   @override
   void initState() {
@@ -864,15 +873,21 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (task.isStoreDeliveryOrder && task.storeOrderId != null) ...[
-                            if (!task.isDeliveryReachedStore) ...[
+                          if (_isDeliveryFlow(task)) ...[
+                            if (!_hasReachedStore(task)) ...[
                               SizedBox(
                                 width: double.infinity,
                                 height: 48,
                                 child: ElevatedButton.icon(
                                   onPressed: busy
                                       ? null
-                                      : () => _markReachedStore(task.storeOrderId!),
+                                      : () {
+                                          if (task.storeOrderId != null) {
+                                            _markReachedStore(task.storeOrderId!);
+                                          } else {
+                                            setState(() => _localReachedStore = true);
+                                          }
+                                        },
                                   icon: const Icon(Icons.store_mall_directory_rounded, size: 19),
                                   label: const Text(
                                     'Reached to Store',
@@ -892,7 +907,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                   ),
                                 ),
                               ),
-                            ] else if (!task.isStoreOtpVerified) ...[
+                            ] else if (_isStoreOrder(task) && !task.isStoreOtpVerified) ...[
                               Container(
                                 width: double.infinity,
                                 padding: const EdgeInsets.symmetric(
@@ -931,14 +946,20 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                   ],
                                 ),
                               ),
-                            ] else if (!task.isStoreOrderPickedUp) ...[
+                            ] else if (!_hasPickedUp(task)) ...[
                               SizedBox(
                                 width: double.infinity,
                                 height: 48,
                                 child: ElevatedButton.icon(
                                   onPressed: busy
                                       ? null
-                                      : () => _markOrderPickedUp(task.storeOrderId!),
+                                      : () {
+                                          if (task.storeOrderId != null) {
+                                            _markOrderPickedUp(task.storeOrderId!);
+                                          } else {
+                                            setState(() => _localPickedUp = true);
+                                          }
+                                        },
                                   icon: const Icon(Icons.inventory_2_rounded, size: 19),
                                   label: const Text(
                                     'Order Picked Up',
@@ -1446,9 +1467,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                 ],
                               ),
 
-                              if (!(task.isStoreDeliveryOrder &&
-                                  task.storeOrderId != null &&
-                                  !task.isDeliveryReachedStore)) ...[
+                              if (!(_isDeliveryFlow(task) &&
+                                  !_hasReachedStore(task))) ...[
                                 // Vertical dotted connector + divider
                                 Padding(
                                   padding:
@@ -1786,9 +1806,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
               // ── Phase 1: Actively working → Dashed 4:3 Proof Dropzone ─
               else if (!_isDone &&
                   !_proofSubmitted &&
-                  !(task.isStoreDeliveryOrder &&
-                      task.storeOrderId != null &&
-                      !task.isStoreOrderPickedUp)) ...[
+                  !(_isDeliveryFlow(task) && !_hasPickedUp(task))) ...[
                 if (_proofPath != null) ...[
                   _buildProofFrame(
                     child: _proofPath!.startsWith('http')

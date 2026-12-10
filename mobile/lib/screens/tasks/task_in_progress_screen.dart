@@ -1932,6 +1932,14 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     return [];
   }
 
+  String _effectiveDeliveryOtp(Task task) {
+    final storeOtp = (task.storePickupOtp ?? '').trim();
+    if (storeOtp.isNotEmpty) return storeOtp;
+    if (task.storeOrderId != null) return '';
+    final numId = (int.tryParse(task.id) ?? task.id.hashCode).abs();
+    return (1000 + (numId * 7919) % 9000).toString();
+  }
+
   Widget _buildDeliveryOrderSummaryStrip(Task task) {
     final bool isStore = task.isStoreDeliveryOrder && task.storeOrderId != null;
     final String catKey = Task.normalizeCategoryKey(task.category);
@@ -1960,78 +1968,277 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
             ? const Color(0xFFCCFBF1)
             : const Color(0xFFDBEAFE);
 
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: BoxDecoration(
-              color: bgTint,
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(badgeIcon, size: 14, color: accent),
-                const SizedBox(width: 5),
-                Text(
-                  badgeLabel,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w800,
-                    color: accent,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF1F5F9),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              isStore ? 'Order #${task.storeOrderId}' : 'Task #${task.id}',
-              style: const TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF475569),
+    final bool reached = _hasReachedStore(task);
+    final bool otpVerified = isStore ? task.isStoreOtpVerified : reached;
+    final bool pickedUp = _hasPickedUp(task);
+    final bool delivered = _isVerifyPending || _isDone;
+    final String otp = _effectiveDeliveryOtp(task);
+
+    Widget stepPill(String numLabel, String title,
+        {required bool done, required bool active}) {
+      return Expanded(
+        child: Column(
+          children: [
+            Container(
+              width: 26,
+              height: 26,
+              decoration: BoxDecoration(
+                color: done
+                    ? const Color(0xFF16A34A)
+                    : active
+                        ? const Color(0xFF3B43E6)
+                        : const Color(0xFFE2E8F0),
+                shape: BoxShape.circle,
+              ),
+              child: Center(
+                child: done
+                    ? const Icon(Icons.check_rounded,
+                        size: 15, color: Colors.white)
+                    : Text(
+                        numLabel,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color:
+                              active ? Colors.white : const Color(0xFF64748B),
+                        ),
+                      ),
               ),
             ),
-          ),
-          const Spacer(),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                '₹${task.partnerNetPayout.toStringAsFixed(0)}',
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w900,
-                  color: Color(0xFF15803D),
-                ),
+            const SizedBox(height: 4),
+            Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: active || done ? FontWeight.w800 : FontWeight.w600,
+                color: done
+                    ? const Color(0xFF15803D)
+                    : active
+                        ? const Color(0xFF3B43E6)
+                        : const Color(0xFF64748B),
               ),
-              const Text(
-                'Your Payout',
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFF64748B),
-                ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF0F172A).withValues(alpha: 0.03),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
               ),
             ],
           ),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: bgTint,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(badgeIcon, size: 14, color: accent),
+                        const SizedBox(width: 5),
+                        Text(
+                          badgeLabel,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: accent,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      isStore ? 'Order #${task.storeOrderId}' : 'Task #${task.id}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF475569),
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        '₹${task.partnerNetPayout.toStringAsFixed(0)}',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF15803D),
+                        ),
+                      ),
+                      const Text(
+                        'Your Payout',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              const Divider(height: 1, color: Color(0xFFF1F5F9)),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  stepPill('1', 'At Store',
+                      done: reached, active: !reached),
+                  stepPill('2', 'OTP',
+                      done: otpVerified && reached,
+                      active: reached && !otpVerified),
+                  stepPill('3', 'Picked Up',
+                      done: pickedUp, active: reached && otpVerified && !pickedUp),
+                  stepPill('4', 'Delivered',
+                      done: delivered, active: pickedUp && !delivered),
+                ],
+              ),
+            ],
+          ),
+        ),
+        if (!delivered) ...[
+          const SizedBox(height: 10),
+          if (!reached)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFFDE68A)),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.lock_outline_rounded,
+                      size: 18, color: Color(0xFFB45309)),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Pickup OTP & Delivery Address unlock after you reach the store and tap "Reached to Store"',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF92400E),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else if (otp.isNotEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: pickedUp || (isStore && otpVerified)
+                      ? [const Color(0xFFDCFCE7), const Color(0xFFF0FDF4)]
+                      : [const Color(0xFFEFF6FF), const Color(0xFFEEF2FF)],
+                ),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: pickedUp || (isStore && otpVerified)
+                      ? const Color(0xFF16A34A)
+                      : const Color(0xFF3B43E6),
+                  width: 1.4,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: pickedUp || (isStore && otpVerified)
+                          ? const Color(0xFF16A34A)
+                          : const Color(0xFF3B43E6),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(
+                      pickedUp || (isStore && otpVerified)
+                          ? Icons.verified_rounded
+                          : Icons.pin_rounded,
+                      color: Colors.white,
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          pickedUp
+                              ? 'Order Picked Up • OTP $otp ✓'
+                              : (isStore && otpVerified)
+                                  ? 'OTP $otp Verified ✓'
+                                  : 'Pickup OTP: ${otp.split('').join(' ')}',
+                          style: TextStyle(
+                            fontSize: pickedUp ? 14.5 : 18,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: pickedUp ? 0.2 : 1.0,
+                            color: pickedUp || (isStore && otpVerified)
+                                ? const Color(0xFF15803D)
+                                : const Color(0xFF1E3A8A),
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          pickedUp
+                              ? 'Navigate to delivery address & upload proof photo'
+                              : (isStore && otpVerified)
+                                  ? 'Tap "Order Picked Up" below to start delivery'
+                                  : 'Share this 4-digit OTP with Store Partner',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: pickedUp || (isStore && otpVerified)
+                                ? const Color(0xFF166534)
+                                : const Color(0xFF3730A3),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
         ],
-      ),
+      ],
     );
   }
 

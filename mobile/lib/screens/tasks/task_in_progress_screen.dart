@@ -1446,96 +1446,121 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                 ],
                               ),
 
-                              // Vertical dotted connector + divider
-                              Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 6),
-                                child: Row(
+                              if (!(task.isStoreDeliveryOrder &&
+                                  task.storeOrderId != null &&
+                                  !task.isDeliveryReachedStore)) ...[
+                                // Vertical dotted connector + divider
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 6),
+                                  child: Row(
+                                    children: [
+                                      const SizedBox(
+                                        width: 34,
+                                        child: Center(
+                                          child: _DottedVerticalConnector(),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 11),
+                                      const Expanded(
+                                        child: Divider(
+                                          height: 1,
+                                          color: Color(0xFFF1F5F9),
+                                          thickness: 1.2,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+
+                                // STEP 2 • DELIVERY / DROP
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.center,
                                   children: [
-                                    const SizedBox(
+                                    Container(
                                       width: 34,
-                                      child: Center(
-                                        child: _DottedVerticalConnector(),
+                                      height: 34,
+                                      decoration: const BoxDecoration(
+                                        color: Color(0xFFFEE2E2),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: Icon(
+                                        isGrocery
+                                            ? Icons.location_on_rounded
+                                            : Icons.flag_rounded,
+                                        size: 18,
+                                        color: const Color(0xFFDC2626),
                                       ),
                                     ),
                                     const SizedBox(width: 11),
-                                    const Expanded(
-                                      child: Divider(
-                                        height: 1,
-                                        color: Color(0xFFF1F5F9),
-                                        thickness: 1.2,
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            isGrocery
+                                                ? 'STEP 2 • DELIVERY'
+                                                : 'STEP 2 • DROP',
+                                            style: const TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w800,
+                                              letterSpacing: 0.6,
+                                              color: Color(0xFF64748B),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            dropAddr,
+                                            style: const TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: Color(0xFF0F172A),
+                                              height: 1.3,
+                                            ),
+                                            maxLines: 3,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _NavigatePillButton(
+                                      bgColor: const Color(0xFFFEE2E2),
+                                      fgColor: const Color(0xFFDC2626),
+                                      onTap: () => _openNavigationTo(
+                                        task.dropLatitude,
+                                        task.dropLongitude,
+                                        task.effectiveDropAddress != null
+                                            ? GroceryCatalog.unescapeHtml(
+                                                task.effectiveDropAddress!)
+                                            : null,
                                       ),
                                     ),
                                   ],
                                 ),
-                              ),
-
-                              // STEP 2 • DELIVERY / DROP
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  Container(
-                                    width: 34,
-                                    height: 34,
-                                    decoration: const BoxDecoration(
-                                      color: Color(0xFFFEE2E2),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: Icon(
-                                      isGrocery
-                                          ? Icons.location_on_rounded
-                                          : Icons.flag_rounded,
-                                      size: 18,
-                                      color: const Color(0xFFDC2626),
+                              ] else ...[
+                                const SizedBox(height: 10),
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF8FAFC),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                        color: const Color(0xFFE2E8F0)),
+                                  ),
+                                  child: const Text(
+                                    'Delivery address unlocks after you tap "Reached to Store"',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF64748B),
                                     ),
                                   ),
-                                  const SizedBox(width: 11),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          isGrocery
-                                              ? 'STEP 2 • DELIVERY'
-                                              : 'STEP 2 • DROP',
-                                          style: const TextStyle(
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w800,
-                                            letterSpacing: 0.6,
-                                            color: Color(0xFF64748B),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          dropAddr,
-                                          style: const TextStyle(
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: Color(0xFF0F172A),
-                                            height: 1.3,
-                                          ),
-                                          maxLines: 3,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  _NavigatePillButton(
-                                    bgColor: const Color(0xFFFEE2E2),
-                                    fgColor: const Color(0xFFDC2626),
-                                    onTap: () => _openNavigationTo(
-                                      task.dropLatitude,
-                                      task.dropLongitude,
-                                      task.effectiveDropAddress != null
-                                          ? GroceryCatalog.unescapeHtml(
-                                              task.effectiveDropAddress!)
-                                          : null,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ],
                           )
                         : (Task.isFreelancerCategory(task.category) ||
@@ -2165,7 +2190,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
               ),
             ],
           ),
-          if (!isPickedUp && otp.isNotEmpty) ...[
+          if (!isPickedUp && isReachedStore && otp.isNotEmpty) ...[
             const SizedBox(height: 12),
             Container(
               width: double.infinity,
@@ -2212,6 +2237,26 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                 ],
               ),
             ),
+          ] else if (!isPickedUp && !isReachedStore) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: const Text(
+                'Tap "Reached to Store" at the shop to reveal Pickup OTP & Delivery Address',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF475569),
+                ),
+              ),
+            ),
           ],
           const SizedBox(height: 14),
           stepRow(
@@ -2226,9 +2271,9 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
             '2. Share Pickup OTP',
             isOtpVerified
                 ? 'OTP verified by Store Partner ✓'
-                : otp.isNotEmpty
+                : isReachedStore
                     ? 'Show Pickup OTP $otp to Store Partner'
-                    : 'Show Pickup OTP to Store Partner',
+                    : 'Unlocks after Reached to Store',
             done: isOtpVerified || isPickedUp || isDone,
             active: isReachedStore && !isOtpVerified,
           ),

@@ -4622,6 +4622,72 @@ def poster_cancel_accepted_task(task_id):
         return jsonify({'success': False, 'message': f'Error cancelling task: {str(e)}'}), 500
 
 
+def _fetch_store_order_dict(cursor, conn, task_id, task_row, user_id):
+    """Fetch serialized store_order dict (including pickup_otp for assigned delivery partner)."""
+    import datetime as _dt
+
+    def _iso(v):
+        if v is None:
+            return None
+        if hasattr(v, 'isoformat'):
+            if getattr(v, 'tzinfo', None) is None:
+                v = v.replace(tzinfo=_dt.timezone.utc)
+            return v.isoformat()
+        return str(v)
+
+    if not task_row:
+        return None
+    try:
+        from partner_marketplace import ensure_store_order_milestone_cols, generate_unique_pickup_otp
+        ensure_store_order_milestone_cols(cursor, conn)
+        cursor.execute(f'''
+            SELECT so.*, ps.store_name, ps.address AS store_address,
+                   ps.owner_partner_id, su.phone AS store_phone
+            FROM store_orders so
+            LEFT JOIN partner_stores ps ON ps.id = so.store_id
+            LEFT JOIN users su ON su.id = ps.owner_partner_id
+            WHERE so.task_id = {PH}
+            LIMIT 1
+        ''', (task_id,))
+        so_r = cursor.fetchone()
+        if not so_r:
+            return None
+        so_d = dict_from_row(so_r)
+        t_d = dict_from_row(task_row) if not isinstance(task_row, dict) else task_row
+        is_assigned_delivery = str(t_d.get('accepted_by') or '') == str(user_id)
+        pickup_otp_val = str(so_d.get('pickup_otp') or '').strip()
+        if is_assigned_delivery and not pickup_otp_val and so_d.get('id'):
+            pickup_otp_val = generate_unique_pickup_otp(cursor)
+            try:
+                cursor.execute(
+                    f"UPDATE store_orders SET pickup_otp = {PH} WHERE id = {PH} AND (pickup_otp IS NULL OR pickup_otp = '')",
+                    (pickup_otp_val, so_d.get('id')),
+                )
+                conn.commit()
+            except Exception:
+                pass
+        return {
+            'id': so_d.get('id'),
+            'store_id': so_d.get('store_id'),
+            'store_name': so_d.get('store_name'),
+            'store_address': so_d.get('store_address'),
+            'store_phone': so_d.get('store_phone') or '',
+            'status': so_d.get('status'),
+            'items_total': float(so_d.get('items_total') or 0),
+            'items_json': so_d.get('items_json'),
+            'accepted_at': _iso(so_d.get('accepted_at')),
+            'packed_at': _iso(so_d.get('packed_at')),
+            'reached_store_at': _iso(so_d.get('reached_store_at')),
+            'otp_verified_at': _iso(so_d.get('otp_verified_at')),
+            'picked_up_at': _iso(so_d.get('picked_up_at')),
+            'offer_expires_at': _iso(so_d.get('offer_expires_at')),
+            'pickup_otp': pickup_otp_val if is_assigned_delivery else None,
+        }
+    except Exception as _so_err:
+        print(f"[store_order lookup task={task_id}] error: {_so_err}")
+        return None
+
+
 @app.route('/api/tasks/<int:task_id>', methods=['GET'])
 @require_auth
 def get_task(task_id):
@@ -4658,56 +4724,7 @@ def get_task(task_id):
                   AND t.status NOT IN ('removed', 'flagged', 'suspicious')
             ''', (task_id,))
             row = cursor.fetchone()
-            store_order_dict = None
-            if row:
-                try:
-                    from partner_marketplace import ensure_store_order_milestone_cols
-                    ensure_store_order_milestone_cols(cursor, conn)
-                    cursor.execute(f'''
-                        SELECT so.*, ps.store_name, ps.address AS store_address,
-                               ps.owner_partner_id, su.phone AS store_phone
-                        FROM store_orders so
-                        LEFT JOIN partner_stores ps ON ps.id = so.store_id
-                        LEFT JOIN users su ON su.id = ps.owner_partner_id
-                        WHERE so.task_id = {PH}
-                        LIMIT 1
-                    ''', (task_id,))
-                    so_r = cursor.fetchone()
-                    if so_r:
-                        so_d = dict_from_row(so_r)
-                        is_assigned_delivery = bool(row) and str(dict_from_row(row).get('accepted_by') or '') == str(request.user_id)
-                        pickup_otp_val = str(so_d.get('pickup_otp') or '').strip()
-                        if is_assigned_delivery and not pickup_otp_val and so_d.get('id'):
-                            from partner_marketplace import generate_unique_pickup_otp
-                            pickup_otp_val = generate_unique_pickup_otp(cursor)
-                            try:
-                                cursor.execute(
-                                    f'UPDATE store_orders SET pickup_otp = {PH} WHERE id = {PH} AND (pickup_otp IS NULL OR pickup_otp = \'\')',
-                                    (pickup_otp_val, so_d.get('id')),
-                                )
-                                conn.commit()
-                            except Exception:
-                                pass
-                        store_order_dict = {
-                            'id': so_d.get('id'),
-                            'store_id': so_d.get('store_id'),
-                            'store_name': so_d.get('store_name'),
-                            'store_address': so_d.get('store_address'),
-                            'store_phone': so_d.get('store_phone') or '',
-                            'status': so_d.get('status'),
-                            'items_total': float(so_d.get('items_total') or 0),
-                            'items_json': so_d.get('items_json'),
-                            'accepted_at': _iso(so_d.get('accepted_at')),
-                            'packed_at': _iso(so_d.get('packed_at')),
-                            'reached_store_at': _iso(so_d.get('reached_store_at')),
-                            'otp_verified_at': _iso(so_d.get('otp_verified_at')),
-                            'picked_up_at': _iso(so_d.get('picked_up_at')),
-                            'offer_expires_at': _iso(so_d.get('offer_expires_at')),
-                            'pickup_otp': pickup_otp_val if is_assigned_delivery else None,
-                        }
-                except Exception as _so_err:
-                    print(f"[GET /api/tasks/{task_id}] store_order lookup error: {_so_err}")
-                    store_order_dict = None
+            store_order_dict = _fetch_store_order_dict(cursor, conn, task_id, row, request.user_id)
         if not row:
             return jsonify({'success': False, 'message': 'Task not found'}), 404
         task = dict_from_row(row)
@@ -5014,6 +5031,7 @@ def get_task_details(task_id):
             return jsonify({'success': False, 'message': 'Task not found'}), 404
         
         task = dict_from_row(task)
+        store_order_dict = _fetch_store_order_dict(cursor, conn, task_id, task, request.user_id)
 
         # Check who has already rated for this task
         poster_has_rated_helper = False
@@ -5054,6 +5072,11 @@ def get_task_details(task_id):
                 'pickup_address': task.get('location_address') or '',
                 'status': task['status'],
                 'completion_proof': task.get('completion_proof'),
+                'order_type': task.get('order_type') or ('store_delivery' if store_order_dict else None),
+                'is_prepaid': bool(task.get('is_prepaid')),
+                'store_id': task.get('store_id'),
+                'store_order_id': store_order_dict.get('id') if store_order_dict else None,
+                'store_order': store_order_dict,
                 'poster_phone': task.get('provider_phone') or '',
                 'postedAt': task['posted_at'],
                 'accepted_at': task.get('accepted_at'),

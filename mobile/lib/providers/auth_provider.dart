@@ -287,14 +287,24 @@ class AuthProvider extends ChangeNotifier {
       return;
     }
     final rawList = data['partnerAccounts'];
+    final currentEmail = (_user?.email ?? '').trim().toLowerCase();
     if (rawList is List && rawList.length > 1) {
-      _pendingPartnerAccounts = rawList
+      final filtered = rawList
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
+          .where((acc) {
+            if (currentEmail.isEmpty) return true;
+            final accEmail = (acc['email'] ?? '').toString().trim().toLowerCase();
+            return accEmail.isEmpty || accEmail == currentEmail;
+          })
           .toList();
-      _requiresPartnerAccountSelection =
-          data['hasMultiplePartnerAccounts'] == true ||
-              _pendingPartnerAccounts.length > 1;
+      if (filtered.length > 1) {
+        _pendingPartnerAccounts = filtered;
+        _requiresPartnerAccountSelection = true;
+      } else {
+        _pendingPartnerAccounts = [];
+        _requiresPartnerAccountSelection = false;
+      }
     } else {
       _pendingPartnerAccounts = [];
       _requiresPartnerAccountSelection = false;

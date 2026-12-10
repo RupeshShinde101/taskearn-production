@@ -4676,6 +4676,18 @@ def get_task(task_id):
                     if so_r:
                         so_d = dict_from_row(so_r)
                         is_assigned_delivery = bool(row) and str(dict_from_row(row).get('accepted_by') or '') == str(request.user_id)
+                        pickup_otp_val = (so_d.get('pickup_otp') or '').strip()
+                        if is_assigned_delivery and not pickup_otp_val and so_d.get('id'):
+                            import secrets
+                            pickup_otp_val = ''.join(str(secrets.randbelow(10)) for _ in range(4))
+                            try:
+                                cursor.execute(
+                                    f'UPDATE store_orders SET pickup_otp = {PH} WHERE id = {PH} AND (pickup_otp IS NULL OR pickup_otp = \'\')',
+                                    (pickup_otp_val, so_d.get('id')),
+                                )
+                                conn.commit()
+                            except Exception:
+                                pass
                         store_order_dict = {
                             'id': so_d.get('id'),
                             'store_id': so_d.get('store_id'),
@@ -4691,7 +4703,7 @@ def get_task(task_id):
                             'otp_verified_at': _iso(so_d.get('otp_verified_at')),
                             'picked_up_at': _iso(so_d.get('picked_up_at')),
                             'offer_expires_at': _iso(so_d.get('offer_expires_at')),
-                            'pickup_otp': so_d.get('pickup_otp') if is_assigned_delivery else None,
+                            'pickup_otp': pickup_otp_val if is_assigned_delivery else None,
                         }
                 except Exception:
                     store_order_dict = None

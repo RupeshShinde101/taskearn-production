@@ -1001,19 +1001,30 @@ def _submit_partner_vehicle_verification():
         req_id = s.dict_from_row(cursor.fetchone())['id']
 
         # Also mirror into vehicle_verification_requests for WorkmateAdmin compatibility
+        # Use SAVEPOINT in PostgreSQL so any mirror error never aborts the main transaction.
         try:
+            if PH == '%s':
+                cursor.execute('SAVEPOINT sp_vvr')
             cursor.execute(
                 f'''
                 INSERT INTO vehicle_verification_requests
-                    (user_id, user_name, address, primary_phone, vehicle_type, dl_number, rc_number,
-                     dl_image, rc_image, notes, status, created_at, updated_at)
-                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'pending', NOW(), NOW())
+                    (user_id, user_name, address, primary_phone, alternative_phone, skills,
+                     vehicle_type, dl_number, rc_number, dl_image, rc_image, notes, status, created_at, updated_at)
+                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'pending', NOW(), NOW())
                 ''',
-                (uid, full_name or 'Partner', address or 'India', phone or '', vehicle_type, dl_number, rc_number,
+                (uid, full_name or 'Partner', address or 'India', phone or '', '', vehicle_type or 'delivery',
+                 vehicle_type, dl_number, rc_number,
                  dl_image, rc_image, f'Ins:{insurance_number} PUC:{puc_number} {notes}'.strip()),
             )
-        except Exception:
-            pass
+            if PH == '%s':
+                cursor.execute('RELEASE SAVEPOINT sp_vvr')
+        except Exception as _vvr_err:
+            print(f'[VehicleSubmit] vehicle_verification_requests mirror note: {_vvr_err}')
+            if PH == '%s':
+                try:
+                    cursor.execute('ROLLBACK TO SAVEPOINT sp_vvr')
+                except Exception:
+                    pass
 
         next_kyc_status = 'pending' if (has_kyc_already or (aadhaar_num and pan_num)) else (urow.get('kyc_status') or 'none')
         cursor.execute(

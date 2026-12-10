@@ -538,7 +538,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                                   ),
                                   const SizedBox(width: 8),
                                   Text(
-                                    '₹${t['price']}',
+                                    '₹${((double.tryParse(t['price']?.toString() ?? '0') ?? 0) * 0.88).toStringAsFixed(0)}',
                                     style: const TextStyle(
                                       fontSize: 16,
                                       fontWeight: FontWeight.w900,

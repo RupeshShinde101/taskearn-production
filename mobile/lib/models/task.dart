@@ -70,6 +70,10 @@ class Task {
   final int? storeOrderId;
   final Map<String, dynamic>? storeOrder;
 
+  static const double kPlatformFeeRate = 0.12;
+  double get partnerNetPayout =>
+      double.parse((budget * (1.0 - kPlatformFeeRate)).toStringAsFixed(2));
+
   bool get isStoreDeliveryOrder =>
       orderType == 'store_delivery' || storeOrderId != null || storeOrder != null;
   String? get storeOrderStatus => storeOrder?['status']?.toString();

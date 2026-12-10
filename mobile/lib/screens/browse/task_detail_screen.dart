@@ -530,7 +530,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                 ),
                                 const SizedBox(width: 8),
                                 Text(
-                                  'Accept Task – ₹${task.budget.toStringAsFixed(0)}',
+                                  'Accept Task – ₹${(AppConfig.isPartnerApp ? task.partnerNetPayout : task.budget).toStringAsFixed(0)}',
                                   style: const TextStyle(
                                     color: Colors.white,
                                     fontSize: 16,
@@ -938,7 +938,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                '₹${task.budget.toStringAsFixed(0)}',
+                                '₹${(AppConfig.isPartnerApp ? task.partnerNetPayout : task.budget).toStringAsFixed(0)}',
                                 style: const TextStyle(
                                   fontSize: 26,
                                   fontWeight: FontWeight.w900,

@@ -1652,7 +1652,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                           _DetailRow('Category', TaskCategory.labelFor(task.category)),
                           const Divider(height: 14),
                           _DetailRow(
-                              'Earning', '₹${task.budget.toStringAsFixed(0)}'),
+                              'Earning', '₹${task.partnerNetPayout.toStringAsFixed(0)}'),
                           const Divider(height: 14),
                           _DetailRow('Status', task.statusLabel),
                         ],

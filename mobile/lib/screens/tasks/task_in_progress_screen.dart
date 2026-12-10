@@ -84,9 +84,9 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
   bool _isStoreOrder(Task t) => t.isStoreDeliveryOrder && t.storeOrderId != null;
   bool _isDeliveryFlow(Task t) => _isStoreOrder(t) || t.isDeliveryCategory;
   bool _hasReachedStore(Task t) =>
-      _isStoreOrder(t) ? t.isDeliveryReachedStore : _localReachedStore;
+      _isStoreOrder(t) ? (t.isDeliveryReachedStore || _localReachedStore) : _localReachedStore;
   bool _hasPickedUp(Task t) =>
-      _isStoreOrder(t) ? t.isStoreOrderPickedUp : _localPickedUp;
+      _isStoreOrder(t) ? (t.isStoreOrderPickedUp || _localPickedUp) : _localPickedUp;
 
   @override
   void initState() {
@@ -744,9 +744,10 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     try {
       await PartnerApiService.markDeliveryReachedStore(storeOrderId);
       if (!mounted) return;
+      setState(() => _localReachedStore = true);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Marked Reached Store! Store Owner & Poster notified.'),
+          content: Text('Marked Reached Store! Pickup OTP & Delivery Address unlocked.'),
           backgroundColor: Color(0xFF2563EB),
         ),
       );
@@ -1969,8 +1970,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
             : const Color(0xFFDBEAFE);
 
     final bool reached = _hasReachedStore(task);
-    final bool otpVerified = isStore ? task.isStoreOtpVerified : reached;
     final bool pickedUp = _hasPickedUp(task);
+    final bool otpVerified = isStore ? task.isStoreOtpVerified : pickedUp;
     final bool delivered = _isVerifyPending || _isDone;
     final String otp = _effectiveDeliveryOtp(task);
 
@@ -2159,7 +2160,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                 ],
               ),
             )
-          else if (otp.isNotEmpty)
+          else
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
@@ -2202,11 +2203,13 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          pickedUp
-                              ? 'Order Picked Up • OTP $otp ✓'
-                              : (isStore && otpVerified)
-                                  ? 'OTP $otp Verified ✓'
-                                  : 'Pickup OTP: ${otp.split('').join(' ')}',
+                          otp.isEmpty
+                              ? 'Pickup OTP: Loading...'
+                              : pickedUp
+                                  ? 'Order Picked Up • OTP $otp ✓'
+                                  : (isStore && otpVerified)
+                                      ? 'OTP $otp Verified ✓'
+                                      : 'Pickup OTP: ${otp.split('').join(' ')}',
                           style: TextStyle(
                             fontSize: pickedUp ? 14.5 : 18,
                             fontWeight: FontWeight.w900,
@@ -2218,11 +2221,13 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          pickedUp
-                              ? 'Navigate to delivery address & upload proof photo'
-                              : (isStore && otpVerified)
-                                  ? 'Tap "Order Picked Up" below to start delivery'
-                                  : 'Share this 4-digit OTP with Store Partner',
+                          otp.isEmpty
+                              ? 'Tap refresh icon at top-right if OTP does not appear'
+                              : pickedUp
+                                  ? 'Navigate to delivery address & upload proof photo'
+                                  : (isStore && otpVerified)
+                                      ? 'Tap "Order Picked Up" below to start delivery'
+                                      : 'Share this 4-digit OTP with Store Partner',
                           style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w600,

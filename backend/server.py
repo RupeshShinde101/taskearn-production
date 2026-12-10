@@ -4662,12 +4662,7 @@ def get_task(task_id):
             if row:
                 try:
                     from partner_marketplace import ensure_store_order_milestone_cols
-                    cursor.execute('SAVEPOINT sp_get_task_cols')
-                    try:
-                        ensure_store_order_milestone_cols(cursor, conn)
-                        cursor.execute('RELEASE SAVEPOINT sp_get_task_cols')
-                    except Exception:
-                        cursor.execute('ROLLBACK TO SAVEPOINT sp_get_task_cols')
+                    ensure_store_order_milestone_cols(cursor, conn)
                     cursor.execute(f'''
                         SELECT so.*, ps.store_name, ps.address AS store_address,
                                ps.owner_partner_id, su.phone AS store_phone
@@ -4710,7 +4705,8 @@ def get_task(task_id):
                             'offer_expires_at': _iso(so_d.get('offer_expires_at')),
                             'pickup_otp': pickup_otp_val if is_assigned_delivery else None,
                         }
-                except Exception:
+                except Exception as _so_err:
+                    print(f"[GET /api/tasks/{task_id}] store_order lookup error: {_so_err}")
                     store_order_dict = None
         if not row:
             return jsonify({'success': False, 'message': 'Task not found'}), 404

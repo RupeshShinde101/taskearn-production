@@ -2137,6 +2137,23 @@ def _format_utc_iso(val) -> str:
     return s
 
 
+def generate_unique_pickup_otp(cursor) -> str:
+    """Generate a unique 4-digit Pickup OTP not currently used by any active/recent store order."""
+    s = _srv()
+    PH = s.PH
+    for _ in range(40):
+        candidate = str(1000 + secrets.randbelow(9000))
+        if len(set(candidate)) == 1:
+            continue
+        cursor.execute(
+            f"SELECT 1 FROM store_orders WHERE pickup_otp = {PH} AND status NOT IN ('delivered', 'cancelled') LIMIT 1",
+            (candidate,),
+        )
+        if not cursor.fetchone():
+            return candidate
+    return str(1000 + secrets.randbelow(9000))
+
+
 def ensure_store_order_milestone_cols(cursor, conn):
     global _MILESTONE_COLS_READY
     if _MILESTONE_COLS_READY:
@@ -2894,7 +2911,7 @@ def _respond_store_order(order_id):
                 return jsonify({'success': False, 'message': f'Order already {order["status"]}'}), 409
 
             if action == 'accept':
-                pickup_otp = ''.join(str(secrets.randbelow(10)) for _ in range(4))
+                pickup_otp = generate_unique_pickup_otp(cursor)
                 _apply_store_score_event(cursor, int(order['store_id']), accepted=True)
                 cursor.execute(
                     f'''
@@ -3152,7 +3169,7 @@ def _mark_delivery_reached_store(order_id):
 
             pickup_otp = str(order.get('pickup_otp') or '').strip()
             if not pickup_otp:
-                pickup_otp = ''.join(str(secrets.randbelow(10)) for _ in range(4))
+                pickup_otp = generate_unique_pickup_otp(cursor)
             cursor.execute(
                 f"UPDATE store_orders SET reached_store_at = COALESCE(reached_store_at, {PH}), pickup_otp = COALESCE(NULLIF(pickup_otp, ''), {PH}), updated_at = {PH} WHERE id = {PH}",
                 (now, pickup_otp, now, order_id),
@@ -3215,7 +3232,7 @@ def _verify_store_pickup_otp(order_id):
                 return jsonify({'success': False, 'message': 'Wait for a Delivery Partner to accept this order first.'}), 409
             if order['status'] not in ('accepted_packing', 'packed'):
                 return jsonify({'success': False, 'message': f'Order cannot be verified in status {order["status"]}'}), 409
-            if not otp or otp != str(order.get('pickup_otp') or ''):
+            if not otp or otp != str(order.get('pickup_otp') or '').strip():
                 return jsonify({'success': False, 'message': 'Invalid 4-digit Pickup OTP.'}), 400
 
             cursor.execute(
@@ -3279,7 +3296,7 @@ def _handover_store_order(order_id):
             if not order.get('accepted_by'):
                 return jsonify({'success': False, 'message': 'Wait for a Delivery Partner to accept the task first.'}), 409
             if not order.get('otp_verified_at'):
-                if not otp or otp != str(order.get('pickup_otp') or ''):
+                if not otp or otp != str(order.get('pickup_otp') or '').strip():
                     return jsonify({'success': False, 'message': 'Delivery Partner must verify the Pickup OTP before handover.'}), 400
                 cursor.execute(
                     f"UPDATE store_orders SET otp_verified_at = {PH} WHERE id = {PH}",
@@ -3324,8 +3341,8 @@ def _mark_store_order_picked_up(order_id):
             if order['status'] not in ('accepted_packing', 'packed', 'handed_over'):
                 return jsonify({'success': False, 'message': f'Cannot pick up order in status {order["status"]}'}), 409
             if not order.get('otp_verified_at'):
-                if not otp or otp != str(order.get('pickup_otp') or ''):
-                    return jsonify({'success': False, 'message': 'Invalid 4-digit Pickup OTP from store.'}), 400
+                if not otp or otp != str(order.get('pickup_otp') or '').strip():
+                    return jsonify({'success': False, 'message': 'Store Partner must verify your Pickup OTP before you can mark Order Picked Up.'}), 400
 
             cursor.execute(
                 f"UPDATE store_orders SET otp_verified_at = COALESCE(otp_verified_at, {PH}), reached_store_at = COALESCE(reached_store_at, {PH}) WHERE id = {PH}",

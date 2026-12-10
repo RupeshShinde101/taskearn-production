@@ -4672,7 +4672,7 @@ def get_task(task_id):
                         SELECT so.*, ps.store_name, ps.address AS store_address,
                                ps.owner_partner_id, su.phone AS store_phone
                         FROM store_orders so
-                        JOIN partner_stores ps ON ps.id = so.store_id
+                        LEFT JOIN partner_stores ps ON ps.id = so.store_id
                         LEFT JOIN users su ON su.id = ps.owner_partner_id
                         WHERE so.task_id = {PH}
                         LIMIT 1
@@ -4681,10 +4681,10 @@ def get_task(task_id):
                     if so_r:
                         so_d = dict_from_row(so_r)
                         is_assigned_delivery = bool(row) and str(dict_from_row(row).get('accepted_by') or '') == str(request.user_id)
-                        pickup_otp_val = (so_d.get('pickup_otp') or '').strip()
+                        pickup_otp_val = str(so_d.get('pickup_otp') or '').strip()
                         if is_assigned_delivery and not pickup_otp_val and so_d.get('id'):
-                            import secrets
-                            pickup_otp_val = ''.join(str(secrets.randbelow(10)) for _ in range(4))
+                            from partner_marketplace import generate_unique_pickup_otp
+                            pickup_otp_val = generate_unique_pickup_otp(cursor)
                             try:
                                 cursor.execute(
                                     f'UPDATE store_orders SET pickup_otp = {PH} WHERE id = {PH} AND (pickup_otp IS NULL OR pickup_otp = \'\')',

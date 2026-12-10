@@ -2167,6 +2167,12 @@ def ensure_store_order_milestone_cols(cursor, conn):
             'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS reached_store_at TIMESTAMP',
             'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS otp_verified_at TIMESTAMP',
             'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS picked_up_at TIMESTAMP',
+            'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS reached_delivery_at TIMESTAMP',
+            'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS delivery_otp VARCHAR(6)',
+            'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS delivery_otp_verified_at TIMESTAMP',
+            'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS reached_delivery_at TIMESTAMP',
+            'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS delivery_otp VARCHAR(6)',
+            'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS delivery_otp_verified_at TIMESTAMP',
             'ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS reliability_score DECIMAL(5,2) DEFAULT 80.0',
             'ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS consecutive_accepts INTEGER DEFAULT 0',
             'ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS accepted_count INTEGER DEFAULT 0',
@@ -3490,6 +3496,243 @@ def _poster_confirm_received(task_id):
         app_type='partner',
     )
     return jsonify({'success': True, **res})
+
+
+@partner_bp.route('/api/partner/delivery/<int:task_id>/reached-delivery', methods=['POST'])
+def mark_delivery_reached_location(task_id):
+    """Delivery Partner marks arrival at the customer's delivery location."""
+    s = _srv()
+    return s.require_auth(s.require_app('partner')(_mark_delivery_reached_location))(task_id)
+
+
+def _mark_delivery_reached_location(task_id):
+    s = _srv()
+    PH = s.PH
+    now = _now_iso()
+    try:
+        with s.get_db() as (cursor, conn):
+            ensure_store_order_milestone_cols(cursor, conn)
+            cursor.execute(f'SELECT id, posted_by, accepted_by, title FROM tasks WHERE id = {PH}', (task_id,))
+            row = cursor.fetchone()
+            if not row:
+                return jsonify({'success': False, 'message': 'Task not found'}), 404
+            task = s.dict_from_row(row)
+            if str(task.get('accepted_by') or '') != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Only the assigned Delivery Partner can mark arrival.'}), 403
+
+            cursor.execute(
+                f'UPDATE tasks SET reached_delivery_at = COALESCE(reached_delivery_at, {PH}) WHERE id = {PH}',
+                (now, task_id),
+            )
+            cursor.execute(
+                f'UPDATE store_orders SET reached_delivery_at = COALESCE(reached_delivery_at, {PH}), updated_at = {PH} WHERE task_id = {PH}',
+                (now, now, task_id),
+            )
+            conn.commit()
+    except Exception as exc:
+        traceback.print_exc()
+        return jsonify({'success': False, 'message': f'Could not mark delivery arrival: {exc}'}), 500
+
+    if task.get('posted_by'):
+        s.send_fcm_to_user(
+            task['posted_by'],
+            'Delivery Partner Arrived! 📍',
+            f'Your Delivery Partner has reached the delivery location for "{task.get("title") or "your order"}".',
+            data={'type': 'delivery_reached_location', 'taskId': str(task_id)},
+            channel='workmate4u_main',
+            app_type='poster',
+        )
+    return jsonify({'success': True, 'reachedDeliveryAt': now})
+
+
+@partner_bp.route('/api/poster/tasks/<int:task_id>/verify-proof-otp', methods=['POST'])
+def poster_verify_proof_generate_otp(task_id):
+    """Poster verifies submitted proof photo and generates a 4-digit Delivery OTP."""
+    s = _srv()
+    return s.require_auth(s.require_app('poster')(_poster_verify_proof_generate_otp))(task_id)
+
+
+def _poster_verify_proof_generate_otp(task_id):
+    s = _srv()
+    PH = s.PH
+    now = _now_iso()
+    try:
+        with s.get_db() as (cursor, conn):
+            ensure_store_order_milestone_cols(cursor, conn)
+            cursor.execute(f'SELECT id, posted_by, accepted_by, title, delivery_otp FROM tasks WHERE id = {PH}', (task_id,))
+            row = cursor.fetchone()
+            if not row:
+                return jsonify({'success': False, 'message': 'Task not found'}), 404
+            task = s.dict_from_row(row)
+            if str(task.get('posted_by') or '') != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Only the Poster can verify proof and generate Delivery OTP.'}), 403
+
+            delivery_otp = str(task.get('delivery_otp') or '').strip()
+            if not delivery_otp:
+                delivery_otp = generate_unique_pickup_otp(cursor)
+                cursor.execute(
+                    f'UPDATE tasks SET delivery_otp = {PH} WHERE id = {PH}',
+                    (delivery_otp, task_id),
+                )
+                cursor.execute(
+                    f'UPDATE store_orders SET delivery_otp = {PH}, updated_at = {PH} WHERE task_id = {PH}',
+                    (delivery_otp, now, task_id),
+                )
+                conn.commit()
+    except Exception as exc:
+        traceback.print_exc()
+        return jsonify({'success': False, 'message': f'Could not generate Delivery OTP: {exc}'}), 500
+
+    if task.get('accepted_by'):
+        s.send_fcm_to_user(
+            task['accepted_by'],
+            'Proof Verified! Enter Delivery OTP 🔐',
+            f'Poster verified your proof for Task #{task_id}. Ask Poster for the 4-digit Delivery OTP to complete & receive payout.',
+            data={'type': 'delivery_otp_ready', 'taskId': str(task_id)},
+            channel='workmate4u_main',
+            app_type='partner',
+        )
+    return jsonify({'success': True, 'deliveryOtp': delivery_otp})
+
+
+@partner_bp.route('/api/partner/delivery/<int:task_id>/verify-delivery-otp', methods=['POST'])
+def verify_delivery_completion_otp(task_id):
+    """Delivery Partner enters Poster's 4-digit Delivery OTP -> completes task & settles 88% net payout / 12% commission."""
+    s = _srv()
+    return s.require_auth(s.require_app('partner')(_verify_delivery_completion_otp))(task_id)
+
+
+def _verify_delivery_completion_otp(task_id):
+    s = _srv()
+    PH = s.PH
+    data = request.get_json(silent=True) or {}
+    otp = (data.get('deliveryOtp') or data.get('delivery_otp') or data.get('otp') or '').strip()
+    now = _now_iso()
+    if not otp or len(otp) != 4:
+        return jsonify({'success': False, 'message': 'Please enter the 4-digit Delivery OTP from the Poster.'}), 400
+
+    try:
+        with s.get_db() as (cursor, conn):
+            ensure_store_order_milestone_cols(cursor, conn)
+            cursor.execute(f'SELECT * FROM tasks WHERE id = {PH}', (task_id,))
+            t_row = cursor.fetchone()
+            if not t_row:
+                return jsonify({'success': False, 'message': 'Task not found'}), 404
+            task = s.dict_from_row(t_row)
+            if str(task.get('accepted_by') or '') != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Only the assigned Delivery Partner can complete this delivery.'}), 403
+
+            expected_otp = str(task.get('delivery_otp') or '').strip()
+            if not expected_otp:
+                cursor.execute(f'SELECT delivery_otp FROM store_orders WHERE task_id = {PH} LIMIT 1', (task_id,))
+                so_r = cursor.fetchone()
+                if so_r:
+                    expected_otp = str(s.dict_from_row(so_r).get('delivery_otp') or '').strip()
+            if not expected_otp:
+                return jsonify({'success': False, 'message': 'Poster has not verified your proof photo yet. Wait for Poster to generate Delivery OTP.'}), 409
+            if otp != expected_otp:
+                return jsonify({'success': False, 'message': 'Invalid 4-digit Delivery OTP. Please check with Poster.'}), 400
+
+            cursor.execute(
+                f'UPDATE tasks SET delivery_otp_verified_at = COALESCE(delivery_otp_verified_at, {PH}) WHERE id = {PH}',
+                (now, task_id),
+            )
+            cursor.execute(
+                f'UPDATE store_orders SET delivery_otp_verified_at = COALESCE(delivery_otp_verified_at, {PH}), updated_at = {PH} WHERE task_id = {PH}',
+                (now, now, task_id),
+            )
+
+            cursor.execute(f'SELECT * FROM task_escrow WHERE task_id = {PH} FOR UPDATE', (task_id,))
+            escrow_row = cursor.fetchone()
+            partner_net = 0.0
+            commission = 0.0
+            store_id = None
+            if escrow_row:
+                escrow = s.dict_from_row(escrow_row)
+                store_id = escrow.get('store_id')
+                if escrow.get('delivery_status') == 'held':
+                    res = _release_delivery_escrow_locked(cursor, escrow, now)
+                    partner_net = float(res['partnerNet'])
+                    commission = float(res['commission'])
+                else:
+                    delivery_fee = float(escrow.get('delivery_fee') or 0)
+                    commission = round(delivery_fee * PARTNER_COMMISSION_RATE, 2)
+                    partner_net = round(delivery_fee - commission, 2)
+            else:
+                gross = float(task.get('price') or 0) + float(task.get('service_charge') or 0)
+                commission = round(gross * PARTNER_COMMISSION_RATE, 2)
+                partner_net = round(gross - commission, 2)
+                partner_id = str(request.user_id)
+                partner_wallet = s.get_or_create_wallet(partner_id, wallet_role='partner')
+                new_partner_bal = round(float(partner_wallet['balance']) + partner_net, 2)
+                cursor.execute(
+                    f'UPDATE wallets SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH} WHERE id = {PH}',
+                    (new_partner_bal, partner_net, now, partner_wallet['id']),
+                )
+                cursor.execute(
+                    f'''
+                    INSERT INTO wallet_transactions
+                        (wallet_id, user_id, type, amount, balance_after, description, task_id, created_at)
+                    VALUES ({PH}, {PH}, 'credit', {PH}, {PH}, {PH}, {PH}, {PH})
+                    ''',
+                    (
+                        partner_wallet['id'], partner_id, partner_net, new_partner_bal,
+                        f'Delivery payout for Task #{task_id} (₹{gross:.2f} - 12% commission ₹{commission:.2f})',
+                        task_id, now,
+                    ),
+                )
+                platform_wallet = s.get_or_create_wallet('1', wallet_role='poster')
+                new_plat_bal = round(float(platform_wallet['balance']) + commission, 2)
+                cursor.execute(
+                    f'UPDATE wallets SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH} WHERE id = {PH}',
+                    (new_plat_bal, commission, now, platform_wallet['id']),
+                )
+                cursor.execute(
+                    f'''
+                    INSERT INTO wallet_transactions
+                        (wallet_id, user_id, type, amount, balance_after, description, task_id, created_at)
+                    VALUES ({PH}, '1', 'commission', {PH}, {PH}, {PH}, {PH}, {PH})
+                    ''',
+                    (
+                        platform_wallet['id'], commission, new_plat_bal,
+                        f'12% delivery commission (₹{commission:.2f}) for Task #{task_id}',
+                        task_id, now,
+                    ),
+                )
+                cursor.execute(
+                    f"UPDATE tasks SET status = 'paid', verified_at = COALESCE(verified_at, {PH}), payment_released_at = {PH}, completed_at = COALESCE(completed_at, {PH}) WHERE id = {PH}",
+                    (now, now, now, task_id),
+                )
+            conn.commit()
+    except Exception as exc:
+        traceback.print_exc()
+        return jsonify({'success': False, 'message': f'Could not complete delivery: {exc}'}), 500
+
+    if store_id:
+        _emit_store_order_event(int(task_id), int(store_id), {'taskId': task_id, 'status': 'delivered'})
+    if task.get('posted_by'):
+        s.send_fcm_to_user(
+            task['posted_by'],
+            'Order Delivered & Completed! 🎉',
+            f'Delivery Partner confirmed your Delivery OTP for Task #{task_id}. Task completed!',
+            data={'type': 'task_final_completed_poster', 'taskId': str(task_id)},
+            channel='workmate4u_main',
+            app_type='poster',
+        )
+    s.send_fcm_to_user(
+        str(request.user_id),
+        'Delivery Completed & Paid! 💸',
+        f'₹{partner_net:.2f} credited (12% platform fee ₹{commission:.2f} deducted) for Task #{task_id}.',
+        data={'type': 'payment_released', 'taskId': str(task_id), 'amount': str(partner_net)},
+        channel='workmate4u_payment',
+        app_type='partner',
+    )
+    return jsonify({
+        'success': True,
+        'status': 'paid',
+        'partnerNet': partner_net,
+        'commission': commission,
+    })
 
 
 @partner_bp.route('/api/tasks/<int:task_id>/dispute-escrow', methods=['POST'])

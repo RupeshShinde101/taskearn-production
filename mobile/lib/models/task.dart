@@ -69,6 +69,18 @@ class Task {
   final int? storeId;
   final int? storeOrderId;
   final Map<String, dynamic>? storeOrder;
+  final String? reachedDeliveryAt;
+  final bool hasDeliveryOtp;
+  final String? deliveryOtp;
+  final String? deliveryOtpVerifiedAt;
+
+  bool get isDeliveryReachedLocation =>
+      (reachedDeliveryAt != null && reachedDeliveryAt!.isNotEmpty) ||
+      (storeOrder?['reached_delivery_at'] != null) ||
+      isDeliveryOtpVerified;
+  bool get isDeliveryOtpVerified =>
+      (deliveryOtpVerifiedAt != null && deliveryOtpVerifiedAt!.isNotEmpty) ||
+      (storeOrder?['delivery_otp_verified_at'] != null);
 
   static const double kPlatformFeeRate = 0.12;
   double get partnerNetPayout =>
@@ -141,6 +153,10 @@ class Task {
     this.storeId,
     this.storeOrderId,
     this.storeOrder,
+    this.reachedDeliveryAt,
+    this.hasDeliveryOtp = false,
+    this.deliveryOtp,
+    this.deliveryOtpVerifiedAt,
   });
 
   // ── Timestamp parsing ────────────────────────────────────────────────────
@@ -405,6 +421,10 @@ class Task {
       storeOrder: json['store_order'] is Map
           ? Map<String, dynamic>.from(json['store_order'] as Map)
           : null,
+      reachedDeliveryAt: (json['reached_delivery_at'] ?? json['reachedDeliveryAt'])?.toString(),
+      hasDeliveryOtp: json['has_delivery_otp'] == true || json['hasDeliveryOtp'] == true,
+      deliveryOtp: (json['delivery_otp'] ?? json['deliveryOtp'])?.toString(),
+      deliveryOtpVerifiedAt: (json['delivery_otp_verified_at'] ?? json['deliveryOtpVerifiedAt'])?.toString(),
       posterHasRatedHelper: json['poster_has_rated_helper'] == true,
       helperHasRatedPoster: json['helper_has_rated_poster'] == true,
       pickupAddress: _unescapeNullable((() {

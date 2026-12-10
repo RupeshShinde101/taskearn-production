@@ -1934,11 +1934,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
   }
 
   String _effectiveDeliveryOtp(Task task) {
-    final storeOtp = (task.storePickupOtp ?? '').trim();
-    if (storeOtp.isNotEmpty) return storeOtp;
-    if (task.storeOrderId != null) return '';
-    final numId = (int.tryParse(task.id) ?? task.id.hashCode).abs();
-    return (1000 + (numId * 7919) % 9000).toString();
+    return (task.storePickupOtp ?? '').trim();
   }
 
   Widget _buildDeliveryOrderSummaryStrip(Task task) {

@@ -531,10 +531,14 @@ class TaskOfferQueueService extends ChangeNotifier {
     if (!isDelivery && !helperHasVerifiedSkillForCategory(user, category)) {
       return false;
     }
+    final isVehVerified =
+        (user.vehicleVerificationStatus ?? '').toLowerCase() == 'verified' ||
+            (user.isDeliveryPartner && user.isPartnerOnboardingVerified);
     if (isDelivery &&
         !(user.isKycVerified ||
             (user.kycStatus ?? '').toLowerCase() == 'approved' ||
-            (user.kycStatus ?? '').toLowerCase() == 'verified')) {
+            (user.kycStatus ?? '').toLowerCase() == 'verified' ||
+            isVehVerified)) {
       return false;
     }
 
@@ -549,9 +553,12 @@ class TaskOfferQueueService extends ChangeNotifier {
         hLat = pos?.latitude;
         hLng = pos?.longitude;
       }
-      if (hLat == null || hLng == null) return false;
-      distKm = haversineKm(hLat, hLng, tLat, tLng);
-      if (distKm > maxRadius) return false;
+      if (hLat != null && hLng != null) {
+        distKm = haversineKm(hLat, hLng, tLat, tLng);
+        if (distKm > maxRadius) return false;
+      } else if (distKm == null) {
+        return false;
+      }
     }
 
     // Adaptive ignore throttling.

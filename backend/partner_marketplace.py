@@ -2190,10 +2190,12 @@ def _dispatch_store_order_to_delivery_partners(task_id: int):
                 dist_km = None
                 if t_lat is not None and t_lng is not None and user.get('last_lat') is not None and user.get('last_lng') is not None:
                     dist_km = haversine_km(float(t_lat), float(t_lng), float(user['last_lat']), float(user['last_lng']))
-                    if dist_km > 15.0:
+                    if dist_km > 30.0:
                         continue
+                gross_price = float(task.get('price') or 0)
+                net_payout = round(gross_price * 0.88, 2)
                 n_title = 'New Store Delivery Task! 🛵'
-                n_body = f'Pickup from {task.get("store_name") or "Partner Store"} • Delivery Fee ₹{float(task.get("price") or 0):.0f}'
+                n_body = f'Pickup from {task.get("store_name") or "Partner Store"} • Earn ₹{net_payout:.0f}'
                 try:
                     cursor.execute(
                         f'''
@@ -2207,19 +2209,24 @@ def _dispatch_store_order_to_delivery_partners(task_id: int):
                 notified_ids.append((uid, dist_km))
             conn.commit()
 
+        gross_price = float(task.get('price') or 0)
+        net_payout = round(gross_price * 0.88, 2)
         for uid, dist_km in notified_ids:
             try:
                 s.send_fcm_to_user(
                     uid,
                     'New Store Delivery Task! 🛵',
-                    f'Pickup from {task.get("store_name") or "Partner Store"} • Earn ₹{float(task.get("price") or 0):.0f}',
+                    f'Pickup from {task.get("store_name") or "Partner Store"} • Earn ₹{net_payout:.0f}',
                     data={
                         'type': 'nearby_task',
                         'task_id': str(task_id),
                         'title': str(task.get('title') or ''),
                         'category': str(task.get('category') or 'grocery'),
-                        'price': str(task.get('price') or 0),
+                        'price': str(gross_price),
+                        'net_price': str(net_payout),
                         'address': str(task.get('location_address') or ''),
+                        'lat': str(t_lat) if t_lat is not None else '',
+                        'lng': str(t_lng) if t_lng is not None else '',
                         'distance_km': f'{dist_km:.1f}' if dist_km is not None else '',
                     },
                     channel='workmate4u_matched',
@@ -2228,16 +2235,31 @@ def _dispatch_store_order_to_delivery_partners(task_id: int):
             except Exception:
                 pass
         if notified_ids:
+            offer_payload = {
+                'task_id': str(task_id),
+                'posted_by': poster_id,
+                'category': str(task.get('category') or 'grocery'),
+                'price': gross_price,
+                'net_price': net_payout,
+                'title': str(task.get('title') or ''),
+                'description': str(task.get('description') or ''),
+                'address': str(task.get('location_address') or ''),
+                'drop_location_address': str(task.get('drop_location_address') or ''),
+                'order_type': str(task.get('order_type') or 'store_delivery'),
+                'store_name': str(task.get('store_name') or ''),
+                'lat': float(t_lat) if t_lat is not None else None,
+                'lng': float(t_lng) if t_lng is not None else None,
+                'target_user_ids': [u for u, _ in notified_ids],
+            }
+            for uid, _ in notified_ids:
+                try:
+                    s.socketio.emit('new_task_offer', offer_payload, room=f'user_{uid}')
+                except Exception:
+                    pass
             try:
-                s.socketio.emit('new_task_offer', {
-                    'task_id': str(task_id),
-                    'posted_by': poster_id,
-                    'category': str(task.get('category') or 'grocery'),
-                    'price': float(task.get('price') or 0),
-                    'title': str(task.get('title') or ''),
-                    'target_user_ids': [u for u, _ in notified_ids],
-                })
+                s.socketio.emit('new_task_offer', offer_payload)
             except Exception:
+                pass
                 pass
     except Exception as disp_err:
         print(f'⚠️ _dispatch_store_order_to_delivery_partners({task_id}) error: {disp_err}')

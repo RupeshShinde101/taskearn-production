@@ -285,20 +285,24 @@ class _DeliveryLocationSheetState extends State<DeliveryLocationSheet> {
                                 color: sel ? const Color(0xFF2563EB) : const Color(0xFFE2E8F0),
                               ),
                             ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(icon, size: 14, color: sel ? Colors.white : const Color(0xFF475569)),
-                                const SizedBox(width: 4),
-                                Text(
-                                  t,
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: sel ? Colors.white : const Color(0xFF334155),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(icon, size: 14, color: sel ? Colors.white : const Color(0xFF475569)),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    t,
+                                    style: TextStyle(
+                                      fontSize: 12.0,
+                                      fontWeight: FontWeight.w700,
+                                      color: sel ? Colors.white : const Color(0xFF334155),
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -971,12 +975,12 @@ class _DeliveryLocationSheetState extends State<DeliveryLocationSheet> {
           final addr = [p.name, p.subLocality, p.locality, p.administrativeArea]
               .where((s) => s != null && s.isNotEmpty)
               .join(', ');
-          _pickupCtrl.text = addr.isNotEmpty ? addr : '${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)}';
+          _pickupCtrl.text = addr.isNotEmpty ? addr : 'Pinned Pickup Location';
         } else {
-          _pickupCtrl.text = 'Current Location (${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)})';
+          _pickupCtrl.text = 'Current Location';
         }
       } catch (_) {
-        _pickupCtrl.text = 'Current Location (${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)})';
+        _pickupCtrl.text = 'Current Location';
       }
       setState(() {
         _gettingPickupGps = false;
@@ -1006,12 +1010,12 @@ class _DeliveryLocationSheetState extends State<DeliveryLocationSheet> {
           final addr = [p.name, p.subLocality, p.locality, p.administrativeArea]
               .where((s) => s != null && s.isNotEmpty)
               .join(', ');
-          _dropCtrl.text = addr.isNotEmpty ? addr : '${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)}';
+          _dropCtrl.text = addr.isNotEmpty ? addr : 'Pinned Drop Location';
         } else {
-          _dropCtrl.text = 'Current Location (${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)})';
+          _dropCtrl.text = 'Current Location';
         }
       } catch (_) {
-        _dropCtrl.text = 'Current Location (${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)})';
+        _dropCtrl.text = 'Current Location';
       }
       setState(() {
         _gettingDropGps = false;

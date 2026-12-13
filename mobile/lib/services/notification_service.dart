@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../core/app_config.dart';
 import 'storage_service.dart';
 
 bool _isHelperTaskNotification(String type) {
@@ -63,6 +64,16 @@ Future<void> _bgMessageHandler(RemoteMessage message) async {
   final type = data['type']?.toString() ?? '';
   if (type.isEmpty) return;
 
+  // Strictly suppress pushes when logged out on this device.
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString('auth_token') ?? '';
+    if (token.isEmpty) {
+      debugPrint('[FCM bg] Suppressed ($type) because user is logged out');
+      return;
+    }
+  } catch (_) {}
+
   final String? bgTaskId = data['task_id']?.toString() ?? data['taskId']?.toString();
   if (_shouldSuppressBgDuplicate(type, bgTaskId)) {
     return;
@@ -106,6 +117,11 @@ Future<void> _bgMessageHandler(RemoteMessage message) async {
     await androidPlugin.createNotificationChannel(const AndroidNotificationChannel(
       'workmate4u_payment', 'Payments',
       description: 'Payment alerts and confirmations',
+      importance: Importance.max,
+    ));
+    await androidPlugin.createNotificationChannel(const AndroidNotificationChannel(
+      'workmate4u_store_alarm', 'Store Order Alerts',
+      description: 'Urgent incoming store order popups',
       importance: Importance.max,
     ));
     await androidPlugin.createNotificationChannel(const AndroidNotificationChannel(
@@ -221,6 +237,27 @@ Future<void> _bgMessageHandler(RemoteMessage message) async {
       body = data['body'] ?? 'Waiting for the poster to confirm and pay.';
       channelId = 'workmate4u_main';
       importance = Importance.high;
+      break;
+
+    case 'new_store_order':
+      title = data['title'] ?? 'New Store Order! 🔔';
+      body = data['body'] ?? 'New prepaid store order waiting. Accept within 120s.';
+      channelId = 'workmate4u_store_alarm';
+      channelName = 'Store Order Alerts';
+      channelDesc = 'Urgent incoming store order popups';
+      importance = Importance.max;
+      break;
+
+    case 'store_order_accepted':
+    case 'store_order_packed':
+    case 'delivery_reached_store':
+    case 'store_otp_verified':
+    case 'order_picked_up':
+    case 'order_picked_up_partner':
+      title = data['title'] ?? 'Store Order Update 📦';
+      body = data['body'] ?? 'Your store delivery order status has updated.';
+      channelId = 'workmate4u_main';
+      importance = Importance.max;
       break;
 
     // ── Payment released to helper ─────────────────────────────────────────
@@ -419,6 +456,36 @@ Future<void> _bgMessageHandler(RemoteMessage message) async {
       importance = Importance.high;
       break;
 
+    case 'kyc_approved':
+      title = data['title'] ?? 'Verification Approved ✅';
+      body = data['body'] ?? 'Your KYC identity verification has been approved!';
+      channelId = 'workmate4u_main';
+      channelName = 'Task Updates';
+      channelDesc = 'Task updates and alerts';
+      importance = Importance.max;
+      break;
+
+    case 'kyc_rejected':
+    case 'vehicle_verification':
+    case 'store_verification':
+      final isRejected = type.contains('rejected') ||
+          (data['status']?.toString().toLowerCase() == 'rejected');
+      title = data['title'] ??
+          (isRejected
+              ? 'Verification Rejected ❌'
+              : 'Partner Verification Update');
+      body = data['body'] ??
+          (isRejected
+              ? 'Your verification needs attention. Tap to view the reason and re-submit.'
+              : 'Your Partner verification status has been updated.');
+      channelId = isRejected ? 'workmate4u_admin' : 'workmate4u_main';
+      channelName = isRejected ? 'Admin Alerts' : 'Task Updates';
+      channelDesc = isRejected
+          ? 'Account status and admin messages'
+          : 'Task updates and alerts';
+      importance = Importance.max;
+      break;
+
     // ── Generic fallback ───────────────────────────────────────────────────
     default:
       if (title.isEmpty || body.isEmpty) return; // nothing to show
@@ -529,9 +596,15 @@ class NotificationService {
   static final StreamController<Map<String, dynamic>> onVerificationUpdated =
       StreamController.broadcast();
 
+  /// Emits incoming `new_store_order` payloads so Store Partners see the
+  /// 120-second alarm popup immediately from any screen in the Partner app.
+  static final StreamController<Map<String, dynamic>> onNewStoreOrder =
+      StreamController.broadcast();
+
   static const Set<String> _vehicleVerificationTypes = {
     'vehicle_verification_approved',
     'vehicle_verification_rejected',
+    'vehicle_verification',
   };
 
   static const Set<String> _physicalVerificationTypes = {
@@ -539,18 +612,41 @@ class NotificationService {
     'physical_onboarding_rejected',
   };
 
+  static const Set<String> _kycAndStoreVerificationTypes = {
+    'kyc_approved',
+    'kyc_rejected',
+    'kyc_result',
+    'store_verification',
+    'partner_onboarding_approved',
+    'partner_onboarding_rejected',
+    'skill_verification',
+    'onboarding_status',
+  };
+
   static bool isVerificationNotification(String type) =>
       _vehicleVerificationTypes.contains(type) ||
-      _physicalVerificationTypes.contains(type);
+      _physicalVerificationTypes.contains(type) ||
+      _kycAndStoreVerificationTypes.contains(type);
 
   /// Resolves the GoRouter destination path for verification notifications,
   /// returning null if [type] is not a verification notification.
-  static String? resolveVerificationRoute(String type) {
+  static String? resolveVerificationRoute(String type, {String? status}) {
+    if (!isVerificationNotification(type)) return null;
+    final st = (status ?? '').trim().toLowerCase();
+    final isApproved = st == 'verified' ||
+        st == 'approved' ||
+        type.contains('approved');
+    if (AppConfig.isPartnerApp) {
+      return isApproved ? '/home' : '/partner-verification-pending';
+    }
     if (_vehicleVerificationTypes.contains(type)) {
       return '/vehicle-verification';
     }
     if (_physicalVerificationTypes.contains(type)) {
       return '/physical-onboarding';
+    }
+    if (type == 'kyc_approved' || type == 'kyc_rejected' || type == 'kyc_result') {
+      return '/kyc';
     }
     return null;
   }
@@ -660,6 +756,11 @@ class NotificationService {
     // ── Foreground messages ────────────────────────────────────────────────
     FirebaseMessaging.onMessage.listen((message) {
       debugPrint('[FCM] Foreground message: type=${message.data['type']} hasNotif=${message.notification != null}');
+      final token = StorageService.getToken() ?? '';
+      if (token.isEmpty) {
+        debugPrint('[FCM fg] Suppressed push because user is logged out');
+        return;
+      }
       final notification = message.notification;
       final type = message.data['type']?.toString() ?? '';
 
@@ -712,7 +813,11 @@ class NotificationService {
       final isAdmin = type == 'account_suspended' || type == 'admin_suspended' ||
           type == 'account_banned' || type == 'admin_banned' ||
           type == 'account_restored' || type == 'admin_warning' ||
-          type == 'admin_message' || type == 'admin_balance_adjusted';
+          type == 'admin_message' || type == 'admin_balance_adjusted' ||
+          type == 'kyc_rejected' || type == 'vehicle_verification_rejected' ||
+          type == 'physical_onboarding_rejected' ||
+          (isVerificationNotification(type) &&
+              (message.data['status']?.toString().toLowerCase() == 'rejected'));
       final isTaskCompleted = type == 'task_completed' ||
           type == 'verify_pending' ||
           type == 'task_complete_verify' ||
@@ -773,8 +878,40 @@ class NotificationService {
               msgBody ??= 'Your payment was processed successfully.';
               break;
             case 'payment_released':
-              msgTitle ??= 'Payment Released! 🎉';
-              msgBody ??= 'Payment released. Mark the task as completed.';
+              msgTitle ??= 'Payment Received! 💸';
+              msgBody ??= 'Your payout has been credited to your wallet.';
+              break;
+            case 'payment_received':
+              msgTitle ??= 'Payment Received! 💰';
+              msgBody ??= 'Store payout credited to your Workmate4u wallet.';
+              break;
+            case 'new_store_order':
+              msgTitle ??= 'New Store Order! 🔔';
+              msgBody ??= 'New prepaid store order waiting. Accept within 120s.';
+              break;
+            case 'store_order_accepted':
+              msgTitle ??= 'Store Accepted Order! 🛍️';
+              msgBody ??= 'Store is packing your order. Delivery partner will be assigned shortly.';
+              break;
+            case 'store_order_packed':
+              msgTitle ??= 'Order Packed! 📦';
+              msgBody ??= 'Your order is packed and ready for pickup.';
+              break;
+            case 'delivery_reached_store':
+              msgTitle ??= 'Delivery Partner Reached Store! 🛵';
+              msgBody ??= 'Delivery partner arrived at the store.';
+              break;
+            case 'store_otp_verified':
+              msgTitle ??= 'Pickup OTP Verified! ✅';
+              msgBody ??= 'Delivery partner verified OTP. Tap Handover to release store payout.';
+              break;
+            case 'order_picked_up':
+              msgTitle ??= 'Order Picked Up! 🛵';
+              msgBody ??= 'Delivery partner picked your order and is heading to your location.';
+              break;
+            case 'order_picked_up_partner':
+              msgTitle ??= 'Handover Confirmed! 📦';
+              msgBody ??= 'Order handed over to you. Proceed to delivery location.';
               break;
             case 'task_completed':
               msgTitle ??= 'Task Completed! 💰 Pay Now';
@@ -866,6 +1003,20 @@ class NotificationService {
               msgBody ??=
                   'Your onboarding verification request was not approved.';
               break;
+            case 'kyc_approved':
+              msgTitle ??= '✅ KYC Approved';
+              msgBody ??= 'Your identity verification has been approved!';
+              break;
+            case 'kyc_rejected':
+              msgTitle ??= '❌ KYC Verification Rejected';
+              msgBody ??=
+                  'Your KYC was rejected. Tap to review the reason and resubmit.';
+              break;
+            case 'vehicle_verification':
+            case 'store_verification':
+              msgTitle ??= 'Partner Verification Update';
+              msgBody ??= 'Your Partner verification status has been updated.';
+              break;
             default:
               break;
           }
@@ -955,6 +1106,15 @@ class NotificationService {
 
       if (isVerificationNotification(type)) {
         onVerificationUpdated.add({
+          ...message.data,
+          'type': type,
+          if (notification?.title != null) 'title': notification!.title,
+          if (notification?.body != null) 'body': notification!.body,
+        });
+      }
+
+      if (type == 'new_store_order') {
+        onNewStoreOrder.add({
           ...message.data,
           'type': type,
         });

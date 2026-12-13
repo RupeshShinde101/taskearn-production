@@ -2,13 +2,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import '../../core/app_config.dart';
 import '../../providers/auth_provider.dart';
 import '../../theme/app_theme.dart';
-import '../../widgets/google_profile_popup.dart';
 
 /// Bridge screen after any new account creation.
-/// Shows a loading animation, then the Google profile popup if required,
-/// then navigates to home.
+/// Shows a brief loading animation and routes either to the mandatory
+/// 18+ DOB & legal consent screen (after Google signup) or home/onboarding.
 class AuthSuccessScreen extends StatefulWidget {
   const AuthSuccessScreen({super.key});
 
@@ -53,7 +53,8 @@ class _AuthSuccessScreenState extends State<AuthSuccessScreen>
     if (!mounted) return;
 
     // Auth failed — redirect guard navigates to /login; show error and bail.
-    if (auth.status != AuthStatus.authenticated) {
+    if (auth.status != AuthStatus.authenticated &&
+        !auth.requiresGoogleAgeConsent) {
       if (auth.error != null) {
         // ignore: use_build_context_synchronously
         ScaffoldMessenger.of(context).showSnackBar(
@@ -64,23 +65,27 @@ class _AuthSuccessScreenState extends State<AuthSuccessScreen>
     }
 
     // Brief pause so the fade-in animation is visible.
-    await Future.delayed(const Duration(milliseconds: 800));
+    await Future.delayed(const Duration(milliseconds: 600));
     if (!mounted) return;
-
-    if (auth.requiresGoogleProfileCompletion) {
-      final completed = await GoogleProfilePopup.show(
-        context,
-        googleName: auth.user?.name,
-        photoUrl: auth.user?.avatar,
-        email: auth.user?.email,
-      );
-      if (!mounted) return;
-      if (completed == true) await auth.markGoogleProfileCompleted();
-      if (!mounted) return;
-    }
 
     auth.clearPendingSuccessScreen();
     if (!mounted) return;
+    if (auth.requiresGoogleAgeConsent) {
+      context.go('/google-consent');
+      return;
+    }
+    if (AppConfig.isPartnerApp && auth.user != null) {
+      if (auth.user!.isPartnerOnboardingPending ||
+          auth.user!.isPartnerOnboardingRejected) {
+        context.go('/partner-verification-pending',
+            extra: auth.user!.partnerCategory ?? 'Partner');
+        return;
+      }
+      if (!auth.user!.isPartnerOnboardingVerified) {
+        context.go('/partner-onboarding');
+        return;
+      }
+    }
     // ignore: use_build_context_synchronously
     context.go('/home');
   }

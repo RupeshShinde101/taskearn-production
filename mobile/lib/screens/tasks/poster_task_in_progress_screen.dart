@@ -7,7 +7,9 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
+import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/services/app_socket_helper.dart';
 import '../../core/services/partner_api_service.dart';
 import '../../models/grocery_item.dart';
 import '../../models/task.dart';
@@ -16,6 +18,7 @@ import '../../providers/wallet_provider.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/confirm_payment_dialog.dart';
+import '../../widgets/payment_completed_dialog.dart';
 
 /// Task Poster's Live Tracking / Task In Progress screen (Design 4).
 /// Displays live emerald status hero with ETA, docked interactive mini-map
@@ -64,6 +67,7 @@ class _PosterTaskInProgressScreenState
 
   Timer? _gpsPollTimer;
   Timer? _statusPollTimer;
+  io.Socket? _orderSocket;
   final MapController _mapController = MapController();
 
   static bool _isPlaceholderName(String? name) {
@@ -134,6 +138,7 @@ class _PosterTaskInProgressScreenState
     )..addListener(_onMarkerAnimTick);
 
     _loadAll();
+    _connectOrderSocket();
 
     // Poll ONLY helper live GPS every 10 seconds — updates mini-map & ETA smoothly
     // with ZERO full-screen setState / refresh.
@@ -144,9 +149,9 @@ class _PosterTaskInProgressScreenState
       },
     );
 
-    // Lightweight background status poll every 20 seconds (only rebuilds if status/proof changed).
+    // Lightweight background status poll every 5 seconds (rebuilds only on status/milestone changes).
     _statusPollTimer = Timer.periodic(
-      const Duration(seconds: 20),
+      const Duration(seconds: 5),
       (_) {
         if (mounted) _pollTaskStatusOnly();
       },
@@ -157,10 +162,39 @@ class _PosterTaskInProgressScreenState
   void dispose() {
     _gpsPollTimer?.cancel();
     _statusPollTimer?.cancel();
+    _orderSocket?.dispose();
     _markerAnimCtrl.dispose();
     _animatedHelperNotifier.dispose();
     _liveMetaNotifier.dispose();
     super.dispose();
+  }
+
+  void _connectOrderSocket() {
+    try {
+      final tid = int.tryParse(widget.taskId);
+      if (tid == null) return;
+      final socket = createAuthenticatedSocket();
+      socket.onConnect((_) {
+        socket.emit('join_task', socketJoinPayload({'taskId': tid}));
+      });
+      socket.on('store_order_updated', (_) {
+        if (mounted) _pollTaskStatusOnly();
+      });
+      socket.on('task_updated', (_) {
+        if (mounted) _pollTaskStatusOnly();
+      });
+      socket.on('task_accepted', (_) {
+        if (mounted) _pollTaskStatusOnly();
+      });
+      socket.on('task_completed', (_) {
+        if (mounted) _pollTaskStatusOnly();
+      });
+      socket.on('payment_released', (_) {
+        if (mounted) _pollTaskStatusOnly();
+      });
+      socket.connect();
+      _orderSocket = socket;
+    } catch (_) {}
   }
 
   void _onMarkerAnimTick() {
@@ -195,7 +229,7 @@ class _PosterTaskInProgressScreenState
     if (_initialLoad) setState(() => _loading = true);
 
     final provider = context.read<TaskProvider>();
-    final task = await provider.getTaskDetail(widget.taskId);
+    final task = await provider.getTaskDetail(widget.taskId, forceRefresh: true);
     if (!mounted) return;
 
     if (task != null) {
@@ -256,18 +290,29 @@ class _PosterTaskInProgressScreenState
       if (!mounted) return;
     }
     final provider = context.read<TaskProvider>();
-    final fresh = await provider.getTaskDetail(widget.taskId);
+    final fresh = await provider.getTaskDetail(widget.taskId, forceRefresh: true);
     if (!mounted || fresh == null) return;
 
     final statusChanged = _task?.status != fresh.status;
     final proofChanged = _task?.completionProof != fresh.completionProof;
+    final storeOrderChanged =
+        _task?.storeOrderStatus != fresh.storeOrderStatus ||
+        _task?.isStoreOrderPacked != fresh.isStoreOrderPacked ||
+        _task?.isDeliveryReachedStore != fresh.isDeliveryReachedStore ||
+        _task?.isStoreOtpVerified != fresh.isStoreOtpVerified ||
+        _task?.isStoreOrderPickedUp != fresh.isStoreOrderPickedUp ||
+        _task?.storePickupOtp != fresh.storePickupOtp ||
+        _task?.reachedDeliveryAt != fresh.reachedDeliveryAt ||
+        _task?.deliveryOtp != fresh.deliveryOtp ||
+        _task?.deliveryOtpVerifiedAt != fresh.deliveryOtpVerifiedAt ||
+        _task?.helperId != fresh.helperId;
     final nameChanged = _isPlaceholderName(_helperName) &&
         !_isPlaceholderName(fresh.helperName);
     final phoneChanged = (_helperPhone == null || _helperPhone!.isEmpty) &&
         fresh.helperPhone != null &&
         fresh.helperPhone!.trim().isNotEmpty;
 
-    if (statusChanged || proofChanged || nameChanged || phoneChanged) {
+    if (statusChanged || proofChanged || storeOrderChanged || nameChanged || phoneChanged) {
       final wasNeedsVerify = _needsVerify;
       final wasPaidOrDone = _isPaidOrDone;
       setState(() {
@@ -281,7 +326,15 @@ class _PosterTaskInProgressScreenState
       _syncProof(fresh);
       if (!wasPaidOrDone && _paidStatuses.contains(fresh.status)) {
         context.read<TaskProvider>().fetchMyTasks();
-        context.go('/home');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Order completed & payout released!'),
+              backgroundColor: Color(0xFF059669),
+            ),
+          );
+          context.go('/home');
+        }
       }
     }
   }
@@ -535,10 +588,34 @@ class _PosterTaskInProgressScreenState
     return 2 * r * math.asin(math.sqrt(h.clamp(0.0, 1.0)));
   }
 
+  bool get _isStoreOrder {
+    final t = _task;
+    return t != null &&
+        (t.orderType == 'store_delivery' || t.isPrepaid || t.storeOrder != null);
+  }
+
+  bool get _hasAssignedDeliveryPartner {
+    final t = _task;
+    return t != null && t.helperId != null && t.helperId!.trim().isNotEmpty;
+  }
+
   String get _headerTitle {
+    final t = _task;
     if (_isCancelled) return 'Task Cancelled';
-    if (_isPaidOrDone) return 'Task Completed';
-    if (_needsVerify) return 'Proof Submitted!';
+    if (_isPaidOrDone) return 'Order Delivered & Completed';
+    if (_needsVerify) {
+      return _isStoreOrder ? 'Order Delivered!' : 'Proof Submitted!';
+    }
+    if (t != null && _isStoreOrder) {
+      if (t.status == 'pending_store_acceptance' ||
+          t.storeOrderStatus == 'pending_store_acceptance') {
+        return 'Waiting for Store Confirmation';
+      }
+      if (t.isStoreOrderPickedUp) {
+        return 'Order Picked Up!';
+      }
+      return t.isStoreOrderPacked ? 'Order is packed' : 'Order is being packed';
+    }
     return 'Helper on the way';
   }
 
@@ -547,7 +624,30 @@ class _PosterTaskInProgressScreenState
     if (t == null) return '';
     if (_isCancelled) return 'This task has been cancelled';
     if (_isPaidOrDone) return 'Payment released — thank you!';
-    if (_needsVerify) return 'Review proof photo & release payment';
+    if (_needsVerify) {
+      return _isStoreOrder
+          ? 'Confirm delivery received to release payout'
+          : 'Review proof photo & release payment';
+    }
+    if (_isStoreOrder) {
+      if (t.status == 'pending_store_acceptance' ||
+          t.storeOrderStatus == 'pending_store_acceptance') {
+        return 'Waiting for ${t.storeOrderName ?? 'Partner Store'} to accept (120s)';
+      }
+      if (t.reachedDeliveryAt != null && t.reachedDeliveryAt!.isNotEmpty) {
+        return 'Delivery partner has reached your delivery location';
+      }
+      if (t.isStoreOrderPickedUp) {
+        return 'Delivery partner picked your order and will be at delivery location soon';
+      }
+      if (t.isDeliveryReachedStore) {
+        return 'Delivery partner has reached the store • Preparing handover';
+      }
+      if (_hasAssignedDeliveryPartner) {
+        return 'Delivery partner assigned ($_resolvedHelperName) • On the way to store';
+      }
+      return 'Delivery partner will be assigned shortly';
+    }
     final dest = GroceryCatalog.unescapeHtml(
       t.effectivePickupAddress.isNotEmpty
           ? t.effectivePickupAddress
@@ -724,28 +824,9 @@ class _PosterTaskInProgressScreenState
     final t = _task;
     if (t == null || _paying) return;
 
-    // Prepaid store delivery escrow: release held delivery fee (88% Partner / 12% fee)
-    if (t.isPrepaid || t.orderType == 'store_delivery') {
-      setState(() => _paying = true);
-      try {
-        await PartnerApiService.confirmOrderReceived(int.parse(t.id));
-        if (!mounted) return;
-        setState(() => _paying = false);
-        context.read<TaskProvider>().fetchMyTasks();
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Order confirmed received! Escrow released to Delivery Partner.'),
-            backgroundColor: AppColors.success,
-          ),
-        );
-        context.go('/home');
-      } catch (e) {
-        if (!mounted) return;
-        setState(() => _paying = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
-        );
-      }
+    if (t.isPrepaid ||
+        t.orderType == 'store_delivery' ||
+        Task.isGroceryOrShoppingCategory(t.category)) {
       return;
     }
 
@@ -785,15 +866,23 @@ class _PosterTaskInProgressScreenState
     if (!mounted) return;
 
     if (ok == true) {
-      wallet.fetchWallet();
-      context.read<TaskProvider>().fetchMyTasks();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Payment released to helper successfully!'),
-          backgroundColor: AppColors.success,
-        ),
+      unawaited(wallet.fetchWallet());
+      unawaited(context.read<TaskProvider>().fetchMyTasks());
+      await _pollTaskStatusOnly();
+      if (!mounted) return;
+      final stay = await PaymentCompletedDialog.show(
+        context,
+        title: 'Payment Completed!',
+        amount: total,
+        subtitle:
+            'Your payment of ₹${total.toStringAsFixed(total % 1 == 0 ? 0 : 2)} has been released to your partner.',
+        primaryLabel: 'Continue to Task Progress',
+        secondaryLabel: 'Back to Home',
       );
-      context.go('/home');
+      if (!mounted) return;
+      if (stay == false) {
+        context.go('/home');
+      }
     } else if (ok == false) {
       final err =
           context.read<TaskProvider>().error ?? 'Payment failed. Try again.';
@@ -1003,40 +1092,116 @@ class _PosterTaskInProgressScreenState
                 ),
               ),
             const SizedBox(height: 14),
-            SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: ElevatedButton.icon(
-                onPressed: _paying ? null : _verifyAndPay,
-                icon: _paying
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Icon(Icons.verified_user_rounded, size: 19),
-                label: Text(
-                  (task.isPrepaid || task.orderType == 'store_delivery')
-                      ? 'Confirm Received & Release Payout'
-                      : 'Verify & Release Payment',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 14.5,
-                  ),
+            if ((task.isPrepaid ||
+                    task.orderType == 'store_delivery' ||
+                    Task.isGroceryOrShoppingCategory(task.category)) &&
+                (task.deliveryOtp ?? '').isNotEmpty) ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFDCFCE7),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFF16A34A), width: 1.4),
                 ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF059669),
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
+                child: Column(
+                  children: [
+                    const Text(
+                      'Delivery Verification OTP',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF166534),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      task.deliveryOtp!.split('').join(' '),
+                      style: const TextStyle(
+                        fontSize: 28,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 3,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Share this 4-digit OTP with your Delivery Partner. Payout releases automatically once verified.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF15803D),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ] else ...[
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton.icon(
+                  onPressed: _paying
+                      ? null
+                      : () async {
+                          if (task.isPrepaid ||
+                              task.orderType == 'store_delivery' ||
+                              Task.isGroceryOrShoppingCategory(task.category)) {
+                            setState(() => _paying = true);
+                            try {
+                              await PartnerApiService.posterVerifyProofGenerateOtp(
+                                  int.parse(task.id));
+                              await _loadAll();
+                            } catch (e) {
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(e
+                                      .toString()
+                                      .replaceFirst('Exception: ', '')),
+                                  backgroundColor: AppColors.danger,
+                                ),
+                              );
+                            } finally {
+                              if (mounted) setState(() => _paying = false);
+                            }
+                          } else {
+                            await _verifyAndPay();
+                          }
+                        },
+                  icon: _paying
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.verified_user_rounded, size: 19),
+                  label: Text(
+                    (task.isPrepaid ||
+                            task.orderType == 'store_delivery' ||
+                            Task.isGroceryOrShoppingCategory(task.category))
+                        ? 'Verified'
+                        : 'Verify & Release Payment',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14.5,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF059669),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                   ),
                 ),
               ),
-            ),
+            ],
             if (task.isPrepaid || task.orderType == 'store_delivery') ...[
               const SizedBox(height: 8),
               SizedBox(
@@ -1353,16 +1518,34 @@ class _PosterTaskInProgressScreenState
 
     final task = _task;
     if (task == null) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('Task Tracking')),
-        body: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('Could not load task details.'),
-              const SizedBox(height: 12),
-              ElevatedButton(onPressed: _loadAll, child: const Text('Retry')),
-            ],
+      return PopScope(
+        canPop: GoRouter.of(context).canPop(),
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) context.go('/my-tasks');
+        },
+        child: Scaffold(
+          appBar: AppBar(
+            title: const Text('Task Tracking'),
+            leading: IconButton(
+              icon: const Icon(Icons.arrow_back_rounded),
+              onPressed: () {
+                if (GoRouter.of(context).canPop()) {
+                  context.pop();
+                } else {
+                  context.go('/my-tasks');
+                }
+              },
+            ),
+          ),
+          body: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Could not load task details.'),
+                const SizedBox(height: 12),
+                ElevatedButton(onPressed: _loadAll, child: const Text('Retry')),
+              ],
+            ),
           ),
         ),
       );
@@ -1372,7 +1555,12 @@ class _PosterTaskInProgressScreenState
     final hasPhone = _resolvedHelperPhone != null;
     final helperRating = _resolvedHelperRating;
 
-    return Scaffold(
+    return PopScope(
+      canPop: GoRouter.of(context).canPop(),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) context.go('/my-tasks');
+      },
+      child: Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       body: RefreshIndicator(
         onRefresh: _loadAll,
@@ -1613,10 +1801,65 @@ class _PosterTaskInProgressScreenState
                   ),
                 ),
 
+              if (_isStoreOrder && _task != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 14, 14, 0),
+                  child: _StoreOrderTimelineCard(
+                    task: _task!,
+                    helperName: _resolvedHelperName,
+                    hasAssignedPartner: _hasAssignedDeliveryPartner,
+                  ),
+                ),
+
               // ── Helper Contact Card ──────────────────────────────────
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 14, 14, 0),
-                child: Container(
+                child: (_isStoreOrder && !_hasAssignedDeliveryPartner)
+                    ? Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 14),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: const Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 21,
+                              backgroundColor: Color(0xFFDBEAFE),
+                              child: Icon(Icons.two_wheeler_rounded,
+                                  color: Color(0xFF1D4ED8), size: 22),
+                            ),
+                            SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Assigning Delivery Partner',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 14.5,
+                                      color: Color(0xFF0F172A),
+                                    ),
+                                  ),
+                                  SizedBox(height: 2),
+                                  Text(
+                                    'Delivery partner will be assigned shortly to pick up your order.',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: Color(0xFF64748B),
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    : Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
                   decoration: BoxDecoration(
@@ -1859,6 +2102,7 @@ class _PosterTaskInProgressScreenState
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -1991,6 +2235,316 @@ class _LiveHelperMapMarkerState extends State<_LiveHelperMapMarker>
           ),
         ),
       ],
+    );
+  }
+}
+
+class _StoreOrderTimelineCard extends StatefulWidget {
+  final Task task;
+  final String helperName;
+  final bool hasAssignedPartner;
+
+  const _StoreOrderTimelineCard({
+    required this.task,
+    required this.helperName,
+    required this.hasAssignedPartner,
+  });
+
+  @override
+  State<_StoreOrderTimelineCard> createState() =>
+      _StoreOrderTimelineCardState();
+}
+
+class _StoreOrderTimelineCardState extends State<_StoreOrderTimelineCard>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulseCtrl;
+  bool _expanded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _pulseCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final task = widget.task;
+    final helperName = widget.helperName;
+    final hasAssignedPartner = widget.hasAssignedPartner;
+    final storeName = task.storeOrderName ?? 'Partner Store';
+    final isPacked = task.isStoreOrderPacked;
+    final reachedStore = task.isDeliveryReachedStore;
+    final pickedUp = task.isStoreOrderPickedUp;
+    final delivered = task.status == 'completed' ||
+        task.status == 'verify_pending' ||
+        task.status == 'paid' ||
+        task.status == 'payment_released' ||
+        task.status == 'done';
+
+    final steps = <({
+      String shortLabel,
+      String title,
+      String subtitle,
+      bool done,
+      bool active,
+      IconData icon,
+    })>[
+      (
+        shortLabel: 'Packed',
+        title: isPacked ? 'Order is packed' : 'Packing order',
+        subtitle: isPacked
+            ? '$storeName packed your items'
+            : '$storeName is packing your items',
+        done: isPacked,
+        active: !isPacked && task.storeOrderStatus != 'pending_store_acceptance',
+        icon: Icons.inventory_2_rounded,
+      ),
+      (
+        shortLabel: 'Assigned',
+        title: hasAssignedPartner ? 'Partner assigned' : 'Finding partner',
+        subtitle: hasAssignedPartner
+            ? '$helperName is on the way to $storeName'
+            : 'Notifying nearby delivery partners',
+        done: hasAssignedPartner,
+        active: !hasAssignedPartner &&
+            task.storeOrderStatus != 'pending_store_acceptance',
+        icon: Icons.person_pin_circle_rounded,
+      ),
+      (
+        shortLabel: 'At Store',
+        title: 'Reached store',
+        subtitle: reachedStore
+            ? '$helperName arrived at $storeName'
+            : 'Partner heading to $storeName',
+        done: reachedStore,
+        active: hasAssignedPartner && !reachedStore,
+        icon: Icons.storefront_rounded,
+      ),
+      (
+        shortLabel: 'Picked Up',
+        title: pickedUp ? 'Order picked up' : 'Store handover',
+        subtitle: pickedUp
+            ? 'On the way to your delivery location'
+            : 'Verifying pickup OTP at store',
+        done: pickedUp,
+        active: reachedStore && !pickedUp,
+        icon: Icons.local_shipping_rounded,
+      ),
+      (
+        shortLabel: 'Delivered',
+        title: 'Delivered & Verify',
+        subtitle: delivered
+            ? 'Order arrived — verify proof & share OTP'
+            : 'Proof & OTP verification on arrival',
+        done: delivered,
+        active: pickedUp && !delivered,
+        icon: Icons.verified_rounded,
+      ),
+    ];
+
+    int activeIdx = steps.indexWhere((s) => s.active);
+    if (activeIdx == -1) {
+      activeIdx = delivered ? steps.length - 1 : 0;
+    }
+    final current = steps[activeIdx];
+    final doneCount = steps.where((s) => s.done).length;
+    final progress = (doneCount / steps.length).clamp(0.15, 1.0);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+            onTap: () => setState(() => _expanded = !_expanded),
+            borderRadius: BorderRadius.circular(10),
+            child: Row(
+              children: [
+                AnimatedBuilder(
+                  animation: _pulseCtrl,
+                  builder: (_, __) => Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF059669)
+                          .withValues(alpha: 0.10 + (_pulseCtrl.value * 0.14)),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(current.icon,
+                        color: const Color(0xFF059669), size: 17),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 300),
+                    child: Column(
+                      key: ValueKey('${current.title}-$doneCount'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          current.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                        Text(
+                          current.subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFECFDF5),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '$doneCount/${steps.length}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF059669),
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        _expanded
+                            ? Icons.keyboard_arrow_up_rounded
+                            : Icons.keyboard_arrow_down_rounded,
+                        size: 16,
+                        color: const Color(0xFF059669),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: progress),
+              duration: const Duration(milliseconds: 500),
+              curve: Curves.easeOutCubic,
+              builder: (_, val, __) => LinearProgressIndicator(
+                value: val,
+                minHeight: 5,
+                backgroundColor: const Color(0xFFE2E8F0),
+                valueColor:
+                    const AlwaysStoppedAnimation<Color>(Color(0xFF059669)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: steps.map((s) {
+              final c = s.done
+                  ? const Color(0xFF059669)
+                  : s.active
+                      ? const Color(0xFF2563EB)
+                      : const Color(0xFF94A3B8);
+              return Expanded(
+                child: Text(
+                  s.shortLabel,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight:
+                        s.done || s.active ? FontWeight.w800 : FontWeight.w500,
+                    color: c,
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+          AnimatedCrossFade(
+            duration: const Duration(milliseconds: 250),
+            crossFadeState: _expanded
+                ? CrossFadeState.showSecond
+                : CrossFadeState.showFirst,
+            firstChild: const SizedBox.shrink(),
+            secondChild: Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Column(
+                children: steps.map((s) {
+                  final color = s.done
+                      ? const Color(0xFF059669)
+                      : s.active
+                          ? const Color(0xFF2563EB)
+                          : const Color(0xFF94A3B8);
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      children: [
+                        Icon(
+                          s.done
+                              ? Icons.check_circle_rounded
+                              : Icons.radio_button_checked_rounded,
+                          size: 16,
+                          color: color,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${s.title} — ${s.subtitle}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: s.done || s.active
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              color: s.done || s.active
+                                  ? const Color(0xFF0F172A)
+                                  : const Color(0xFF64748B),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

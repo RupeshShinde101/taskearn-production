@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
+import '../core/app_config.dart';
 import '../models/home_service_option.dart';
 import '../models/task.dart';
 import '../services/location_service.dart';
@@ -154,7 +155,7 @@ class TaskCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 1),
                       Text(
-                        '₹${task.budget.toStringAsFixed(0)}',
+                        '₹${(AppConfig.isPartnerApp ? task.partnerNetPayout : task.budget).toStringAsFixed(0)}',
                         style: const TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 18.5,

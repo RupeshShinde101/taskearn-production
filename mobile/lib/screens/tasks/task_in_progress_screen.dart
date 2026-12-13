@@ -6,8 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'package:url_launcher/url_launcher.dart';
 import 'proof_camera_screen.dart';
+import '../../core/services/app_socket_helper.dart';
 import '../../core/services/partner_api_service.dart';
 import '../../providers/task_provider.dart';
 import '../../models/task.dart';
@@ -41,6 +43,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
   String? _submittedProofPath; // local path kept after submit for proof preview fallback
   Timer? _pollTimer;
   Timer? _gpsHeartbeatTimer;
+  io.Socket? _orderSocket;
   StreamSubscription<Position>? _locationSub;
   StreamSubscription<Map<String, dynamic>>? _cancelSub;
   bool _cancelledDialogShown = false;
@@ -75,6 +78,20 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
       _task != null && _doneStatuses.contains(_task!.status);
 
   bool _locationUpdatesStarted = false;
+  bool _localReachedStore = false;
+  bool _localPickedUp = false;
+  bool _localReachedDelivery = false;
+  bool _verifyingDeliveryOtp = false;
+  final TextEditingController _deliveryOtpCtrl = TextEditingController();
+
+  bool _isStoreOrder(Task t) => t.isStoreDeliveryOrder && t.storeOrderId != null;
+  bool _isDeliveryFlow(Task t) => _isStoreOrder(t) || t.isDeliveryCategory;
+  bool _hasReachedStore(Task t) =>
+      _isStoreOrder(t) ? (t.isDeliveryReachedStore || _localReachedStore) : _localReachedStore;
+  bool _hasPickedUp(Task t) =>
+      _isStoreOrder(t) ? (t.isStoreOrderPickedUp || _localPickedUp) : _localPickedUp;
+  bool _hasReachedDelivery(Task t) =>
+      t.isDeliveryReachedLocation || _localReachedDelivery;
 
   @override
   void initState() {
@@ -89,12 +106,29 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
       }
     });
     _load();
+    _connectOrderSocket();
     // Poll for status changes every 4 s so the helper is redirected
     // automatically if the poster cancels or payment is released.
     _pollTimer = Timer.periodic(
       const Duration(seconds: 4),
       (_) { if (mounted) _load(); },
     );
+  }
+
+  void _connectOrderSocket() {
+    try {
+      final tid = int.tryParse(widget.taskId);
+      if (tid == null) return;
+      final socket = createAuthenticatedSocket();
+      socket.onConnect((_) {
+        socket.emit('join_task', socketJoinPayload({'taskId': tid}));
+      });
+      socket.on('store_order_updated', (_) {
+        if (mounted) _load();
+      });
+      socket.connect();
+      _orderSocket = socket;
+    } catch (_) {}
   }
 
   @override
@@ -111,14 +145,17 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     if (!mounted || _cancelledDialogShown) return;
     if (_initialLoad) setState(() { _loading = true; });
     final provider = context.read<TaskProvider>();
-    var task = await provider.getTaskDetail(widget.taskId);
+    var task = await provider.getTaskDetail(widget.taskId, forceRefresh: true);
 
     // If first open and phone is still null, refresh accepted list and retry once.
     if (_initialLoad &&
         task != null &&
         (task.posterPhone == null || task.posterPhone!.trim().isEmpty)) {
       await provider.fetchMyTasks().catchError((_) {});
-      if (mounted) task = await provider.getTaskDetail(widget.taskId) ?? task;
+      if (mounted) {
+        task = await provider.getTaskDetail(widget.taskId, forceRefresh: true) ??
+            task;
+      }
     }
 
     if (!mounted || _cancelledDialogShown) return;
@@ -184,10 +221,13 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
   Future<void> _showPaymentReceivedDialog() async {
     if (!mounted || _task == null) return;
     final task = _task!;
-    final taskTotal = task.totalTaskValue;                       // budget + service_charge
-    final commissionRate = task.commissionRate;                  // 12% across all categories
+    final isGroceryOrEscrow = task.isPrepaid ||
+        task.orderType == 'store_delivery' ||
+        Task.isGroceryOrShoppingCategory(task.category);
+    final taskTotal = isGroceryOrEscrow ? task.budget : task.totalTaskValue;
+    final commissionRate = task.commissionRate; // 10% for Grocery & Shopping, 12% otherwise
     final commissionAmt = taskTotal * commissionRate;
-    final helperEarning = task.netEarning;                       // taskTotal × (1 − rate)
+    final helperEarning = taskTotal - commissionAmt;
     final commissionPct = (commissionRate * 100).round();
 
     await showDialog<void>(
@@ -219,60 +259,66 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
             ),
           ],
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'The task poster verified your work and released your payment. Here\'s the breakdown:',
-              style: TextStyle(
-                  color: AppColors.gray, fontSize: 13, height: 1.5),
-            ),
-            const SizedBox(height: 16),
-            // ── Earnings breakdown card ───────────────────────────────
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF4F6F9),
-                borderRadius: BorderRadius.circular(12),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                isGroceryOrEscrow
+                    ? 'Delivery OTP verified! Your delivery payout has been released from Workmate4u escrow. Here\'s the breakdown:'
+                    : 'The task poster verified your work and released your payment. Here\'s the breakdown:',
+                style: const TextStyle(
+                    color: AppColors.gray, fontSize: 13, height: 1.5),
               ),
-              child: Column(
-                children: [
-                  _BreakdownRow(
-                    label: 'Task Total',
-                    value: '₹${taskTotal.toStringAsFixed(0)}',
-                  ),
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 8),
-                    child: Divider(height: 1),
-                  ),
-                  _BreakdownRow(
-                    label: 'Platform Fee ($commissionPct%)',
-                    value: '− ₹${commissionAmt.toStringAsFixed(0)}',
-                    valueColor: AppColors.danger,
-                  ),
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 8),
-                    child: Divider(height: 1),
-                  ),
-                  _BreakdownRow(
-                    label: 'You Receive',
-                    value: '₹${helperEarning.toStringAsFixed(0)}',
-                    bold: true,
-                    valueColor: AppColors.success,
-                  ),
-                ],
+              const SizedBox(height: 16),
+              // ── Earnings breakdown card ───────────────────────────────
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF4F6F9),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  children: [
+                    _BreakdownRow(
+                      label: 'Task Total',
+                      value: '₹${taskTotal.toStringAsFixed(0)}',
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: Divider(height: 1),
+                    ),
+                    _BreakdownRow(
+                      label: 'Platform Fee ($commissionPct%)',
+                      value: '− ₹${commissionAmt.toStringAsFixed(0)}',
+                      valueColor: AppColors.danger,
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: Divider(height: 1),
+                    ),
+                    _BreakdownRow(
+                      label: 'You Receive',
+                      value: '₹${helperEarning.toStringAsFixed(0)}',
+                      bold: true,
+                      valueColor: AppColors.success,
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              '₹${helperEarning.toStringAsFixed(0)} will be credited to your wallet after you mark the task as completed.',
-              style: const TextStyle(
-                  color: AppColors.gray, fontSize: 11, height: 1.4),
-            ),
-            const SizedBox(height: 16),
-          ],
+              const SizedBox(height: 12),
+              Text(
+                isGroceryOrEscrow
+                    ? '₹${helperEarning.toStringAsFixed(0)} has been credited after deducting the $commissionPct% platform fee. Tap "Mark as Completed" to finish.'
+                    : '₹${helperEarning.toStringAsFixed(0)} will be credited to your wallet after you mark the task as completed.',
+                style: const TextStyle(
+                    color: AppColors.gray, fontSize: 11, height: 1.4),
+              ),
+              const SizedBox(height: 16),
+            ],
+          ),
         ),
         actions: [
           Padding(
@@ -358,7 +404,9 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     WidgetsBinding.instance.removeObserver(this);
     _cancelSub?.cancel();
     _pollTimer?.cancel();
+    _deliveryOtpCtrl.dispose();
     _gpsHeartbeatTimer?.cancel();
+    _orderSocket?.dispose();
     _locationSub?.cancel();
     super.dispose();
   }
@@ -708,50 +756,109 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     }
   }
 
-  Future<void> _promptPickupOtp(int storeOrderId) async {
-    final otpCtrl = TextEditingController();
-    final submitted = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Store Pickup OTP'),
-        content: TextField(
-          controller: otpCtrl,
-          keyboardType: TextInputType.number,
-          maxLength: 4,
-          decoration: const InputDecoration(
-            labelText: 'Enter 4-digit OTP from Store Owner',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, otpCtrl.text.trim()),
-            child: const Text('Confirm Pickup'),
-          ),
-        ],
-      ),
-    );
-    otpCtrl.dispose();
-    if (submitted == null || submitted.isEmpty || !mounted) return;
+  Future<void> _markReachedStore(int storeOrderId) async {
     try {
-      final res = await PartnerApiService.markOrderPickedUp(storeOrderId, submitted);
+      await PartnerApiService.markDeliveryReachedStore(storeOrderId);
       if (!mounted) return;
+      setState(() => _localReachedStore = true);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Order picked up! ₹${res["storeCredited"]} released to Store Owner.',
-          ),
-          backgroundColor: const Color(0xFF16A34A),
+        const SnackBar(
+          content: Text('Marked Reached Store! Pickup OTP & Delivery Address unlocked.'),
+          backgroundColor: Color(0xFF2563EB),
         ),
       );
       _load();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
+  Future<void> _markOrderPickedUp(int storeOrderId) async {
+    try {
+      await PartnerApiService.markOrderPickedUp(storeOrderId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Order Picked Up! Proceed to delivery address & upload proof.'),
+          backgroundColor: Color(0xFF16A34A),
+        ),
+      );
+      _load();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
+  Future<void> _markReachedDelivery(int taskId) async {
+    try {
+      await PartnerApiService.markReachedDeliveryLocation(taskId);
+      if (!mounted) return;
+      setState(() => _localReachedDelivery = true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Marked Reached at Delivery Location! Upload proof photo & submit.'),
+          backgroundColor: Color(0xFF2563EB),
+        ),
+      );
+      _load();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
+  Future<void> _verifyDeliveryOtp(int taskId) async {
+    final otp = _deliveryOtpCtrl.text.trim();
+    if (otp.length != 4) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter the 4-digit Delivery OTP from Poster.'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
+    setState(() => _verifyingDeliveryOtp = true);
+    try {
+      final res = await PartnerApiService.verifyDeliveryCompletionOtp(taskId, otp);
+      if (!mounted) return;
+      setState(() => _verifyingDeliveryOtp = false);
+      final net = res['partnerNet'];
+      final feePct = ((_task?.commissionRate ?? Task.groceryPlatformCommission) * 100).round();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(net != null
+              ? 'Delivery Completed! ₹$net credited to your wallet ($feePct% fee deducted).'
+              : 'Delivery Completed & Payout Settled!'),
+          backgroundColor: const Color(0xFF16A34A),
+        ),
+      );
+      _load();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _verifyingDeliveryOtp = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+        ),
       );
     }
   }
@@ -845,62 +952,244 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (task.orderType == 'store_delivery' && task.storeOrderId != null) ...[
+                          if (_isDeliveryFlow(task)) ...[
+                            if (!_hasReachedStore(task)) ...[
+                              SizedBox(
+                                width: double.infinity,
+                                height: 48,
+                                child: ElevatedButton.icon(
+                                  onPressed: busy
+                                      ? null
+                                      : () {
+                                          if (task.storeOrderId != null) {
+                                            _markReachedStore(task.storeOrderId!);
+                                          } else {
+                                            setState(() => _localReachedStore = true);
+                                          }
+                                        },
+                                  icon: const Icon(Icons.store_mall_directory_rounded, size: 19),
+                                  label: const Text(
+                                    'Reached to Store',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.1,
+                                    ),
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF2563EB),
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(24),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ] else if (_isStoreOrder(task) && !task.isStoreOtpVerified) ...[
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 14, vertical: 10),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFEFF6FF),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: const Color(0xFF93C5FD),
+                                    width: 1.2,
+                                  ),
+                                ),
+                                child: Column(
+                                  children: [
+                                    Text(
+                                      (task.storePickupOtp ?? '').isNotEmpty
+                                          ? 'Pickup OTP: ${task.storePickupOtp}'
+                                          : 'Pickup OTP Pending',
+                                      style: const TextStyle(
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w900,
+                                        letterSpacing: 2.0,
+                                        color: Color(0xFF1D4ED8),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    const Text(
+                                      'Share this OTP with Store Partner for verification',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: Color(0xFF1E40AF),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ] else if (!_hasPickedUp(task)) ...[
+                              SizedBox(
+                                width: double.infinity,
+                                height: 48,
+                                child: ElevatedButton.icon(
+                                  onPressed: busy
+                                      ? null
+                                      : () {
+                                          if (task.storeOrderId != null) {
+                                            _markOrderPickedUp(task.storeOrderId!);
+                                          } else {
+                                            setState(() => _localPickedUp = true);
+                                          }
+                                        },
+                                  icon: const Icon(Icons.inventory_2_rounded, size: 19),
+                                  label: const Text(
+                                    'Order Picked Up',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.1,
+                                    ),
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF16A34A),
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(24),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ] else if (!_hasReachedDelivery(task)) ...[
+                              SizedBox(
+                                width: double.infinity,
+                                height: 48,
+                                child: ElevatedButton.icon(
+                                  onPressed: busy
+                                      ? null
+                                      : () {
+                                          final tid = int.tryParse(task.id);
+                                          if (tid != null) {
+                                            _markReachedDelivery(tid);
+                                          } else {
+                                            setState(() => _localReachedDelivery = true);
+                                          }
+                                        },
+                                  icon: const Icon(Icons.location_on_rounded, size: 19),
+                                  label: const Text(
+                                    'Reached at Delivery Location',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.1,
+                                    ),
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF2563EB),
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(24),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ] else if (_proofPath == null) ...[
+                              SizedBox(
+                                width: double.infinity,
+                                height: 48,
+                                child: ElevatedButton.icon(
+                                  onPressed: busy ? null : _pickProof,
+                                  icon: const Icon(Icons.camera_alt_rounded,
+                                      size: 19),
+                                  label: const Text(
+                                    'Capture Delivery Proof',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.1,
+                                    ),
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF0F766E),
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(24),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ] else ...[
+                              SizedBox(
+                                width: double.infinity,
+                                height: 48,
+                                child: ElevatedButton.icon(
+                                  onPressed: busy ? null : _submitForVerification,
+                                  icon: _submitting
+                                      ? const SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2.2,
+                                            color: Colors.white,
+                                          ),
+                                        )
+                                      : const Icon(Icons.check_circle_outline,
+                                          size: 19),
+                                  label: const Text(
+                                    'Delivered',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.1,
+                                    ),
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF16A34A),
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(24),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ] else ...[
                             SizedBox(
                               width: double.infinity,
-                              height: 46,
+                              height: 48,
                               child: ElevatedButton.icon(
-                                onPressed: busy ? null : () => _promptPickupOtp(task.storeOrderId!),
-                                icon: const Icon(Icons.qr_code_2_rounded, size: 19),
+                                onPressed: busy ? null : _submitForVerification,
+                                icon: _submitting
+                                    ? const SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2.2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : const Icon(Icons.verified_outlined,
+                                        size: 19),
                                 label: const Text(
-                                  'Mark Order Picked (Enter Store OTP)',
-                                  style: TextStyle(fontWeight: FontWeight.w700),
+                                  'Submit for Verification',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.1,
+                                  ),
                                 ),
                                 style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFF059669),
+                                  backgroundColor: const Color(0xFF3B43E6),
                                   foregroundColor: Colors.white,
+                                  elevation: 0,
                                   shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(24),
                                   ),
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 8),
                           ],
-                          SizedBox(
-                            width: double.infinity,
-                            height: 48,
-                            child: ElevatedButton.icon(
-                              onPressed: busy ? null : _submitForVerification,
-                              icon: _submitting
-                                  ? const SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2.2,
-                                        color: Colors.white,
-                                      ),
-                                    )
-                                  : const Icon(Icons.verified_outlined,
-                                      size: 19),
-                              label: const Text(
-                                'Submit for Verification',
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.1,
-                                ),
-                              ),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF3B43E6),
-                                foregroundColor: Colors.white,
-                                elevation: 0,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(24),
-                                ),
-                              ),
-                            ),
-                          ),
                           const SizedBox(height: 8),
                           SizedBox(
                             width: double.infinity,
@@ -1202,6 +1491,12 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
 
               const SizedBox(height: 12),
 
+              // ── Partner Order Type & Payout Strip (Store / Grocery / Shopping / Delivery)
+              if (task.isDeliveryCategory || task.isStoreDeliveryOrder) ...[
+                _buildDeliveryOrderSummaryStrip(task),
+                const SizedBox(height: 10),
+              ],
+
               // ── Concept A Connected Route Timeline Card ──────────────
               if (!_isVerifyPending && !_isDone)
                 Builder(builder: (context) {
@@ -1311,96 +1606,120 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                 ],
                               ),
 
-                              // Vertical dotted connector + divider
-                              Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 6),
-                                child: Row(
+                              if (!(_isDeliveryFlow(task) &&
+                                  !_hasReachedStore(task))) ...[
+                                // Vertical dotted connector + divider
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 6),
+                                  child: Row(
+                                    children: [
+                                      const SizedBox(
+                                        width: 34,
+                                        child: Center(
+                                          child: _DottedVerticalConnector(),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 11),
+                                      const Expanded(
+                                        child: Divider(
+                                          height: 1,
+                                          color: Color(0xFFF1F5F9),
+                                          thickness: 1.2,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+
+                                // STEP 2 • DELIVERY / DROP
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.center,
                                   children: [
-                                    const SizedBox(
+                                    Container(
                                       width: 34,
-                                      child: Center(
-                                        child: _DottedVerticalConnector(),
+                                      height: 34,
+                                      decoration: const BoxDecoration(
+                                        color: Color(0xFFFEE2E2),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: Icon(
+                                        isGrocery
+                                            ? Icons.location_on_rounded
+                                            : Icons.flag_rounded,
+                                        size: 18,
+                                        color: const Color(0xFFDC2626),
                                       ),
                                     ),
                                     const SizedBox(width: 11),
-                                    const Expanded(
-                                      child: Divider(
-                                        height: 1,
-                                        color: Color(0xFFF1F5F9),
-                                        thickness: 1.2,
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            isGrocery
+                                                ? 'STEP 2 • DELIVERY'
+                                                : 'STEP 2 • DROP',
+                                            style: const TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w800,
+                                              letterSpacing: 0.6,
+                                              color: Color(0xFF64748B),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            dropAddr,
+                                            style: const TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: Color(0xFF0F172A),
+                                              height: 1.3,
+                                            ),
+                                            maxLines: 3,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _NavigatePillButton(
+                                      bgColor: const Color(0xFFFEE2E2),
+                                      fgColor: const Color(0xFFDC2626),
+                                      onTap: () => _openNavigationTo(
+                                        task.dropLatitude,
+                                        task.dropLongitude,
+                                        task.effectiveDropAddress != null
+                                            ? GroceryCatalog.unescapeHtml(
+                                                task.effectiveDropAddress!)
+                                            : null,
                                       ),
                                     ),
                                   ],
                                 ),
-                              ),
-
-                              // STEP 2 • DELIVERY / DROP
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  Container(
-                                    width: 34,
-                                    height: 34,
-                                    decoration: const BoxDecoration(
-                                      color: Color(0xFFFEE2E2),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: Icon(
-                                      isGrocery
-                                          ? Icons.location_on_rounded
-                                          : Icons.flag_rounded,
-                                      size: 18,
-                                      color: const Color(0xFFDC2626),
+                              ] else ...[
+                                const SizedBox(height: 10),
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF8FAFC),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                        color: const Color(0xFFE2E8F0)),
+                                  ),
+                                  child: const Text(
+                                    'Delivery address unlocks after you tap "Reached to Store"',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF64748B),
                                     ),
                                   ),
-                                  const SizedBox(width: 11),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          isGrocery
-                                              ? 'STEP 2 • DELIVERY'
-                                              : 'STEP 2 • DROP',
-                                          style: const TextStyle(
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w800,
-                                            letterSpacing: 0.6,
-                                            color: Color(0xFF64748B),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          dropAddr,
-                                          style: const TextStyle(
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: Color(0xFF0F172A),
-                                            height: 1.3,
-                                          ),
-                                          maxLines: 3,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  _NavigatePillButton(
-                                    bgColor: const Color(0xFFFEE2E2),
-                                    fgColor: const Color(0xFFDC2626),
-                                    onTap: () => _openNavigationTo(
-                                      task.dropLatitude,
-                                      task.dropLongitude,
-                                      task.effectiveDropAddress != null
-                                          ? GroceryCatalog.unescapeHtml(
-                                              task.effectiveDropAddress!)
-                                          : null,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ],
                           )
                         : (Task.isFreelancerCategory(task.category) ||
@@ -1485,8 +1804,15 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
 
               if (!_isVerifyPending && !_isDone) const SizedBox(height: 12),
 
+              if (task.isStoreDeliveryOrder && task.storeOrderId != null)
+                ...[
+                  _buildStoreOrderDeliveryCard(task),
+                  const SizedBox(height: 12),
+                ],
+
               // ── Concept A Interactive Grocery / Shopping Items Card ─────────
-              if (Task.isGroceryOrShoppingCategory(task.category))
+              if (Task.isGroceryOrShoppingCategory(task.category) &&
+                  !(task.isStoreDeliveryOrder && task.storeOrderId != null))
                 Builder(builder: (context) {
                   final groceryItems = (task.groceryItems != null &&
                           task.groceryItems!.isNotEmpty)
@@ -1589,7 +1915,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                           _DetailRow('Category', TaskCategory.labelFor(task.category)),
                           const Divider(height: 14),
                           _DetailRow(
-                              'Earning', '₹${task.budget.toStringAsFixed(0)}'),
+                              'Earning', '₹${task.partnerNetPayout.toStringAsFixed(0)}'),
                           const Divider(height: 14),
                           _DetailRow('Status', task.statusLabel),
                         ],
@@ -1617,7 +1943,9 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
               ]
 
               // ── Phase 1: Actively working → Dashed 4:3 Proof Dropzone ─
-              else if (!_isDone && !_proofSubmitted) ...[
+              else if (!_isDone &&
+                  !_proofSubmitted &&
+                  !(_isDeliveryFlow(task) && !_hasReachedDelivery(task))) ...[
                 if (_proofPath != null) ...[
                   _buildProofFrame(
                     child: _proofPath!.startsWith('http')
@@ -1724,6 +2052,683 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
   }
 
   // ── Banner shown while waiting for poster to verify ───────────────────────
+  List<Map<String, dynamic>> _parseStoreOrderItems(dynamic raw) {
+    if (raw == null) return [];
+    dynamic data = raw;
+    if (raw is String && raw.trim().isNotEmpty) {
+      try {
+        data = jsonDecode(raw);
+      } catch (_) {
+        return [];
+      }
+    }
+    if (data is List) {
+      return data
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return [];
+  }
+
+  String _effectiveDeliveryOtp(Task task) {
+    return (task.storePickupOtp ?? '').trim();
+  }
+
+  Widget _buildDeliveryOrderSummaryStrip(Task task) {
+    final bool isStore = task.isStoreDeliveryOrder && task.storeOrderId != null;
+    final String catKey = Task.normalizeCategoryKey(task.category);
+    final String badgeLabel = isStore
+        ? 'Store Partner Order'
+        : catKey == 'grocery'
+            ? 'Grocery Delivery'
+            : catKey == 'shopping'
+                ? 'Shopping Delivery'
+                : 'Express Delivery';
+    final IconData badgeIcon = isStore
+        ? Icons.storefront_rounded
+        : catKey == 'grocery'
+            ? Icons.local_grocery_store_rounded
+            : catKey == 'shopping'
+                ? Icons.shopping_bag_rounded
+                : Icons.local_shipping_rounded;
+    final Color accent = isStore
+        ? const Color(0xFF15803D)
+        : catKey == 'grocery' || catKey == 'shopping'
+            ? const Color(0xFF0F766E)
+            : const Color(0xFF2563EB);
+    final Color bgTint = isStore
+        ? const Color(0xFFDCFCE7)
+        : catKey == 'grocery' || catKey == 'shopping'
+            ? const Color(0xFFCCFBF1)
+            : const Color(0xFFDBEAFE);
+
+    final bool reached = _hasReachedStore(task);
+    final bool pickedUp = _hasPickedUp(task);
+    final bool otpVerified = isStore ? task.isStoreOtpVerified : pickedUp;
+    final bool delivered = _isVerifyPending || _isDone;
+    final String otp = _effectiveDeliveryOtp(task);
+
+    Widget stepPill(String numLabel, String title,
+        {required bool done, required bool active}) {
+      return Expanded(
+        child: Column(
+          children: [
+            Container(
+              width: 26,
+              height: 26,
+              decoration: BoxDecoration(
+                color: done
+                    ? const Color(0xFF16A34A)
+                    : active
+                        ? const Color(0xFF3B43E6)
+                        : const Color(0xFFE2E8F0),
+                shape: BoxShape.circle,
+              ),
+              child: Center(
+                child: done
+                    ? const Icon(Icons.check_rounded,
+                        size: 15, color: Colors.white)
+                    : Text(
+                        numLabel,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color:
+                              active ? Colors.white : const Color(0xFF64748B),
+                        ),
+                      ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: active || done ? FontWeight.w800 : FontWeight.w600,
+                color: done
+                    ? const Color(0xFF15803D)
+                    : active
+                        ? const Color(0xFF3B43E6)
+                        : const Color(0xFF64748B),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF0F172A).withValues(alpha: 0.03),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: bgTint,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(badgeIcon, size: 14, color: accent),
+                        const SizedBox(width: 5),
+                        Text(
+                          badgeLabel,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: accent,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      isStore ? 'Order #${task.storeOrderId}' : 'Task #${task.id}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF475569),
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        '₹${task.partnerNetPayout.toStringAsFixed(0)}',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF15803D),
+                        ),
+                      ),
+                      const Text(
+                        'Your Payout',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              const Divider(height: 1, color: Color(0xFFF1F5F9)),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  stepPill('1', 'At Store',
+                      done: reached, active: !reached),
+                  stepPill('2', 'OTP',
+                      done: otpVerified && reached,
+                      active: reached && !otpVerified),
+                  stepPill('3', 'Picked Up',
+                      done: pickedUp, active: reached && otpVerified && !pickedUp),
+                  stepPill('4', 'Delivered',
+                      done: delivered, active: pickedUp && !delivered),
+                ],
+              ),
+            ],
+          ),
+        ),
+        if (!delivered) ...[
+          const SizedBox(height: 10),
+          if (!reached)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFFDE68A)),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.lock_outline_rounded,
+                      size: 18, color: Color(0xFFB45309)),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Pickup OTP & Delivery Address unlock after you reach the store and tap "Reached to Store"',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF92400E),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: pickedUp || (isStore && otpVerified)
+                      ? [const Color(0xFFDCFCE7), const Color(0xFFF0FDF4)]
+                      : [const Color(0xFFEFF6FF), const Color(0xFFEEF2FF)],
+                ),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: pickedUp || (isStore && otpVerified)
+                      ? const Color(0xFF16A34A)
+                      : const Color(0xFF3B43E6),
+                  width: 1.4,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: pickedUp || (isStore && otpVerified)
+                          ? const Color(0xFF16A34A)
+                          : const Color(0xFF3B43E6),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(
+                      pickedUp || (isStore && otpVerified)
+                          ? Icons.verified_rounded
+                          : Icons.pin_rounded,
+                      color: Colors.white,
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          otp.isEmpty
+                              ? 'Pickup OTP: Loading...'
+                              : pickedUp
+                                  ? 'Order Picked Up • OTP $otp ✓'
+                                  : (isStore && otpVerified)
+                                      ? 'OTP $otp Verified ✓'
+                                      : 'Pickup OTP: ${otp.split('').join(' ')}',
+                          style: TextStyle(
+                            fontSize: pickedUp ? 14.5 : 18,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: pickedUp ? 0.2 : 1.0,
+                            color: pickedUp || (isStore && otpVerified)
+                                ? const Color(0xFF15803D)
+                                : const Color(0xFF1E3A8A),
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          otp.isEmpty
+                              ? 'Tap refresh icon at top-right if OTP does not appear'
+                              : pickedUp
+                                  ? 'Navigate to delivery address & upload proof photo'
+                                  : (isStore && otpVerified)
+                                      ? 'Tap "Order Picked Up" below to start delivery'
+                                      : 'Share this 4-digit OTP with Store Partner',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: pickedUp || (isStore && otpVerified)
+                                ? const Color(0xFF166534)
+                                : const Color(0xFF3730A3),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildStoreOrderDeliveryCard(Task task) {
+    final storeName = task.storeOrderName ?? 'Partner Store';
+    final storeAddr = (task.storeOrderAddress ?? '').trim().isNotEmpty
+        ? task.storeOrderAddress!.trim()
+        : (task.pickupAddress ?? '');
+    final storePhone = (task.storeOrderPhone ?? '').trim();
+    final otp = (task.storePickupOtp ?? '').trim();
+    final isPacked = task.isStoreOrderPacked;
+    final isReachedStore = task.isDeliveryReachedStore;
+    final isOtpVerified = task.isStoreOtpVerified;
+    final isPickedUp = task.isStoreOrderPickedUp;
+    final isDone = _isDone;
+    final items = _parseStoreOrderItems(task.storeItemsJson);
+    final itemsTotal = task.storeItemsTotal ?? 0.0;
+
+    final statusLabel = isDone
+        ? 'Delivered'
+        : isPickedUp
+            ? 'Order Picked Up • Out for Delivery'
+            : isOtpVerified
+                ? 'OTP Verified • Tap Order Picked Up'
+                : isReachedStore
+                    ? 'At Store • Share Pickup OTP'
+                    : isPacked
+                        ? 'Packed • Head to Store'
+                        : 'Accepted • Packing';
+
+    final statusColor = (isPickedUp || isOtpVerified || isDone)
+        ? const Color(0xFF15803D)
+        : const Color(0xFF1D4ED8);
+    final statusBg = (isPickedUp || isOtpVerified || isDone)
+        ? const Color(0xFFDCFCE7)
+        : const Color(0xFFDBEAFE);
+
+    Widget stepRow(String title, String sub, {required bool done, bool active = false}) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(
+          children: [
+            Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                color: done
+                    ? const Color(0xFF16A34A)
+                    : active
+                        ? const Color(0xFF2563EB)
+                        : const Color(0xFFE2E8F0),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                done ? Icons.check_rounded : Icons.circle,
+                size: done ? 14 : 8,
+                color: done || active ? Colors.white : const Color(0xFF94A3B8),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: done || active
+                          ? const Color(0xFF0F172A)
+                          : const Color(0xFF64748B),
+                    ),
+                  ),
+                  Text(
+                    sub,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      storeName,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    if (storeAddr.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        storeAddr,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (storePhone.isNotEmpty)
+                IconButton(
+                  tooltip: 'Call Store',
+                  onPressed: () async {
+                    final uri = Uri.parse('tel:$storePhone');
+                    if (await canLaunchUrl(uri)) await launchUrl(uri);
+                  },
+                  icon: const Icon(Icons.call_rounded, color: Color(0xFF16A34A)),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: statusBg,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  statusLabel,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: statusColor,
+                  ),
+                ),
+              ),
+              const Spacer(),
+              Text(
+                'Order #${task.storeOrderId}',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF64748B),
+                ),
+              ),
+            ],
+          ),
+          if (!isPickedUp && isReachedStore && otp.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+              decoration: BoxDecoration(
+                color: isOtpVerified
+                    ? const Color(0xFFDCFCE7)
+                    : const Color(0xFFEFF6FF),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: isOtpVerified
+                      ? const Color(0xFF16A34A)
+                      : const Color(0xFF3B82F6),
+                  width: 1.4,
+                ),
+              ),
+              child: Column(
+                children: [
+                  Text(
+                    isOtpVerified ? 'OTP Verified ✓' : 'Pickup OTP: $otp',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontSize: 22,
+                      color: isOtpVerified
+                          ? const Color(0xFF15803D)
+                          : const Color(0xFF0F172A),
+                      letterSpacing: 1.2,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    isOtpVerified
+                        ? 'Store Partner verified OTP • Tap "Order Picked Up" below'
+                        : 'Share this 4-digit OTP with Store Partner to verify order',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: isOtpVerified
+                          ? const Color(0xFF15803D)
+                          : const Color(0xFF475569),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ] else if (!isPickedUp && !isReachedStore) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: const Text(
+                'Tap "Reached to Store" at the shop to reveal Pickup OTP & Delivery Address',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF475569),
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
+          stepRow(
+            '1. Reached to Store',
+            isReachedStore
+                ? 'Arrived at $storeName'
+                : 'Navigate to $storeName & tap Reached to Store',
+            done: isReachedStore || isPickedUp || isDone,
+            active: !isReachedStore && !isPickedUp && !isDone,
+          ),
+          stepRow(
+            '2. Share Pickup OTP',
+            isOtpVerified
+                ? 'OTP verified by Store Partner ✓'
+                : isReachedStore
+                    ? 'Show Pickup OTP $otp to Store Partner'
+                    : 'Unlocks after Reached to Store',
+            done: isOtpVerified || isPickedUp || isDone,
+            active: isReachedStore && !isOtpVerified,
+          ),
+          stepRow(
+            '3. Order Picked Up',
+            isPickedUp
+                ? 'Collected from store — head to delivery address'
+                : isOtpVerified
+                    ? 'Tap "Order Picked Up" below'
+                    : 'Waiting for OTP verification',
+            done: isPickedUp || isDone,
+            active: isOtpVerified && !isPickedUp,
+          ),
+          stepRow(
+            '4. Delivered to Customer',
+            'Upload delivery proof photo & tap Delivered',
+            done: isDone,
+            active: isPickedUp && !isDone,
+          ),
+          if (items.isNotEmpty) ...[
+            const Divider(height: 18, color: Color(0xFFE2E8F0)),
+            const Text(
+              'Order Items',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF0F172A),
+              ),
+            ),
+            const SizedBox(height: 6),
+            ...items.map((it) {
+              final qty = it['quantity'] ?? it['qty'] ?? 1;
+              final name = (it['name'] ?? 'Item').toString();
+              final unit = (it['unit'] ?? '').toString();
+              final price = (it['lineTotal'] ?? it['price'] ?? 0).toString();
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${qty}x $name${unit.isNotEmpty ? " ($unit)" : ""}',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: Color(0xFF334155),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '₹$price',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+            if (itemsTotal > 0) ...[
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  const Text(
+                    'Items Subtotal (Prepaid)',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    '₹${itemsTotal.toStringAsFixed(0)}',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildWaitingBanner(Task task) {
     return Container(
       width: double.infinity,
@@ -1761,7 +2766,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                     ),
                     SizedBox(height: 2),
                     Text(
-                      'Your proof has been submitted. The poster will review it and release your payment.',
+                      'Your proof has been submitted. The poster will verify it and your payout will be released automatically.',
                       style: TextStyle(
                           color: AppColors.gray,
                           fontSize: 12,
@@ -1772,6 +2777,109 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
               ),
             ],
           ),
+          if (_isDeliveryFlow(task) &&
+              _hasReachedDelivery(task) &&
+              !task.isDeliveryOtpVerified) ...[
+            const SizedBox(height: 14),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFF3B43E6), width: 1.2),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    task.hasDeliveryOtp
+                        ? 'Poster Verified Proof ✓ — Enter Delivery OTP'
+                        : 'Enter 4-Digit Delivery OTP from Poster',
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    task.hasDeliveryOtp
+                        ? 'Ask the Poster for the 4-digit Delivery OTP shown on their screen to complete & release your payout.'
+                        : 'Once the Poster taps Verified on your proof photo, enter their 4-digit Delivery OTP below to auto-release payout.',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: Color(0xFF475569),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _deliveryOtpCtrl,
+                          keyboardType: TextInputType.number,
+                          maxLength: 4,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 6,
+                          ),
+                          decoration: InputDecoration(
+                            counterText: '',
+                            hintText: '4-digit OTP',
+                            hintStyle: const TextStyle(
+                              fontSize: 13,
+                              letterSpacing: 0,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 10),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      ElevatedButton(
+                        onPressed: _verifyingDeliveryOtp
+                            ? null
+                            : () {
+                                final tid = int.tryParse(task.id);
+                                if (tid != null) _verifyDeliveryOtp(tid);
+                              },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF16A34A),
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size(0, 48),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 18, vertical: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        child: _verifyingDeliveryOtp
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Text(
+                                'Verify OTP',
+                                style: TextStyle(fontWeight: FontWeight.w800),
+                              ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
           if (task.completionProof != null &&
               task.completionProof!.isNotEmpty) ...[  // proof stored as base64 data URI or URL
             const SizedBox(height: 12),

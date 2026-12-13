@@ -282,14 +282,15 @@ class TaskProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<Task?> getTaskDetail(String id) async {
+  Future<Task?> getTaskDetail(String id, {bool forceRefresh = false}) async {
     if (id.isEmpty) return null;
 
     // For accepted/in-progress tasks, always fetch fresh from the API so we
     // get the full poster info (phone, avatar) that list endpoints omit.
     final cachedForType = _findCached(id);
-    final isActivePoster =
-        cachedForType != null && (cachedForType.status == 'posted' || cachedForType.status == 'active');
+    final isActivePoster = !forceRefresh &&
+        cachedForType != null &&
+        (cachedForType.status == 'posted' || cachedForType.status == 'active');
 
     // For open/browse tasks, use the detail cache or list cache.
     if (isActivePoster) {
@@ -512,7 +513,14 @@ class TaskProvider extends ChangeNotifier {
     // Client-side redundant HTTP calls are suppressed to avoid double notifications.
   }
 
+  bool _lastAcceptTakenByAnother = false;
+  String? _lastAcceptReasonCode;
+  bool get lastAcceptTakenByAnother => _lastAcceptTakenByAnother;
+  String? get lastAcceptReasonCode => _lastAcceptReasonCode;
+
   Future<bool> acceptTask(String taskId) async {
+    _lastAcceptTakenByAnother = false;
+    _lastAcceptReasonCode = null;
     try {
       // Clear any stale detail cache so a previous browse-list snapshot
       // (which may lack posterPhone) cannot short-circuit getTaskDetail().
@@ -587,6 +595,9 @@ class TaskProvider extends ChangeNotifier {
       await fetchMyTasks();
       return true;
     } on ApiException catch (e) {
+      _lastAcceptTakenByAnother = e.acceptedByAnother ||
+          e.reasonCode == 'already_taken';
+      _lastAcceptReasonCode = e.reasonCode;
       _error = e.message;
       notifyListeners();
       return false;
@@ -707,6 +718,9 @@ class TaskProvider extends ChangeNotifier {
       await fetchMyTasks();
       return true;
     } on ApiException catch (e) {
+      _lastAcceptTakenByAnother = e.acceptedByAnother ||
+          e.reasonCode == 'already_taken';
+      _lastAcceptReasonCode = e.reasonCode;
       _error = e.message;
       notifyListeners();
       return false;
@@ -720,6 +734,9 @@ class TaskProvider extends ChangeNotifier {
       await fetchMyTasks();
       return true;
     } on ApiException catch (e) {
+      _lastAcceptTakenByAnother = e.acceptedByAnother ||
+          e.reasonCode == 'already_taken';
+      _lastAcceptReasonCode = e.reasonCode;
       _error = e.message;
       notifyListeners();
       return false;
@@ -758,6 +775,9 @@ class TaskProvider extends ChangeNotifier {
       await fetchMyTasks();
       return true;
     } on ApiException catch (e) {
+      _lastAcceptTakenByAnother = e.acceptedByAnother ||
+          e.reasonCode == 'already_taken';
+      _lastAcceptReasonCode = e.reasonCode;
       _error = e.message;
       notifyListeners();
       return false;

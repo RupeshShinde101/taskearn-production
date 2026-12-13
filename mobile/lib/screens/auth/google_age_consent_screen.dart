@@ -1,0 +1,693 @@
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
+import '../../core/app_config.dart';
+import '../../providers/auth_provider.dart';
+import '../../services/storage_service.dart';
+import '../../utils/legal_constants.dart';
+import '../legal/privacy_screen.dart';
+import '../legal/terms_screen.dart';
+
+/// Mandatory full-screen verification gate shown right after creating an
+/// account (Google Sign-In or incomplete Poster profile).
+/// On Poster app (`!AppConfig.isPartnerApp`), enforces mandatory:
+///  1. Full Name
+///  2. Mobile Number (10+ digits)
+///  3. Gender (Male / Female / Other)
+///  4. Date of Birth (strictly 18+ years old in India)
+///  5. Mandatory legal & GPS consents
+class GoogleAgeConsentScreen extends StatefulWidget {
+  const GoogleAgeConsentScreen({super.key});
+
+  @override
+  State<GoogleAgeConsentScreen> createState() => _GoogleAgeConsentScreenState();
+}
+
+class _GoogleAgeConsentScreenState extends State<GoogleAgeConsentScreen> {
+  final _nameCtrl = TextEditingController();
+  final _phoneCtrl = TextEditingController();
+  String? _gender;
+  DateTime? _dob;
+  bool _agreeTerms = false;
+  bool _agreePrivacy = false;
+  bool _agreeLocationConsent = false;
+  bool _submitting = false;
+
+  bool get _requirePosterProfileFields => !AppConfig.isPartnerApp;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final auth = context.read<AuthProvider>();
+      final user = auth.user;
+      final initialName = (user?.name ?? auth.pendingGoogleName ?? '').trim();
+      if (initialName.isNotEmpty && _nameCtrl.text.isEmpty) {
+        _nameCtrl.text = initialName;
+      }
+      if (user == null) return;
+      if ((user.phone ?? '').trim().isNotEmpty && _phoneCtrl.text.isEmpty) {
+        _phoneCtrl.text = user.phone!.trim();
+      }
+      final g = (user.gender ?? '').trim().toLowerCase();
+      if ((g == 'male' || g == 'female' || g == 'other') && _gender == null) {
+        setState(() => _gender = g);
+      }
+      if (user.dob != null && _dob == null && isEligibleAdultDob(user.dob!)) {
+        setState(() => _dob = user.dob);
+      }
+    });
+  }
+
+  void _handleBackToLogin() {
+    if (_submitting) return;
+    context.read<AuthProvider>().cancelPendingGoogleAuth();
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      context.go('/login');
+    } else {
+      Navigator.of(context).pop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _phoneCtrl.dispose();
+    super.dispose();
+  }
+
+  void _showError(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        backgroundColor: const Color(0xFFB91C1C),
+      ),
+    );
+  }
+
+  Future<void> _pickDob() async {
+    final maxDob = maxEligibleDob();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: defaultInitialDob(currentDob: _dob),
+      firstDate: DateTime(1920),
+      lastDate: maxDob,
+      helpText: 'Select Date of Birth (Must be 18+)',
+    );
+    if (picked != null && mounted) {
+      setState(() => _dob = picked);
+    }
+  }
+
+  Future<void> _submit() async {
+    if (_requirePosterProfileFields) {
+      if (_nameCtrl.text.trim().length < 2) {
+        _showError('Please enter your full name (at least 2 characters).');
+        return;
+      }
+      final phoneDigits = _phoneCtrl.text.replaceAll(RegExp(r'\D'), '');
+      if (phoneDigits.length < 10) {
+        _showError('Please enter a valid 10-digit mobile number.');
+        return;
+      }
+      if (_gender == null || _gender!.isEmpty) {
+        _showError('Please select your gender to continue.');
+        return;
+      }
+    }
+    if (_dob == null) {
+      _showError('Please select your Date of Birth (must be 18+ years old).');
+      return;
+    }
+    if (!isEligibleAdultDob(_dob!)) {
+      _showError(kMinAgeErrorMessage);
+      return;
+    }
+    if (!_agreeTerms || !_agreePrivacy || !_agreeLocationConsent) {
+      _showError(
+        'All consents are mandatory: 18+ Terms & Conditions, Privacy Policy, and GPS Location Consent.',
+      );
+      return;
+    }
+
+    setState(() => _submitting = true);
+    await StorageService.setBool('location_tracking_consent', true);
+    if (!mounted) return;
+
+    final auth = context.read<AuthProvider>();
+    final ok = await auth.submitGoogleAgeAndConsent(
+      dob: _dob!,
+      termsAcceptedAt: DateTime.now().toUtc().toIso8601String(),
+      name: _requirePosterProfileFields ? _nameCtrl.text.trim() : null,
+      phone: _requirePosterProfileFields ? _phoneCtrl.text.trim() : null,
+      gender: _requirePosterProfileFields ? _gender : null,
+    );
+    if (!mounted) return;
+    setState(() => _submitting = false);
+
+    if (!ok) {
+      _showError(auth.error ?? 'Could not save verification. Please try again.');
+      return;
+    }
+
+    if (AppConfig.isPartnerApp && auth.user != null) {
+      if (auth.user!.isPartnerOnboardingPending ||
+          auth.user!.isPartnerOnboardingRejected) {
+        context.go('/partner-verification-pending',
+            extra: auth.user!.partnerCategory ?? 'Partner');
+        return;
+      }
+      if (!auth.user!.isPartnerOnboardingVerified) {
+        context.go('/partner-onboarding');
+        return;
+      }
+    }
+    context.go('/home');
+  }
+
+  void _openTerms() {
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      context.push('/terms');
+    } else {
+      Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const TermsScreen()),
+      );
+    }
+  }
+
+  void _openPrivacy() {
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      context.push('/privacy');
+    } else {
+      Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const PrivacyScreen()),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final email = context.select<AuthProvider, String?>(
+      (a) => a.user?.email ?? a.pendingGoogleEmail,
+    );
+    final ageYears = _dob != null ? calculateAgeInYears(_dob!) : null;
+    final ageValid = _dob != null && isEligibleAdultDob(_dob!);
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        _handleBackToLogin();
+      },
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF2F0EF),
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    IconButton(
+                      onPressed: _submitting ? null : _handleBackToLogin,
+                      icon: const Icon(Icons.arrow_back_rounded,
+                          color: Colors.black),
+                      tooltip: 'Back to Login',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                    ),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: Colors.black,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          _requirePosterProfileFields
+                              ? 'MANDATORY PROFILE & 18+ CONSENT'
+                              : '18+ ELIGIBILITY & MANDATORY CONSENT',
+                          style: const TextStyle(
+                            color: Color(0xFFF2F0EF),
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.6,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  _requirePosterProfileFields
+                      ? 'Complete Your Profile & Consent'
+                      : 'Confirm Age & Legal Consent',
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.black,
+                    letterSpacing: -0.4,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _requirePosterProfileFields
+                      ? (email != null && email.isNotEmpty
+                          ? 'Before continuing with $email, enter your name, mobile number, gender, 18+ Date of Birth, and accept all mandatory terms.'
+                          : 'Enter your name, mobile number, gender, 18+ Date of Birth, and accept all mandatory terms to continue.')
+                      : (email != null && email.isNotEmpty
+                          ? 'Before continuing with $email, confirm your Date of Birth (18+ years old) and accept all mandatory terms.'
+                          : 'Confirm your Date of Birth (18+ years old) and accept all mandatory terms to continue.'),
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    color: Color(0xFF3F3D3B),
+                    height: 1.45,
+                  ),
+                ),
+                const SizedBox(height: 22),
+
+                if (_requirePosterProfileFields) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Colors.black26, width: 1.4),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Profile Details (All Mandatory) *',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.black,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Full Name *',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF3F3D3B),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        TextField(
+                          controller: _nameCtrl,
+                          enabled: !_submitting,
+                          textCapitalization: TextCapitalization.words,
+                          decoration: InputDecoration(
+                            hintText: 'Enter your full name',
+                            prefixIcon: const Icon(Icons.person_outline_rounded, size: 19),
+                            filled: true,
+                            fillColor: const Color(0xFFF2F0EF),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: const BorderSide(color: Colors.black26),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: const BorderSide(color: Colors.black26),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Mobile Number *',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF3F3D3B),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        TextField(
+                          controller: _phoneCtrl,
+                          enabled: !_submitting,
+                          keyboardType: TextInputType.phone,
+                          decoration: InputDecoration(
+                            hintText: 'Enter 10-digit mobile number',
+                            prefixIcon: const Icon(Icons.phone_outlined, size: 19),
+                            filled: true,
+                            fillColor: const Color(0xFFF2F0EF),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: const BorderSide(color: Colors.black26),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: const BorderSide(color: Colors.black26),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Gender *',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF3F3D3B),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            for (final opt in const [
+                              ('male', 'Male'),
+                              ('female', 'Female'),
+                              ('other', 'Other'),
+                            ])
+                              Expanded(
+                                child: Padding(
+                                  padding: EdgeInsets.only(right: opt.$1 == 'other' ? 0 : 8),
+                                  child: InkWell(
+                                    onTap: _submitting ? null : () => setState(() => _gender = opt.$1),
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(vertical: 11),
+                                      decoration: BoxDecoration(
+                                        color: _gender == opt.$1
+                                            ? Colors.black
+                                            : const Color(0xFFF2F0EF),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: _gender == opt.$1 ? Colors.black : Colors.black26,
+                                        ),
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: Text(
+                                        opt.$2,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: _gender == opt.$1
+                                              ? const Color(0xFFF2F0EF)
+                                              : Colors.black87,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+
+                // ── Date of Birth (18+ Mandatory) Card ───────────────────
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: _dob == null
+                          ? Colors.black26
+                          : (ageValid
+                              ? const Color(0xFF15803D)
+                              : const Color(0xFFB91C1C)),
+                      width: 1.4,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Date of Birth (Must be 18+) *',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.black,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      InkWell(
+                        onTap: _submitting ? null : _pickDob,
+                        borderRadius: BorderRadius.circular(10),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 14),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF2F0EF),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.black26),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.calendar_today_rounded,
+                                  size: 18, color: Colors.black),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  _dob != null
+                                      ? DateFormat('dd MMM yyyy').format(_dob!)
+                                      : 'Tap to select Date of Birth (Must be 18+)',
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: _dob != null
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: _dob != null
+                                        ? Colors.black
+                                        : const Color(0xFF57534E),
+                                  ),
+                                ),
+                              ),
+                              const Icon(Icons.keyboard_arrow_down_rounded,
+                                  color: Colors.black),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (ageYears != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          ageValid
+                              ? 'Age verified: $ageYears years (18+ eligible)'
+                              : kMinAgeErrorMessage,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: ageValid
+                                ? const Color(0xFF15803D)
+                                : const Color(0xFFB91C1C),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 16),
+
+                // ── Mandatory Legal Consents Card ────────────────────────
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: Colors.black26),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.only(bottom: 6),
+                        child: Text(
+                          'Mandatory Agreements (All Required) *',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.black,
+                          ),
+                        ),
+                      ),
+                      _ConsentRow(
+                        value: _agreeTerms,
+                        onChanged: _submitting
+                            ? null
+                            : (v) => setState(() => _agreeTerms = v ?? false),
+                        child: Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            const Text(
+                              'I confirm I am 18+ years old and agree to the ',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: Colors.black87,
+                                height: 1.4,
+                              ),
+                            ),
+                            GestureDetector(
+                              onTap: _openTerms,
+                              child: const Text(
+                                'Terms & Conditions',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: Colors.black,
+                                  fontWeight: FontWeight.w800,
+                                  decoration: TextDecoration.underline,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Divider(height: 14, color: Color(0xFFE7E5E4)),
+                      _ConsentRow(
+                        value: _agreePrivacy,
+                        onChanged: _submitting
+                            ? null
+                            : (v) => setState(() => _agreePrivacy = v ?? false),
+                        child: Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            const Text(
+                              'I have read and agree to the ',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: Colors.black87,
+                                height: 1.4,
+                              ),
+                            ),
+                            GestureDetector(
+                              onTap: _openPrivacy,
+                              child: const Text(
+                                'Privacy Policy',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: Colors.black,
+                                  fontWeight: FontWeight.w800,
+                                  decoration: TextDecoration.underline,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Divider(height: 14, color: Color(0xFFE7E5E4)),
+                      _ConsentRow(
+                        value: _agreeLocationConsent,
+                        onChanged: _submitting
+                            ? null
+                            : (v) => setState(
+                                () => _agreeLocationConsent = v ?? false),
+                        child: const Text(
+                          'I consent to GPS location tracking (10 km general / 30 km delivery radius matching & active-task tracking while using the app).',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: Colors.black87,
+                            height: 1.4,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: double.infinity,
+                  height: 54,
+                  child: ElevatedButton(
+                    onPressed: _submitting ? null : _submit,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.black,
+                      foregroundColor: const Color(0xFFF2F0EF),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      elevation: 0,
+                    ),
+                    child: _submitting
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: Color(0xFFF2F0EF),
+                            ),
+                          )
+                        : const Text(
+                            'Verify Age & Continue',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ConsentRow extends StatelessWidget {
+  final bool value;
+  final ValueChanged<bool?>? onChanged;
+  final Widget child;
+
+  const _ConsentRow({
+    required this.value,
+    required this.onChanged,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onChanged == null ? null : () => onChanged!(!value),
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Checkbox(
+              value: value,
+              onChanged: onChanged,
+              activeColor: Colors.black,
+              checkColor: const Color(0xFFF2F0EF),
+              side: const BorderSide(color: Colors.black54, width: 1.4),
+              visualDensity: VisualDensity.compact,
+            ),
+            const SizedBox(width: 4),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: child,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -7,7 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 /// Standard ISO/IEC 7810 ID-1 card aspect ratio (85.60 mm x 53.98 mm ≈ 1.586:1)
-/// matching Aadhaar Card, PAN Card, Driving License, Voter ID, and Smart RC.
+/// matching Aadhaar Card, PAN Card, Driving License, and Smart RC.
 const double kIdCardAspectRatio = 85.60 / 53.98;
 
 /// Crops & downscales any captured/picked image file to the exact [aspectRatio]
@@ -23,7 +23,7 @@ Future<String> cropDocumentToCardRatio(
   ui.Image? outImg;
   try {
     final bytes = await File(sourcePath).readAsBytes();
-    codec = await ui.instantiateImageCodec(bytes, targetWidth: 1280);
+    codec = await ui.instantiateImageCodec(bytes, targetWidth: 1600);
     final frame = await codec.getNextFrame();
     src = frame.image;
 
@@ -39,7 +39,7 @@ Future<String> cropDocumentToCardRatio(
     final left = (srcW - cropW) / 2.0;
     final top = (srcH - cropH) / 2.0;
 
-    const outW = 1110;
+    const outW = 1400;
     final outH = (outW / aspectRatio).round();
 
     final recorder = ui.PictureRecorder();
@@ -73,7 +73,7 @@ Future<String> cropDocumentToCardRatio(
 }
 
 /// In-app camera screen locked with an ID-card frame (1.586:1 ISO ID-1 aspect
-/// ratio) for Aadhaar Card, PAN Card, Driving License, Voter ID, and RC photos.
+/// ratio) for Aadhaar Card, PAN Card, Driving License, and RC photos.
 class DocumentCameraScreen extends StatefulWidget {
   final String documentTitle;
   final double aspectRatio;

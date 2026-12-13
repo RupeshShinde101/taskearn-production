@@ -10,6 +10,7 @@ import '../../providers/auth_provider.dart';
 import '../../models/wallet.dart';
 import '../../services/storage_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/payment_completed_dialog.dart';
 
 class WalletScreen extends StatefulWidget {
   final String? initialRole;
@@ -19,11 +20,14 @@ class WalletScreen extends StatefulWidget {
   State<WalletScreen> createState() => _WalletScreenState();
 }
 
-class _WalletScreenState extends State<WalletScreen> {
+class _WalletScreenState extends State<WalletScreen> with WidgetsBindingObserver {
   static const String _savedPaymentDetailsKey = 'taskearn_payment_details';
   late Razorpay _razorpay;
   bool _initialLoadComplete = false;
   late String _selectedRole;
+  String? _activeTopUpOrderId;
+  bool _topUpCallbackHandled = false;
+  bool _recoveringTopUp = false;
 
   void _openWalletPage(Widget page) {
     Navigator.push(
@@ -35,12 +39,13 @@ class _WalletScreenState extends State<WalletScreen> {
   @override
   void initState() {
     super.initState();
-    final defaultRole = AppConfig.isPartnerApp ? 'partner' : 'poster';
-    final requested = (widget.initialRole ?? '').trim().toLowerCase();
-    _selectedRole = (AppConfig.isPartnerApp &&
-            (requested == 'partner' || requested == 'store' || requested == 'poster'))
-        ? requested
-        : defaultRole;
+    WidgetsBinding.instance.addObserver(this);
+    final user = context.read<AuthProvider>().user;
+    if (AppConfig.isPartnerApp) {
+      _selectedRole = (user?.isStorePartner == true) ? 'store' : 'partner';
+    } else {
+      _selectedRole = 'poster';
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final w = context.read<WalletProvider>();
@@ -62,11 +67,51 @@ class _WalletScreenState extends State<WalletScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _razorpay.clear();
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        _activeTopUpOrderId != null &&
+        !_topUpCallbackHandled) {
+      Future.delayed(const Duration(milliseconds: 1200), () {
+        if (mounted && _activeTopUpOrderId != null && !_topUpCallbackHandled) {
+          unawaited(_recoverWalletTopUpIfPaid());
+        }
+      });
+    }
+  }
+
+  Future<void> _recoverWalletTopUpIfPaid() async {
+    final oid = _activeTopUpOrderId;
+    if (oid == null || _recoveringTopUp || _topUpCallbackHandled || !mounted) return;
+    _recoveringTopUp = true;
+    try {
+      final ok = await context.read<WalletProvider>().recoverTopUp(oid);
+      if (ok && mounted) {
+        _topUpCallbackHandled = true;
+        _activeTopUpOrderId = null;
+        await PaymentCompletedDialog.show(
+          context,
+          title: 'Payment Completed!',
+          subtitle: 'Your wallet top-up was verified and credited successfully.',
+          primaryLabel: Navigator.canPop(context) ? 'Continue' : 'Done',
+        );
+        if (mounted && Navigator.canPop(context)) {
+          Navigator.of(context).pop(true);
+        }
+      }
+    } finally {
+      _recoveringTopUp = false;
+    }
+  }
+
   void _onPaymentSuccess(PaymentSuccessResponse response) async {
+    _topUpCallbackHandled = true;
+    _activeTopUpOrderId = null;
     // Show a non-dismissible loading dialog while we verify with the backend.
     // This prevents the user from navigating away and losing the context.
     if (mounted) {
@@ -95,18 +140,30 @@ class _WalletScreenState extends State<WalletScreen> {
     if (!mounted) return;
     Navigator.of(context, rootNavigator: true).pop(); // dismiss loading dialog
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(ok
-            ? 'Payment successful! Wallet credited.'
-            : (wallet.error ?? 'Payment verification failed.')),
-        backgroundColor: ok ? AppColors.success : AppColors.danger,
-        duration: const Duration(seconds: 4),
-      ),
-    );
+    if (ok) {
+      await PaymentCompletedDialog.show(
+        context,
+        title: 'Payment Completed!',
+        subtitle: 'Your wallet top-up was verified and credited successfully.',
+        primaryLabel: Navigator.canPop(context) ? 'Continue' : 'Done',
+      );
+      if (mounted && Navigator.canPop(context)) {
+        Navigator.of(context).pop(true);
+      }
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(wallet.error ?? 'Payment verification failed.'),
+          backgroundColor: AppColors.danger,
+          duration: const Duration(seconds: 4),
+        ),
+      );
+    }
   }
 
   void _onPaymentError(PaymentFailureResponse response) {
+    _topUpCallbackHandled = true;
+    _activeTopUpOrderId = null;
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -116,7 +173,9 @@ class _WalletScreenState extends State<WalletScreen> {
     );
   }
 
-  void _onExternalWallet(ExternalWalletResponse response) {}
+  void _onExternalWallet(ExternalWalletResponse response) {
+    unawaited(_recoverWalletTopUpIfPaid());
+  }
 
   void _showAddMoney() {
     final amtCtrl = TextEditingController();
@@ -126,7 +185,7 @@ class _WalletScreenState extends State<WalletScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) => Padding(
+      builder: (ctx) => SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(
             24, 24, 24, MediaQuery.of(ctx).viewInsets.bottom + 24),
         child: Column(
@@ -196,10 +255,31 @@ class _WalletScreenState extends State<WalletScreen> {
                   }
 
                   final user = auth.user;
-                  // Backend returns 'orderId' (camelCase) and 'amount' in paise.
+                  // Backend returns dynamic key + 'orderId' (camelCase) and 'amount' in paise.
+                  final rzpKey = (order['key'] ??
+                          order['razorpayKeyId'] ??
+                          order['razorpay_key_id'] ??
+                          order['razorpay_key'] ??
+                          '')
+                      .toString()
+                      .trim();
+                  if (rzpKey.isEmpty) {
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Payment gateway key unavailable from server. Please retry.'),
+                        backgroundColor: AppColors.danger,
+                      ),
+                    );
+                    return;
+                  }
+                  final topUpOrderId =
+                      (order['orderId'] ?? order['order_id'] ?? order['id'] ?? '').toString().trim();
+                  _activeTopUpOrderId = topUpOrderId.isNotEmpty ? topUpOrderId : null;
+                  _topUpCallbackHandled = false;
                   final options = <String, dynamic>{
-                    'key': order['key'] ?? order['razorpay_key'] ?? '',
-                    'order_id': order['orderId'] ?? order['order_id'] ?? order['id'],
+                    'key': rzpKey,
+                    'order_id': topUpOrderId,
                     'amount': order['amount'], // already in paise from backend
                     'currency': order['currency'] ?? 'INR',
                     'name': 'WorkMate4U',
@@ -730,53 +810,11 @@ class _WalletScreenState extends State<WalletScreen> {
                                     ],
                                   ),
                                   const SizedBox(height: 14),
-                                  if (AppConfig.isPartnerApp) ...[
-                                    SingleChildScrollView(
-                                      scrollDirection: Axis.horizontal,
-                                      child: Row(
-                                        children: [
-                                          for (final entry in [
-                                            ('partner', 'Partner'),
-                                            ('store', 'Store'),
-                                            ('poster', 'Main (Poster)'),
-                                          ])
-                                            Padding(
-                                              padding: const EdgeInsets.only(right: 8),
-                                              child: ChoiceChip(
-                                                label: Text(
-                                                  '${entry.$2} · ₹${(wallet.linkedWallets[entry.$1] ?? 0).toStringAsFixed(0)}',
-                                                  style: TextStyle(
-                                                    fontSize: 11.5,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: _selectedRole == entry.$1
-                                                        ? const Color(0xFF0B1630)
-                                                        : Colors.white,
-                                                  ),
-                                                ),
-                                                selected: _selectedRole == entry.$1,
-                                                selectedColor: Colors.white,
-                                                backgroundColor:
-                                                    Colors.white.withValues(alpha: 0.14),
-                                                side: BorderSide(
-                                                  color: Colors.white.withValues(alpha: 0.25),
-                                                ),
-                                                onSelected: (_) {
-                                                  setState(() => _selectedRole = entry.$1);
-                                                  wallet.fetchWallet(role: _selectedRole);
-                                                  wallet.fetchTransactions(role: _selectedRole);
-                                                },
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(height: 10),
-                                  ],
                                   Text(
                                     _selectedRole == 'store'
                                         ? 'Store Wallet Balance'
-                                        : _selectedRole == 'poster' && AppConfig.isPartnerApp
-                                            ? 'Main (Poster) Balance'
+                                        : AppConfig.isPartnerApp
+                                            ? 'Partner Wallet Balance'
                                             : 'Available Balance',
                                     style: const TextStyle(
                                         color: Colors.white70, fontSize: 13),
@@ -794,68 +832,6 @@ class _WalletScreenState extends State<WalletScreen> {
                                           letterSpacing: -1),
                                     ),
                                   ),
-                                  if (AppConfig.isPartnerApp &&
-                                      _selectedRole != 'poster' &&
-                                      (wallet.linkedWallets['poster'] ?? 0) > 0) ...[
-                                    const SizedBox(height: 10),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 12, vertical: 8),
-                                      decoration: BoxDecoration(
-                                        color: Colors.white.withValues(alpha: 0.12),
-                                        borderRadius: BorderRadius.circular(12),
-                                        border: Border.all(
-                                          color: Colors.white.withValues(alpha: 0.22),
-                                        ),
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          const Icon(Icons.account_balance_wallet_rounded,
-                                              color: Color(0xFF93C5FD), size: 18),
-                                          const SizedBox(width: 8),
-                                          Expanded(
-                                            child: Text(
-                                              'Existing ₹${(wallet.linkedWallets['poster'] ?? 0).toStringAsFixed(2)} in Main (Poster) Wallet',
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ),
-                                          TextButton(
-                                            style: TextButton.styleFrom(
-                                              foregroundColor: const Color(0xFF93C5FD),
-                                              padding: const EdgeInsets.symmetric(horizontal: 8),
-                                              minimumSize: Size.zero,
-                                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                            ),
-                                            onPressed: wallet.isLoading
-                                                ? null
-                                                : () async {
-                                                    final amt = wallet.linkedWallets['poster'] ?? 0;
-                                                    if (amt <= 0) return;
-                                                    final ok = await wallet.transferBetweenWallets(
-                                                      fromRole: 'poster',
-                                                      toRole: _selectedRole,
-                                                      amount: amt,
-                                                    );
-                                                    if (!context.mounted) return;
-                                                    ScaffoldMessenger.of(context).showSnackBar(
-                                                      SnackBar(
-                                                        content: Text(ok
-                                                            ? 'Moved ₹${amt.toStringAsFixed(2)} to ${_selectedRole.toUpperCase()} wallet'
-                                                            : (wallet.error ?? 'Could not move balance')),
-                                                      ),
-                                                    );
-                                                  },
-                                            child: const Text('Move Here',
-                                                style: TextStyle(fontWeight: FontWeight.w700)),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
                                 ],
                               ),
                             ),

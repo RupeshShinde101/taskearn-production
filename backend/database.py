@@ -197,7 +197,7 @@ def init_postgres_db():
                 accepted_by VARCHAR(50) REFERENCES users(id),
                 accepted_at TIMESTAMP,
                 completed_at TIMESTAMP,
-                status VARCHAR(20) DEFAULT 'active'
+                status VARCHAR(50) DEFAULT 'active'
             )
         ''')
         
@@ -756,10 +756,22 @@ def init_postgres_db():
                 fallback_attempt INTEGER DEFAULT 0,
                 tried_store_ids_json TEXT DEFAULT '[]',
                 accepted_at TIMESTAMP,
+                packed_at TIMESTAMP,
+                reached_store_at TIMESTAMP,
+                otp_verified_at TIMESTAMP,
                 picked_up_at TIMESTAMP,
                 created_at TIMESTAMP NOT NULL DEFAULT NOW(),
                 updated_at TIMESTAMP
             )
+        ''')
+        cursor.execute('''
+            ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS packed_at TIMESTAMP
+        ''')
+        cursor.execute('''
+            ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS reached_store_at TIMESTAMP
+        ''')
+        cursor.execute('''
+            ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS otp_verified_at TIMESTAMP
         ''')
         cursor.execute('''
             CREATE INDEX IF NOT EXISTS idx_store_orders_store_status
@@ -1024,10 +1036,94 @@ def init_postgres_db():
             "ALTER TABLE payments ADD COLUMN IF NOT EXISTS helper_id VARCHAR(50)",
             "ALTER TABLE payments ALTER COLUMN poster_id TYPE VARCHAR(50) USING poster_id::text",
             "ALTER TABLE payments ALTER COLUMN helper_id TYPE VARCHAR(50) USING helper_id::text",
+            "ALTER TABLE tasks ALTER COLUMN status TYPE VARCHAR(50)",
+            "ALTER TABLE payments ALTER COLUMN status TYPE VARCHAR(50)",
             "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS store_id INTEGER",
             "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS order_type VARCHAR(30) DEFAULT 'standard'",
             "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS is_prepaid BOOLEAN DEFAULT FALSE",
             "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS partner_id VARCHAR(50)",
+            "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS verified_at TIMESTAMP",
+            "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS payment_released_at TIMESTAMP",
+            # Partner Onboarding & Category Profile Columns
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS partner_category VARCHAR(30)",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS partner_subcategory VARCHAR(80)",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS partner_onboarding_status VARCHAR(30) DEFAULT 'none'",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS partner_onboarding_notes TEXT",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS partner_onboarding_submitted_at TIMESTAMP",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS partner_live_photo TEXT",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS partner_address TEXT",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS partner_pincode VARCHAR(20)",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS location_tracking_consent BOOLEAN DEFAULT FALSE",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS kyc_live_selfie TEXT",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS aadhaar_number VARCHAR(20)",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS aadhaar_front_image TEXT",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS aadhaar_back_image TEXT",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS pan_number VARCHAR(20)",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS pan_front_image TEXT",
+            # Store Partner GST, Owner, Pincode & Store+Owner Proof Photo
+            "ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS owner_name VARCHAR(255)",
+            "ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS pincode VARCHAR(20)",
+            "ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS gst_enabled BOOLEAN DEFAULT FALSE",
+            "ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS gst_number VARCHAR(30)",
+            "ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS gst_rate DECIMAL(5,2) DEFAULT 0",
+            "ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS store_owner_photo TEXT",
+            "ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS reject_reason TEXT",
+            "ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS reliability_score DECIMAL(5,2) DEFAULT 80.0",
+            "ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS consecutive_accepts INTEGER DEFAULT 0",
+            "ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS accepted_count INTEGER DEFAULT 0",
+            "ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS rejected_count INTEGER DEFAULT 0",
+            "ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS timeout_count INTEGER DEFAULT 0",
+            "ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS rating DECIMAL(3,2) DEFAULT 4.8",
+            "ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS pickup_otp VARCHAR(6)",
+            "ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS fallback_attempt INTEGER DEFAULT 0",
+            "ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS tried_store_ids_json TEXT DEFAULT '[]'",
+            "ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS accepted_at TIMESTAMP",
+            "ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS packed_at TIMESTAMP",
+            "ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS reached_store_at TIMESTAMP",
+            "ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS otp_verified_at TIMESTAMP",
+            "ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS picked_up_at TIMESTAMP",
+            # Indian Motor Vehicles Act (1988) & CMVR (1989) Fields on partner_vehicles
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS full_name VARCHAR(255)",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS phone VARCHAR(30)",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS email VARCHAR(255)",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS address TEXT",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS live_photo TEXT",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS vehicle_reg_number VARCHAR(40)",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS dl_expiry VARCHAR(30)",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS rc_expiry VARCHAR(30)",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS insurance_number VARCHAR(80)",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS insurance_expiry VARCHAR(30)",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS insurance_image TEXT",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS puc_number VARCHAR(80)",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS puc_expiry VARCHAR(30)",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS puc_image TEXT",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS permit_number VARCHAR(80)",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS permit_image TEXT",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS fitness_number VARCHAR(80)",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS fitness_image TEXT",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS location_consent BOOLEAN DEFAULT FALSE",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS aadhaar_number VARCHAR(20)",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS aadhaar_front_image TEXT",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS aadhaar_back_image TEXT",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS pan_number VARCHAR(20)",
+            "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS pan_front_image TEXT",
+            # Physical Onboarding Live Photo, ID Docs & OCR Scan Metadata
+            "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS live_photo TEXT",
+            "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS email VARCHAR(255)",
+            "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS pincode VARCHAR(20)",
+            "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS doc_front_image TEXT",
+            "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS doc_back_image TEXT",
+            "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS aadhaar_number VARCHAR(20)",
+            "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS aadhaar_front_image TEXT",
+            "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS aadhaar_back_image TEXT",
+            "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS pan_number VARCHAR(20)",
+            "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS pan_front_image TEXT",
+            "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS partner_category VARCHAR(30)",
+            "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS ocr_status VARCHAR(40)",
+            "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS ocr_detected_type VARCHAR(40)",
+            "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS ocr_detected_number VARCHAR(100)",
+            "ALTER TABLE physical_onboarding_requests ADD COLUMN IF NOT EXISTS ocr_flag_reason TEXT",
+            "ALTER TABLE physical_onboarding_requests ALTER COLUMN alternative_phone DROP NOT NULL",
         ]:
             try:
                 cursor.execute(mig_sql)
@@ -1036,39 +1132,152 @@ def init_postgres_db():
                 conn.rollback()
                 print(f"[DB] ⚠️  Migration skipped ({mig_sql[:45]}...): {e}")
 
-        # Seed master_products catalog if empty
+        # Seed comprehensive master_products catalog (insert missing items even on existing DBs)
         try:
-            cursor.execute("SELECT COUNT(*) FROM master_products")
-            cnt_row = cursor.fetchone()
-            cnt_val = cnt_row[0] if isinstance(cnt_row, (tuple, list)) else cnt_row.get('count', 0)
-            if int(cnt_val or 0) == 0:
-                seed_items = [
-                    ('grocery', 'Amul Taaza Toned Milk', '500 ml', 27.0),
-                    ('grocery', 'Aashirvaad Whole Wheat Atta', '5 kg', 245.0),
-                    ('grocery', 'Fortune Sunlite Refined Sunflower Oil', '1 L', 140.0),
-                    ('grocery', 'Tata Salt Iodized', '1 kg', 28.0),
-                    ('grocery', 'India Gate Basmati Rice', '1 kg', 120.0),
-                    ('grocery', 'Toor Dal (Arhar)', '1 kg', 165.0),
-                    ('grocery', 'Fresh Farm Tomatoes', '1 kg', 45.0),
-                    ('grocery', 'Fresh Red Onions', '1 kg', 40.0),
-                    ('grocery', 'Fresh Potatoes', '1 kg', 35.0),
-                    ('grocery', 'Brown Bread Loaf', '400 g', 48.0),
-                    ('grocery', 'Farm Fresh Eggs', '6 pcs', 48.0),
-                    ('grocery', 'Amul Butter', '100 g', 58.0),
-                    ('shopping', 'Men Cotton T-Shirt (Basic)', '1 pc', 399.0),
-                    ('shopping', 'Women Cotton Kurti', '1 pc', 599.0),
-                    ('shopping', 'Kids Casual Wear Set', '1 set', 499.0),
-                    ('shopping', 'USB-C Fast Charging Cable', '1 pc', 249.0),
-                    ('shopping', 'Notebook Pack (Ruled)', 'Set of 3', 150.0),
-                ]
-                for cat, nm, unit, pr in seed_items:
+            seed_items = [
+                # Grocery / Kirana
+                ('grocery', 'Aashirvaad Whole Wheat Atta', '5 kg', 245.0),
+                ('grocery', 'India Gate Basmati Rice', '1 kg', 120.0),
+                ('grocery', 'Kolam Steam Rice', '5 kg', 340.0),
+                ('grocery', 'Toor Dal (Arhar)', '1 kg', 165.0),
+                ('grocery', 'Moong Dal (Yellow)', '1 kg', 145.0),
+                ('grocery', 'Chana Dal', '1 kg', 98.0),
+                ('grocery', 'Masoor Dal', '1 kg', 115.0),
+                ('grocery', 'Besan (Gram Flour)', '500 g', 55.0),
+                ('grocery', 'Poha (Flattened Rice)', '500 g', 42.0),
+                ('grocery', 'Sooji / Rava', '500 g', 36.0),
+                ('grocery', 'Fortune Sunlite Refined Sunflower Oil', '1 L', 140.0),
+                ('grocery', 'Saffola Gold Cooking Oil', '1 L', 185.0),
+                ('grocery', 'Mustard Oil (Kachi Ghani)', '1 L', 175.0),
+                ('grocery', 'Tata Salt Iodized', '1 kg', 28.0),
+                ('grocery', 'Refined White Sugar', '1 kg', 46.0),
+                ('grocery', 'Organic Jaggery (Gud)', '500 g', 55.0),
+                ('grocery', 'Turmeric & Chilli Spice Combo', '200 g', 90.0),
+                ('grocery', 'Garam Masala Powder', '100 g', 78.0),
+                ('grocery', 'Amul Taaza Toned Milk', '500 ml', 27.0),
+                ('grocery', 'Amul Butter', '100 g', 58.0),
+                ('grocery', 'Pure Cow Ghee', '500 ml', 315.0),
+                ('grocery', 'Fresh Malai Paneer', '200 g', 95.0),
+                ('grocery', 'Fresh Farm Tomatoes', '1 kg', 45.0),
+                ('grocery', 'Fresh Red Onions', '1 kg', 40.0),
+                ('grocery', 'Fresh Potatoes', '1 kg', 35.0),
+                ('grocery', 'Fresh Bananas (Robusta)', '6 pcs', 42.0),
+                # Vegetable & Fruit Shop
+                ('vegetable_shop', 'Fresh Farm Tomatoes', '1 kg', 45.0),
+                ('vegetable_shop', 'Fresh Red Onions', '1 kg', 40.0),
+                ('vegetable_shop', 'Fresh Potatoes', '1 kg', 35.0),
+                ('vegetable_shop', 'Fresh Spinach (Palak)', '1 bunch', 25.0),
+                ('vegetable_shop', 'Fresh Coriander & Chilli Combo', '150 g', 20.0),
+                ('vegetable_shop', 'Fresh Bhindi (Okra)', '500 g', 38.0),
+                ('vegetable_shop', 'Fresh Bananas (Robusta)', '6 pcs', 42.0),
+                ('vegetable_shop', 'Shimla Apples', '1 kg', 160.0),
+                ('vegetable_shop', 'Fresh Pomegranate (Anar)', '1 kg', 180.0),
+                ('vegetable_shop', 'Nagpur Oranges', '1 kg', 110.0),
+                # Dairy & Milk Parlour
+                ('dairy', 'Full Cream Milk', '1 L', 66.0),
+                ('dairy', 'Toned Milk', '500 ml', 27.0),
+                ('dairy', 'Buffalo Fresh Milk', '1 L', 74.0),
+                ('dairy', 'Fresh Malai Paneer', '200 g', 95.0),
+                ('dairy', 'Fresh Curd (Dahi)', '400 g', 35.0),
+                ('dairy', 'Salted Butter', '100 g', 58.0),
+                ('dairy', 'Pure Cow Ghee', '500 ml', 315.0),
+                ('dairy', 'Masala Chaas (Buttermilk)', '500 ml', 25.0),
+                ('dairy', 'Sweet Lassi Cup', '200 ml', 30.0),
+                ('dairy', 'Cheddar & Mozzarella Cheese', '200 g', 130.0),
+                # Clothing & Shopping
+                ('clothing', 'Men Cotton T-Shirt', '1 pc', 399.0),
+                ('clothing', 'Men Formal Cotton Shirt', '1 pc', 799.0),
+                ('clothing', 'Women Cotton Kurti', '1 pc', 599.0),
+                ('clothing', 'Women Dupatta / Scarf', '1 pc', 299.0),
+                ('clothing', 'Denim Jeans (Regular Fit)', '1 pc', 999.0),
+                ('clothing', 'Track Pants / Joggers', '1 pc', 549.0),
+                ('clothing', 'Kids Casual Wear Set', '1 set', 499.0),
+                ('clothing', 'Winter Hoodie / Sweatshirt', '1 pc', 899.0),
+                ('clothing', 'Cotton Socks (Pack of 3)', '3 pairs', 199.0),
+                ('shopping', 'Men Cotton T-Shirt', '1 pc', 399.0),
+                ('shopping', 'Women Cotton Kurti', '1 pc', 599.0),
+                ('shopping', 'Denim Jeans (Regular Fit)', '1 pc', 999.0),
+                ('shopping', 'Winter Hoodie / Sweatshirt', '1 pc', 899.0),
+                # Garage & Vehicle Services
+                ('garage', '2-Wheeler Engine Oil Change (10W-30)', '1 service', 450.0),
+                ('garage', '2-Wheeler General Servicing & Wash', '1 service', 699.0),
+                ('garage', 'Tubeless Tyre Puncture Repair', '1 service', 150.0),
+                ('garage', 'Brake Pad Replacement (2-Wheeler)', '1 pair', 380.0),
+                ('garage', 'Chain Cleaning & Lubrication', '1 service', 180.0),
+                ('garage', 'Battery Jumpstart & Terminal Check', '1 service', 250.0),
+                ('garage', 'Car General Checkup & Oil Top-up', '1 service', 1199.0),
+                ('garage', 'Car Foam Wash & Interior Vacuum', '1 service', 499.0),
+            ]
+            cursor.execute("SELECT LOWER(category), LOWER(name) FROM master_products")
+            existing_pairs = {(str(r[0]), str(r[1])) for r in cursor.fetchall()} if cursor else set()
+            inserted = 0
+            for cat, nm, unit, pr in seed_items:
+                if (cat.lower(), nm.lower()) not in existing_pairs:
                     cursor.execute(
                         'INSERT INTO master_products (category, name, unit, default_price) VALUES (%s, %s, %s, %s)',
                         (cat, nm, unit, pr),
                     )
-                print(f"[DB] ✅ Seeded {len(seed_items)} master_products")
+                    inserted += 1
+            if inserted:
+                print(f"[DB] ✅ Seeded {inserted} master_products")
         except Exception as e:
             print(f"[DB] ⚠️  master_products seed warning: {e}")
+
+        # ========================================
+        # SUPPORT TICKETS & LIVE CHAT TABLES
+        # ========================================
+        for support_sql in [
+            """CREATE TABLE IF NOT EXISTS support_tickets (
+                id SERIAL PRIMARY KEY,
+                ticket_number VARCHAR(64) UNIQUE NOT NULL,
+                channel VARCHAR(32) NOT NULL DEFAULT 'Chat',
+                user_id VARCHAR(100),
+                customer_name VARCHAR(200),
+                customer_email VARCHAR(255),
+                customer_phone VARCHAR(50),
+                app_flavor VARCHAR(32) DEFAULT 'poster',
+                subject TEXT,
+                category VARCHAR(120) DEFAULT 'General Support',
+                priority VARCHAR(32) DEFAULT 'Medium',
+                status VARCHAR(50) DEFAULT 'open',
+                assigned_admin_id VARCHAR(100),
+                assigned_to VARCHAR(150),
+                sla_expires_in VARCHAR(64) DEFAULT '2 hrs',
+                is_escalated BOOLEAN DEFAULT FALSE,
+                is_dev_escalation BOOLEAN DEFAULT FALSE,
+                is_vip BOOLEAN DEFAULT FALSE,
+                resolution_notes TEXT,
+                last_message_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                resolved_at TIMESTAMP,
+                closed_at TIMESTAMP,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+            """CREATE TABLE IF NOT EXISTS support_messages (
+                id SERIAL PRIMARY KEY,
+                ticket_id INTEGER NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+                ticket_number VARCHAR(64),
+                sender_id VARCHAR(100),
+                sender_name VARCHAR(200),
+                sender_type VARCHAR(40) DEFAULT 'customer',
+                message TEXT,
+                is_solution BOOLEAN DEFAULT FALSE,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+            "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS app_flavor VARCHAR(32) DEFAULT 'poster'",
+            "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS assigned_admin_id VARCHAR(100)",
+            "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS last_message_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP",
+            "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMP",
+            "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS closed_at TIMESTAMP",
+            "CREATE INDEX IF NOT EXISTS idx_support_tickets_user_status ON support_tickets (user_id, status)",
+            "CREATE INDEX IF NOT EXISTS idx_support_messages_ticket_created ON support_messages (ticket_id, created_at)",
+        ]:
+            try:
+                cursor.execute(support_sql)
+                conn.commit()
+            except Exception as e:
+                conn.rollback()
+                print(f"[DB] ⚠️  Support table migration skipped: {e}")
 
         # ========================================
         # CREATE SYSTEM/COMPANY USER

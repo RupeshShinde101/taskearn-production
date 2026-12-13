@@ -4,6 +4,9 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
+import '../../apps/partner/onboarding/partner_onboarding_helpers.dart';
+import '../../apps/poster/partner_store_order_screen.dart';
+import '../../core/services/partner_api_service.dart';
 import '../../models/grocery_item.dart';
 import '../../models/task.dart';
 import '../../services/location_search_service.dart';
@@ -13,15 +16,12 @@ import '../../theme/app_theme.dart';
 import '../../widgets/location_suggestions_dropdown.dart';
 import '../../widgets/map_location_picker.dart';
 import '../../widgets/saved_locations_sheet.dart';
-import 'grocery_item_picker_screen.dart';
-import 'grocery_shopping_confirm_items_screen.dart';
 
-/// Step 1 of 4 for Grocery & Shopping child categories:
-/// Replicates the full Grocery Location + Store Selection system:
+/// Enter Location + 5 km Partner Store Selection screen for Grocery & Shopping:
 /// - Delivery Address (Saved Locations, Autocomplete, GPS, Map Picker, Save Location)
-/// - Live 10 km Nearby Store Search + Store Search by Name + Google Maps URL + Map Picker
+/// - Live <= 5 km Partner Store Search + System Rank sorting
 /// - Transit Distance & Zone Indicator
-/// - "Next" button -> Step 2 (Select Grocery / Shopping Items)
+/// - Selecting a Store or tapping "Next" opens that Partner Store's Live Catalog.
 class GroceryShoppingLocationScreen extends StatefulWidget {
   static const routeName = '/grocery-shopping-location';
 
@@ -98,7 +98,6 @@ class _GroceryShoppingLocationScreenState
   int _storeFetchSeq = 0;
 
   bool _nextLoading = false;
-  late List<SelectedGroceryItem> _selectedItems;
 
   bool get _isShopping =>
       Task.normalizeCategoryKey(widget.category.id) == 'shopping';
@@ -107,7 +106,6 @@ class _GroceryShoppingLocationScreenState
   void initState() {
     super.initState();
     _savedLocations = StorageService.getSavedLocations();
-    _selectedItems = List.from(widget.initialItems);
 
     if (widget.initialDropAddress != null &&
         widget.initialDropAddress!.trim().isNotEmpty) {
@@ -123,6 +121,12 @@ class _GroceryShoppingLocationScreenState
 
     if (_dropLocation != null) {
       _updateSuggestedStoresForDrop(_dropAddrCtrl.text, _dropLocation);
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _dropLocation == null) {
+          _getGpsForDrop();
+        }
+      });
     }
   }
 
@@ -642,7 +646,6 @@ class _GroceryShoppingLocationScreenState
 
   // ─── Store fetching & searching ───────────────────────────────────────────
   void _updateSuggestedStoresForDrop(String dropAddr, LatLng? dropLoc) async {
-    final area = _extractAreaName(dropAddr);
     if (dropLoc == null) {
       if (dropAddr.trim().length >= 3) {
         try {
@@ -680,41 +683,21 @@ class _GroceryShoppingLocationScreenState
       });
     }
 
-    final storeFuture = _isShopping
-        ? LocationSearchService.searchNearbyShoppingStores(
-            dropLoc,
-            radiusKm: 10.0,
-            areaFallback: area,
-          )
-        : LocationSearchService.searchNearbyGroceryStores(
-            dropLoc,
-            radiusKm: 10.0,
-            areaFallback: area,
-          );
-
-    storeFuture.then((realStores) {
+    PartnerApiService.getRankedPartnerStoresForLocation(
+      lat: dropLoc.latitude,
+      lng: dropLoc.longitude,
+      isShopping: _isShopping,
+      radiusKm: 5.0,
+    ).then((partnerStores) {
       if (!mounted || seq != _storeFetchSeq) return;
       setState(() {
         _loadingNearbyStores = false;
-        _suggestedStores = realStores.where((s) {
-          final d =
-              ((s['distanceKm'] ?? s['straightKm'] ?? 0.0) as num).toDouble();
-          final st = ((s['straightKm'] ?? 0.0) as num).toDouble();
-          if (d > 10.0 || st > 10.0) return false;
-          if (_isShopping) {
-            return LocationSearchService.isNonGroceryShoppingStore(
-              s['name'] as String? ?? '',
-              s['shopType'] as String? ?? '',
-              s['amenity'] as String? ?? '',
-            );
-          }
-          return s['hasAllItems'] == true ||
-              LocationSearchService.isAllItemsStore(
-                s['name'] as String? ?? '',
-                s['shopType'] as String? ?? '',
-                s['amenity'] as String? ?? '',
-              );
-        }).toList();
+        _suggestedStores = partnerStores.where((s) {
+          final d = parseSafeDouble(s['distanceKm'] ?? s['straightKm']) ?? 0.0;
+          return d <= 5.0;
+        }).toList()
+          ..sort((a, b) => (parseSafeDouble(b['rankScore']) ?? 0.0)
+              .compareTo(parseSafeDouble(a['rankScore']) ?? 0.0));
         if (!_userPickedStoreManually &&
             _selectedStoreName == null &&
             _suggestedStores.isNotEmpty) {
@@ -741,146 +724,26 @@ class _GroceryShoppingLocationScreenState
       return;
     }
 
-    if (q.startsWith('http://') ||
-        q.startsWith('https://') ||
-        q.contains('maps.app.goo.gl') ||
-        q.contains('google.com/maps') ||
-        q.contains('goo.gl/maps')) {
-      setState(() => _searchingStoresByName = true);
-      LocationSearchService.resolveGoogleMapsUrl(q, userLocation: _dropLocation)
-          .then((resolved) {
-        if (!mounted) return;
-        setState(() => _searchingStoresByName = false);
-        if (resolved != null) {
-          final resNorm = (resolved['name'] as String)
-              .toLowerCase()
-              .replaceAll(RegExp(r'[^a-z0-9]'), '');
-          if (!_suggestedStores.any((s) =>
-              (s['name'] as String)
-                  .toLowerCase()
-                  .replaceAll(RegExp(r'[^a-z0-9]'), '') ==
-              resNorm)) {
-            _suggestedStores.insert(0, resolved);
-          }
-          _selectStore(resolved);
-        }
-      });
-      return;
-    }
-
+    final qLower = q.toLowerCase();
     final inMem = _suggestedStores.where((s) {
       final name = (s['name'] as String? ?? '').toLowerCase();
       final addr = (s['address'] as String? ?? '').toLowerCase();
-      final qLower = q.toLowerCase();
-      return name.contains(qLower) || addr.contains(qLower);
-    }).toList();
+      final cat = (s['category'] as String? ?? '').toLowerCase();
+      return name.contains(qLower) || addr.contains(qLower) || cat.contains(qLower);
+    }).toList()
+      ..sort((a, b) => (parseSafeDouble(b['rankScore']) ?? 0.0)
+          .compareTo(parseSafeDouble(a['rankScore']) ?? 0.0));
 
     setState(() {
       _storeSearchResults = inMem;
-      _searchingStoresByName = true;
+      _searchingStoresByName = false;
     });
-
-    final center = _dropLocation ?? LocationSearchService.defaultPuneCenter;
-    _storeSearchDebounce = Timer(const Duration(milliseconds: 220), () async {
-      final area = _extractAreaName(_dropAddrCtrl.text);
-      final matches = await LocationSearchService.searchStoresByName(
-        q,
-        center,
-        radiusKm: 10.0,
-        areaFallback: area,
-        isShopping: _isShopping,
-      );
-      if (!mounted) return;
-      if (_storeSearchCtrl.text.trim() != q) return;
-
-      final merged = <Map<String, dynamic>>[...inMem];
-      for (final m in matches) {
-        final d =
-            ((m['distanceKm'] ?? m['straightKm'] ?? 0.0) as num).toDouble();
-        final st = ((m['straightKm'] ?? 0.0) as num).toDouble();
-        if (d > 10.0 || st > 10.0) continue;
-        if (!merged.any((ex) =>
-            (ex['name'] as String).toLowerCase() ==
-            (m['name'] as String).toLowerCase())) {
-          merged.add(m);
-        }
-      }
-      merged.sort((a, b) =>
-          ((a['distanceKm'] ?? a['straightKm'] ?? 0.0) as num)
-              .compareTo((b['distanceKm'] ?? b['straightKm'] ?? 0.0) as num));
-
-      setState(() {
-        _storeSearchResults = merged;
-        _searchingStoresByName = false;
-      });
-    });
-  }
-
-  Future<void> _pickStoreFromMap() async {
-    final result = await Navigator.push<Map<String, dynamic>>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => MapLocationPicker(
-          initialLocation: _pickupLocation ?? _dropLocation,
-        ),
-        fullscreenDialog: true,
-      ),
-    );
-    if (result != null && mounted) {
-      final picked = result['location'] as LatLng?;
-      final addr = (result['address'] as String?)?.trim() ?? '';
-      if (picked == null) return;
-
-      String storeName = addr.split(',').first.trim();
-      if (storeName.isEmpty) {
-        storeName = _isShopping ? 'Selected Shop' : 'Selected Grocery Store';
-      }
-
-      double distKm = 1.5;
-      if (_dropLocation != null) {
-        final m = Geolocator.distanceBetween(
-          picked.latitude,
-          picked.longitude,
-          _dropLocation!.latitude,
-          _dropLocation!.longitude,
-        );
-        distKm = double.parse(
-            ((m / 1000.0) * 1.25).clamp(0.2, 10.0).toStringAsFixed(1));
-      }
-
-      final customStore = {
-        'name': storeName,
-        'tag': 'Selected on Map',
-        'distanceKm': distKm,
-        'address': addr.isNotEmpty ? addr : 'Selected Map Location',
-        'icon': Icons.pin_drop_rounded,
-        'color': const Color(0xFF16A34A),
-        'lat': picked.latitude,
-        'lng': picked.longitude,
-      };
-
-      setState(() {
-        _userPickedStoreManually = true;
-        _pickupLocation = picked;
-        final fullPickedAddr = addr.isNotEmpty &&
-                !addr.toLowerCase().startsWith(storeName.toLowerCase())
-            ? '$storeName, $addr'
-            : (addr.isNotEmpty ? addr : storeName);
-        _pickupAddrText = fullPickedAddr;
-        _selectedStoreName = storeName;
-        _calculatedDistanceKm = distKm;
-        _suggestedStores.removeWhere((s) => s['name'] == storeName);
-        _suggestedStores.insert(0, customStore);
-        _isStoreDropdownOpen = false;
-      });
-      _recalcDistance();
-    }
   }
 
   void _selectStore(Map<String, dynamic> store, {bool isManual = true}) {
-    final dist = (store['distanceKm'] as num).toDouble().clamp(0.1, 10.0);
-    final double? storeLat = (store['lat'] as num?)?.toDouble();
-    final double? storeLng = (store['lng'] as num?)?.toDouble();
+    final dist = (parseSafeDouble(store['distanceKm']) ?? 1.2).clamp(0.1, 5.0);
+    final double? storeLat = parseSafeDouble(store['lat']);
+    final double? storeLng = parseSafeDouble(store['lng'] ?? store['lon']);
     final addr = (store['address'] as String?)?.trim() ?? '';
     final name = (store['name'] as String?)?.trim() ??
         (_isShopping ? 'Shop' : 'Grocery Store');
@@ -920,62 +783,19 @@ class _GroceryShoppingLocationScreenState
   }
 
   Future<void> _setCustomStore(String storeName) async {
-    final trimmed = storeName.trim();
+    final trimmed = storeName.trim().toLowerCase();
     if (trimmed.isEmpty) return;
-
-    final center = _dropLocation;
-    if (center != null) {
-      final matches = await LocationSearchService.searchStoresByName(
-        trimmed,
-        center,
-        radiusKm: 10.0,
-        areaFallback: _extractAreaName(_dropAddrCtrl.text),
+    final match = _suggestedStores.where((s) =>
+        (s['name'] as String? ?? '').toLowerCase().contains(trimmed));
+    if (match.isNotEmpty) {
+      _selectStore(match.first);
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Only verified Partner Stores within 5 km are available here.'),
+        ),
       );
-      if (mounted && matches.isNotEmpty) {
-        final best = matches.first;
-        final bestNorm = (best['name'] as String)
-            .toLowerCase()
-            .replaceAll(RegExp(r'[^a-z0-9]'), '');
-        if (!_suggestedStores.any((s) =>
-            (s['name'] as String)
-                .toLowerCase()
-                .replaceAll(RegExp(r'[^a-z0-9]'), '') ==
-            bestNorm)) {
-          _suggestedStores.insert(0, best);
-        }
-        _selectStore(best);
-        return;
-      }
     }
-
-    if (!mounted) return;
-    LatLng? customLoc;
-    double customDist = 2.0;
-    if (center != null) {
-      try {
-        final queryWithArea =
-            '$trimmed, ${_extractAreaName(_dropAddrCtrl.text)}';
-        final geocoded =
-            await LocationSearchService.geocodeAddress(queryWithArea);
-        if (geocoded != null) {
-          final distFromDrop =
-              const Distance().as(LengthUnit.Kilometer, center, geocoded);
-          if (distFromDrop <= 10.0) {
-            customLoc = geocoded;
-            customDist = distFromDrop.clamp(0.1, 10.0);
-          }
-        }
-      } catch (_) {}
-    }
-
-    setState(() {
-      _userPickedStoreManually = true;
-      _selectedStoreName = trimmed;
-      _calculatedDistanceKm = customDist.clamp(0.1, 10.0);
-      _pickupAddrText = trimmed;
-      _pickupLocation = customLoc;
-      _isStoreDropdownOpen = false;
-    });
   }
 
   Future<void> _recalcDistance() async {
@@ -1100,50 +920,37 @@ class _GroceryShoppingLocationScreenState
         return;
       }
 
-      final distKm =
-          (_calculatedDistanceKm ?? ((meters / 1000.0) * 1.25)).clamp(0.1, 10.0);
-
       if (!mounted) return;
       setState(() => _nextLoading = false);
 
       final effectiveDropAddr = dropText.isNotEmpty
           ? dropText
-          : '${_dropLocation!.latitude.toStringAsFixed(4)}, ${_dropLocation!.longitude.toStringAsFixed(4)}';
-      final effectiveStoreName = _selectedStoreName?.trim().isNotEmpty == true
-          ? _selectedStoreName!.trim()
-          : (_isShopping ? 'Local Shop' : 'Grocery Store');
-      final effectivePickupAddr = _pickupAddrText.isNotEmpty
-          ? _pickupAddrText
-          : effectiveStoreName;
+          : 'Selected Delivery Location';
+      final matchedPartnerStore = _suggestedStores.cast<Map<String, dynamic>?>().firstWhere(
+        (s) =>
+            s != null &&
+            s['isPartnerStore'] == true &&
+            parseSafeInt(s['id']) != null &&
+            s['name']?.toString() == _selectedStoreName,
+        orElse: () => null,
+      );
+      if (matchedPartnerStore != null) {
+        await PartnerStoreOrderScreen.openForStore(
+          context,
+          store: matchedPartnerStore,
+          dropAddress: effectiveDropAddr,
+          dropLat: _dropLocation!.latitude,
+          dropLng: _dropLocation!.longitude,
+          category: matchedPartnerStore['category']?.toString(),
+        );
+        return;
+      }
 
-      // Push Step 2 (Select Items)
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => GroceryItemPickerScreen(
-            initialSelected: _selectedItems,
-            isShopping: _isShopping,
-            stepLabel: 'Step 2 of 4',
-            onSaveAndContinue: (pickerCtx, selectedList) async {
-              _selectedItems = selectedList;
-              final updated =
-                  await Navigator.of(pickerCtx).push<List<SelectedGroceryItem>>(
-                MaterialPageRoute(
-                  builder: (_) => GroceryShoppingConfirmItemsScreen(
-                    category: widget.category,
-                    dropAddress: effectiveDropAddr,
-                    dropLocation: _dropLocation!,
-                    storeName: effectiveStoreName,
-                    pickupAddress: effectivePickupAddr,
-                    pickupLocation: _pickupLocation!,
-                    distanceKm: double.parse(distKm.toStringAsFixed(1)),
-                    initialItems: selectedList,
-                    initialTitle: widget.initialTitle,
-                  ),
-                ),
-              );
-              return updated;
-            },
-          ),
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Please select a verified Partner Store within 5 km of your delivery address.'),
+          backgroundColor: AppColors.danger,
         ),
       );
     } catch (_) {
@@ -1405,8 +1212,8 @@ class _GroceryShoppingLocationScreenState
             : (_dropLocation == null
                 ? 'Set Delivery Address first'
                 : (_loadingNearbyStores
-                    ? 'Finding stores within 10 km...'
-                    : 'Search or Pick a Store')),
+                    ? 'Finding stores within 5 km...'
+                    : 'Search or Pick a Partner Store')),
         'tag': _isShopping ? 'Shop' : 'Supermarket',
         'distanceKm': _calculatedDistanceKm ?? 0.0,
         'address': hasSelectedStore
@@ -1414,29 +1221,23 @@ class _GroceryShoppingLocationScreenState
             : (_dropLocation == null
                 ? 'Nearby stores load automatically once you set Delivery Address'
                 : (_loadingNearbyStores
-                    ? 'Fetching stores near your location'
-                    : 'Tap search to enter shop name or pick on map')),
+                    ? 'Fetching Partner Stores within 5 km'
+                    : 'Select a verified Partner Store within 5 km')),
         'icon': Icons.storefront_rounded,
       },
     );
 
     final dist =
-        (_calculatedDistanceKm ?? (currentStore['distanceKm'] as num).toDouble())
-            .clamp(0.1, 10.0);
+        (_calculatedDistanceKm ?? parseSafeDouble(currentStore['distanceKm']) ?? 1.2)
+            .clamp(0.1, 5.0);
     final isSearchingQuery = _storeSearchCtrl.text.trim().isNotEmpty;
     var displayedStores =
         (isSearchingQuery ? _storeSearchResults : _suggestedStores).where((s) {
-      final d = ((s['distanceKm'] ?? s['straightKm'] ?? 0.0) as num).toDouble();
-      final st = ((s['straightKm'] ?? 0.0) as num).toDouble();
-      if (d > 10.0 || st > 10.0) return false;
-      if (_isShopping) return true;
-      return s['hasAllItems'] == true ||
-          LocationSearchService.isAllItemsStore(
-            s['name'] as String? ?? '',
-            s['shopType'] as String? ?? '',
-            s['amenity'] as String? ?? '',
-          );
-    }).toList();
+      final d = parseSafeDouble(s['distanceKm'] ?? s['straightKm']) ?? 0.0;
+      return d <= 5.0 && (s['isPartnerStore'] == true || s['hasAllItems'] == true);
+    }).toList()
+      ..sort((a, b) => (parseSafeDouble(b['rankScore']) ?? 0.0)
+          .compareTo(parseSafeDouble(a['rankScore']) ?? 0.0));
 
     final seenNames = <String>{};
     displayedStores = displayedStores.where((s) {
@@ -1475,7 +1276,7 @@ class _GroceryShoppingLocationScreenState
             padding: const EdgeInsets.only(right: 14),
             child: Center(
               child: Text(
-                'Step 1 of 4',
+                '5 km Radius',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
@@ -1581,7 +1382,7 @@ class _GroceryShoppingLocationScreenState
                                         color: const Color(0xFFBFDBFE)),
                                   ),
                                   child: const Text(
-                                    '10 km Radius',
+                                    '5 km Radius',
                                     style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w700,
@@ -2003,9 +1804,7 @@ class _GroceryShoppingLocationScreenState
                                     color: Color(0xFF0F172A),
                                   ),
                                   decoration: InputDecoration(
-                                    hintText: _isShopping
-                                        ? 'Enter shop / mall / store name'
-                                        : 'Enter shop name',
+                                    hintText: 'Search partner store within 5 km',
                                     hintStyle: const TextStyle(
                                         fontSize: 12, color: Color(0xFF94A3B8)),
                                     prefixIcon: const Icon(Icons.search_rounded,
@@ -2039,13 +1838,6 @@ class _GroceryShoppingLocationScreenState
                                               });
                                             },
                                           ),
-                                        IconButton(
-                                          icon: const Icon(Icons.map_rounded,
-                                              size: 19,
-                                              color: Color(0xFF16A34A)),
-                                          tooltip: 'Pick on Map',
-                                          onPressed: _pickStoreFromMap,
-                                        ),
                                       ],
                                     ),
                                     isDense: true,
@@ -2071,57 +1863,33 @@ class _GroceryShoppingLocationScreenState
                                   ),
                                 ),
 
-                                if (_storeSearchCtrl.text.trim().isNotEmpty &&
-                                    displayedStores.isEmpty &&
-                                    !_searchingStoresByName) ...[
+                                if (!_loadingNearbyStores &&
+                                    displayedStores.isEmpty) ...[
                                   const SizedBox(height: 8),
                                   Container(
-                                    padding: const EdgeInsets.all(10),
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.all(12),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFFF8FAFC),
+                                      color: const Color(0xFFFEF2F2),
                                       borderRadius: BorderRadius.circular(10),
                                       border: Border.all(
-                                          color: const Color(0xFFCBD5E1)),
+                                          color: const Color(0xFFFECACA)),
                                     ),
-                                    child: Row(
-                                      children: [
-                                        Expanded(
-                                          child: Text(
-                                            'Use "${_storeSearchCtrl.text.trim()}" as custom shop',
-                                            style: const TextStyle(
-                                              fontSize: 12.5,
-                                              fontWeight: FontWeight.w600,
-                                              color: Color(0xFF0F172A),
-                                            ),
-                                          ),
-                                        ),
-                                        ElevatedButton(
-                                          onPressed: () => _setCustomStore(
-                                              _storeSearchCtrl.text.trim()),
-                                          style: ElevatedButton.styleFrom(
-                                            minimumSize: Size.zero,
-                                            padding: const EdgeInsets.symmetric(
-                                                horizontal: 12, vertical: 6),
-                                            backgroundColor:
-                                                const Color(0xFF2563EB),
-                                            foregroundColor: Colors.white,
-                                            elevation: 0,
-                                            shape: RoundedRectangleBorder(
-                                                borderRadius:
-                                                    BorderRadius.circular(8)),
-                                          ),
-                                          child: const Text('Select',
-                                              style: TextStyle(
-                                                  fontSize: 11.5,
-                                                  fontWeight: FontWeight.w700)),
-                                        ),
-                                      ],
+                                    child: Text(
+                                      _storeSearchCtrl.text.trim().isNotEmpty
+                                          ? 'No verified Partner Stores matched "${_storeSearchCtrl.text.trim()}" within 5 km.'
+                                          : 'No verified Partner Stores found within 5 km of this delivery address.',
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: Color(0xFF991B1B),
+                                      ),
                                     ),
                                   ),
                                 ] else if (displayedStores.isNotEmpty) ...[
                                   const SizedBox(height: 10),
                                   Text(
-                                    'SUGGESTED SHOPS (${displayedStores.length})',
+                                    'PARTNER STORES • TOP RANKED FIRST (${displayedStores.length})',
                                     style: const TextStyle(
                                       fontSize: 10.5,
                                       fontWeight: FontWeight.w700,
@@ -2141,8 +1909,7 @@ class _GroceryShoppingLocationScreenState
                                         final isSel = _selectedStoreName ==
                                             store['name'];
                                         final sDist =
-                                            ((store['distanceKm'] as num)
-                                                    .toDouble())
+                                            (parseSafeDouble(store['distanceKm']) ?? 1.2)
                                                 .clamp(0.1, 10.0);
                                         return Container(
                                           margin:
@@ -2181,6 +1948,18 @@ class _GroceryShoppingLocationScreenState
                                                     0, store);
                                               }
                                               _selectStore(store);
+                                              if (store['isPartnerStore'] == true &&
+                                                  parseSafeInt(store['id']) != null &&
+                                                  _dropLocation != null) {
+                                                PartnerStoreOrderScreen.openForStore(
+                                                  context,
+                                                  store: store,
+                                                  dropAddress: _dropAddrCtrl.text.trim(),
+                                                  dropLat: _dropLocation!.latitude,
+                                                  dropLng: _dropLocation!.longitude,
+                                                  category: store['category']?.toString(),
+                                                );
+                                              }
                                             },
                                             child: Padding(
                                               padding:

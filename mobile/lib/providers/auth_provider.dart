@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import '../core/app_config.dart';
+import '../core/services/partner_api_service.dart';
 import '../models/user.dart';
 import '../services/api_service.dart';
 import '../services/storage_service.dart';
@@ -19,13 +20,19 @@ class AuthProvider extends ChangeNotifier {
   bool _loading = false;
   String? _error;
   String? _kycSubmitMessage;
-  bool _googleProfileCompletionRequired = false;
+  bool _googleAgeConsentRequired = false;
   bool _pendingSuccessScreen = false;
   bool _googleAuthPending = false;
   /// Locally-uploaded avatar (data: URI). Persisted to a dedicated storage key
   /// so it survives refreshUser() calls where the backend ignores the field.
   String? _localAvatarUri;
   String _profileMode = 'poster';
+  List<Map<String, dynamic>> _pendingPartnerAccounts = [];
+  bool _requiresPartnerAccountSelection = false;
+  String? _pendingGoogleCredential;
+  String? _pendingGoogleEmail;
+  String? _pendingGoogleName;
+  String? _pendingGoogleAvatar;
 
   final GoogleSignIn _googleSignIn = GoogleSignIn(
     serverClientId: '874101147109-st0q2a3h1r2109vguko7g1cu0nmabcju.apps.googleusercontent.com',
@@ -37,10 +44,18 @@ class AuthProvider extends ChangeNotifier {
   bool get isLoggedIn => _status == AuthStatus.authenticated;
   bool get isLoading => _loading;
   String? get error => _error;
-  bool get requiresGoogleProfileCompletion =>
-      _googleProfileCompletionRequired;
+  bool get requiresGoogleAgeConsent => _googleAgeConsentRequired;
+  bool get hasPendingGoogleRegistration => _pendingGoogleCredential != null;
+  String? get pendingGoogleEmail => _pendingGoogleEmail;
+  String? get pendingGoogleName => _pendingGoogleName;
   bool get pendingSuccessScreen => _pendingSuccessScreen;
   bool get googleAuthPending => _googleAuthPending;
+  List<Map<String, dynamic>> get pendingPartnerAccounts =>
+      List.unmodifiable(_pendingPartnerAccounts);
+  bool get requiresPartnerAccountSelection =>
+      AppConfig.isPartnerApp &&
+      _requiresPartnerAccountSelection &&
+      _pendingPartnerAccounts.length > 1;
   String get profileMode => AppConfig.appType;
   bool get isPosterMode => AppConfig.isPosterApp;
   bool get isHelperMode => AppConfig.isPartnerApp;
@@ -68,7 +83,7 @@ class AuthProvider extends ChangeNotifier {
     _user = null;
     _status = AuthStatus.unauthenticated;
     _pendingSuccessScreen = false;
-    _googleProfileCompletionRequired = false;
+    _googleAgeConsentRequired = false;
     _googleAuthPending = false;
     notifyListeners();
     // Background cleanup — best-effort, failures don't matter here.
@@ -117,6 +132,7 @@ class AuthProvider extends ChangeNotifier {
         final localGender = StorageService.getGender();
         if (localGender != null) cachedJson['gender'] = localGender;
       }
+      await _syncPartnerFields(cachedJson);
       _user = User.fromJson(cachedJson);
       if (_user!.isConfirmedUnderage) {
         await StorageService.clearSession();
@@ -141,9 +157,13 @@ class AuthProvider extends ChangeNotifier {
       notifyListeners(); // show the app immediately
     }
 
-    // ── Background server verification ─────────────────────────────────────
+    // ── Background server verification & silent sliding token refresh ───────
     try {
       final data = await ApiService.get('/auth/me');
+      final freshTok = data['token']?.toString();
+      if (freshTok != null && freshTok.isNotEmpty) {
+        await StorageService.saveToken(freshTok);
+      }
       final userJson = Map<String, dynamic>.from((data['user'] ?? data) as Map);
       debugPrint('[AUTH] _checkAuth KYC fields: '
           'kyc_verified=${userJson["kyc_verified"]} '
@@ -159,6 +179,7 @@ class AuthProvider extends ChangeNotifier {
         // Backend returned gender — keep local copy in sync.
         await StorageService.saveGender(userJson['gender'].toString());
       }
+      await _syncPartnerFields(userJson);
       _user = User.fromJson(userJson);
       if (_user!.isConfirmedUnderage) {
         await StorageService.clearSession();
@@ -180,6 +201,13 @@ class AuthProvider extends ChangeNotifier {
         _user = _user!.copyWithAvatar(_localAvatarUri);
       }
       await StorageService.saveUserJson(userJson); // keep cache fresh
+      final gatePending =
+          StorageService.getBool('poster_profile_gate_pending') == true;
+      _googleAgeConsentRequired =
+          (_user!.authProvider == 'google' && _user!.dob == null) ||
+          (!AppConfig.isPartnerApp &&
+              gatePending &&
+              isPosterProfileIncomplete(_user));
       _status = AuthStatus.authenticated;
       _registerFcmToken();
     } on ApiException catch (e) {
@@ -210,13 +238,15 @@ class AuthProvider extends ChangeNotifier {
 
       final token = data['token'] ?? data['access_token'];
       if (token != null) {
-        // Parallel storage writes — don't await each one sequentially
+        await PartnerApiService.clearLocalPartnerState();
+        final userJson = Map<String, dynamic>.from(data['user'] ?? data);
         await Future.wait([
           StorageService.saveToken(token),
-          StorageService.saveUserId(''),  // will be set below
-            StorageService.touchSessionActivity(),
+          StorageService.saveUserId(''), // will be set below
+          StorageService.touchSessionActivity(),
         ]);
-        _user = User.fromJson(data['user'] ?? data);
+        await _syncPartnerFields(userJson);
+        _user = User.fromJson(userJson);
         if (_user!.isConfirmedUnderage) {
           await StorageService.clearSession();
           _user = null;
@@ -230,6 +260,7 @@ class AuthProvider extends ChangeNotifier {
           StorageService.saveUserId(_user!.id),
           StorageService.saveUserJson(_user!.toJson()),
         ]);
+        _applyMultiPartnerAccounts(data);
         _status = AuthStatus.authenticated;
         _loading = false;
         notifyListeners();
@@ -249,12 +280,91 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  void _applyMultiPartnerAccounts(Map<String, dynamic> data) {
+    if (!AppConfig.isPartnerApp) {
+      _pendingPartnerAccounts = [];
+      _requiresPartnerAccountSelection = false;
+      return;
+    }
+    final rawList = data['partnerAccounts'];
+    final currentEmail = (_user?.email ?? '').trim().toLowerCase();
+    if (rawList is List && rawList.length > 1) {
+      final filtered = rawList
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .where((acc) {
+            if (currentEmail.isEmpty) return true;
+            final accEmail = (acc['email'] ?? '').toString().trim().toLowerCase();
+            return accEmail.isEmpty || accEmail == currentEmail;
+          })
+          .toList();
+      if (filtered.length > 1) {
+        _pendingPartnerAccounts = filtered;
+        _requiresPartnerAccountSelection = true;
+      } else {
+        _pendingPartnerAccounts = [];
+        _requiresPartnerAccountSelection = false;
+      }
+    } else {
+      _pendingPartnerAccounts = [];
+      _requiresPartnerAccountSelection = false;
+    }
+  }
+
+  Future<bool> selectPartnerAccount(String targetUserId) async {
+    _error = null;
+    try {
+      final data = await PartnerApiService.selectPartnerAccount(targetUserId);
+      final token = data['token'] ?? data['access_token'];
+      if (token == null) {
+        _error = data['message']?.toString() ?? 'Could not switch account';
+        notifyListeners();
+        return false;
+      }
+      await PartnerApiService.clearLocalPartnerState();
+      await StorageService.saveToken(token.toString());
+      final userJson = Map<String, dynamic>.from(data['user'] ?? data);
+      await _syncPartnerFields(userJson);
+      _user = User.fromJson(userJson);
+      await Future.wait([
+        StorageService.saveUserId(_user!.id),
+        StorageService.saveUserJson(_user!.toJson()),
+        StorageService.touchSessionActivity(),
+      ]);
+      _pendingPartnerAccounts = [];
+      _requiresPartnerAccountSelection = false;
+      _status = AuthStatus.authenticated;
+      notifyListeners();
+      unawaited(_registerFcmToken());
+      return true;
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return false;
+    } catch (e) {
+      _error = e.toString();
+      notifyListeners();
+      return false;
+    }
+  }
+
+  static bool isPosterProfileIncomplete(User? user) {
+    if (user == null || AppConfig.isPartnerApp) return false;
+    final digits = (user.phone ?? '').replaceAll(RegExp(r'\D'), '');
+    final gender = (user.gender ?? '').trim().toLowerCase();
+    return user.name.trim().length < 2 ||
+        digits.length < 10 ||
+        (gender != 'male' && gender != 'female' && gender != 'other') ||
+        user.dob == null;
+  }
+
   Future<bool> register({
     required String name,
     required String email,
     required String password,
     String? phone,
     String? dob,
+    String? gender,
     String? referralCode,
     String? termsAcceptedAt,
   }) async {
@@ -292,10 +402,13 @@ class AuthProvider extends ChangeNotifier {
       'appType': AppConfig.appType,
       if (phone != null) 'phone': phone,
       if (dob != null && dob.isNotEmpty) 'dob': dob,
+      if (gender != null && gender.trim().isNotEmpty)
+        'gender': gender.trim().toLowerCase(),
       if (referralCode != null && referralCode.isNotEmpty)
         'referral_code': referralCode.trim(),
       if (termsAcceptedAt != null) 'terms_accepted_at': termsAcceptedAt,
       'terms_version': kTermsVersion,
+      'location_tracking_consent': true,
     };
 
     // ── Attempt registration (one auto-retry on transient network errors) ──
@@ -322,13 +435,26 @@ class AuthProvider extends ChangeNotifier {
             notifyListeners();
             return false;
           }
+          await PartnerApiService.clearLocalPartnerState();
           await StorageService.saveToken(token);
-          _user = parsedUser;
+          if (gender != null && gender.trim().isNotEmpty) {
+            await StorageService.saveGender(gender.trim().toLowerCase());
+            _user = parsedUser.gender == null || parsedUser.gender!.isEmpty
+                ? parsedUser.copyWith(gender: gender.trim().toLowerCase())
+                : parsedUser;
+          } else {
+            _user = parsedUser;
+          }
           await StorageService.saveUserId(_user!.id);
           await StorageService.saveUserJson(_user!.toJson());
           await StorageService.touchSessionActivity();
           _status = AuthStatus.authenticated;
+          _googleAgeConsentRequired =
+              !AppConfig.isPartnerApp && isPosterProfileIncomplete(_user);
+          await StorageService.setBool(
+              'poster_profile_gate_pending', _googleAgeConsentRequired);
           _pendingSuccessScreen = true;
+          unawaited(_registerFcmToken());
         }
 
         _loading = false;
@@ -357,37 +483,88 @@ class AuthProvider extends ChangeNotifier {
 
   void clearPendingSuccessScreen() {
     _pendingSuccessScreen = false;
-    _googleProfileCompletionRequired = false;
     notifyListeners();
   }
 
   Future<void> logout() async {
+    final hadToken = StorageService.getToken();
     _user = null;
     _localAvatarUri = null;
     _pendingSuccessScreen = false;
-    _googleProfileCompletionRequired = false;
+    _googleAgeConsentRequired = false;
     _googleAuthPending = false;
+    _pendingPartnerAccounts = [];
+    _requiresPartnerAccountSelection = false;
     _status = AuthStatus.unauthenticated;
     notifyListeners();
 
-    // Network clean-up runs in the background — don't block the UI.
+    // Notify backend WHILE the JWT token is still attached so server revokes push_subscriptions!
+    if (hadToken != null && hadToken.isNotEmpty) {
+      try {
+        await ApiService.post('/auth/logout',
+            body: {'appType': AppConfig.appType}).timeout(const Duration(seconds: 4));
+      } catch (_) {}
+    }
+
+    await PartnerApiService.clearLocalPartnerState();
+    await StorageService.clearSession();
+    await StorageService.setString('user_avatar_local', '');
+    try {
+      await _googleSignIn.signOut();
+    } catch (_) {}
     unawaited(() async {
-      try { await NotificationService.clearFcmToken(); } catch (_) {}
-      try { await ApiService.post('/auth/logout'); } catch (_) {}
-      try { await _googleSignIn.signOut(); } catch (_) {}
-      await StorageService.clearSession();
-      await StorageService.setString('user_avatar_local', '');
+      try {
+        await NotificationService.clearFcmToken();
+      } catch (_) {}
     }());
   }
 
+  /// Cleans up unapproved/rejected Partner onboarding data on backend, clears
+  /// session tokens, and resets auth state so the user returns cleanly to Login.
+  Future<void> resubmitPartnerAndReturnToLogin() async {
+    try {
+      await PartnerApiService.resubmitResetUnapprovedAccount();
+    } catch (_) {}
+    await logout();
+  }
+
   /// Permanently delete the user's account and all data.
-  Future<Map<String, dynamic>> deleteAccount({String? password}) async {
+  Future<Map<String, dynamic>> deleteAccount({
+    String? password,
+    String? confirmText,
+    bool verifyWithGoogle = false,
+  }) async {
     try {
       final body = <String, dynamic>{};
       if (password != null && password.isNotEmpty) body['password'] = password;
+      if (confirmText != null && confirmText.isNotEmpty) {
+        body['confirmText'] = confirmText;
+      }
+      if (verifyWithGoogle) {
+        try {
+          var account = _googleSignIn.currentUser;
+          account ??= await _googleSignIn.signInSilently();
+          account ??= await _googleSignIn.signIn();
+          final gAuth = await account?.authentication;
+          final idTok = gAuth?.idToken;
+          if (idTok == null || idTok.isEmpty) {
+            return {
+              'success': false,
+              'message': 'Google verification cancelled.',
+            };
+          }
+          body['googleCredential'] = idTok;
+        } catch (_) {
+          return {
+            'success': false,
+            'message': 'Could not verify with Google. Please try again.',
+          };
+        }
+      }
       final res = await ApiService.post('/user/delete-account', body: body);
       if (res['success'] == true) {
         try { await _googleSignIn.signOut(); } catch (_) {}
+        try { await NotificationService.clearFcmToken(); } catch (_) {}
         // Preserve display preference then wipe all other local data.
         final themeMode = StorageService.getThemeMode();
         await StorageService.clear();
@@ -395,7 +572,7 @@ class AuthProvider extends ChangeNotifier {
         _user = null;
         _localAvatarUri = null;
         _pendingSuccessScreen = false;
-        _googleProfileCompletionRequired = false;
+        _googleAgeConsentRequired = false;
         _googleAuthPending = false;
         _status = AuthStatus.unauthenticated;
         notifyListeners();
@@ -420,13 +597,13 @@ class AuthProvider extends ChangeNotifier {
           'kycStatus=${userJson["kycStatus"]} '
           'is_kyc_verified=${userJson["is_kyc_verified"]}');
       debugPrint('[AUTH] All keys: ${userJson.keys.toList()}');
-      // Inject locally-saved gender if backend didn't return it.
       if (userJson['gender'] == null || userJson['gender'].toString().isEmpty) {
         final localGender = StorageService.getGender();
         if (localGender != null) userJson['gender'] = localGender;
       } else {
         await StorageService.saveGender(userJson['gender'].toString());
       }
+      await _syncPartnerFields(userJson);
       _user = User.fromJson(userJson);
       if (_user!.isConfirmedUnderage) {
         await StorageService.clearSession();
@@ -452,6 +629,155 @@ class AuthProvider extends ChangeNotifier {
       notifyListeners();
     } catch (e) {
       debugPrint('[AUTH] refreshUser error: $e');
+    }
+  }
+
+  Future<void> _syncPartnerFields(Map<String, dynamic> userJson) async {
+    final srvCat = userJson['partnerCategory']?.toString() ??
+        userJson['partner_category']?.toString();
+    if (srvCat != null && srvCat.isNotEmpty) {
+      await StorageService.setString('partner_setup_category', srvCat);
+    } else {
+      final localCat = StorageService.getString('partner_setup_category');
+      if (localCat != null && localCat.isNotEmpty) {
+        userJson['partnerCategory'] = localCat;
+      }
+    }
+
+    final srvSub = userJson['partnerSubcategory']?.toString() ??
+        userJson['partner_subcategory']?.toString();
+    if (srvSub != null && srvSub.isNotEmpty) {
+      await StorageService.setString('partner_setup_subcategory', srvSub);
+    } else {
+      final localSub = StorageService.getString('partner_setup_subcategory');
+      if (localSub != null && localSub.isNotEmpty) {
+        userJson['partnerSubcategory'] = localSub;
+      }
+    }
+
+    final rawSrvSt = (userJson['partnerOnboardingStatus']?.toString() ??
+            userJson['partner_onboarding_status']?.toString() ??
+            '')
+        .trim()
+        .toLowerCase();
+    final srvSt = rawSrvSt == 'approved'
+        ? 'verified'
+        : (const {
+            'new request',
+            'submitted',
+            'submitted by partner',
+            'awaiting assignment',
+            'assigned',
+            'appointment scheduled',
+            'visit started',
+            'physical verification in progress',
+            'verification submitted',
+            'awaiting team leader review',
+            'correction required',
+            'reverification required',
+            'team review completed',
+            'awaiting admin decision',
+            'under review',
+            'under_review',
+            'in_progress',
+            'scheduled',
+            'final_review',
+            'action_required',
+            'on hold',
+          }.contains(rawSrvSt)
+            ? 'pending'
+            : rawSrvSt);
+
+    final vehSt = (userJson['vehicleVerificationStatus'] ??
+            userJson['vehicle_verification_status'] ??
+            '')
+        .toString()
+        .trim()
+        .toLowerCase();
+    final phySt = (userJson['physicalVerificationStatus'] ??
+            userJson['physical_verification_status'] ??
+            '')
+        .toString()
+        .trim()
+        .toLowerCase();
+    final kycSt = (userJson['kycStatus'] ?? userJson['kyc_status'] ?? '')
+        .toString()
+        .trim()
+        .toLowerCase();
+    final localCat =
+        (userJson['partnerCategory'] ?? '').toString().trim().toLowerCase();
+
+    if (srvSt == 'verified' ||
+        (localCat == 'delivery' &&
+            (vehSt == 'verified' || vehSt == 'approved')) ||
+        ((localCat == 'home' || localCat == 'repair') &&
+            (phySt == 'verified' || phySt == 'approved'))) {
+      userJson['partnerOnboardingStatus'] = 'verified';
+      await StorageService.setString('partner_setup_status', 'verified');
+    } else if (localCat == 'store') {
+      try {
+        final stores = await PartnerApiService.getMyStores();
+        final rejectedStore = stores.cast<Map<String, dynamic>?>().firstWhere(
+              (s) =>
+                  s != null &&
+                  s['is_verified'] != true &&
+                  (s['reject_reason'] ?? '').toString().trim().isNotEmpty,
+              orElse: () => null,
+            );
+        if (stores.any((s) => s['is_verified'] == true)) {
+          userJson['partnerOnboardingStatus'] = 'verified';
+          await StorageService.setString('partner_setup_status', 'verified');
+        } else if (rejectedStore != null) {
+          userJson['partnerOnboardingStatus'] = 'rejected';
+          userJson['partnerOnboardingNotes'] = rejectedStore['reject_reason'];
+          await StorageService.setString('partner_setup_status', 'rejected');
+        } else if (stores.isNotEmpty) {
+          userJson['partnerOnboardingStatus'] = 'pending';
+          await StorageService.setString('partner_setup_status', 'pending');
+        } else if (srvSt.isNotEmpty && srvSt != 'none') {
+          userJson['partnerOnboardingStatus'] = srvSt;
+          await StorageService.setString('partner_setup_status', srvSt);
+        }
+      } catch (_) {
+        if (srvSt.isNotEmpty && srvSt != 'none') {
+          userJson['partnerOnboardingStatus'] = srvSt;
+          await StorageService.setString('partner_setup_status', srvSt);
+        } else {
+          final localSt = StorageService.getString('partner_setup_status');
+          if (localSt != null && localSt.isNotEmpty && localSt != 'verified') {
+            userJson['partnerOnboardingStatus'] = localSt;
+          }
+        }
+      }
+    } else if (srvSt == 'rejected' ||
+        kycSt == 'rejected' ||
+        vehSt == 'rejected' ||
+        phySt == 'rejected') {
+      userJson['partnerOnboardingStatus'] = 'rejected';
+      await StorageService.setString('partner_setup_status', 'rejected');
+    } else if (srvSt == 'pending' ||
+        (localCat == 'delivery' && vehSt == 'pending') ||
+        ((localCat == 'home' || localCat == 'repair') && phySt == 'pending')) {
+      userJson['partnerOnboardingStatus'] = 'pending';
+      await StorageService.setString('partner_setup_status', 'pending');
+    } else {
+      final localSt = StorageService.getString('partner_setup_status');
+      // Never allow local cache alone to grant 'verified' status
+      if (localSt != null && localSt.isNotEmpty && localSt != 'verified') {
+        userJson['partnerOnboardingStatus'] = localSt;
+      }
+    }
+    if ((userJson['partnerOnboardingSubmittedAt'] ??
+                userJson['partner_onboarding_submitted_at']) ==
+            null &&
+        (userJson['partnerOnboardingStatus'] ?? '')
+                .toString()
+                .toLowerCase() ==
+            'pending') {
+      final localSubAt = StorageService.getString('partner_setup_submitted_at');
+      if (localSubAt != null && localSubAt.isNotEmpty) {
+        userJson['partnerOnboardingSubmittedAt'] = localSubAt;
+      }
     }
   }
 
@@ -564,6 +890,8 @@ class AuthProvider extends ChangeNotifier {
     required String docNumber,
     required String frontImagePath,
     String? backImagePath, // required for aadhaar, null for pan
+    String? panNumber,
+    String? panFrontImagePath,
   }) async {
     _loading = true;
     _error = null;
@@ -576,12 +904,15 @@ class AuthProvider extends ChangeNotifier {
       final fields = <String, String>{
         'documentType': docType,
         'documentNumber': normNumber,
+        if (panNumber != null && panNumber.trim().isNotEmpty)
+          'panNumber': panNumber.trim().toUpperCase().replaceAll(' ', ''),
         'acknowledged': 'true',
       };
 
       final filePaths = <String, String>{
         'documentImageFront': frontImagePath,
         if (backImagePath != null) 'documentImageBack': backImagePath,
+        if (panFrontImagePath != null) 'panImageFront': panFrontImagePath,
       };
 
       // Send binary files via multipart — backend converts to base64 data URI
@@ -680,7 +1011,7 @@ class AuthProvider extends ChangeNotifier {
   /// Admin: Approve physical onboarding request (automatically activates skills on helper profile)
   Future<bool> adminApprovePhysicalVerification(int requestId) async {
     try {
-      final response = await ApiService.post('/admin/physical-verification/${requestId}/approve');
+      final response = await ApiService.post('/admin/physical-verification/$requestId/approve');
       return response != null && response['success'] == true;
     } catch (_) {
       return false;
@@ -691,7 +1022,7 @@ class AuthProvider extends ChangeNotifier {
   Future<bool> adminRejectPhysicalVerification(int requestId, {String? reason}) async {
     try {
       final response = await ApiService.post(
-        '/admin/physical-verification/${requestId}/reject',
+        '/admin/physical-verification/$requestId/reject',
         body: {
           if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
         },
@@ -812,7 +1143,7 @@ class AuthProvider extends ChangeNotifier {
   }) async {
     _loading = true;
     _error = null;
-    _googleProfileCompletionRequired = false;
+    _googleAgeConsentRequired = false;
     notifyListeners();
 
     if (dob != null && !isEligibleAdultDob(dob)) {
@@ -822,8 +1153,31 @@ class AuthProvider extends ChangeNotifier {
       return false;
     }
 
+    final connectivityResults = await Connectivity().checkConnectivity();
+    if (!connectivityResults.any((r) => r != ConnectivityResult.none)) {
+      _error =
+          'No internet connection. Please enable mobile data or Wi-Fi and try again.';
+      _loading = false;
+      notifyListeners();
+      return false;
+    }
+
     try {
-      final account = await _googleSignIn.signIn();
+      GoogleSignInAccount? account;
+      try {
+        account = await _googleSignIn.signIn();
+      } on PlatformException catch (e) {
+        if (e.code == 'network_error') {
+          debugPrint('[Google] signIn network_error, clearing cache & retrying once…');
+          try {
+            await _googleSignIn.signOut();
+          } catch (_) {}
+          await Future.delayed(const Duration(milliseconds: 500));
+          account = await _googleSignIn.signIn();
+        } else {
+          rethrow;
+        }
+      }
       if (account == null) {
         _loading = false;
         notifyListeners();
@@ -861,6 +1215,7 @@ class AuthProvider extends ChangeNotifier {
             ? nameOverride
             : account.displayName,
         'avatar': account.photoUrl,
+        'defer_registration': dob == null && termsAcceptedAt == null,
         if (referralCode != null && referralCode.isNotEmpty)
           'referral_code': referralCode,
         if (dob != null)
@@ -870,17 +1225,39 @@ class AuthProvider extends ChangeNotifier {
         'terms_version': kTermsVersion,
       }, timeout: const Duration(seconds: 60));
 
+      if (data['needsRegistration'] == true) {
+        final pending = data['pendingGoogleUser'] is Map
+            ? Map<String, dynamic>.from(data['pendingGoogleUser'] as Map)
+            : const <String, dynamic>{};
+        _pendingGoogleCredential = idToken;
+        _pendingGoogleEmail =
+            (pending['email'] ?? account.email).toString();
+        _pendingGoogleName =
+            (pending['name'] ?? account.displayName ?? '').toString();
+        _pendingGoogleAvatar =
+            (pending['avatar'] ?? account.photoUrl)?.toString();
+        _googleAgeConsentRequired = true;
+        _pendingSuccessScreen = true;
+        _googleAuthPending = false;
+        _loading = false;
+        notifyListeners();
+        return true;
+      }
+
       final token = data['token'] ?? data['access_token'];
       if (token != null) {
+        await PartnerApiService.clearLocalPartnerState();
         await StorageService.saveToken(token);
-        _user = User.fromJson(data['user'] ?? data);
+        final userJson = Map<String, dynamic>.from(data['user'] ?? data);
+        await _syncPartnerFields(userJson);
+        _user = User.fromJson(userJson);
         if (_user!.isConfirmedUnderage) {
           await StorageService.clearSession();
           try { await _googleSignIn.signOut(); } catch (_) {}
           _user = null;
           _status = AuthStatus.unauthenticated;
           _googleAuthPending = false;
-          _googleProfileCompletionRequired = false;
+          _googleAgeConsentRequired = false;
           _pendingSuccessScreen = false;
           _error = kMinAgeErrorMessage;
           _loading = false;
@@ -890,24 +1267,16 @@ class AuthProvider extends ChangeNotifier {
         await StorageService.saveUserId(_user!.id);
         await StorageService.saveUserJson(_user!.toJson());
         await StorageService.touchSessionActivity();
+        _applyMultiPartnerAccounts(data);
         _status = AuthStatus.authenticated;
 
-        final email = _user!.email.trim().toLowerCase();
-        final currentCreatedAt = _user!.createdAt.toUtc().toIso8601String();
-        final storedCreatedAt = StorageService.getGoogleProfileCreatedAt(email);
-        if (storedCreatedAt != null && storedCreatedAt != currentCreatedAt) {
-          await StorageService.clearGoogleProfileState(email);
-        }
-
-        final profileLooksIncomplete =
-            _user!.name.trim().isEmpty || (_user!.phone?.trim().isEmpty ?? true);
-        final profileAlreadyCompleted =
-            StorageService.getGoogleProfileCompleted(email);
-        _googleProfileCompletionRequired =
-            !profileAlreadyCompleted &&
-            (profileLooksIncomplete ||
-                (storedCreatedAt != null && storedCreatedAt != currentCreatedAt));
-        _pendingSuccessScreen = _googleProfileCompletionRequired;
+        final isNewUser = data['isNewUser'] == true;
+        _googleAgeConsentRequired = isNewUser ||
+            _user!.dob == null ||
+            (!AppConfig.isPartnerApp && isPosterProfileIncomplete(_user));
+        await StorageService.setBool(
+            'poster_profile_gate_pending', _googleAgeConsentRequired);
+        _pendingSuccessScreen = _googleAgeConsentRequired;
 
         _googleAuthPending = false;
         _loading = false;
@@ -935,7 +1304,8 @@ class AuthProvider extends ChangeNotifier {
           (e.message!.contains(': 10') || e.message!.contains('DEVELOPER_ERROR'))) {
         _error = 'Google sign-in is not configured for this app build. Please contact support.';
       } else if (e.code == 'network_error') {
-        _error = 'Network error. Please check your connection and try again.';
+        _error =
+            'Google Sign-In could not reach Google servers. Please check your Wi-Fi / mobile data or device date & time and try again.';
       } else {
         _error = 'Google sign-in failed. Please try again.';
       }
@@ -953,45 +1323,154 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  /// Updates a Google-signed-in user's profile after the onboarding wizard
-  /// collects name, phone, DOB and terms acceptance.
-  Future<bool> updateGoogleProfile({
+  Future<void> cancelPendingGoogleAuth() async {
+    final wasAuthenticated = _status == AuthStatus.authenticated;
+    _pendingGoogleCredential = null;
+    _pendingGoogleEmail = null;
+    _pendingGoogleName = null;
+    _pendingGoogleAvatar = null;
+    _googleAgeConsentRequired = false;
+    _pendingSuccessScreen = false;
+    _googleAuthPending = false;
+    _error = null;
+    if (wasAuthenticated) {
+      await logout();
+      return;
+    }
+    notifyListeners();
+    unawaited(() async {
+      try {
+        await StorageService.setBool('poster_profile_gate_pending', false);
+      } catch (_) {}
+      try {
+        await _googleSignIn.signOut();
+      } catch (_) {}
+    }());
+  }
+
+  /// Saves mandatory profile fields (Name, Mobile, Gender on Poster) + 18+ DOB
+  /// and Terms/Privacy/Location consent after account creation (or completes
+  /// deferred Google account creation in DB once all consents are accepted).
+  Future<bool> submitGoogleAgeAndConsent({
+    required DateTime dob,
+    required String termsAcceptedAt,
     String? name,
     String? phone,
-    DateTime? dob,
-    String? termsAcceptedAt,
+    String? gender,
   }) async {
     _error = null;
-    if (dob != null && !isEligibleAdultDob(dob)) {
+    if (!isEligibleAdultDob(dob)) {
       _error = kMinAgeErrorMessage;
       notifyListeners();
       return false;
     }
     try {
-      final body = <String, dynamic>{'terms_version': kTermsVersion};
-      if (name != null && name.isNotEmpty) body['name'] = name;
-      if (phone != null && phone.isNotEmpty) body['phone'] = phone;
-      if (dob != null) {
-        body['dob'] =
-            '${dob.year}-${dob.month.toString().padLeft(2, '0')}-${dob.day.toString().padLeft(2, '0')}';
+      final cleanName = name?.trim();
+      final cleanPhone = phone?.trim();
+      final cleanGender = gender?.trim().toLowerCase();
+      final dobStr =
+          '${dob.year}-${dob.month.toString().padLeft(2, '0')}-${dob.day.toString().padLeft(2, '0')}';
+
+      if (_pendingGoogleCredential != null) {
+        final data = await ApiService.post('/auth/google', body: {
+          'credential': _pendingGoogleCredential!,
+          'appType': AppConfig.appType,
+          if (_pendingGoogleEmail != null) 'email': _pendingGoogleEmail,
+          'name': (cleanName != null && cleanName.isNotEmpty)
+              ? cleanName
+              : (_pendingGoogleName ?? ''),
+          if (_pendingGoogleAvatar != null) 'avatar': _pendingGoogleAvatar,
+          'dob': dobStr,
+          if (cleanPhone != null && cleanPhone.isNotEmpty) 'phone': cleanPhone,
+          if (cleanGender != null && cleanGender.isNotEmpty)
+            'gender': cleanGender,
+          'terms_accepted_at': termsAcceptedAt,
+          'terms_version': kTermsVersion,
+          'location_tracking_consent': true,
+        }, timeout: const Duration(seconds: 60));
+
+        final token = data['token'] ?? data['access_token'];
+        if (token == null) {
+          _error = data['message'] ?? 'Could not complete Google registration.';
+          notifyListeners();
+          return false;
+        }
+        await PartnerApiService.clearLocalPartnerState();
+        await StorageService.saveToken(token);
+        final userJson = Map<String, dynamic>.from(data['user'] ?? data);
+        if (cleanGender != null && cleanGender.isNotEmpty) {
+          userJson['gender'] ??= cleanGender;
+          await StorageService.saveGender(cleanGender);
+        }
+        await _syncPartnerFields(userJson);
+        _user = User.fromJson(userJson);
+        await StorageService.saveUserId(_user!.id);
+        await StorageService.saveUserJson(_user!.toJson());
+        await StorageService.touchSessionActivity();
+        await StorageService.setBool('poster_profile_gate_pending', false);
+        _applyMultiPartnerAccounts(data);
+        _status = AuthStatus.authenticated;
+        _pendingGoogleCredential = null;
+        _pendingGoogleEmail = null;
+        _pendingGoogleName = null;
+        _pendingGoogleAvatar = null;
+        _googleAgeConsentRequired = false;
+        _pendingSuccessScreen = false;
+        notifyListeners();
+        _registerFcmToken();
+        return true;
       }
-      if (termsAcceptedAt != null) body['terms_accepted_at'] = termsAcceptedAt;
+
+      final body = <String, dynamic>{
+        if (cleanName != null && cleanName.isNotEmpty) 'name': cleanName,
+        if (cleanPhone != null && cleanPhone.isNotEmpty) 'phone': cleanPhone,
+        if (cleanGender != null && cleanGender.isNotEmpty)
+          'gender': cleanGender,
+        'dob': dobStr,
+        'terms_accepted_at': termsAcceptedAt,
+        'terms_version': kTermsVersion,
+        'location_tracking_consent': true,
+      };
+
+      if (cleanGender != null && cleanGender.isNotEmpty) {
+        await StorageService.saveGender(cleanGender);
+      }
 
       final data = await ApiService.put('/user/profile', body: body);
       if (data['user'] != null) {
-        _user = User.fromJson(data['user']);
+        final merged = Map<String, dynamic>.from(data['user'] as Map);
+        if ((merged['gender'] == null || merged['gender'].toString().isEmpty) &&
+            cleanGender != null &&
+            cleanGender.isNotEmpty) {
+          merged['gender'] = cleanGender;
+        }
+        _user = User.fromJson(merged);
         await StorageService.saveUserJson(_user!.toJson());
-        notifyListeners();
+      } else if (_user != null) {
+        _user = User.fromJson({
+          ..._user!.toJson(),
+          if (cleanName != null && cleanName.isNotEmpty) 'name': cleanName,
+          if (cleanPhone != null && cleanPhone.isNotEmpty) 'phone': cleanPhone,
+          if (cleanGender != null && cleanGender.isNotEmpty)
+            'gender': cleanGender,
+          'dob': body['dob'],
+          'locationTrackingConsent': true,
+        });
+        await StorageService.saveUserJson(_user!.toJson());
       }
+      await StorageService.setBool('poster_profile_gate_pending', false);
+      _googleAgeConsentRequired = false;
+      _pendingSuccessScreen = false;
+      notifyListeners();
       return true;
     } on ApiException catch (e) {
-      debugPrint('[updateGoogleProfile] ApiException: ${e.message}');
+      debugPrint('[submitGoogleAgeAndConsent] ApiException: ${e.message}');
       _error = e.message;
       notifyListeners();
       return false;
     } catch (e) {
-      debugPrint('[updateGoogleProfile] error: $e');
-      _error = 'Failed to update profile. Please try again.';
+      debugPrint('[submitGoogleAgeAndConsent] error: $e');
+      _error = 'Failed to save age and consent verification. Please try again.';
       notifyListeners();
       return false;
     }
@@ -1000,19 +1479,6 @@ class AuthProvider extends ChangeNotifier {
   void clearError() {
     _error = null;
     _kycSubmitMessage = null;
-    notifyListeners();
-  }
-
-  Future<void> markGoogleProfileCompleted() async {
-    final user = _user;
-    if (user == null || user.email.trim().isEmpty) return;
-
-    await StorageService.saveGoogleProfileState(
-      email: user.email,
-      completed: true,
-      createdAt: user.createdAt.toUtc().toIso8601String(),
-    );
-    _googleProfileCompletionRequired = false;
     notifyListeners();
   }
 

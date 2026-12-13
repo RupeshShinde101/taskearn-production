@@ -3,10 +3,18 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'core/app_config.dart';
+import 'apps/partner/partner_account_chooser_screen.dart';
 import 'apps/partner/partner_dashboard_screen.dart';
 import 'apps/partner/partner_verification_hub_screen.dart';
 import 'apps/partner/store_partner_hub_screen.dart';
+import 'apps/partner/onboarding/partner_category_screen.dart';
+import 'apps/partner/onboarding/partner_verification_pending_screen.dart';
+import 'apps/partner/store_order_alarm_dialog.dart';
 import 'apps/poster/partner_store_order_screen.dart';
+import 'apps/poster/partner_store_price_breakdown_screen.dart';
+import 'core/services/partner_api_service.dart';
+import 'models/task.dart';
+import 'widgets/payment_completed_dialog.dart';
 import 'theme/app_theme.dart';
 import 'providers/auth_provider.dart';
 import 'providers/notification_provider.dart';
@@ -26,7 +34,6 @@ import 'screens/home/home_screen.dart';
 import 'screens/browse/browse_screen.dart';
 import 'screens/browse/task_detail_screen.dart';
 import 'screens/tasks/post_task_screen.dart';
-import 'screens/tasks/grocery_item_picker_screen.dart';
 import 'screens/tasks/my_tasks_screen.dart';
 import 'screens/tasks/task_in_progress_screen.dart';
 import 'screens/tasks/poster_task_in_progress_screen.dart';
@@ -40,9 +47,12 @@ import 'screens/notifications/notifications_screen.dart';
 import 'screens/referral/referral_screen.dart';
 import 'screens/shell/main_shell.dart';
 import 'screens/tutorial/tutorial_screen.dart';
+import 'screens/help/faq_screen.dart';
+import 'screens/help/support_chat_screen.dart';
 import 'screens/legal/terms_screen.dart';
 import 'screens/legal/privacy_screen.dart';
 import 'screens/auth/auth_success_screen.dart';
+import 'screens/auth/google_age_consent_screen.dart';
 import 'navigation/app_back_button_dispatcher.dart';
 
 class Workmate4uApp extends StatefulWidget {
@@ -52,11 +62,13 @@ class Workmate4uApp extends StatefulWidget {
   State<Workmate4uApp> createState() => _Workmate4uAppState();
 }
 
-class _Workmate4uAppState extends State<Workmate4uApp> {
+class _Workmate4uAppState extends State<Workmate4uApp>
+    with WidgetsBindingObserver {
   late final GoRouter _router;
   late final AppBackButtonDispatcher _backButtonDispatcher;
   final GlobalKey<ScaffoldMessengerState> _scaffoldMessengerKey =
       GlobalKey<ScaffoldMessengerState>();
+  bool _recoveringGlobalStoreCheckout = false;
   AuthProvider? _authProvider;
   TaskProvider? _taskProvider;
   StreamSubscription<Map<String, dynamic>>? _notifSub;
@@ -65,6 +77,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
   StreamSubscription<Map<String, dynamic>>? _taskCancelledSub;
   StreamSubscription<Map<String, dynamic>>? _taskUpdatedSub;
   StreamSubscription<Map<String, dynamic>>? _verificationSub;
+  StreamSubscription<Map<String, dynamic>>? _newStoreOrderSub;
   /// Navigation path deferred until the user is authenticated.
   /// Set when a notification tap arrives before auth is established.
   String? _pendingNavPath;
@@ -72,8 +85,10 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _router = GoRouter(
       initialLocation: '/splash',
+      refreshListenable: context.read<AuthProvider>(),
       redirect: (context, state) {
         final auth = context.read<AuthProvider>();
         final status = auth.status;
@@ -90,9 +105,12 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
           return loc == '/auth-success' ? null : '/auth-success';
         }
 
-        // Auth-success is a post-login bridge screen — authenticated only.
+        // Auth-success is a post-login bridge screen.
         if (loc == '/auth-success') {
-          return status == AuthStatus.unauthenticated ? '/login' : null;
+          return (status == AuthStatus.unauthenticated &&
+                  !auth.requiresGoogleAgeConsent)
+              ? '/login'
+              : null;
         }
 
         final isAuthFlowRoute = loc.startsWith('/login') ||
@@ -105,11 +123,49 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
             loc.startsWith('/privacy') ||
             loc.startsWith('/grocery-picker');
 
-        if (status == AuthStatus.unauthenticated && !isAuthFlowRoute && !isPublicRoute) return '/login';
+        if (status == AuthStatus.unauthenticated) {
+          if (auth.requiresGoogleAgeConsent) {
+            final allowedConsentRoutes = loc == '/google-consent' ||
+                loc.startsWith('/terms') ||
+                loc.startsWith('/privacy');
+            return allowedConsentRoutes ? null : '/google-consent';
+          }
+          if (!isAuthFlowRoute && !isPublicRoute) return '/login';
+        }
 
         if (status == AuthStatus.authenticated) {
+          if (auth.requiresPartnerAccountSelection) {
+            return loc == '/partner-choose-account'
+                ? null
+                : '/partner-choose-account';
+          }
+          if (auth.requiresGoogleAgeConsent) {
+            final allowedConsentRoutes = loc == '/google-consent' ||
+                loc.startsWith('/terms') ||
+                loc.startsWith('/privacy');
+            return allowedConsentRoutes ? null : '/google-consent';
+          }
           if (isAuthFlowRoute || loc == '/splash') {
             return auth.pendingSuccessScreen ? '/auth-success' : '/home';
+          }
+          // Strict Partner Verification Lock:
+          // Until Admin approves verification, Partner cannot enter /home or any app tab.
+          if (AppConfig.isPartnerApp && auth.user != null) {
+            final u = auth.user!;
+            if (!u.isPartnerOnboardingVerified) {
+              final allowedPending = loc == '/partner-verification-pending' ||
+                  loc.startsWith('/terms') ||
+                  loc.startsWith('/privacy');
+              final allowedSetup = loc == '/partner-onboarding' ||
+                  loc == '/kyc' ||
+                  loc.startsWith('/terms') ||
+                  loc.startsWith('/privacy');
+
+              if (u.isPartnerOnboardingPending || u.isPartnerOnboardingRejected) {
+                return allowedPending ? null : '/partner-verification-pending';
+              }
+              return allowedSetup ? null : '/partner-onboarding';
+            }
           }
         }
 
@@ -123,6 +179,10 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
         GoRoute(
           path: '/auth-success',
           builder: (_, __) => const AuthSuccessScreen(),
+        ),
+        GoRoute(
+          path: '/google-consent',
+          builder: (_, __) => const GoogleAgeConsentScreen(),
         ),
 
         // Auth routes (no shell)
@@ -176,6 +236,21 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
           ],
         ),
         GoRoute(
+          path: '/partner-choose-account',
+          builder: (_, __) => const PartnerAccountChooserScreen(),
+        ),
+        GoRoute(
+          path: '/partner-onboarding',
+          builder: (_, __) => const PartnerCategoryScreen(),
+        ),
+        GoRoute(
+          path: '/partner-verification-pending',
+          builder: (_, state) {
+            final label = (state.extra as String?) ?? 'Partner';
+            return PartnerVerificationPendingScreen(categoryLabel: label);
+          },
+        ),
+        GoRoute(
           path: '/partner-verifications',
           builder: (_, __) => const PartnerVerificationHubScreen(),
         ),
@@ -195,13 +270,24 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
         ),
         GoRoute(
           path: '/post-task',
-          builder: (_, state) => PostTaskScreen(
-            initialCategory: state.uri.queryParameters['category'],
-          ),
+          builder: (_, state) {
+            final cat = state.uri.queryParameters['category'] ??
+                PostTaskScreen.jumpToCategory;
+            final isParent = state.uri.queryParameters['is_parent'] == 'true' ||
+                PostTaskScreen.isParentCategorySignal;
+            final openPopup =
+                state.uri.queryParameters['open_popup'] == 'true' ||
+                    PostTaskScreen.autoOpenCategoryPopupSignal;
+            return PostTaskScreen(
+              initialCategory: cat,
+              isParentCategory: isParent,
+              autoOpenCategoryPopup: openPopup,
+            );
+          },
         ),
         GoRoute(
           path: '/grocery-picker',
-          builder: (_, __) => const GroceryItemPickerScreen(),
+          builder: (_, __) => const PartnerStoreOrderScreen(),
         ),
         GoRoute(
           path: '/task-in-progress/:id',
@@ -241,6 +327,18 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
         GoRoute(
           path: '/tutorial',
           builder: (_, __) => const TutorialScreen(),
+        ),
+        GoRoute(
+          path: '/help-support',
+          builder: (_, __) => const FaqScreen(),
+        ),
+        GoRoute(
+          path: '/support-chat',
+          builder: (_, __) => const SupportChatScreen(),
+        ),
+        GoRoute(
+          path: '/faq',
+          builder: (_, __) => const FaqScreen(),
         ),
         GoRoute(
           path: '/terms',
@@ -337,11 +435,44 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
     });
 
     _verificationSub ??=
-        NotificationService.onVerificationUpdated.stream.listen((_) {
+        NotificationService.onVerificationUpdated.stream.listen((data) {
       if (_authProvider?.status == AuthStatus.authenticated) {
         unawaited(_authProvider!.refreshUser());
+        final type = (data['type'] ?? '').toString().toLowerCase();
+        final status = (data['status'] ?? '').toString().toLowerCase();
+        final isRej = status == 'rejected' || type.contains('rejected');
+        final title = (data['title'] ?? '').toString().trim();
+        final body = (data['body'] ?? '').toString().trim();
+        final msg = body.isNotEmpty
+            ? (title.isNotEmpty ? '$title — $body' : body)
+            : (isRej
+                ? 'Verification rejected. Check reason and resubmit valid documents.'
+                : 'Verification status updated!');
+        _scaffoldMessengerKey.currentState
+          ?..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(msg),
+              backgroundColor:
+                  isRej ? const Color(0xFFB91C1C) : const Color(0xFF15803D),
+              duration: const Duration(seconds: 5),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
       }
     });
+
+    if (AppConfig.isPartnerApp) {
+      _newStoreOrderSub ??=
+          NotificationService.onNewStoreOrder.stream.listen((data) async {
+        final ctx = _router.routerDelegate.navigatorKey.currentContext;
+        if (ctx == null || !ctx.mounted) return;
+        final res = await StoreOrderAlarmDialog.showOnceIfUnseen(ctx, data);
+        if (res != null && mounted) {
+          unawaited(taskProvider.fetchMyTasks());
+        }
+      });
+    }
 
     _taskCancelledSub ??= NotificationService.onTaskCancelled.stream.listen((data) {
       final taskId = data['task_id']?.toString() ?? '';
@@ -368,8 +499,9 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
     _taskCompletedSub ??= NotificationService.onTaskCompleted.stream.listen((data) async {
       final taskId = data['task_id']?.toString() ?? '';
       if (taskId.isEmpty) return;
+      Task? fetchedTask;
       try {
-        final task = await taskProvider.getTaskDetail(taskId);
+        fetchedTask = await taskProvider.getTaskDetail(taskId);
         const alreadySettled = {
           'payment_released',
           'paid',
@@ -379,10 +511,15 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
           'cancelled',
           'poster_cancelled',
         };
-        if (task != null && alreadySettled.contains(task.status)) {
+        if (fetchedTask != null && alreadySettled.contains(fetchedTask.status)) {
           return;
         }
       } catch (_) {}
+
+      final isPrepaidEscrow = fetchedTask != null &&
+          (fetchedTask.isPrepaid ||
+              fetchedTask.orderType == 'store_delivery' ||
+              Task.isGroceryOrShoppingCategory(fetchedTask.category));
 
       final navKey = _router.routerDelegate.navigatorKey;
       final ctx = navKey.currentContext;
@@ -390,16 +527,19 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
       showDialog<void>(
         context: ctx,
         builder: (dialogCtx) => AlertDialog(
-          title: const Row(
+          title: Row(
             children: [
-              Icon(Icons.check_circle_rounded, color: Color(0xFF4CAF50)),
-              SizedBox(width: 8),
-              Text('Task Completed!'),
+              const Icon(Icons.check_circle_rounded, color: Color(0xFF4CAF50)),
+              const SizedBox(width: 8),
+              Text(isPrepaidEscrow ? 'Order Delivered!' : 'Task Completed!'),
             ],
           ),
-          content: const Text(
-            'Your task has been completed by the Partner.\n'
-            'Please verify the work and complete confirmation/payment.',
+          content: Text(
+            isPrepaidEscrow
+                ? 'Your order has been delivered by the Partner.\n'
+                    'Please check the delivery proof image and tap Verify to release payout.'
+                : 'Your task has been completed by the Partner.\n'
+                    'Please verify the work and complete confirmation/payment.',
           ),
           actions: [
             TextButton(
@@ -415,7 +555,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
                 Navigator.of(dialogCtx).pop();
                 _router.push('/poster-task-in-progress/$taskId');
               },
-              child: const Text('Verify & Pay Now'),
+              child: Text(isPrepaidEscrow ? 'Verify Proof' : 'Verify & Pay Now'),
             ),
           ],
         ),
@@ -423,7 +563,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
     });
   }
 
-  void _handleNotifTap(Map<String, dynamic> data) {
+  Future<void> _handleNotifTap(Map<String, dynamic> data) async {
     // Resolve task ID — check all common key names the backend may send.
     final taskId = data['task_id']?.toString()
         ?? data['taskId']?.toString()
@@ -435,6 +575,9 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
       'task_accepted',
       'task_completed',
       'verify_and_pay',
+      'store_order_accepted',
+      'store_order_packed',
+      'order_picked_up',
     };
     // Helper in-progress notification types → Helper's Task In Progress screen.
     const inProgressTypes = {
@@ -442,8 +585,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
       'task_started',
       'task_completed_helper',
       'task_verify_sent',
-      'payment_released',
-      'payment_received',
+      'order_picked_up_partner',
       'time_slot_reminder',
     };
     // Notification types that map to the browse / detail view.
@@ -457,6 +599,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
     // Wallet-specific notification types that should open the wallet screen.
     const walletTypes = {
       'wallet_topup', 'wallet_credited',
+      'payment_released', 'payment_received', 'payment_done',
       'withdrawal_requested', 'withdrawal_approved', 'withdrawal_rejected',
       'penalty_deducted', 'release_penalty', 'task_abandoned_penalty',
     };
@@ -497,7 +640,8 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
     // ShellRoute child throws '!keyReservation.contains(key)'.
     const shellTabRoutes = {'/my-tasks', '/home', '/browse', '/partner-stores', '/profile'};
 
-    if (type == 'new_store_order' && AppConfig.isPartnerApp) {
+    if ((type == 'new_store_order' || type == 'store_otp_verified') &&
+        AppConfig.isPartnerApp) {
       if (_authProvider?.status == AuthStatus.authenticated) {
         _router.push('/store-hub');
       } else {
@@ -506,9 +650,40 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
       return;
     }
 
-    final verificationRoute = NotificationService.resolveVerificationRoute(type);
-    if (verificationRoute != null && _authProvider?.status == AuthStatus.authenticated) {
-      unawaited(_authProvider!.refreshUser());
+    if (walletTypes.contains(type)) {
+      if (_authProvider?.status == AuthStatus.authenticated) {
+        _router.push('/wallet');
+      } else {
+        _pendingNavPath = '/wallet';
+      }
+      return;
+    }
+
+    if (type == 'delivery_reached_store') {
+      if (_authProvider?.status == AuthStatus.authenticated) {
+        _router.push(
+          AppConfig.isPartnerApp
+              ? '/store-hub'
+              : (taskId != null && taskId.isNotEmpty
+                  ? '/poster-task-in-progress/$taskId'
+                  : '/my-tasks'),
+        );
+      }
+      return;
+    }
+
+    var verificationRoute = NotificationService.resolveVerificationRoute(
+      type,
+      status: data['status']?.toString(),
+    );
+    if (verificationRoute != null &&
+        _authProvider?.status == AuthStatus.authenticated) {
+      await _authProvider!.refreshUser();
+      if (!mounted) return;
+      if (AppConfig.isPartnerApp &&
+          _authProvider?.user?.isPartnerOnboardingVerified == true) {
+        verificationRoute = '/home';
+      }
     }
 
     const chatTypes = {'chat', 'chat_message'};
@@ -554,7 +729,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
       if (taskId != null && taskId.isNotEmpty) {
         try {
           final ctx = _router.routerDelegate.navigatorKey.currentContext;
-          if (ctx != null) {
+          if (ctx != null && ctx.mounted) {
             ctx.read<NotificationProvider>().markReadByTaskId(taskId);
           }
         } catch (_) {}
@@ -577,6 +752,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
       syncLocation: auth.updateUserLocation,
       hasActiveAcceptedTask: () => tp.hasActiveAcceptedTask,
       getAcceptError: () => tp.error,
+      isAcceptTakenByAnother: () => tp.lastAcceptTakenByAnother,
       onBlockedMessage: (msg) {
         _scaffoldMessengerKey.currentState
           ?..clearSnackBars()
@@ -592,6 +768,111 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
         if (mounted) _router.push('/task-in-progress/$taskId');
       },
     );
+    if (AppConfig.isPartnerApp &&
+        auth.status == AuthStatus.authenticated &&
+        auth.user?.isStorePartner == true) {
+      unawaited(_checkPendingStoreOrders());
+    }
+    if (!AppConfig.isPartnerApp && auth.status == AuthStatus.authenticated) {
+      Future.delayed(const Duration(milliseconds: 1500), () {
+        if (mounted) unawaited(_checkPendingStoreCheckoutRecovery());
+      });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        !AppConfig.isPartnerApp &&
+        _authProvider?.status == AuthStatus.authenticated) {
+      Future.delayed(const Duration(milliseconds: 1600), () {
+        if (mounted) unawaited(_checkPendingStoreCheckoutRecovery());
+      });
+    }
+  }
+
+  Future<void> _checkPendingStoreCheckoutRecovery() async {
+    if (_recoveringGlobalStoreCheckout ||
+        PartnerStorePriceBreakdownScreen.isActiveScreen) {
+      return;
+    }
+    final pending = StorageService.getPendingStoreCheckout();
+    if (pending == null) return;
+    final orderId = (pending['razorpayOrderId'] ?? '').toString().trim();
+    final storeId = int.tryParse((pending['storeId'] ?? '').toString()) ?? 0;
+    final dropLat = double.tryParse((pending['dropLat'] ?? '').toString());
+    final dropLng = double.tryParse((pending['dropLng'] ?? '').toString());
+    final dropAddress = (pending['dropAddress'] ?? '').toString();
+    final itemsRaw = pending['items'];
+    if (orderId.isEmpty ||
+        storeId <= 0 ||
+        dropLat == null ||
+        dropLng == null ||
+        itemsRaw is! List) {
+      await StorageService.clearPendingStoreCheckout();
+      return;
+    }
+
+    _recoveringGlobalStoreCheckout = true;
+    try {
+      final items = itemsRaw
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+      final res = await PartnerApiService.verifyOrRecoverStoreOrder(
+        storeId: storeId,
+        items: items,
+        dropLat: dropLat,
+        dropLng: dropLng,
+        dropAddress: dropAddress,
+        razorpayOrderId: orderId,
+      );
+      if (res['success'] == true) {
+        await StorageService.clearPendingStoreCheckout();
+        if (!mounted) return;
+        unawaited(_taskProvider?.fetchMyTasks());
+        final taskId = int.tryParse((res['taskId'] ?? '').toString()) ?? 0;
+        final amountPaid =
+            double.tryParse((pending['amountPaid'] ?? res['escrowHeld'] ?? 0).toString()) ??
+                0;
+        final storeName =
+            (pending['storeName'] ?? res['storeName'] ?? 'Partner Store').toString();
+        final ctx = _router.routerDelegate.navigatorKey.currentContext;
+        if (ctx != null && ctx.mounted) {
+          await PaymentCompletedDialog.show(
+            ctx,
+            amount: amountPaid,
+            subtitle:
+                'Order sent to $storeName. Tap Continue to view live order progress.',
+            primaryLabel: 'Continue to Task Progress',
+          );
+        }
+        if (mounted && taskId > 0) {
+          _router.go('/poster-task-in-progress/$taskId');
+        }
+      } else if (res['status'] == 'pending') {
+        await StorageService.clearPendingStoreCheckout();
+      }
+    } catch (_) {
+    } finally {
+      _recoveringGlobalStoreCheckout = false;
+    }
+  }
+
+  Future<void> _checkPendingStoreOrders() async {
+    try {
+      final stores = await PartnerApiService.getMyStores();
+      for (final st in stores) {
+        final sid = int.tryParse((st['id'] ?? '').toString()) ?? 0;
+        if (sid <= 0) continue;
+        final orders = await PartnerApiService.getStoreOrders(sid);
+        for (final ord in orders) {
+          if (ord['status'] == 'pending_store_acceptance') {
+            NotificationService.onNewStoreOrder.add(Map<String, dynamic>.from(ord));
+            return;
+          }
+        }
+      }
+    } catch (_) {}
   }
 
   void _onTasksChanged() {
@@ -616,6 +897,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _authProvider?.removeListener(_onAuthChanged);
     _taskProvider?.removeListener(_onTasksChanged);
     _notifSub?.cancel();
@@ -624,6 +906,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
     _taskCancelledSub?.cancel();
     _taskUpdatedSub?.cancel();
     _verificationSub?.cancel();
+    _newStoreOrderSub?.cancel();
     super.dispose();
   }
 
@@ -640,25 +923,32 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
       routerDelegate: _router.routerDelegate,
       backButtonDispatcher: _backButtonDispatcher,
       builder: (context, child) {
-        return Stack(
-          children: [
-            if (child != null) child,
-            ListenableBuilder(
-              listenable: TaskOfferQueueService.instance,
-              builder: (context, _) {
-                if (TaskOfferQueueService.instance.visibleStack.isEmpty) {
-                  return const SizedBox.shrink();
-                }
-                return Overlay(
-                  initialEntries: [
-                    OverlayEntry(
-                      builder: (_) => const TaskOfferOverlay(),
-                    ),
-                  ],
-                );
-              },
-            ),
-          ],
+        return PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (bool didPop, dynamic result) async {
+            if (didPop) return;
+            await AppNavigationHandler.handleBackPress();
+          },
+          child: Stack(
+            children: [
+              if (child != null) child,
+              ListenableBuilder(
+                listenable: TaskOfferQueueService.instance,
+                builder: (context, _) {
+                  if (TaskOfferQueueService.instance.visibleStack.isEmpty) {
+                    return const SizedBox.shrink();
+                  }
+                  return Overlay(
+                    initialEntries: [
+                      OverlayEntry(
+                        builder: (_) => const TaskOfferOverlay(),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
         );
       },
     );

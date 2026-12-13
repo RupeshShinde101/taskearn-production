@@ -29,6 +29,8 @@ import 'screens/notifications/notifications_screen.dart';
 import 'screens/referral/referral_screen.dart';
 import 'screens/shell/main_shell.dart';
 import 'screens/tutorial/tutorial_screen.dart';
+import 'screens/help/faq_screen.dart';
+import 'screens/help/support_chat_screen.dart';
 import 'screens/legal/terms_screen.dart';
 import 'screens/legal/privacy_screen.dart';
 import 'screens/auth/auth_success_screen.dart';
@@ -160,9 +162,20 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
         ),
         GoRoute(
           path: '/post-task',
-          builder: (_, state) => PostTaskScreen(
-            initialCategory: state.uri.queryParameters['category'],
-          ),
+          builder: (_, state) {
+            final cat = state.uri.queryParameters['category'] ??
+                PostTaskScreen.jumpToCategory;
+            final isParent = state.uri.queryParameters['is_parent'] == 'true' ||
+                PostTaskScreen.isParentCategorySignal;
+            final openPopup =
+                state.uri.queryParameters['open_popup'] == 'true' ||
+                    PostTaskScreen.autoOpenCategoryPopupSignal;
+            return PostTaskScreen(
+              initialCategory: cat,
+              isParentCategory: isParent,
+              autoOpenCategoryPopup: openPopup,
+            );
+          },
         ),
         GoRoute(
           path: '/grocery-picker',
@@ -204,6 +217,18 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
         GoRoute(
           path: '/tutorial',
           builder: (_, __) => const TutorialScreen(),
+        ),
+        GoRoute(
+          path: '/help-support',
+          builder: (_, __) => const FaqScreen(),
+        ),
+        GoRoute(
+          path: '/support-chat',
+          builder: (_, __) => const SupportChatScreen(),
+        ),
+        GoRoute(
+          path: '/faq',
+          builder: (_, __) => const FaqScreen(),
         ),
         GoRoute(
           path: '/terms',
@@ -276,17 +301,31 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
       }
     });
 
-    // Show in-app popup when a task_completed event arrives while the poster
-    // is actively using the app.
-    _taskCompletedSub ??= NotificationService.onTaskCompleted.stream.listen((data) {
+    // Show in-app popup when a task_completed / verify_and_pay event arrives
+    // while the poster is actively using the app (never if already paid/done).
+    _taskCompletedSub ??= NotificationService.onTaskCompleted.stream.listen((data) async {
       final taskId = data['task_id']?.toString() ?? '';
       if (taskId.isEmpty) return;
+      try {
+        final task = await taskProvider.getTaskDetail(taskId);
+        const alreadySettled = {
+          'payment_released',
+          'paid',
+          'verified',
+          'done',
+          'finished',
+          'cancelled',
+          'poster_cancelled',
+        };
+        if (task != null && alreadySettled.contains(task.status)) {
+          return;
+        }
+      } catch (_) {}
+
       final navKey = _router.routerDelegate.navigatorKey;
       final ctx = navKey.currentContext;
-      if (ctx == null) return;
-      // ignore: use_build_context_synchronously
+      if (ctx == null || !ctx.mounted) return;
       showDialog<void>(
-        // ignore: use_build_context_synchronously
         context: ctx,
         builder: (dialogCtx) => AlertDialog(
           title: const Row(
@@ -383,6 +422,7 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
       'task_cancelled_by_poster',
       'task_cancelled',
       'poster_cancelled',
+      'task_final_completed_poster',
     };
     // Shell tab routes must use go() not push() — push() on an already-mounted
     // ShellRoute child throws '!keyReservation.contains(key)'.
@@ -473,6 +513,16 @@ class _Workmate4uAppState extends State<Workmate4uApp> {
       routeInformationParser: _router.routeInformationParser,
       routerDelegate: _router.routerDelegate,
       backButtonDispatcher: _backButtonDispatcher,
+      builder: (context, child) {
+        return PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (bool didPop, dynamic result) async {
+            if (didPop) return;
+            await AppNavigationHandler.handleBackPress();
+          },
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
     );
   }
 }

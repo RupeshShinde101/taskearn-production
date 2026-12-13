@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import '../../core/app_config.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/storage_service.dart';
 import '../../utils/legal_constants.dart';
@@ -26,6 +27,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _agreePrivacy = false;
   bool _agreeLocationConsent = false;
   DateTime? _dob;
+  String? _gender;
   bool _showEmailForm = false; // email form hidden until user taps "Register with email"
 
   @override
@@ -52,6 +54,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   Future<void> _register() async {
     if (!_formKey.currentState!.validate()) return;
+    if (!AppConfig.isPartnerApp && (_gender == null || _gender!.isEmpty)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please select your gender')),
+      );
+      return;
+    }
     if (_dob == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -98,6 +106,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       password: _passwordCtrl.text,
       phone: _phoneCtrl.text.trim(),
       dob: _dob != null ? DateFormat('yyyy-MM-dd').format(_dob!) : null,
+      gender: _gender,
       referralCode: _referralCtrl.text.isNotEmpty ? _referralCtrl.text : null,
       termsAcceptedAt: DateTime.now().toUtc().toIso8601String(),
     );
@@ -362,6 +371,87 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             },
                           ),
                           const SizedBox(height: 12),
+
+                          if (!AppConfig.isPartnerApp) ...[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(12),
+                                border:
+                                    Border.all(color: const Color(0xFFE2E8F0)),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Gender *',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF475569),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    children: [
+                                      for (final g in const [
+                                        ('male', 'Male'),
+                                        ('female', 'Female'),
+                                        ('other', 'Other'),
+                                      ])
+                                        Expanded(
+                                          child: Padding(
+                                            padding: EdgeInsets.only(
+                                                right:
+                                                    g.$1 == 'other' ? 0 : 8),
+                                            child: InkWell(
+                                              onTap: () =>
+                                                  setState(() => _gender = g.$1),
+                                              borderRadius:
+                                                  BorderRadius.circular(9),
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        vertical: 9),
+                                                decoration: BoxDecoration(
+                                                  color: _gender == g.$1
+                                                      ? const Color(0xFF6366F1)
+                                                      : const Color(0xFFF8FAFC),
+                                                  borderRadius:
+                                                      BorderRadius.circular(9),
+                                                  border: Border.all(
+                                                    color: _gender == g.$1
+                                                        ? const Color(0xFF6366F1)
+                                                        : const Color(0xFFCBD5E1),
+                                                  ),
+                                                ),
+                                                alignment: Alignment.center,
+                                                child: Text(
+                                                  g.$2,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: _gender == g.$1
+                                                        ? Colors.white
+                                                        : const Color(0xFF1E293B),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                          ],
 
                           // ── DOB picker ──────────────────────────────
                           FormField<DateTime>(

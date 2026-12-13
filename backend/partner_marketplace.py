@@ -119,6 +119,12 @@ STORE_OFFER_TIMEOUT_SECONDS = 120
 MAX_STORE_FALLBACK_ATTEMPTS = 3
 PARTNER_COMMISSION_RATE = 0.12
 POSTER_PLATFORM_FEE = 12.0
+# Grocery & Shopping reduced pricing (incl. GST). Other categories stay at 12% / ₹12 flat.
+GROCERY_PARTNER_COMMISSION_RATE = 0.10
+GROCERY_POSTER_PLATFORM_FEE = 8.0
+GROCERY_DELIVERY_FEE_MIN = 25.0
+GROCERY_DELIVERY_FEE_BASE = 20.0
+GROCERY_DELIVERY_FEE_PER_KM = 10.0
 AUTO_RELEASE_HOURS = 24
 
 
@@ -2070,8 +2076,11 @@ def _compute_quote(cursor, store_id: int, items_req: list, drop_lat: float, drop
     gst_rate = float(store.get('gst_rate') or (5.0 if gst_enabled else 0.0))
     gst_amount = round(items_subtotal * (gst_rate / 100.0), 2) if gst_enabled and gst_rate > 0 else 0.0
     items_amount = round(items_subtotal + gst_amount, 2)
-    delivery_fee = round(max(30.0, 25.0 + dist_km * 10.0), 2)
-    poster_fee = POSTER_PLATFORM_FEE
+    delivery_fee = round(
+        max(GROCERY_DELIVERY_FEE_MIN, GROCERY_DELIVERY_FEE_BASE + dist_km * GROCERY_DELIVERY_FEE_PER_KM),
+        2,
+    )
+    poster_fee = GROCERY_POSTER_PLATFORM_FEE
     total_paid = round(items_amount + delivery_fee + poster_fee, 2)
     return {
         'store': store,
@@ -3394,18 +3403,19 @@ def _mark_store_order_picked_up(order_id):
 
 
 def _release_delivery_escrow_locked(cursor, escrow: dict, now: str):
-    """Atomic Stage 2 Settlement: applies pay_helper's exact calculation & ledger logic.
-    - Credits Delivery Partner wallet with gross delivery_fee, then deducts 12% platform fee
-      (net 88% to Delivery Partner).
-    - Credits Workmate4u platform wallet ('1') with 12% commission + flat ₹12 poster platform fee.
+    """Atomic Stage 2 Settlement for Grocery & Shopping orders:
+    - Credits Delivery Partner wallet with gross delivery_fee, then deducts 10% platform fee (incl. GST)
+      (net 90% to Delivery Partner).
+    - Credits Workmate4u platform wallet ('1') with 10% commission + flat ₹8 poster platform fee (incl. GST).
     - Updates Delivery Partner's tasks_completed and total_earnings, and clears pending verify notifications.
     """
     s = _srv()
     PH = s.PH
     task_id = escrow['task_id']
     delivery_fee = float(escrow['delivery_fee'])
-    poster_fee = float(escrow.get('poster_platform_fee') or POSTER_PLATFORM_FEE)
-    commission = round(delivery_fee * PARTNER_COMMISSION_RATE, 2)
+    poster_fee = float(escrow.get('poster_platform_fee') if escrow.get('poster_platform_fee') is not None else GROCERY_POSTER_PLATFORM_FEE)
+    comm_rate = GROCERY_PARTNER_COMMISSION_RATE
+    commission = round(delivery_fee * comm_rate, 2)
     partner_net = round(delivery_fee - commission, 2)
 
     partner_id = str(escrow['partner_id'])
@@ -3442,7 +3452,7 @@ def _release_delivery_escrow_locked(cursor, escrow: dict, now: str):
         ''',
         (
             partner_wallet['id'], partner_id, -commission, new_partner_bal,
-            f'Platform commission ({round(PARTNER_COMMISSION_RATE * 100)}%): ₹{commission:.2f}',
+            f'Platform commission ({round(comm_rate * 100)}%): ₹{commission:.2f}',
             f'task-commission-{task_id}', task_id, now,
         ),
     )
@@ -3468,7 +3478,7 @@ def _release_delivery_escrow_locked(cursor, escrow: dict, now: str):
         ''',
         (
             platform_wallet['id'], commission, plat_after_comm,
-            f'Delivery partner commission ({round(PARTNER_COMMISSION_RATE * 100)}%) from task #{task_id}: ₹{commission:.2f}',
+            f'Delivery partner commission ({round(comm_rate * 100)}%) from task #{task_id}: ₹{commission:.2f}',
             f'task-commission-{task_id}', task_id, now,
         ),
     )
@@ -3520,13 +3530,14 @@ def _release_delivery_escrow_locked(cursor, escrow: dict, now: str):
             partner_id,
             task_id,
             'Delivery Payment Received! 💸',
-            f'Poster verified delivery for Task #{task_id}. ₹{partner_net:.2f} (after 12% platform fee) credited to your wallet!',
+            f'Poster verified delivery for Task #{task_id}. ₹{partner_net:.2f} (after {round(comm_rate * 100)}% platform fee) credited to your wallet!',
             json.dumps({
                 'type': 'payment_released',
                 'taskId': task_id,
                 'amount': partner_net,
                 'deliveryFee': delivery_fee,
                 'commission': commission,
+                'commissionPct': round(comm_rate * 100),
                 'posterFee': poster_fee,
                 'partnerNewBalance': new_partner_bal,
             }),
@@ -3744,11 +3755,13 @@ def _verify_delivery_completion_otp(task_id):
                     commission = float(res['commission'])
                 else:
                     delivery_fee = float(escrow.get('delivery_fee') or 0)
-                    commission = round(delivery_fee * PARTNER_COMMISSION_RATE, 2)
+                    commission = round(delivery_fee * GROCERY_PARTNER_COMMISSION_RATE, 2)
                     partner_net = round(delivery_fee - commission, 2)
             else:
                 gross = float(task.get('price') or 0) + float(task.get('service_charge') or 0)
-                commission = round(gross * PARTNER_COMMISSION_RATE, 2)
+                _task_cat = str(task.get('category') or '').strip().lower()
+                _eff_comm_rate = GROCERY_PARTNER_COMMISSION_RATE if _task_cat in ('grocery', 'groceries', 'shopping') else PARTNER_COMMISSION_RATE
+                commission = round(gross * _eff_comm_rate, 2)
                 partner_net = round(gross - commission, 2)
                 partner_id = str(request.user_id)
                 partner_wallet = s.get_or_create_wallet(partner_id, wallet_role='partner')
@@ -3765,7 +3778,7 @@ def _verify_delivery_completion_otp(task_id):
                     ''',
                     (
                         partner_wallet['id'], partner_id, partner_net, new_partner_bal,
-                        f'Delivery payout for Task #{task_id} (₹{gross:.2f} - 12% commission ₹{commission:.2f})',
+                        f'Delivery payout for Task #{task_id} (₹{gross:.2f} - {round(_eff_comm_rate * 100)}% commission ₹{commission:.2f})',
                         task_id, now,
                     ),
                 )

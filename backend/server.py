@@ -5188,15 +5188,16 @@ def complete_task(task_id):
             now = datetime.datetime.now(datetime.timezone.utc).isoformat()
             
             # Calculate amounts for notification display
-            _commission_rate = 0.12
-            poster_fee = 12.0
+            _is_grocery_cat = str(task.get('category') or '').strip().lower() in ('grocery', 'groceries', 'shopping')
+            _commission_rate = 0.10 if _is_grocery_cat else 0.12
+            poster_fee = 8.0 if _is_grocery_cat else 12.0
             total_poster_cost = total_task_value + poster_fee
             helper_total_deduction = total_task_value * _commission_rate
             helper_net_receives = total_task_value - helper_total_deduction
             
             print(f"\n💵 AMOUNTS (for notification):")
             print(f"   Total Task Value: ₹{total_task_value:.2f}")
-            print(f"   Poster will pay: ₹{total_poster_cost:.2f} (incl. ₹12 platform fee & GST)")
+            print(f"   Poster will pay: ₹{total_poster_cost:.2f} (incl. ₹{poster_fee:.0f} platform fee & GST)")
             print(f"   Helper commission rate: {_commission_rate*100:.0f}%")
             print(f"   Helper will receive: ₹{helper_net_receives:.2f}")
             
@@ -5375,8 +5376,9 @@ def verify_task(task_id):
             now = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
             # Calculate amounts for notification
-            _commission_rate = 0.12
-            poster_fee = 12.0
+            _is_grocery_cat = str(task.get('category') or '').strip().lower() in ('grocery', 'groceries', 'shopping')
+            _commission_rate = 0.10 if _is_grocery_cat else 0.12
+            poster_fee = 8.0 if _is_grocery_cat else 12.0
             total_poster_cost = total_task_value + poster_fee
             helper_total_deduction = total_task_value * _commission_rate
             helper_net_receives = total_task_value - helper_total_deduction
@@ -5491,7 +5493,8 @@ def mark_task_completed(task_id):
             _raw_sc = float(task.get('service_charge', 0))
             service_charge = _raw_sc if _category in _DELIVERY_CATS else 0.0
             total_task_value = task_amount + service_charge
-            _commission_rate = 0.12
+            _is_grocery_cat = str(_category or '').strip().lower() in ('grocery', 'groceries', 'shopping')
+            _commission_rate = 0.10 if _is_grocery_cat else 0.12
             helper_total_deduction = total_task_value * _commission_rate
             helper_earnings = total_task_value - helper_total_deduction
             helper_id = request.user_id
@@ -5806,11 +5809,13 @@ def pay_helper(task_id):
             total_task_value = task_amount + service_charge
             now = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
-            # Commission rates: 12% helper platform fee & flat ₹12 poster platform fee (incl. GST).
-            _commission_rate = 0.12
+            # Commission rates: Grocery & Shopping use 10% helper fee & ₹8 flat poster fee (incl. GST);
+            # all other categories stay at 12% helper fee & flat ₹12 poster fee (incl. GST).
+            _is_grocery_cat = str(_category or '').strip().lower() in ('grocery', 'groceries', 'shopping')
+            _commission_rate = 0.10 if _is_grocery_cat else 0.12
 
             helper_total_deduction = total_task_value * _commission_rate
-            poster_deduction = 12.0
+            poster_deduction = 8.0 if _is_grocery_cat else 12.0
             total_poster_cost = total_task_value + poster_deduction
             
             print(f"\n💵 PAYMENT BREAKDOWN:")
@@ -5819,7 +5824,7 @@ def pay_helper(task_id):
             print(f"   ✨ TOTAL TASK VALUE: ₹{total_task_value:.2f}")
             print(f"   Helper Platform Fee ({task.get('category','other')}): {_commission_rate*100:.0f}%")
             print(f"   Helper Total Deduction: ₹{helper_total_deduction:.2f}")
-            print(f"   Poster Platform Fee (Flat ₹12): ₹{poster_deduction:.2f}")
+            print(f"   Poster Platform Fee (Flat ₹{poster_deduction:.0f}): ₹{poster_deduction:.2f}")
             print(f"   Total Poster Cost: ₹{total_poster_cost:.2f}")
             
             # ===== CHECK POSTER BALANCE FIRST =====
@@ -6041,7 +6046,7 @@ def pay_helper(task_id):
                 'helperEarnings': round(helper_earnings, 2),
                 'commission': round(helper_total_deduction, 2),
                 'commissionPct': round(_commission_rate * 100),
-                'posterFeeFlat': 12.0,
+                'posterFeeFlat': round(poster_deduction, 2),
                 'helperNewBalance': round(helper_new_balance, 2),
             }
             if is_new_flow:

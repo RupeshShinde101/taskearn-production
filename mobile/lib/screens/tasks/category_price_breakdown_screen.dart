@@ -160,7 +160,8 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
   }
 
   double get _platformFee {
-    return Task.posterPlatformFeeFlat;
+    final catId = widget.subCategory?.id ?? widget.parentGroup.categoryIds.first;
+    return Task.posterPlatformFeeForCategory(catId);
   }
 
   double get _totalToPay {
@@ -856,7 +857,7 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
           ),
           const SizedBox(height: 9),
 
-          // Line 2: Platform Fee & GST (Flat ₹12)
+          // Line 2: Platform Fee & GST (Flat ₹8 for Grocery & Shopping, ₹12 otherwise)
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -875,9 +876,9 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
                       borderRadius: BorderRadius.circular(5),
                       border: Border.all(color: const Color(0xFFBFDBFE)),
                     ),
-                    child: const Text(
-                      'Flat ₹12',
-                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF2563EB)),
+                    child: Text(
+                      'Flat ₹${fee.toInt()}',
+                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF2563EB)),
                     ),
                   ),
                 ],

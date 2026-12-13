@@ -198,6 +198,128 @@ class _PartnerVerificationHubScreenState
     );
 
     if (selected == null || !mounted) return;
+
+    final isAlreadyVerified =
+        (user.partnerOnboardingStatus ?? 'none').toLowerCase() == 'verified' ||
+        (user.physicalVerificationStatus ?? 'none').toLowerCase() == 'verified';
+
+    if (isAlreadyVerified) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: Row(
+            children: [
+              Icon(selected.icon, color: OnboardingPalette.black, size: 22),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Add ${selected.label}',
+                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17),
+                ),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Your Home Service Partner profile is already verified. No need to refill your details — we will attach your existing profile & documents as reference.',
+                style: TextStyle(fontSize: 13, color: OnboardingPalette.subInk, height: 1.4),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: OnboardingPalette.bg,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: OnboardingPalette.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Name: ${user.name}',
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
+                    if ((user.phone ?? '').trim().isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        'Mobile: ${user.phone}',
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                    if ((user.partnerAddress ?? '').trim().isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        'Address: ${user.partnerAddress}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12, color: OnboardingPalette.subInk),
+                      ),
+                    ],
+                    const SizedBox(height: 4),
+                    const Text(
+                      'KYC & Profile: Verified (Reused)',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF166534),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Submit for Physical Onboarding'),
+            ),
+          ],
+        ),
+      );
+
+      if (confirmed != true || !mounted) return;
+      try {
+        await PartnerApiService.requestSkillVerification(
+          [
+            {'skill': selected.label, 'category': 'home'},
+          ],
+          notes:
+              'Skill addition request using existing verified Home Partner profile '
+              '(Name: ${user.name}, Phone: ${user.phone ?? "N/A"}, '
+              'Address: ${user.partnerAddress ?? "N/A"})',
+        );
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '${selected.label} submitted for Physical Onboarding! Your existing verified skills remain active.',
+            ),
+            backgroundColor: const Color(0xFF16A34A),
+          ),
+        );
+        await _loadAll();
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.toString().replaceFirst('Exception: ', '')),
+            backgroundColor: OnboardingPalette.danger,
+          ),
+        );
+      }
+      return;
+    }
+
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => PartnerHomeRepairOnboardingScreen(

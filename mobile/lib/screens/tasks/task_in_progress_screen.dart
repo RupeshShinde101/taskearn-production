@@ -225,7 +225,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
         task.orderType == 'store_delivery' ||
         Task.isGroceryOrShoppingCategory(task.category);
     final taskTotal = isGroceryOrEscrow ? task.budget : task.totalTaskValue;
-    final commissionRate = task.commissionRate; // 12% across all categories
+    final commissionRate = task.commissionRate; // 10% for Grocery & Shopping, 12% otherwise
     final commissionAmt = taskTotal * commissionRate;
     final helperEarning = taskTotal - commissionAmt;
     final commissionPct = (commissionRate * 100).round();
@@ -841,10 +841,11 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
       if (!mounted) return;
       setState(() => _verifyingDeliveryOtp = false);
       final net = res['partnerNet'];
+      final feePct = ((_task?.commissionRate ?? Task.groceryPlatformCommission) * 100).round();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(net != null
-              ? 'Delivery Completed! ₹$net credited to your wallet (12% fee deducted).'
+              ? 'Delivery Completed! ₹$net credited to your wallet ($feePct% fee deducted).'
               : 'Delivery Completed & Payout Settled!'),
           backgroundColor: const Color(0xFF16A34A),
         ),

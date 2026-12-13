@@ -28,6 +28,7 @@ class PartnerStoreDetailsScreen extends StatefulWidget {
 class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _ownerNameCtrl;
+  late final TextEditingController _phoneCtrl;
   final _storeNameCtrl = TextEditingController();
   final _gstNumberCtrl = TextEditingController();
   final _addressCtrl = TextEditingController();
@@ -47,6 +48,7 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
     super.initState();
     final user = context.read<AuthProvider>().user;
     _ownerNameCtrl = TextEditingController(text: user?.name ?? '');
+    _phoneCtrl = TextEditingController(text: user?.phone ?? '');
     _addressCtrl.text =
         user?.partnerAddress ?? StorageService.getString('partner_setup_address') ?? '';
     _pincodeCtrl.text =
@@ -65,6 +67,7 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
   @override
   void dispose() {
     _ownerNameCtrl.dispose();
+    _phoneCtrl.dispose();
     _storeNameCtrl.dispose();
     _gstNumberCtrl.dispose();
     _addressCtrl.dispose();
@@ -188,6 +191,7 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
         builder: (_) => PartnerStoreCatalogScreen(
           storeCategory: widget.storeCategory,
           ownerName: _ownerNameCtrl.text.trim(),
+          ownerPhone: _phoneCtrl.text.trim(),
           storeName: _storeNameCtrl.text.trim(),
           gstEnabled: _gstEnabled,
           gstNumber:
@@ -281,6 +285,22 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
                         validator: (v) => (v == null || v.trim().length < 2)
                             ? 'Enter business owner name'
                             : null,
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _phoneCtrl,
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(
+                          labelText: 'Mobile Number *',
+                          hintText: '10-digit mobile number',
+                          prefixIcon: Icon(Icons.phone_outlined),
+                        ),
+                        validator: (v) {
+                          final digits = (v ?? '').replaceAll(RegExp(r'\D'), '');
+                          return digits.length < 10
+                              ? 'Enter valid 10-digit mobile number'
+                              : null;
+                        },
                       ),
                       const SizedBox(height: 12),
                       TextFormField(
@@ -590,6 +610,7 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
 class PartnerStoreCatalogScreen extends StatefulWidget {
   final String storeCategory;
   final String ownerName;
+  final String ownerPhone;
   final String storeName;
   final bool gstEnabled;
   final String? gstNumber;
@@ -604,6 +625,7 @@ class PartnerStoreCatalogScreen extends StatefulWidget {
     super.key,
     required this.storeCategory,
     required this.ownerName,
+    this.ownerPhone = '',
     required this.storeName,
     required this.gstEnabled,
     this.gstNumber,
@@ -842,6 +864,11 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
       final kycSt = (auth.user?.kycStatus ?? 'none').toLowerCase();
       final needsKyc =
           kycSt != 'verified' && kycSt != 'approved' && kycSt != 'pending';
+
+      final cleanPhone = widget.ownerPhone.trim();
+      if (cleanPhone.isNotEmpty && cleanPhone != (auth.user?.phone ?? '').trim()) {
+        await auth.updateProfile(phone: cleanPhone);
+      }
 
       await PartnerApiService.createStore(
         ownerName: widget.ownerName,

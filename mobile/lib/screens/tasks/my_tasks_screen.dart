@@ -469,49 +469,70 @@ class _PostedTaskList extends StatelessWidget {
                     // ── Verify / Pay Now action buttons ────────────────
                     if (needsVerify) ...[
                       const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              icon: const Icon(Icons.remove_red_eye_outlined,
-                                  size: 16),
-                              label: const Text('Verify'),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: const Color(0xFFFF6B35),
-                                side: const BorderSide(
-                                    color: Color(0xFFFF6B35)),
-                                minimumSize:
-                                    const Size(double.infinity, 38),
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 8),
-                              ),
-                              onPressed: () =>
-                                  _showProofDialog(context, t),
+                      if (t.isPrepaid ||
+                          t.orderType == 'store_delivery' ||
+                          Task.isGroceryOrShoppingCategory(t.category))
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton.icon(
+                            icon: const Icon(Icons.verified_user_rounded,
+                                size: 17),
+                            label: const Text('Verify Proof'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF059669),
+                              foregroundColor: Colors.white,
+                              minimumSize: const Size(double.infinity, 40),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10)),
                             ),
+                            onPressed: () =>
+                                context.push('/poster-task-in-progress/${t.id}'),
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: ElevatedButton.icon(
-                              icon: const Icon(Icons.payments_outlined,
-                                  size: 16),
-                              label: const Text('Pay Now'),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFFFF6B35),
-                                foregroundColor: Colors.white,
-                                minimumSize:
-                                    const Size(double.infinity, 38),
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 8),
-                                shape: RoundedRectangleBorder(
-                                    borderRadius:
-                                        BorderRadius.circular(8)),
+                        )
+                      else
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                icon: const Icon(Icons.remove_red_eye_outlined,
+                                    size: 16),
+                                label: const Text('Verify'),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFFFF6B35),
+                                  side: const BorderSide(
+                                      color: Color(0xFFFF6B35)),
+                                  minimumSize:
+                                      const Size(double.infinity, 38),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8),
+                                ),
+                                onPressed: () =>
+                                    _showProofDialog(context, t),
                               ),
-                              onPressed: () =>
-                                  _showPayNowDialog(context, t),
                             ),
-                          ),
-                        ],
-                      ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: ElevatedButton.icon(
+                                icon: const Icon(Icons.payments_outlined,
+                                    size: 16),
+                                label: const Text('Pay Now'),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFFFF6B35),
+                                  foregroundColor: Colors.white,
+                                  minimumSize:
+                                      const Size(double.infinity, 38),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8),
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius:
+                                          BorderRadius.circular(8)),
+                                ),
+                                onPressed: () =>
+                                    _showPayNowDialog(context, t),
+                              ),
+                            ),
+                          ],
+                        ),
                     ],
                   ],
                 ),

@@ -3745,6 +3745,14 @@ def create_task():
                 print(f"⚠️ Task creation failed: missing required field '{field}'")
                 print(f'   Available fields: {list(data.keys())}')
                 return jsonify({'success': False, 'message': f'{field} is required'}), 400
+
+        _cat_norm = str(data.get('category', '')).strip().lower()
+        if _cat_norm in ('grocery', 'groceries', 'shopping') and not data.get('is_prepaid'):
+            return jsonify({
+                'success': False,
+                'message': 'Grocery and Shopping tasks require upfront payment at checkout before posting.',
+                'requiresPrepaidCheckout': True,
+            }), 400
         
         # Input length validation
         if len(str(data.get('title', ''))) > 200:
@@ -5199,7 +5207,12 @@ def complete_task(task_id):
                 WHERE id = {PH}
             ''', (now, proof_data_uri, task_id))
 
-            is_prepaid_store = bool(task.get('is_prepaid')) or task.get('order_type') == 'store_delivery'
+            _cat_norm = str(task.get('category') or '').strip().lower()
+            is_prepaid_store = (
+                bool(task.get('is_prepaid'))
+                or task.get('order_type') == 'store_delivery'
+                or _cat_norm in ('grocery', 'groceries', 'shopping')
+            )
             if is_prepaid_store:
                 auto_rel = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=24)).isoformat()
                 cursor.execute(
@@ -5282,9 +5295,9 @@ def complete_task(task_id):
                 if is_prepaid_store:
                     send_fcm_to_user(
                         poster_id,
-                        'Order Delivered! 📦 Confirm Receipt',
-                        f'{helper_name} marked "{task["title"]}" delivered. Confirm received to release delivery payout.',
-                        data={'type': 'verify_and_pay', 'task_id': str(task_id)},
+                        'Order Delivered! 📦 Verify Proof',
+                        f'{helper_name} delivered "{task["title"]}". Check proof photo and tap Verify to release payout.',
+                        data={'type': 'delivery_proof_uploaded', 'task_id': str(task_id)},
                         channel='workmate4u_payment',
                         app_type='poster',
                     )
@@ -5348,6 +5361,12 @@ def verify_task(task_id):
                 return jsonify({'success': False, 'message': 'Task not found or not accepted by you'}), 404
 
             task = dict_from_row(task)
+            _cat_norm = str(task.get('category') or '').strip().lower()
+            if _cat_norm in ('grocery', 'groceries', 'shopping') or bool(task.get('is_prepaid')) or task.get('order_type') == 'store_delivery':
+                return jsonify({
+                    'success': False,
+                    'message': 'Grocery & Shopping orders use upfront escrow; submit delivery proof via Delivered instead of Verify & Pay Now.'
+                }), 400
             task_amount = float(task['price'])
             service_charge = float(task.get('service_charge', 0))
             total_task_value = task_amount + service_charge
@@ -5755,6 +5774,12 @@ def pay_helper(task_id):
                 return jsonify({'success': False, 'message': 'Task not found'}), 404
 
             task = dict_from_row(task)
+            _cat_norm = str(task.get('category') or '').strip().lower()
+            if _cat_norm in ('grocery', 'groceries', 'shopping') or bool(task.get('is_prepaid')) or task.get('order_type') == 'store_delivery':
+                return jsonify({
+                    'success': False,
+                    'message': 'Old wallet payment is removed for Grocery & Shopping. Poster must verify proof to release escrow payout.'
+                }), 400
             print(f"📋 Task: {task['title']}")
             print(f"   Status: {task['status']}")
             print(f"   Posted by: {task['posted_by']}")

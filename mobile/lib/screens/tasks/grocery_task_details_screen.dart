@@ -581,182 +581,20 @@ class _GroceryTaskDetailsScreenState extends State<GroceryTaskDetailsScreen> {
       return;
     }
 
-    final travelFare = _travelFare ?? 40.0;
-    const handling = 40.0;
-    const platform = 12.0;
-    final total = travelFare + handling + platform;
-
-    // Review dialog before posting
-    final confirmed = await showDialog<bool>(
-      context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.55),
-      builder: (ctx) => Dialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 30),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    width: 42,
-                    height: 42,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFDCFCE7),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(Icons.shopping_bag_rounded, color: Color(0xFF16A34A), size: 22),
-                  ),
-                  const SizedBox(width: 12),
-                  const Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Post Grocery Task', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
-                        Text('Review delivery details', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const Divider(height: 24),
-              Text('Items: ${_items.length} (${_totalWeightKg.toStringAsFixed(1)} kg)', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-              const SizedBox(height: 6),
-              Text('Store: ${_selectedGroceryStoreName ?? _pickupAddrCtrl.text}', style: const TextStyle(fontSize: 12.5, color: Color(0xFF475569))),
-              const SizedBox(height: 4),
-              Text('Deliver to: ${_dropAddrCtrl.text}', style: const TextStyle(fontSize: 12.5, color: Color(0xFF475569))),
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF8FAFC),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text('Total Helper Pay:', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
-                    Text('₹${total.round()}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: Color(0xFF16A34A))),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 20),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => Navigator.pop(ctx, false),
-                      style: OutlinedButton.styleFrom(
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        padding: const EdgeInsets.symmetric(vertical: 13),
-                      ),
-                      child: const Text('Back'),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: ElevatedButton(
-                      onPressed: () => Navigator.pop(ctx, true),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF0B63F6),
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        padding: const EdgeInsets.symmetric(vertical: 13),
-                      ),
-                      child: const Text('Confirm & Post', style: TextStyle(fontWeight: FontWeight.w700)),
-                    ),
-                  ),
-                ],
-              ),
-            ],
+    // Grocery & Shopping require upfront prepaid store checkout (old Verify & Pay Now is removed).
+    if (mounted) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => PartnerStoreOrderScreen(
+            category: widget.taskTitle.toLowerCase().contains('shopping')
+                ? 'shopping'
+                : 'grocery',
+            initialDropAddress: _dropAddrCtrl.text.trim().isNotEmpty
+                ? _dropAddrCtrl.text.trim()
+                : null,
+            initialDropLat: _dropLocation?.latitude,
+            initialDropLng: _dropLocation?.longitude,
           ),
-        ),
-      ),
-    );
-
-    if (confirmed != true || !mounted) return;
-
-    setState(() => _posting = true);
-
-    final taskDescription = '• Category: Groceries\n'
-        '• Items (${_items.length}): ${_items.map((i) => '${i.name} (${i.requirementSummary})').join(', ')}\n'
-        '• Store: ${_selectedGroceryStoreName ?? _pickupAddrCtrl.text}\n'
-        '• Delivery: ${_dropAddrCtrl.text}\n'
-        '• Item Costs: Paid separately on actual store bill';
-
-    final taskData = {
-      'title': widget.taskTitle.isNotEmpty ? widget.taskTitle : 'Grocery Delivery',
-      'description': taskDescription,
-      'category': 'groceries',
-      'price': travelFare + handling,
-      'budget': travelFare + handling,
-      'service_charge': 0.0,
-      'serviceCharge': 0.0,
-      'location': {
-        'lat': _dropLocation?.latitude,
-        'lng': _dropLocation?.longitude,
-        'address': _dropAddrCtrl.text.trim(),
-      },
-      'vehicle': 'bike',
-      'pickup_address': _pickupAddrCtrl.text.trim().isNotEmpty ? _pickupAddrCtrl.text.trim() : (_selectedGroceryStoreName ?? 'Local Store'),
-      'pickupAddress': _pickupAddrCtrl.text.trim().isNotEmpty ? _pickupAddrCtrl.text.trim() : (_selectedGroceryStoreName ?? 'Local Store'),
-      'pickup_location': {
-        'lat': _pickupLocation?.latitude,
-        'lng': _pickupLocation?.longitude,
-        'address': _pickupAddrCtrl.text.trim(),
-      },
-      'delivery_address': _dropAddrCtrl.text.trim(),
-      'drop_location_address': _dropAddrCtrl.text.trim(),
-      'drop_address': _dropAddrCtrl.text.trim(),
-      'dropAddress': _dropAddrCtrl.text.trim(),
-      'drop_location': {
-        'lat': _dropLocation?.latitude,
-        'lng': _dropLocation?.longitude,
-        'address': _dropAddrCtrl.text.trim(),
-      },
-      'dropLocation': {
-        'lat': _dropLocation?.latitude,
-        'lng': _dropLocation?.longitude,
-        'address': _dropAddrCtrl.text.trim(),
-      },
-      'separate_costs': 'Grocery items cost (paid separately by poster directly to helper/store)',
-      'grocery_items': _items.map((e) => e.toJson()).toList(),
-      'groceryItems': _items.map((e) => e.toJson()).toList(),
-    };
-
-    final ok = await context.read<TaskProvider>().postTask(taskData);
-    if (!mounted) return;
-    setState(() => _posting = false);
-
-    if (ok) {
-      final provider = context.read<TaskProvider>();
-      final createdTaskId = provider.lastCreatedTaskId;
-      await TaskPostedSuccessDialog.show(
-        context: context,
-        title: taskData['title'] as String,
-        category: 'groceries',
-        budget: (taskData['budget'] as num).toDouble(),
-        taskId: createdTaskId,
-        onViewTasks: () {
-          if (mounted) context.go('/my-tasks');
-        },
-        onGoHome: () {
-          if (mounted) context.go('/home');
-        },
-      );
-      if (mounted) {
-        context.go('/my-tasks');
-      }
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(context.read<TaskProvider>().error ?? 'Failed to post grocery task'),
-          backgroundColor: AppColors.danger,
         ),
       );
     }

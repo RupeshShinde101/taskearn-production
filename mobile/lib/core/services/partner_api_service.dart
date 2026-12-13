@@ -949,4 +949,40 @@ class PartnerApiService {
         body: {'targetUserId': targetUserId});
     return Map<String, dynamic>.from(res as Map);
   }
+
+  // ── Store Partner Subscription (30d Free Trial + 7d Grace + 2 Plans) ───
+
+  static Future<Map<String, dynamic>> getStoreSubscription(int storeId) async {
+    final res =
+        await ApiService.get('/partner/stores/$storeId/subscription');
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  static Future<Map<String, dynamic>> createStoreSubscriptionOrder(
+      int storeId, String planCode) async {
+    final res = await ApiService.post(
+      '/partner/stores/$storeId/subscription/create-razorpay-order',
+      body: {'planCode': planCode},
+    );
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  static Future<Map<String, dynamic>> verifyStoreSubscriptionPayment({
+    required int storeId,
+    required String planCode,
+    required String razorpayOrderId,
+    required String razorpayPaymentId,
+    required String razorpaySignature,
+  }) async {
+    final res = await ApiService.post(
+      '/partner/stores/$storeId/subscription/verify',
+      body: {
+        'planCode': planCode,
+        'razorpayOrderId': razorpayOrderId,
+        'razorpayPaymentId': razorpayPaymentId,
+        'razorpaySignature': razorpaySignature,
+      },
+    );
+    return Map<String, dynamic>.from(res as Map);
+  }
 }

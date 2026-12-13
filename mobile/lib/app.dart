@@ -13,6 +13,7 @@ import 'apps/partner/store_order_alarm_dialog.dart';
 import 'apps/poster/partner_store_order_screen.dart';
 import 'apps/poster/partner_store_price_breakdown_screen.dart';
 import 'core/services/partner_api_service.dart';
+import 'models/task.dart';
 import 'widgets/payment_completed_dialog.dart';
 import 'theme/app_theme.dart';
 import 'providers/auth_provider.dart';
@@ -498,8 +499,9 @@ class _Workmate4uAppState extends State<Workmate4uApp>
     _taskCompletedSub ??= NotificationService.onTaskCompleted.stream.listen((data) async {
       final taskId = data['task_id']?.toString() ?? '';
       if (taskId.isEmpty) return;
+      Task? fetchedTask;
       try {
-        final task = await taskProvider.getTaskDetail(taskId);
+        fetchedTask = await taskProvider.getTaskDetail(taskId);
         const alreadySettled = {
           'payment_released',
           'paid',
@@ -509,10 +511,15 @@ class _Workmate4uAppState extends State<Workmate4uApp>
           'cancelled',
           'poster_cancelled',
         };
-        if (task != null && alreadySettled.contains(task.status)) {
+        if (fetchedTask != null && alreadySettled.contains(fetchedTask.status)) {
           return;
         }
       } catch (_) {}
+
+      final isPrepaidEscrow = fetchedTask != null &&
+          (fetchedTask.isPrepaid ||
+              fetchedTask.orderType == 'store_delivery' ||
+              Task.isGroceryOrShoppingCategory(fetchedTask.category));
 
       final navKey = _router.routerDelegate.navigatorKey;
       final ctx = navKey.currentContext;
@@ -520,16 +527,19 @@ class _Workmate4uAppState extends State<Workmate4uApp>
       showDialog<void>(
         context: ctx,
         builder: (dialogCtx) => AlertDialog(
-          title: const Row(
+          title: Row(
             children: [
-              Icon(Icons.check_circle_rounded, color: Color(0xFF4CAF50)),
-              SizedBox(width: 8),
-              Text('Task Completed!'),
+              const Icon(Icons.check_circle_rounded, color: Color(0xFF4CAF50)),
+              const SizedBox(width: 8),
+              Text(isPrepaidEscrow ? 'Order Delivered!' : 'Task Completed!'),
             ],
           ),
-          content: const Text(
-            'Your task has been completed by the Partner.\n'
-            'Please verify the work and complete confirmation/payment.',
+          content: Text(
+            isPrepaidEscrow
+                ? 'Your order has been delivered by the Partner.\n'
+                    'Please check the delivery proof image and tap Verify to release payout.'
+                : 'Your task has been completed by the Partner.\n'
+                    'Please verify the work and complete confirmation/payment.',
           ),
           actions: [
             TextButton(
@@ -545,7 +555,7 @@ class _Workmate4uAppState extends State<Workmate4uApp>
                 Navigator.of(dialogCtx).pop();
                 _router.push('/poster-task-in-progress/$taskId');
               },
-              child: const Text('Verify & Pay Now'),
+              child: Text(isPrepaidEscrow ? 'Verify Proof' : 'Verify & Pay Now'),
             ),
           ],
         ),

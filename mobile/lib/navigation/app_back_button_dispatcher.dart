@@ -57,9 +57,15 @@ class AppNavigationHandler {
       }
     } catch (_) {}
 
-    // 3. If there is an open modal, dialog, or nested route on the Navigator stack, pop it
+    // 3. If there is an open modal, dialog, or nested/pushed route (e.g. onboarding
+    // MaterialPageRoute steps like Store Details / Catalog / Delivery Docs), pop it.
     final navContext = router.routerDelegate.navigatorKey.currentContext;
     if (navContext != null) {
+      final rootNav = Navigator.maybeOf(navContext, rootNavigator: true);
+      if (rootNav != null && rootNav.canPop()) {
+        rootNav.pop();
+        return true;
+      }
       final navigator = Navigator.maybeOf(navContext);
       if (navigator != null && navigator.canPop()) {
         navigator.pop();

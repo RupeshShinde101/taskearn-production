@@ -145,14 +145,17 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     if (!mounted || _cancelledDialogShown) return;
     if (_initialLoad) setState(() { _loading = true; });
     final provider = context.read<TaskProvider>();
-    var task = await provider.getTaskDetail(widget.taskId);
+    var task = await provider.getTaskDetail(widget.taskId, forceRefresh: true);
 
     // If first open and phone is still null, refresh accepted list and retry once.
     if (_initialLoad &&
         task != null &&
         (task.posterPhone == null || task.posterPhone!.trim().isEmpty)) {
       await provider.fetchMyTasks().catchError((_) {});
-      if (mounted) task = await provider.getTaskDetail(widget.taskId) ?? task;
+      if (mounted) {
+        task = await provider.getTaskDetail(widget.taskId, forceRefresh: true) ??
+            task;
+      }
     }
 
     if (!mounted || _cancelledDialogShown) return;
@@ -218,10 +221,13 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
   Future<void> _showPaymentReceivedDialog() async {
     if (!mounted || _task == null) return;
     final task = _task!;
-    final taskTotal = task.totalTaskValue;                       // budget + service_charge
-    final commissionRate = task.commissionRate;                  // 12% across all categories
+    final isGroceryOrEscrow = task.isPrepaid ||
+        task.orderType == 'store_delivery' ||
+        Task.isGroceryOrShoppingCategory(task.category);
+    final taskTotal = isGroceryOrEscrow ? task.budget : task.totalTaskValue;
+    final commissionRate = task.commissionRate; // 12% across all categories
     final commissionAmt = taskTotal * commissionRate;
-    final helperEarning = task.netEarning;                       // taskTotal × (1 − rate)
+    final helperEarning = taskTotal - commissionAmt;
     final commissionPct = (commissionRate * 100).round();
 
     await showDialog<void>(
@@ -258,9 +264,11 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'The task poster verified your work and released your payment. Here\'s the breakdown:',
-                style: TextStyle(
+              Text(
+                isGroceryOrEscrow
+                    ? 'Delivery OTP verified! Your delivery payout has been released from Workmate4u escrow. Here\'s the breakdown:'
+                    : 'The task poster verified your work and released your payment. Here\'s the breakdown:',
+                style: const TextStyle(
                     color: AppColors.gray, fontSize: 13, height: 1.5),
               ),
               const SizedBox(height: 16),
@@ -302,7 +310,9 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
               ),
               const SizedBox(height: 12),
               Text(
-                '₹${helperEarning.toStringAsFixed(0)} will be credited to your wallet after you mark the task as completed.',
+                isGroceryOrEscrow
+                    ? '₹${helperEarning.toStringAsFixed(0)} has been credited after deducting the $commissionPct% platform fee. Tap "Mark as Completed" to finish.'
+                    : '₹${helperEarning.toStringAsFixed(0)} will be credited to your wallet after you mark the task as completed.',
                 style: const TextStyle(
                     color: AppColors.gray, fontSize: 11, height: 1.4),
               ),
@@ -1081,6 +1091,32 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                   ),
                                 ),
                               ),
+                            ] else if (_proofPath == null) ...[
+                              SizedBox(
+                                width: double.infinity,
+                                height: 48,
+                                child: ElevatedButton.icon(
+                                  onPressed: busy ? null : _pickProof,
+                                  icon: const Icon(Icons.camera_alt_rounded,
+                                      size: 19),
+                                  label: const Text(
+                                    'Capture Delivery Proof',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.1,
+                                    ),
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF0F766E),
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(24),
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ] else ...[
                               SizedBox(
                                 width: double.infinity,
@@ -1107,7 +1143,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                     ),
                                   ),
                                   style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFF3B43E6),
+                                    backgroundColor: const Color(0xFF16A34A),
                                     foregroundColor: Colors.white,
                                     elevation: 0,
                                     shape: RoundedRectangleBorder(
@@ -2729,7 +2765,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                     ),
                     SizedBox(height: 2),
                     Text(
-                      'Your proof has been submitted. The poster will review it and release your payment.',
+                      'Your proof has been submitted. The poster will verify it and your payout will be released automatically.',
                       style: TextStyle(
                           color: AppColors.gray,
                           fontSize: 12,
@@ -2768,8 +2804,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                   const SizedBox(height: 4),
                   Text(
                     task.hasDeliveryOtp
-                        ? 'Ask the Poster for the 4-digit Delivery OTP shown on their screen to complete the task & receive your payout.'
-                        : 'Once the Poster verifies your proof photo, enter their 4-digit Delivery OTP below to auto-complete & settle payout.',
+                        ? 'Ask the Poster for the 4-digit Delivery OTP shown on their screen to complete & release your payout.'
+                        : 'Once the Poster taps Verified on your proof photo, enter their 4-digit Delivery OTP below to auto-release payout.',
                     style: const TextStyle(
                       fontSize: 11.5,
                       color: Color(0xFF475569),
@@ -2816,8 +2852,9 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF16A34A),
                           foregroundColor: Colors.white,
+                          minimumSize: const Size(0, 48),
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 13),
+                              horizontal: 18, vertical: 12),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(10),
                           ),
@@ -2832,7 +2869,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                 ),
                               )
                             : const Text(
-                                'Complete',
+                                'Verify OTP',
                                 style: TextStyle(fontWeight: FontWeight.w800),
                               ),
                       ),

@@ -282,14 +282,15 @@ class TaskProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<Task?> getTaskDetail(String id) async {
+  Future<Task?> getTaskDetail(String id, {bool forceRefresh = false}) async {
     if (id.isEmpty) return null;
 
     // For accepted/in-progress tasks, always fetch fresh from the API so we
     // get the full poster info (phone, avatar) that list endpoints omit.
     final cachedForType = _findCached(id);
-    final isActivePoster =
-        cachedForType != null && (cachedForType.status == 'posted' || cachedForType.status == 'active');
+    final isActivePoster = !forceRefresh &&
+        cachedForType != null &&
+        (cachedForType.status == 'posted' || cachedForType.status == 'active');
 
     // For open/browse tasks, use the detail cache or list cache.
     if (isActivePoster) {

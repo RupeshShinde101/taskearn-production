@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
+import '../../apps/poster/partner_store_order_screen.dart';
 import '../../models/task.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
@@ -208,6 +209,21 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
     }
 
     final catId = widget.subCategory?.id ?? widget.parentGroup.categoryIds.first;
+    if (_isShopping || Task.isGroceryOrShoppingCategory(catId)) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => PartnerStoreOrderScreen(
+            category: Task.normalizeCategoryKey(catId) == 'shopping'
+                ? 'shopping'
+                : 'grocery',
+            initialDropAddress: widget.address,
+            initialDropLat: widget.location?.latitude,
+            initialDropLng: widget.location?.longitude,
+          ),
+        ),
+      );
+      return;
+    }
     final budget = _currentOffer;
     final fee = _platformFee;
     final total = _totalToPay;

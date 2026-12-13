@@ -112,7 +112,7 @@ class _GroceryTaskDetailsScreenState extends State<GroceryTaskDetailsScreen> {
   }
 
   double? get _handlingCharges => _travelFare != null ? 40.0 : null;
-  double? get _platformFee => _travelFare != null ? 12.0 : null;
+  double? get _platformFee => _travelFare != null ? Task.groceryPosterPlatformFeeFlat : null;
   double? get _totalPay {
     final fare = _travelFare;
     final handling = _handlingCharges;
@@ -1550,7 +1550,7 @@ class _GroceryTaskDetailsScreenState extends State<GroceryTaskDetailsScreen> {
                   color: const Color(0xFFEFF6FF),
                   borderRadius: BorderRadius.circular(4),
                 ),
-                child: const Text('Flat ₹12', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF2563EB))),
+                child: const Text('Flat ₹8', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF2563EB))),
               ),
               const Spacer(),
               Text(fee != null ? '₹${fee.round()}' : '--', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),

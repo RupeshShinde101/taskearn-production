@@ -644,20 +644,34 @@ class Task {
     return null;
   }
 
-  /// Helper platform fee / commission rate (12% inclusive of GST).
+  /// Helper platform fee / commission rate (12% inclusive of GST for general categories).
   static const double platformCommission = 0.12;
 
-  /// Flat poster platform fee (₹12 inclusive of GST across all categories).
+  /// Reduced helper platform fee / commission rate for Grocery & Shopping (10% inclusive of GST).
+  static const double groceryPlatformCommission = 0.10;
+
+  /// Flat poster platform fee (₹12 inclusive of GST for general categories).
   static const double posterPlatformFeeFlat = 12.0;
 
-  /// Per-task helper platform fee rate (12% for all categories, inclusive of GST).
-  double get commissionRate => platformCommission;
+  /// Reduced flat poster platform fee for Grocery & Shopping (₹8 inclusive of GST).
+  static const double groceryPosterPlatformFeeFlat = 8.0;
 
-  /// Poster percentage commission rate (0% — replaced by flat ₹12 platform fee).
+  /// Category-aware helper commission rate (10% for Grocery & Shopping, 12% otherwise).
+  static double commissionRateForCategory(String categoryId) =>
+      isGroceryOrShoppingCategory(categoryId) ? groceryPlatformCommission : platformCommission;
+
+  /// Category-aware flat poster platform fee (₹8 for Grocery & Shopping, ₹12 otherwise).
+  static double posterPlatformFeeForCategory(String categoryId) =>
+      isGroceryOrShoppingCategory(categoryId) ? groceryPosterPlatformFeeFlat : posterPlatformFeeFlat;
+
+  /// Per-task helper platform fee rate (10% for Grocery & Shopping, 12% for other categories, inclusive of GST).
+  double get commissionRate => commissionRateForCategory(category);
+
+  /// Poster percentage commission rate (0% — replaced by flat platform fee).
   double get posterCommissionRate => 0.0;
 
-  /// Poster's platform fee: flat ₹12 inclusive of GST across all categories.
-  double get posterFee => posterPlatformFeeFlat;
+  /// Poster's platform fee: flat ₹8 for Grocery & Shopping, flat ₹12 for other categories (inclusive of GST).
+  double get posterFee => posterPlatformFeeForCategory(category);
 
   /// Total base task value before helper commission: budget + service charge.
   double get totalTaskValue => budget + (serviceCharge ?? 0);
@@ -814,11 +828,14 @@ class Task {
   /// Calculates the price (in ₹) based on distance, category, and vehicle.
   static double calculateDistancePrice(double distanceKm, String category, {String vehicle = 'bike'}) {
     final cat = _normalizeCategoryKey(category);
-    if (cat == 'groceries' || cat == 'grocery') {
-      // Grocery: ₹50 minimum base value + accurate ₹12/km from store to delivery location
-      const base = 50.0;
+    if (cat == 'groceries' || cat == 'grocery' || cat == 'shopping') {
+      // Grocery & Shopping: min ₹25, or ₹20 base + ₹10/km
+      const minFare = 25.0;
+      const base = 20.0;
+      const perKm = 10.0;
       final safeKm = distanceKm > 0 ? distanceKm : 0.0;
-      return base + (safeKm * 12.0).roundToDouble();
+      final raw = base + (safeKm * perKm);
+      return (raw < minFare ? minFare : raw).roundToDouble();
     }
     if (distanceKm <= 0) return 0.0;
     switch (cat) {

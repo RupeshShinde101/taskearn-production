@@ -177,7 +177,7 @@ class TaskPriceBreakdownCard extends StatelessWidget {
             const SizedBox(height: 10),
             const _PriceRowWithBadge(
               label: 'Platform Fee (GST included)',
-              badgeText: 'Flat ₹12',
+              badgeText: 'Flat ₹8',
               value: '--',
             ),
             const Padding(
@@ -194,8 +194,8 @@ class TaskPriceBreakdownCard extends StatelessWidget {
             const SizedBox(height: 10),
             const _PriceRowWithBadge(
               label: 'Platform Fee (GST included)',
-              badgeText: 'Flat ₹12',
-              value: '₹12',
+              badgeText: 'Flat ₹8',
+              value: '₹8',
             ),
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 14),
@@ -230,7 +230,7 @@ class TaskPriceBreakdownCard extends StatelessWidget {
             if (posterFee > 0) ...[
               _PriceRowWithBadge(
                 label: 'Platform Fee & GST',
-                badgeText: 'Flat ₹12',
+                badgeText: 'Flat ₹${posterFee.toStringAsFixed(0)}',
                 value: '₹${posterFee.toStringAsFixed(0)}',
               ),
             ],
@@ -248,7 +248,7 @@ class TaskPriceBreakdownCard extends StatelessWidget {
               const SizedBox(height: 10),
               _PriceRowWithBadge(
                 label: 'Platform Fee & GST',
-                badgeText: 'Flat ₹12',
+                badgeText: 'Flat ₹${posterFee.toStringAsFixed(0)}',
                 value: '₹${posterFee.toStringAsFixed(0)}',
               ),
             ],

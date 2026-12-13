@@ -209,16 +209,32 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
 
     return Theme(
       data: OnboardingPalette.themeOverlay(context),
-      child: Scaffold(
-        backgroundColor: OnboardingPalette.bg,
-        appBar: AppBar(
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && Navigator.of(context).canPop()) {
+            Navigator.of(context).pop();
+          }
+        },
+        child: Scaffold(
           backgroundColor: OnboardingPalette.bg,
-          title: FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text('$catTitle Setup', maxLines: 1, softWrap: false),
+          appBar: AppBar(
+            backgroundColor: OnboardingPalette.bg,
+            leading: IconButton(
+              icon: const Icon(Icons.arrow_back_rounded,
+                  color: OnboardingPalette.black),
+              onPressed: () {
+                if (Navigator.of(context).canPop()) {
+                  Navigator.of(context).pop();
+                }
+              },
+            ),
+            title: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text('$catTitle Setup', maxLines: 1, softWrap: false),
+            ),
           ),
-        ),
         body: Form(
           key: _formKey,
           child: Column(
@@ -565,6 +581,7 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -890,16 +907,32 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
 
     return Theme(
       data: OnboardingPalette.themeOverlay(context),
-      child: Scaffold(
-        backgroundColor: OnboardingPalette.bg,
-        appBar: AppBar(
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && Navigator.of(context).canPop()) {
+            Navigator.of(context).pop();
+          }
+        },
+        child: Scaffold(
           backgroundColor: OnboardingPalette.bg,
-          title: FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text('$catTitle Catalog', maxLines: 1, softWrap: false),
-          ),
-          actions: [
+          appBar: AppBar(
+            backgroundColor: OnboardingPalette.bg,
+            leading: IconButton(
+              icon: const Icon(Icons.arrow_back_rounded,
+                  color: OnboardingPalette.black),
+              onPressed: () {
+                if (Navigator.of(context).canPop()) {
+                  Navigator.of(context).pop();
+                }
+              },
+            ),
+            title: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text('$catTitle Catalog', maxLines: 1, softWrap: false),
+            ),
+            actions: [
             TextButton.icon(
               onPressed: _addCustomItemDialog,
               icon: const Icon(Icons.add_rounded,
@@ -1184,6 +1217,7 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
           ],
         ),
       ),
+    ),
     );
   }
 }

@@ -3733,6 +3733,12 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       },
     };
 
+    if (Task.isGroceryOrShoppingCategory(_selectedCategory)) {
+      setState(() => _loading = false);
+      await _openGroceryItemPicker();
+      return;
+    }
+
     final isVehicleCategory = _isDelivery ||
         _selectedCategory == 'moving' ||
         _selectedCategory == 'transport' ||

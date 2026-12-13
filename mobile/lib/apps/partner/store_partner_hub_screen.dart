@@ -7,6 +7,7 @@ import '../../core/services/partner_api_service.dart';
 import '../../theme/app_theme.dart';
 import 'onboarding/partner_onboarding_helpers.dart';
 import 'store_order_alarm_dialog.dart';
+import 'store_subscription_dialog.dart';
 
 /// Store Partner management screen inside Workmate4u Partner:
 /// - Register store (Grocery, Supermarket, Clothing, Pharmacy, Bakery)
@@ -35,6 +36,32 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
   final Set<int> _shownAlarmOrderIds = {};
   final Map<int, TextEditingController> _otpCtrls = {};
   final Map<int, bool> _verifyingOtp = {};
+  bool _subPopupShownForSession = false;
+
+  Future<void> _maybeShowSubscriptionDialog({bool force = false}) async {
+    final store = _activeStore;
+    if (store == null || !mounted) return;
+    final subRaw = store['subscription'];
+    if (subRaw is! Map) return;
+    final sub = Map<String, dynamic>.from(subRaw);
+    final isLocked = sub['isLocked'] == true;
+    final showPopup = sub['showPopup'] == true;
+    if (!force && !showPopup) return;
+    if (!force && !isLocked && _subPopupShownForSession) return;
+    _subPopupShownForSession = true;
+    final sid = parseSafeInt(store['id']) ?? 0;
+    if (sid <= 0) return;
+    final paid = await StoreSubscriptionDialog.show(
+      context,
+      storeId: sid,
+      storeName: store['store_name']?.toString() ?? 'Partner Store',
+      subscription: sub,
+    );
+    if (paid == true && mounted) {
+      _subPopupShownForSession = false;
+      await _loadAll();
+    }
+  }
 
   @override
   void initState() {
@@ -74,6 +101,11 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
         if (sid > 0) {
           _connectStoreSocket(sid);
           await Future.wait([_loadProducts(), _loadOrders()]);
+          if (mounted) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _maybeShowSubscriptionDialog();
+            });
+          }
         }
       }
     } catch (_) {
@@ -831,6 +863,70 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
             ],
           ),
         ),
+        if (store['subscription'] is Map) ...[
+          Builder(builder: (_) {
+            final sub = Map<String, dynamic>.from(store['subscription'] as Map);
+            final status = (sub['status'] ?? 'trial').toString();
+            final isLocked = sub['isLocked'] == true;
+            final isGrace = status == 'grace_period';
+            final isActive = status == 'active';
+            final bg = isLocked
+                ? const Color(0xFFFEE2E2)
+                : isGrace
+                    ? const Color(0xFFFEF3C7)
+                    : isActive
+                        ? const Color(0xFFECFDF5)
+                        : const Color(0xFFEFF6FF);
+            final fg = isLocked
+                ? const Color(0xFFDC2626)
+                : isGrace
+                    ? const Color(0xFFB45309)
+                    : isActive
+                        ? const Color(0xFF047857)
+                        : const Color(0xFF1D4ED8);
+            final label = isLocked
+                ? 'Store Locked • Tap to purchase plan'
+                : isGrace
+                    ? 'Trial ended • ${sub['daysLeftInGrace'] ?? 0}d grace left • Upgrade'
+                    : isActive
+                        ? '${(sub['plan'] ?? '').toString().toUpperCase()} Plan Active • ${sub['daysLeftInPlan'] ?? 0}d left'
+                        : 'Free Trial • ${sub['daysLeftInTrial'] ?? 0}d left • View Plans';
+            return InkWell(
+              onTap: () => _maybeShowSubscriptionDialog(force: true),
+              child: Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                color: bg,
+                child: Row(
+                  children: [
+                    Icon(
+                      isLocked
+                          ? Icons.lock_rounded
+                          : Icons.workspace_premium_rounded,
+                      size: 17,
+                      color: fg,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: fg,
+                        ),
+                      ),
+                    ),
+                    Icon(Icons.chevron_right_rounded, size: 18, color: fg),
+                  ],
+                ),
+              ),
+            );
+          }),
+        ],
         TabBar(
           controller: _tabCtrl,
           isScrollable: false,

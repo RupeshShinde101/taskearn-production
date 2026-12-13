@@ -3317,14 +3317,24 @@ def update_profile():
         updates['email'] = new_email
 
     # Validate phone uniqueness if changing phone
+    # Allows 1 Poster account + up to 1 Partner account per category (max 4 Partner categories)
     if 'phone' in updates:
         new_phone = (updates['phone'] or '').strip()
         if new_phone:
             current_user = get_user_by_id(request.user_id)
             current_phone = (current_user.get('phone') or '').strip() if current_user else ''
             if new_phone != current_phone:
+                _app_hdr = (request.headers.get('X-App-Type') or data.get('appType') or '').strip().lower()
+                _target_cat = (current_user.get('partner_category') or data.get('partnerCategory') or '').strip().lower() if current_user else ''
+                _scope_app = 'partner' if (_app_hdr == 'partner' or bool(_target_cat)) else 'poster'
                 with get_db() as (cursor, _ph_check):
-                    ok_dup, dup_msg = _check_identity_duplicates(cursor, request.user_id, phone=new_phone)
+                    ok_dup, dup_msg = _check_identity_duplicates(
+                        cursor,
+                        request.user_id,
+                        phone=new_phone,
+                        app_type=_scope_app,
+                        target_category=_target_cat,
+                    )
                     if not ok_dup:
                         return jsonify({'success': False, 'message': dup_msg}), 409
         updates['phone'] = new_phone or None

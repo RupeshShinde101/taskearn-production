@@ -961,7 +961,17 @@ class _CompletedTaskList extends StatelessWidget {
     final currentUserId = auth.user?.id;
     final currentUserPhone = auth.user?.phone;
 
-    final visible = tasks;
+    final isPartnerApp = AppConfig.isPartnerApp;
+    final visible = tasks.where((t) {
+      final isPoster = currentUserId != null &&
+          (t.posterId == currentUserId ||
+              (currentUserPhone != null &&
+                  currentUserPhone.isNotEmpty &&
+                  t.posterPhone == currentUserPhone));
+      // Keep Completed tab strictly role-scoped so Poster tasks never appear
+      // in Partner "My Partner Jobs → Completed" (and vice versa).
+      return isPartnerApp ? !isPoster : isPoster;
+    }).toList();
 
     if (visible.isEmpty) {
       return LayoutBuilder(

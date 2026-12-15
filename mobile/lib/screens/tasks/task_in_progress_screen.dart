@@ -83,6 +83,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
   bool _localReachedDelivery = false;
   bool _verifyingDeliveryOtp = false;
   final TextEditingController _deliveryOtpCtrl = TextEditingController();
+  String? _jobDoneOtpLocal;
 
   bool _isStoreOrder(Task t) => t.isStoreDeliveryOrder && t.storeOrderId != null;
   bool _isDeliveryFlow(Task t) => _isStoreOrder(t) || t.isDeliveryCategory;
@@ -638,6 +639,37 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     }
   }
 
+  Future<void> _markJobDone() async {
+    setState(() => _submitting = true);
+    final otp = await context
+        .read<TaskProvider>()
+        .markJobDone(widget.taskId);
+    if (!mounted) return;
+    setState(() => _submitting = false);
+    if (otp != null && otp.isNotEmpty) {
+      setState(() {
+        _proofSubmitted = true;
+        _jobDoneOtpLocal = otp;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Job Done! Share OTP $otp with the Poster to verify.'),
+          backgroundColor: AppColors.success,
+          duration: const Duration(seconds: 4),
+        ),
+      );
+      await _load();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              context.read<TaskProvider>().error ?? 'Failed to mark job done'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
   // ── Step 3: Helper confirms task after receiving payment ───────────────────
   Future<void> _finalMarkComplete() async {
     setState(() => _completing = true);
@@ -654,8 +686,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
           duration: Duration(seconds: 4),
         ),
       );
-      // Navigate to Browse so the helper can immediately find a new task.
-      context.go('/browse');
+      // Redirect Partner to Home screen after task completion.
+      context.go('/home');
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -1154,6 +1186,41 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                 ),
                               ),
                             ],
+                          ] else if (task.isHomeOrRepair) ...[
+                            SizedBox(
+                              width: double.infinity,
+                              height: 48,
+                              child: ElevatedButton.icon(
+                                onPressed: busy ? null : _markJobDone,
+                                icon: _submitting
+                                    ? const SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2.2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : const Icon(Icons.task_alt_rounded,
+                                        size: 19),
+                                label: const Text(
+                                  'Job Done',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.1,
+                                  ),
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF16A34A),
+                                  foregroundColor: Colors.white,
+                                  elevation: 0,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(24),
+                                  ),
+                                ),
+                              ),
+                            ),
                           ] else ...[
                             SizedBox(
                               width: double.infinity,
@@ -1939,11 +2006,44 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
 
               // ── Phase 2: Waiting for poster to verify ─────────────────
               else if (_isVerifyPending || _proofSubmitted) ...[
-                _buildWaitingBanner(task),
+                if (task.isHomeOrRepair)
+                  _buildHomeRepairOtpBanner(task)
+                else
+                  _buildWaitingBanner(task),
               ]
 
               // ── Phase 1: Actively working → Dashed 4:3 Proof Dropzone ─
               else if (!_isDone &&
+                  !_proofSubmitted &&
+                  task.isHomeOrRepair) ...[
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF0FDF4),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0xFFBBF7D0)),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.handyman_rounded,
+                          color: Color(0xFF15803D), size: 24),
+                      SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'Reach the location and complete the service. Tap "Job Done" below to generate a unique OTP for the Poster.',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF166534),
+                            height: 1.4,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ] else if (!_isDone &&
                   !_proofSubmitted &&
                   !(_isDeliveryFlow(task) && !_hasReachedDelivery(task))) ...[
                 if (_proofPath != null) ...[
@@ -2723,6 +2823,82 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                 ],
               ),
             ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHomeRepairOtpBanner(Task task) {
+    final otp = (task.jobDoneOtp ?? _jobDoneOtpLocal ?? '').trim();
+    final otpVerified = task.isJobOtpVerified;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: otpVerified ? const Color(0xFFF0FDF4) : const Color(0xFFEFF6FF),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: otpVerified ? const Color(0xFF86EFAC) : const Color(0xFF93C5FD),
+          width: 1.4,
+        ),
+      ),
+      child: Column(
+        children: [
+          Icon(
+            otpVerified ? Icons.verified_rounded : Icons.lock_clock_rounded,
+            color: otpVerified ? const Color(0xFF16A34A) : const Color(0xFF1D4ED8),
+            size: 32,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            otpVerified ? 'OTP Verified by Poster' : 'Unique Task OTP',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+              color: otpVerified ? const Color(0xFF15803D) : const Color(0xFF1E3A8A),
+            ),
+          ),
+          if (!otpVerified) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFBFDBFE)),
+              ),
+              child: Text(
+                otp.isNotEmpty ? otp : '----',
+                style: const TextStyle(
+                  fontSize: 32,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 8,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              'Share this unique OTP with the Poster to verify job completion and proceed to payment.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12.5,
+                color: Color(0xFF1E40AF),
+                height: 1.4,
+              ),
+            ),
+          ] else ...[
+            const SizedBox(height: 6),
+            const Text(
+              'Waiting for Poster to complete payment via Razorpay. Once payment is received, "Mark as Completed" will appear below.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12.5,
+                color: Color(0xFF166534),
+                height: 1.4,
+              ),
+            ),
           ],
         ],
       ),

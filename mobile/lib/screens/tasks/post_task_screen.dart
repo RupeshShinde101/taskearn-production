@@ -26,7 +26,6 @@ import '../../widgets/profile_mode_switch_dialog.dart';
 import '../../widgets/task_price_breakdown_card.dart';
 import '../../widgets/task_posted_success_dialog.dart';
 import '../../widgets/vehicle_task_posting_dialog.dart';
-import '../../widgets/wallet_balance_guard.dart';
 import '../../utils/task_validation.dart';
 import 'delivery_location_sheet.dart';
 import 'category_location_sheet.dart';
@@ -3633,15 +3632,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       ),
     );
     if (confirm != true || !mounted) return;
-
-    final taskBudgetForWalletCheck = double.tryParse(_budgetCtrl.text) ?? 0.0;
-    if (!await ensureSufficientWalletBalance(
-      context,
-      taskValue: taskBudgetForWalletCheck,
-    )) {
-      return;
-    }
-    if (!mounted) return;
 
     setState(() => _loading = true);
 

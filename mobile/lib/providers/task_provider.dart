@@ -727,9 +727,86 @@ class TaskProvider extends ChangeNotifier {
     }
   }
 
-  Future<bool> payHelper(String taskId) async {
+  /// Home & Repair: Partner marks job done and receives a unique 4-digit OTP.
+  Future<String?> markJobDone(String taskId) async {
     try {
-      await ApiService.post('/tasks/$taskId/pay-helper');
+      final data = await ApiService.post('/tasks/$taskId/job-done');
+      _detailCache.remove(taskId);
+      fetchMyTasks();
+      return (data?['jobDoneOtp'] ?? data?['job_done_otp'])?.toString();
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return null;
+    } catch (_) {
+      _error = 'Network error. Please check your connection and try again.';
+      notifyListeners();
+      return null;
+    }
+  }
+
+  /// Home & Repair: Poster verifies the 4-digit OTP shown by Partner.
+  Future<bool> verifyJobOtp(String taskId, String otp) async {
+    try {
+      await ApiService.post('/tasks/$taskId/verify-job-otp', body: {'otp': otp});
+      _detailCache.remove(taskId);
+      await fetchMyTasks();
+      return true;
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      _error = 'Network error. Please check your connection and try again.';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Create a Razorpay order for paying the task.
+  Future<Map<String, dynamic>?> createTaskPaymentOrder(
+      String taskId, double amount) async {
+    try {
+      final data = await ApiService.post(
+        '/tasks/$taskId/create-payment-order',
+        body: {'amount': amount},
+      );
+      if (data is Map && data['success'] == true) {
+        return Map<String, dynamic>.from(data);
+      }
+      _error = (data is Map ? data['message']?.toString() : null) ??
+          'Failed to create payment order';
+      notifyListeners();
+      return null;
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return null;
+    } catch (e) {
+      _error = e.toString();
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<bool> payHelper(
+    String taskId, {
+    String? paymentMethod,
+    String? razorpayOrderId,
+    String? razorpayPaymentId,
+    String? razorpaySignature,
+  }) async {
+    try {
+      final body = <String, dynamic>{
+        if (paymentMethod != null) 'paymentMethod': paymentMethod,
+        if (razorpayOrderId != null) 'razorpayOrderId': razorpayOrderId,
+        if (razorpayPaymentId != null) 'razorpayPaymentId': razorpayPaymentId,
+        if (razorpaySignature != null) 'razorpaySignature': razorpaySignature,
+      };
+      await ApiService.post(
+        '/tasks/$taskId/pay-helper',
+        body: body.isEmpty ? null : body,
+      );
       _detailCache.remove(taskId);
       await fetchMyTasks();
       return true;

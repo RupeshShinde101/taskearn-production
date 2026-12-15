@@ -553,6 +553,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
     if (!mounted) return;
 
     final selected = <int, double>{};
+    String searchQuery = '';
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -560,63 +561,100 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => SafeArea(
-          child: SizedBox(
-            height: MediaQuery.of(ctx).size.height * 0.72,
-            child: Column(
-              children: [
-                const Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text(
-                    'Add Products from Master Catalog',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+        builder: (ctx, setModalState) {
+          final filtered = searchQuery.trim().isEmpty
+              ? master
+              : master.where((m) {
+                  final name = m['name']?.toString().toLowerCase() ?? '';
+                  final unit = m['unit']?.toString().toLowerCase() ?? '';
+                  final q = searchQuery.trim().toLowerCase();
+                  return name.contains(q) || unit.contains(q);
+                }).toList();
+          return SafeArea(
+            child: SizedBox(
+              height: MediaQuery.of(ctx).size.height * 0.78,
+              child: Column(
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+                    child: Text(
+                      'Add Products from Master Catalog',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                    ),
                   ),
-                ),
-                Expanded(
-                  child: ListView.builder(
-                    itemCount: master.length,
-                    itemBuilder: (_, i) {
-                      final m = master[i];
-                      final id = m['id'] as int;
-                      final defPrice = double.tryParse(m['default_price'].toString()) ?? 50;
-                      final isChecked = selected.containsKey(id);
-                      final assetPath = productAssetForStoreCategory(cat, m);
-                      return CheckboxListTile(
-                        value: isChecked,
-                        secondary: assetPath != null
-                            ? ClipRRect(
-                                borderRadius: BorderRadius.circular(8),
-                                child: Image.asset(
-                                  assetPath,
-                                  width: 40,
-                                  height: 40,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => const Icon(
-                                    Icons.inventory_2_outlined,
-                                    size: 24,
-                                  ),
-                                ),
-                              )
-                            : null,
-                        title: Text(
-                          m['name'].toString(),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: TextField(
+                      decoration: InputDecoration(
+                        hintText: 'Search products (e.g. Atta, Dal, Oil, Soap...)',
+                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
                         ),
-                        subtitle: Text('${m['unit']} • ₹${defPrice.toStringAsFixed(0)}'),
-                        onChanged: (v) {
-                          setModalState(() {
-                            if (v == true) {
-                              selected[id] = defPrice;
-                            } else {
-                              selected.remove(id);
-                            }
-                          });
-                        },
-                      );
-                    },
+                      ),
+                      onChanged: (v) => setModalState(() => searchQuery = v),
+                    ),
                   ),
-                ),
+                  Expanded(
+                    child: filtered.isEmpty
+                        ? const Center(
+                            child: Text(
+                              'No matching products found.',
+                              style: TextStyle(color: Color(0xFF64748B)),
+                            ),
+                          )
+                        : ListView.builder(
+                            itemCount: filtered.length,
+                            itemBuilder: (_, i) {
+                              final m = filtered[i];
+                              final id = m['id'] as int;
+                              final defPrice = double.tryParse(
+                                      m['default_price'].toString()) ??
+                                  50;
+                              final isChecked = selected.containsKey(id);
+                              final assetPath =
+                                  productAssetForStoreCategory(cat, m);
+                              return CheckboxListTile(
+                                value: isChecked,
+                                secondary: assetPath != null
+                                    ? ClipRRect(
+                                        borderRadius: BorderRadius.circular(8),
+                                        child: Image.asset(
+                                          assetPath,
+                                          width: 40,
+                                          height: 40,
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, __, ___) =>
+                                              const Icon(
+                                            Icons.inventory_2_outlined,
+                                            size: 24,
+                                          ),
+                                        ),
+                                      )
+                                    : null,
+                                title: Text(
+                                  m['name'].toString(),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: Text(
+                                    '${m['unit']} • ₹${defPrice.toStringAsFixed(0)}'),
+                                onChanged: (v) {
+                                  setModalState(() {
+                                    if (v == true) {
+                                      selected[id] = defPrice;
+                                    } else {
+                                      selected.remove(id);
+                                    }
+                                  });
+                                },
+                              );
+                            },
+                          ),
+                  ),
                 Padding(
                   padding: const EdgeInsets.all(16),
                   child: SizedBox(
@@ -646,7 +684,8 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
               ],
             ),
           ),
-        ),
+          );
+        },
       ),
     );
     await _loadProducts();

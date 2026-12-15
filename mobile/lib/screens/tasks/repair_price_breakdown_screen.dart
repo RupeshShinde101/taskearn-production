@@ -469,10 +469,6 @@ class _RepairPriceBreakdownScreenState
     }
 
     final visitPrice = _servicePrice();
-    if (!await ensureSufficientWalletBalance(context, taskValue: visitPrice)) {
-      return;
-    }
-    if (!mounted) return;
     final taskData = <String, dynamic>{
       'title': title,
       'description': description,

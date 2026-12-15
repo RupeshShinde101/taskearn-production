@@ -7,17 +7,18 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
+import 'package:razorpay_flutter/razorpay_flutter.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/services/app_socket_helper.dart';
 import '../../core/services/partner_api_service.dart';
 import '../../models/grocery_item.dart';
 import '../../models/task.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
 import '../../providers/wallet_provider.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
-import '../../widgets/confirm_payment_dialog.dart';
 import '../../widgets/payment_completed_dialog.dart';
 
 /// Task Poster's Live Tracking / Task In Progress screen (Design 4).
@@ -55,6 +56,10 @@ class _PosterTaskInProgressScreenState
   bool _paying = false;
   bool _mapReady = false;
   bool _hasCenteredOnHelper = false;
+  late final Razorpay _razorpay;
+  final TextEditingController _jobOtpCtrl = TextEditingController();
+  bool _verifyingJobOtp = false;
+  String? _jobOtpError;
 
   // Zomato/Blinkit-style smooth marker glide (updates ONLY map + ETA, never whole screen)
   late final AnimationController _markerAnimCtrl;
@@ -137,6 +142,11 @@ class _PosterTaskInProgressScreenState
       duration: const Duration(milliseconds: 1600),
     )..addListener(_onMarkerAnimTick);
 
+    _razorpay = Razorpay();
+    _razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, _onRazorpaySuccess);
+    _razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _onRazorpayError);
+    _razorpay.on(Razorpay.EVENT_EXTERNAL_WALLET, _onExternalWallet);
+
     _loadAll();
     _connectOrderSocket();
 
@@ -163,6 +173,8 @@ class _PosterTaskInProgressScreenState
     _gpsPollTimer?.cancel();
     _statusPollTimer?.cancel();
     _orderSocket?.dispose();
+    _razorpay.clear();
+    _jobOtpCtrl.dispose();
     _markerAnimCtrl.dispose();
     _animatedHelperNotifier.dispose();
     _liveMetaNotifier.dispose();
@@ -306,15 +318,19 @@ class _PosterTaskInProgressScreenState
         _task?.deliveryOtp != fresh.deliveryOtp ||
         _task?.deliveryOtpVerifiedAt != fresh.deliveryOtpVerifiedAt ||
         _task?.helperId != fresh.helperId;
+    final jobOtpChanged =
+        _task?.hasJobDoneOtp != fresh.hasJobDoneOtp ||
+        _task?.jobOtpVerifiedAt != fresh.jobOtpVerifiedAt;
     final nameChanged = _isPlaceholderName(_helperName) &&
         !_isPlaceholderName(fresh.helperName);
     final phoneChanged = (_helperPhone == null || _helperPhone!.isEmpty) &&
         fresh.helperPhone != null &&
         fresh.helperPhone!.trim().isNotEmpty;
 
-    if (statusChanged || proofChanged || storeOrderChanged || nameChanged || phoneChanged) {
+    if (statusChanged || proofChanged || storeOrderChanged || jobOtpChanged || nameChanged || phoneChanged) {
       final wasNeedsVerify = _needsVerify;
       final wasPaidOrDone = _isPaidOrDone;
+      final prevStatus = _task?.status;
       setState(() {
         _task = fresh;
         if (nameChanged) _helperName = fresh.helperName;
@@ -324,12 +340,18 @@ class _PosterTaskInProgressScreenState
         }
       });
       _syncProof(fresh);
-      if (!wasPaidOrDone && _paidStatuses.contains(fresh.status)) {
+      const completedRedirectStatuses = {'done', 'finished', 'verified'};
+      final becameCompleted =
+          !completedRedirectStatuses.contains(prevStatus) &&
+          completedRedirectStatuses.contains(fresh.status);
+      final nonHomeBecamePaid =
+          !fresh.isHomeOrRepair && !wasPaidOrDone && _paidStatuses.contains(fresh.status);
+      if (becameCompleted || nonHomeBecamePaid) {
         context.read<TaskProvider>().fetchMyTasks();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('Order completed & payout released!'),
+              content: Text('Task completed!'),
               backgroundColor: Color(0xFF059669),
             ),
           );
@@ -820,6 +842,35 @@ class _PosterTaskInProgressScreenState
     }
   }
 
+  Future<void> _verifyHomeRepairOtp(Task task) async {
+    final otp = _jobOtpCtrl.text.trim();
+    if (otp.length != 4) {
+      setState(() => _jobOtpError = 'Please enter the 4-digit OTP.');
+      return;
+    }
+    setState(() {
+      _verifyingJobOtp = true;
+      _jobOtpError = null;
+    });
+    final ok = await context.read<TaskProvider>().verifyJobOtp(task.id, otp);
+    if (!mounted) return;
+    setState(() => _verifyingJobOtp = false);
+    if (ok) {
+      _jobOtpCtrl.clear();
+      await _pollTaskStatusOnly();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('OTP verified! Please complete payment via Razorpay.'),
+          backgroundColor: Color(0xFF059669),
+        ),
+      );
+    } else {
+      final err = context.read<TaskProvider>().error ?? 'Invalid OTP. Try again.';
+      setState(() => _jobOtpError = err);
+    }
+  }
+
   Future<void> _verifyAndPay() async {
     final t = _task;
     if (t == null || _paying) return;
@@ -831,65 +882,138 @@ class _PosterTaskInProgressScreenState
     }
 
     setState(() => _paying = true);
-    final wallet = context.read<WalletProvider>();
-    await wallet.fetchWallet();
-    if (!mounted) return;
-    setState(() => _paying = false);
-
-    final budget = t.budget;
-    final charge = t.serviceCharge ?? 0;
-    final posterFee = t.posterFee;
     final total = t.totalPosterCost;
+    final taskProvider = context.read<TaskProvider>();
+    final orderRes = await taskProvider.createTaskPaymentOrder(t.id, total);
+    if (!mounted) return;
 
-    if (wallet.balance.balance < total) {
-      await ConfirmPaymentDialog.showInsufficientBalance(
-        context: context,
-        totalCost: total,
-        currentBalance: wallet.balance.balance,
-        budget: budget,
-        serviceCharge: charge,
-        posterFee: posterFee,
+    if (orderRes == null) {
+      setState(() => _paying = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(taskProvider.error ?? 'Failed to initialize Razorpay.'),
+          backgroundColor: AppColors.danger,
+        ),
       );
       return;
     }
 
-    if (!mounted) return;
-    final ok = await ConfirmPaymentDialog.show(
-      context: context,
-      budget: budget,
-      serviceCharge: charge,
-      posterFee: posterFee,
-      totalCost: total,
-      currentWalletBalance: wallet.balance.balance,
-      onConfirm: () => context.read<TaskProvider>().payHelper(t.id),
+    final rzpKey = (orderRes['razorpayKeyId'] ??
+            orderRes['razorpay_key_id'] ??
+            orderRes['key'] ??
+            '')
+        .toString()
+        .trim();
+    final rzpOrderId = (orderRes['razorpayOrderId'] ??
+            orderRes['razorpay_order_id'] ??
+            orderRes['id'] ??
+            '')
+        .toString()
+        .trim();
+
+    if (rzpKey.isEmpty || rzpOrderId.isEmpty) {
+      setState(() => _paying = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Razorpay gateway unavailable. Please try again.'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+      return;
+    }
+
+    final user = context.read<AuthProvider>().user;
+    final amountPaise =
+        int.tryParse((orderRes['amountPaise'] ?? '').toString()) ??
+            (total * 100).round();
+
+    try {
+      _razorpay.open({
+        'key': rzpKey,
+        'amount': amountPaise,
+        'order_id': rzpOrderId,
+        'currency': 'INR',
+        'name': 'WorkMate4U',
+        'description': 'Task Payment - ${t.title}',
+        'prefill': {
+          'email': user?.email ?? '',
+          'contact': user?.phone ?? '',
+        },
+        'theme': {'color': '#059669'},
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _paying = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not open Razorpay: $e'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
+  Future<void> _onRazorpaySuccess(PaymentSuccessResponse resp) async {
+    final t = _task;
+    if (t == null) {
+      if (mounted) setState(() => _paying = false);
+      return;
+    }
+    final taskProvider = context.read<TaskProvider>();
+    final wallet = context.read<WalletProvider>();
+    final ok = await taskProvider.payHelper(
+      t.id,
+      paymentMethod: 'razorpay',
+      razorpayOrderId: resp.orderId,
+      razorpayPaymentId: resp.paymentId,
+      razorpaySignature: resp.signature,
     );
     if (!mounted) return;
+    setState(() => _paying = false);
 
-    if (ok == true) {
+    if (ok) {
       unawaited(wallet.fetchWallet());
-      unawaited(context.read<TaskProvider>().fetchMyTasks());
+      unawaited(taskProvider.fetchMyTasks());
       await _pollTaskStatusOnly();
       if (!mounted) return;
-      final stay = await PaymentCompletedDialog.show(
+      final total = t.totalPosterCost;
+      final goHome = await PaymentCompletedDialog.show(
         context,
-        title: 'Payment Completed!',
+        title: 'Payment Successful!',
         amount: total,
         subtitle:
-            'Your payment of ₹${total.toStringAsFixed(total % 1 == 0 ? 0 : 2)} has been released to your partner.',
-        primaryLabel: 'Continue to Task Progress',
+            'Your payment of ₹${total.toStringAsFixed(total % 1 == 0 ? 0 : 2)} via Razorpay has been released to your partner.',
+        primaryLabel: 'Stay on Task Screen',
         secondaryLabel: 'Back to Home',
       );
       if (!mounted) return;
-      if (stay == false) {
+      if (goHome == false) {
         context.go('/home');
       }
-    } else if (ok == false) {
-      final err =
-          context.read<TaskProvider>().error ?? 'Payment failed. Try again.';
+    } else {
+      final err = taskProvider.error ?? 'Payment verification failed. Try again.';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(err), backgroundColor: AppColors.danger),
       );
     }
+  }
+
+  void _onRazorpayError(PaymentFailureResponse resp) {
+    if (!mounted) return;
+    setState(() => _paying = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(resp.message?.isNotEmpty == true
+            ? resp.message!
+            : 'Payment cancelled or failed.'),
+        backgroundColor: AppColors.danger,
+      ),
+    );
+  }
+
+  void _onExternalWallet(ExternalWalletResponse resp) {
+    if (!mounted) return;
+    setState(() => _paying = false);
   }
 
   Widget _buildFlutterMap({bool interactive = false}) {
@@ -1016,8 +1140,34 @@ class _PosterTaskInProgressScreenState
     );
   }
 
+  Widget _payRow(String label, String value, {bool bold = false}) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: bold ? 14 : 13,
+            fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
+            color: bold ? const Color(0xFF0F172A) : const Color(0xFF475569),
+          ),
+        ),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: bold ? 15 : 13.5,
+            fontWeight: bold ? FontWeight.w800 : FontWeight.w700,
+            color: bold ? const Color(0xFF059669) : const Color(0xFF0F172A),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildProofContent(Task task) {
     if (_isPaidOrDone) {
+      final isWaitingPartnerFinish =
+          task.isHomeOrRepair && task.status == 'payment_released';
       return Container(
         width: double.infinity,
         padding: const EdgeInsets.all(18),
@@ -1031,23 +1181,264 @@ class _PosterTaskInProgressScreenState
             const Icon(Icons.verified_rounded,
                 color: Color(0xFF059669), size: 44),
             const SizedBox(height: 10),
-            const Text(
-              'Payment Released & Verified',
-              style: TextStyle(
+            Text(
+              isWaitingPartnerFinish
+                  ? 'Payment Successful via Razorpay!'
+                  : 'Payment Released & Verified',
+              style: const TextStyle(
                 fontWeight: FontWeight.w800,
                 fontSize: 16,
                 color: Color(0xFF065F46),
               ),
             ),
             const SizedBox(height: 4),
-            const Text(
-              'Thank you for using WorkMate4U!',
-              style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
+            Text(
+              isWaitingPartnerFinish
+                  ? 'Waiting for Partner to tap "Mark as Completed". You will be redirected to Home automatically.'
+                  : 'Thank you for using WorkMate4U!',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
             ),
+            if (isWaitingPartnerFinish) ...[
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  onPressed: () => context.go('/home'),
+                  child: const Text('Back to Home'),
+                ),
+              ),
+            ],
             if (_proofUrl != null) ...[
               const SizedBox(height: 14),
               _buildProofPhotoFrame(),
             ],
+          ],
+        ),
+      );
+    }
+
+    if (_needsVerify && task.isHomeOrRepair) {
+      if (!task.isJobOtpVerified) {
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFFBFDBFE)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.lock_outline_rounded,
+                      color: Color(0xFF1D4ED8), size: 22),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Partner Marked Job Done',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15.5,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Enter the 4-digit unique OTP shown on your Partner\'s screen to verify completion and proceed to Razorpay payment.',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: Color(0xFF475569),
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: _jobOtpCtrl,
+                keyboardType: TextInputType.number,
+                maxLength: 4,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 8,
+                ),
+                decoration: InputDecoration(
+                  hintText: '• • • •',
+                  counterText: '',
+                  errorText: _jobOtpError,
+                  filled: true,
+                  fillColor: const Color(0xFFF8FAFC),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton.icon(
+                  onPressed:
+                      _verifyingJobOtp ? null : () => _verifyHomeRepairOtp(task),
+                  icon: _verifyingJobOtp
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.verified_user_rounded, size: 19),
+                  label: const Text(
+                    'Verify OTP',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF2563EB),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+
+      final budget = task.budget;
+      final charge = task.serviceCharge ?? 0;
+      final posterFee = task.posterFee;
+      final total = task.totalPosterCost;
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0xFFBBF7D0)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.verified_rounded,
+                    color: Color(0xFF16A34A), size: 22),
+                SizedBox(width: 8),
+                Text(
+                  'OTP Verified • Complete Payment',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 15.5,
+                    color: Color(0xFF065F46),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Column(
+                children: [
+                  _payRow('Service / Task Amount',
+                      '₹${budget.toStringAsFixed(budget % 1 == 0 ? 0 : 2)}'),
+                  if (charge > 0) ...[
+                    const SizedBox(height: 6),
+                    _payRow('Service Charge',
+                        '₹${charge.toStringAsFixed(charge % 1 == 0 ? 0 : 2)}'),
+                  ],
+                  const SizedBox(height: 6),
+                  _payRow('Platform Fee (incl. GST)',
+                      '₹${posterFee.toStringAsFixed(posterFee % 1 == 0 ? 0 : 2)}'),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Divider(height: 1),
+                  ),
+                  _payRow(
+                    'Total Payable',
+                    '₹${total.toStringAsFixed(total % 1 == 0 ? 0 : 2)}',
+                    bold: true,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF3C7),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFFDE68A)),
+              ),
+              child: const Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.info_outline_rounded,
+                      color: Color(0xFFB45309), size: 18),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Note: Please do not use other payment methods. Only use recommended methods in Razorpay.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF92400E),
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: ElevatedButton.icon(
+                onPressed: _paying ? null : _verifyAndPay,
+                icon: _paying
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.payment_rounded, size: 19),
+                label: Text(
+                  'Pay Now (₹${total.toStringAsFixed(total % 1 == 0 ? 0 : 2)})',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 15,
+                  ),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF059669),
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+              ),
+            ),
           ],
         ),
       );
@@ -1245,24 +1636,28 @@ class _PosterTaskInProgressScreenState
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: const Color(0xFFE2E8F0)),
       ),
-      child: const Column(
+      child: Column(
         children: [
-          Icon(Icons.hourglass_top_rounded,
+          const Icon(Icons.hourglass_top_rounded,
               color: Color(0xFF0D9488), size: 36),
-          SizedBox(height: 10),
+          const SizedBox(height: 10),
           Text(
-            'Waiting for Completion Proof',
-            style: TextStyle(
+            task.isHomeOrRepair
+                ? 'Waiting for Partner to Mark Job Done'
+                : 'Waiting for Completion Proof',
+            style: const TextStyle(
               fontWeight: FontWeight.w800,
               fontSize: 15,
               color: Color(0xFF0F172A),
             ),
           ),
-          SizedBox(height: 6),
+          const SizedBox(height: 6),
           Text(
-            'Once your helper finishes and captures a proof photo, it will appear right here so you can verify and release payment.',
+            task.isHomeOrRepair
+                ? 'Once your partner finishes the job and taps Job Done, enter the 4-digit OTP here to verify and pay via Razorpay.'
+                : 'Once your helper finishes and captures a proof photo, it will appear right here so you can verify and release payment.',
             textAlign: TextAlign.center,
-            style: TextStyle(
+            style: const TextStyle(
               color: Color(0xFF64748B),
               fontSize: 12.5,
               height: 1.45,

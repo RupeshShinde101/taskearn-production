@@ -688,6 +688,9 @@ def _ensure_verify_columns():
                 ('payment_released_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
                 ('helper_final_completed_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
                 ('is_hidden', 'BOOLEAN DEFAULT FALSE' if PH == '%s' else 'INTEGER'),
+                ('job_done_otp', 'TEXT'),
+                ('job_done_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
+                ('job_otp_verified_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
             ])
         _verify_columns_ensured = True
         print("✅ Verify flow columns verified")
@@ -3778,15 +3781,6 @@ def create_task():
         except (ValueError, TypeError):
             return jsonify({'success': False, 'message': 'Invalid price'}), 400
 
-        if poster_balance < price:
-            return jsonify({
-                'success': False,
-                'message': f'Minimum wallet balance of ₹{price:.0f} (your task value) is required to post this task. Current balance: ₹{poster_balance:.0f}. Please top up your wallet.',
-                'insufficientBalance': True,
-                'requiredBalance': price,
-                'currentBalance': poster_balance
-            }), 402
-
         # Spam / fraud content screening
         allowed, reason = screen_task_content(data.get('title', ''), data.get('description', ''), data.get('category', ''))
         if not allowed:
@@ -4800,6 +4794,10 @@ def get_task(task_id):
                 'has_delivery_otp': bool(str(task.get('delivery_otp') or '').strip()),
                 'delivery_otp': str(task.get('delivery_otp') or '').strip() if show_helper_phone else None,
                 'delivery_otp_verified_at': _iso(task.get('delivery_otp_verified_at')) or (store_order_dict.get('delivery_otp_verified_at') if store_order_dict else None),
+                'has_job_done_otp': bool(str(task.get('job_done_otp') or '').strip()),
+                'job_done_otp': str(task.get('job_done_otp') or '').strip() if show_poster_phone else None,
+                'job_done_at': _iso(task.get('job_done_at')),
+                'job_otp_verified_at': _iso(task.get('job_otp_verified_at')),
                 'postedAt': _iso(task.get('posted_at')),
                 'expiresAt': _iso(task.get('expires_at')),
                 'accepted_at': _iso(task.get('accepted_at')),
@@ -5105,6 +5103,10 @@ def get_task_details(task_id):
                 'has_delivery_otp': bool(str(task.get('delivery_otp') or '').strip()),
                 'delivery_otp': str(task.get('delivery_otp') or '').strip() if str(task.get('posted_by') or '') == str(request.user_id) else None,
                 'delivery_otp_verified_at': str(task.get('delivery_otp_verified_at')) if task.get('delivery_otp_verified_at') else (store_order_dict.get('delivery_otp_verified_at') if store_order_dict else None),
+                'has_job_done_otp': bool(str(task.get('job_done_otp') or '').strip()),
+                'job_done_otp': str(task.get('job_done_otp') or '').strip() if str(task.get('accepted_by') or '') == str(request.user_id) else None,
+                'job_done_at': str(task.get('job_done_at')) if task.get('job_done_at') else None,
+                'job_otp_verified_at': str(task.get('job_otp_verified_at')) if task.get('job_otp_verified_at') else None,
                 'poster_phone': task.get('provider_phone') or '',
                 'postedAt': task['posted_at'],
                 'accepted_at': task.get('accepted_at'),
@@ -5475,6 +5477,138 @@ def verify_task(task_id):
         return jsonify({'success': False, 'message': f'Failed to verify task: {str(e)}'}), 500
 
 
+@app.route('/api/tasks/<int:task_id>/job-done', methods=['POST'])
+@require_auth
+def mark_job_done(task_id):
+    """
+    Home & Repair flow: Partner clicks 'Job Done' after finishing the work.
+    - Generates a unique 4-digit OTP for this task (idempotent if already generated)
+    - Sets task status: accepted -> verify_pending
+    - Notifies Poster to enter the OTP shown by the Partner
+    """
+    try:
+        _ensure_verify_columns()
+        with get_db() as (cursor, conn):
+            cursor.execute(f'''
+                SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH} AND status IN ({PH}, {PH})
+            ''', (task_id, request.user_id, 'accepted', 'verify_pending'))
+            task = cursor.fetchone()
+            if not task:
+                return jsonify({'success': False, 'message': 'Task not found or not accepted by you'}), 404
+
+            task = dict_from_row(task)
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            existing_otp = str(task.get('job_done_otp') or '').strip()
+            otp = existing_otp if existing_otp else str(secrets.randbelow(9000) + 1000)
+            job_done_at = task.get('job_done_at') or now
+
+            if not existing_otp or task.get('status') == 'accepted':
+                cursor.execute(f'''
+                    UPDATE tasks
+                    SET status = 'verify_pending',
+                        verified_at = COALESCE(verified_at, {PH}),
+                        job_done_at = COALESCE(job_done_at, {PH}),
+                        job_done_otp = {PH}
+                    WHERE id = {PH}
+                ''', (now, now, otp, task_id))
+
+                poster_id = task['posted_by']
+                helper_id = request.user_id
+                cursor.execute(f'SELECT name FROM users WHERE id = {PH}', (helper_id,))
+                helper_row = cursor.fetchone()
+                helper_name = (dict_from_row(helper_row) if helper_row else {}).get('name', 'Your partner')
+
+                import json
+                poster_action = json.dumps({
+                    'type': 'verify_and_pay',
+                    'label': 'Enter OTP & Pay',
+                    'taskId': task_id,
+                })
+                cursor.execute(f'''
+                    INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, data, created_at)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                ''', (poster_id, task_id, 'verify_and_pay',
+                      'Job Done! Enter OTP',
+                      f'{helper_name} marked "{task["title"]}" as Job Done. Enter the 4-digit OTP shown by your partner to verify and pay.',
+                      'unread', poster_action, now))
+                conn.commit()
+
+                try:
+                    send_fcm_to_user(
+                        poster_id,
+                        'Job Done! Enter OTP',
+                        f'{helper_name} finished "{task["title"]}". Enter the 4-digit OTP to verify & pay.',
+                        data={'type': 'verify_and_pay', 'task_id': str(task_id)},
+                        channel='workmate4u_payment',
+                    )
+                except Exception:
+                    pass
+
+            return jsonify({
+                'success': True,
+                'message': 'Job marked as done! Share the OTP with the poster.',
+                'taskId': task_id,
+                'status': 'verify_pending',
+                'jobDoneOtp': otp,
+                'jobDoneAt': str(job_done_at),
+            }), 200
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({'success': False, 'message': f'Failed to mark job done: {str(e)}'}), 500
+
+
+@app.route('/api/tasks/<int:task_id>/verify-job-otp', methods=['POST'])
+@require_auth
+def verify_job_otp(task_id):
+    """
+    Home & Repair flow: Poster enters the 4-digit OTP shown by the Partner.
+    Marks job_otp_verified_at so Poster can proceed to Razorpay payment.
+    """
+    try:
+        _ensure_verify_columns()
+        body = request.get_json(silent=True) or {}
+        otp = str(body.get('otp') or '').strip()
+        if not otp or len(otp) != 4:
+            return jsonify({'success': False, 'message': 'Please enter the 4-digit OTP'}), 400
+
+        with get_db() as (cursor, conn):
+            cursor.execute(f'SELECT * FROM tasks WHERE id = {PH}', (task_id,))
+            row = cursor.fetchone()
+            if not row:
+                return jsonify({'success': False, 'message': 'Task not found'}), 404
+            task = dict_from_row(row)
+
+            if str(task.get('posted_by') or '') != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Only the task poster can verify OTP'}), 403
+
+            expected_otp = str(task.get('job_done_otp') or '').strip()
+            if not expected_otp:
+                return jsonify({'success': False, 'message': 'Partner has not marked Job Done yet'}), 400
+
+            if otp != expected_otp:
+                return jsonify({'success': False, 'message': 'Invalid OTP. Please check with your partner and try again.'}), 400
+
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            verified_at = task.get('job_otp_verified_at') or now
+            if not task.get('job_otp_verified_at'):
+                cursor.execute(f'''
+                    UPDATE tasks SET job_otp_verified_at = {PH} WHERE id = {PH}
+                ''', (now, task_id))
+                conn.commit()
+
+            return jsonify({
+                'success': True,
+                'message': 'OTP verified! Proceed to pay via Razorpay.',
+                'taskId': task_id,
+                'jobOtpVerifiedAt': str(verified_at),
+            }), 200
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({'success': False, 'message': f'Failed to verify OTP: {str(e)}'}), 500
+
+
 @app.route('/api/tasks/<int:task_id>/mark-completed', methods=['POST'])
 @require_auth
 def mark_task_completed(task_id):
@@ -5678,11 +5812,7 @@ def rate_task_poster(task_id):
 def create_payment_order(task_id):
     """Create a Razorpay order for task payment"""
     try:
-        data = request.get_json()
-        amount = data.get('amount')
-        
-        if not amount or amount <= 0:
-            return jsonify({'success': False, 'message': 'Invalid amount'}), 400
+        data = request.get_json(silent=True) or {}
         
         with get_db() as (cursor, conn):
             # Verify task exists and user is the poster
@@ -5694,11 +5824,22 @@ def create_payment_order(task_id):
             
             task = dict_from_row(task)
             
-            if task['posted_by'] != request.user_id:
+            if str(task['posted_by']) != str(request.user_id):
                 return jsonify({'success': False, 'message': 'Only task poster can create payment order'}), 403
             
-            if task['status'] != 'completed':
-                return jsonify({'success': False, 'message': 'Task not completed yet'}), 400
+            if task['status'] not in ('verify_pending', 'completed'):
+                return jsonify({'success': False, 'message': 'Task not ready for payment yet'}), 400
+
+            task_amount = float(task['price'] or 0)
+            _DELIVERY_CATS = {'delivery', 'pickup', 'transport', 'moving'}
+            _category = str(task.get('category', 'other')).lower()
+            _raw_sc = float(task.get('service_charge', 0) or 0)
+            service_charge = _raw_sc if _category in _DELIVERY_CATS else 0.0
+            poster_fee = 12.0
+            computed_total = round(task_amount + service_charge + poster_fee, 2)
+            amount = float(data.get('amount') or computed_total)
+            if amount <= 0:
+                return jsonify({'success': False, 'message': 'Invalid amount'}), 400
             
             # Create Razorpay order
             try:
@@ -5706,14 +5847,15 @@ def create_payment_order(task_id):
                 if not client:
                     return jsonify({'success': False, 'message': 'Payment gateway credentials not configured'}), 503
 
+                amount_paise = int(round(amount * 100))
                 order_data = {
-                    'amount': int(amount * 100),  # Convert to paise
+                    'amount': amount_paise,  # Convert to paise
                     'currency': 'INR',
                     'receipt': f'task_{task_id}_{request.user_id}',
                     'notes': {
                         'task_id': str(task_id),
-                        'poster_id': request.user_id,
-                        'helper_id': task['accepted_by']
+                        'poster_id': str(request.user_id),
+                        'helper_id': str(task['accepted_by'] or '')
                     }
                 }
                 
@@ -5724,8 +5866,12 @@ def create_payment_order(task_id):
                 return jsonify({
                     'success': True,
                     'razorpay_order_id': order['id'],
+                    'razorpayOrderId': order['id'],
                     'razorpay_key_id': rzp_key_id,
+                    'razorpayKeyId': rzp_key_id,
                     'amount': amount,
+                    'amountPaise': amount_paise,
+                    'currency': 'INR',
                     'message': 'Order created successfully'
                 }), 200
                 
@@ -5837,53 +5983,81 @@ def pay_helper(task_id):
             print(f"   Poster Platform Fee (Flat ₹{poster_deduction:.0f}): ₹{poster_deduction:.2f}")
             print(f"   Total Poster Cost: ₹{total_poster_cost:.2f}")
             
-            # ===== CHECK POSTER BALANCE FIRST =====
-            poster_wallet = get_or_create_wallet(request.user_id)
-            poster_balance = float(poster_wallet.get('balance', 0))
-            
-            print(f"\n👤 Poster Balance Check:")
-            print(f"   Current balance: ₹{poster_balance:.2f}")
-            print(f"   Total cost: ₹{total_poster_cost:.2f}")
-            
-            if poster_balance < total_poster_cost:
-                print(f"❌ Insufficient balance! Need ₹{total_poster_cost:.2f}, have ₹{poster_balance:.2f}")
-                print('='*60 + "\n")
-                return jsonify({
-                    'success': False, 
-                    'message': f'Insufficient balance. Need ₹{total_poster_cost:.2f}, have ₹{poster_balance:.2f}'
-                }), 400
-            
-            # ===== POSTER WALLET OPERATIONS (deduct first) =====
-            poster_new_balance = poster_balance - total_poster_cost
-            
-            print(f"\n👤 Poster Wallet Operations:")
-            print(f"   Deducting task value: -₹{total_task_value:.2f}")
-            if poster_deduction > 0:
-                print(f"   Deducting poster platform fee (Flat ₹12): -₹{poster_deduction:.2f}")
-            print(f"   Total deduction: -₹{total_poster_cost:.2f}")
-            print(f"   Final balance: ₹{poster_new_balance:.2f}")
-            
-            cursor.execute(f'''
-                UPDATE wallets
-                SET balance = {PH}, total_spent = total_spent + {PH}, updated_at = {PH}
-                WHERE id = {PH}
-            ''', (poster_new_balance, total_task_value, now, poster_wallet.get('id')))
-            
-            # Record poster payment transaction (for the task value)
-            cursor.execute(f'''
-                INSERT INTO wallet_transactions (
-                    wallet_id, user_id, type, amount, balance_after,
-                    description, reference_id, task_id, created_at
-                ) VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
-            ''', (
-                poster_wallet.get('id'), request.user_id, 'debit',
-                total_task_value, poster_new_balance + poster_deduction,
-                f'Task payment to helper: ₹{total_task_value:.2f}',
-                f'task-payment-{task_id}', task_id, now
-            ))
+            body = request.get_json(silent=True) or {}
+            payment_method = str(body.get('paymentMethod') or body.get('payment_method') or '').strip().lower()
+            rzp_order_id = str(body.get('razorpayOrderId') or body.get('razorpay_order_id') or '').strip()
+            rzp_payment_id = str(body.get('razorpayPaymentId') or body.get('razorpay_payment_id') or '').strip()
+            rzp_signature = str(body.get('razorpaySignature') or body.get('razorpay_signature') or '').strip()
+            is_razorpay_payment = payment_method == 'razorpay' or bool(rzp_payment_id)
 
-            # Record poster platform fee transaction (Flat ₹12)
-            if poster_deduction > 0:
+            if is_razorpay_payment:
+                if not (rzp_order_id and rzp_payment_id and rzp_signature):
+                    return jsonify({'success': False, 'message': 'Missing Razorpay payment details'}), 400
+                try:
+                    rzp_client, _ = get_razorpay_client_and_key()
+                    if not rzp_client:
+                        return jsonify({'success': False, 'message': 'Payment gateway credentials not configured'}), 503
+                    rzp_client.utility.verify_payment_signature({
+                        'razorpay_order_id': rzp_order_id,
+                        'razorpay_payment_id': rzp_payment_id,
+                        'razorpay_signature': rzp_signature,
+                    })
+                except Exception as sig_err:
+                    print(f"❌ Razorpay signature verification failed: {sig_err}")
+                    return jsonify({'success': False, 'message': 'Payment verification failed'}), 400
+
+                poster_wallet = get_or_create_wallet(request.user_id)
+                poster_balance = float(poster_wallet.get('balance', 0))
+                cursor.execute(f'''
+                    UPDATE wallets
+                    SET total_spent = total_spent + {PH}, updated_at = {PH}
+                    WHERE id = {PH}
+                ''', (total_task_value, now, poster_wallet.get('id')))
+                cursor.execute(f'''
+                    INSERT INTO wallet_transactions (
+                        wallet_id, user_id, type, amount, balance_after,
+                        description, reference_id, task_id, created_at
+                    ) VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                ''', (
+                    poster_wallet.get('id'), request.user_id, 'razorpay_payment',
+                    total_poster_cost, poster_balance,
+                    f'Razorpay payment (incl. ₹{poster_deduction:.0f} platform fee & GST) for task #{task_id}: ₹{total_poster_cost:.2f}',
+                    f'rzp-{rzp_payment_id}', task_id, now
+                ))
+            else:
+                # ===== CHECK POSTER BALANCE FIRST =====
+                poster_wallet = get_or_create_wallet(request.user_id)
+                poster_balance = float(poster_wallet.get('balance', 0))
+                
+                print(f"\n👤 Poster Balance Check:")
+                print(f"   Current balance: ₹{poster_balance:.2f}")
+                print(f"   Total cost: ₹{total_poster_cost:.2f}")
+                
+                if poster_balance < total_poster_cost:
+                    print(f"❌ Insufficient balance! Need ₹{total_poster_cost:.2f}, have ₹{poster_balance:.2f}")
+                    print('='*60 + "\n")
+                    return jsonify({
+                        'success': False, 
+                        'message': f'Insufficient balance. Need ₹{total_poster_cost:.2f}, have ₹{poster_balance:.2f}'
+                    }), 400
+                
+                # ===== POSTER WALLET OPERATIONS (deduct first) =====
+                poster_new_balance = poster_balance - total_poster_cost
+                
+                print(f"\n👤 Poster Wallet Operations:")
+                print(f"   Deducting task value: -₹{total_task_value:.2f}")
+                if poster_deduction > 0:
+                    print(f"   Deducting poster platform fee (Flat ₹12): -₹{poster_deduction:.2f}")
+                print(f"   Total deduction: -₹{total_poster_cost:.2f}")
+                print(f"   Final balance: ₹{poster_new_balance:.2f}")
+                
+                cursor.execute(f'''
+                    UPDATE wallets
+                    SET balance = {PH}, total_spent = total_spent + {PH}, updated_at = {PH}
+                    WHERE id = {PH}
+                ''', (poster_new_balance, total_task_value, now, poster_wallet.get('id')))
+                
+                # Record poster payment transaction (for the task value)
                 cursor.execute(f'''
                     INSERT INTO wallet_transactions (
                         wallet_id, user_id, type, amount, balance_after,
@@ -5891,10 +6065,24 @@ def pay_helper(task_id):
                     ) VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
                 ''', (
                     poster_wallet.get('id'), request.user_id, 'debit',
-                    poster_deduction, poster_new_balance,
-                    f'Platform fee & GST (Flat ₹12): ₹{poster_deduction:.2f}',
-                    f'task-platform-fee-{task_id}', task_id, now
+                    total_task_value, poster_new_balance + poster_deduction,
+                    f'Task payment to helper: ₹{total_task_value:.2f}',
+                    f'task-payment-{task_id}', task_id, now
                 ))
+
+                # Record poster platform fee transaction (Flat ₹12)
+                if poster_deduction > 0:
+                    cursor.execute(f'''
+                        INSERT INTO wallet_transactions (
+                            wallet_id, user_id, type, amount, balance_after,
+                            description, reference_id, task_id, created_at
+                        ) VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                    ''', (
+                        poster_wallet.get('id'), request.user_id, 'debit',
+                        poster_deduction, poster_new_balance,
+                        f'Platform fee & GST (Flat ₹12): ₹{poster_deduction:.2f}',
+                        f'task-platform-fee-{task_id}', task_id, now
+                    ))
             
             # ===== HELPER WALLET OPERATIONS (credit after poster deducted) =====
             helper_wallet = get_or_create_wallet(helper_id, wallet_role='partner')
@@ -6232,7 +6420,12 @@ def get_user_tasks():
               )
             ORDER BY t.posted_at DESC
         ''', (request.user_id,))
-        posted = [dict_from_row(t) for t in cursor.fetchall()]
+        posted = []
+        for t in cursor.fetchall():
+            row_d = dict_from_row(t)
+            row_d['has_job_done_otp'] = bool(str(row_d.get('job_done_otp') or '').strip())
+            row_d.pop('job_done_otp', None)
+            posted.append(row_d)
 
         # Attach store_order status/metadata to posted store_delivery tasks so
         # Poster's Posted Tasks tab opens Task In Progress immediately once Store accepts.

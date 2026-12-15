@@ -73,6 +73,13 @@ class Task {
   final bool hasDeliveryOtp;
   final String? deliveryOtp;
   final String? deliveryOtpVerifiedAt;
+  final bool hasJobDoneOtp;
+  final String? jobDoneOtp;
+  final String? jobDoneAt;
+  final String? jobOtpVerifiedAt;
+
+  bool get isJobOtpVerified =>
+      jobOtpVerifiedAt != null && jobOtpVerifiedAt!.isNotEmpty;
 
   bool get isDeliveryReachedLocation =>
       (reachedDeliveryAt != null && reachedDeliveryAt!.isNotEmpty) ||
@@ -157,6 +164,10 @@ class Task {
     this.hasDeliveryOtp = false,
     this.deliveryOtp,
     this.deliveryOtpVerifiedAt,
+    this.hasJobDoneOtp = false,
+    this.jobDoneOtp,
+    this.jobDoneAt,
+    this.jobOtpVerifiedAt,
   });
 
   // ── Timestamp parsing ────────────────────────────────────────────────────
@@ -425,6 +436,10 @@ class Task {
       hasDeliveryOtp: json['has_delivery_otp'] == true || json['hasDeliveryOtp'] == true,
       deliveryOtp: (json['delivery_otp'] ?? json['deliveryOtp'])?.toString(),
       deliveryOtpVerifiedAt: (json['delivery_otp_verified_at'] ?? json['deliveryOtpVerifiedAt'])?.toString(),
+      hasJobDoneOtp: json['has_job_done_otp'] == true || json['hasJobDoneOtp'] == true,
+      jobDoneOtp: (json['job_done_otp'] ?? json['jobDoneOtp'])?.toString(),
+      jobDoneAt: (json['job_done_at'] ?? json['jobDoneAt'])?.toString(),
+      jobOtpVerifiedAt: (json['job_otp_verified_at'] ?? json['jobOtpVerifiedAt'])?.toString(),
       posterHasRatedHelper: json['poster_has_rated_helper'] == true,
       helperHasRatedPoster: json['helper_has_rated_poster'] == true,
       pickupAddress: _unescapeNullable((() {
@@ -564,9 +579,17 @@ class Task {
 
   /// True for categories under Home (Cleaning, Cooking, Laundry, Gardening, Beauty).
   static bool isHomeServiceCategory(String categoryId) {
-    const homeCats = {'cleaning', 'cooking', 'laundry', 'gardening', 'beauty'};
+    const homeCats = {'cleaning', 'cooking', 'laundry', 'gardening', 'beauty', 'home'};
     return homeCats.contains(_normalizeCategoryKey(categoryId));
   }
+
+  /// True for Home or Repair categories (uses Job Done OTP + Razorpay workflow).
+  static bool isHomeOrRepairCategory(String categoryId) {
+    final key = _normalizeCategoryKey(categoryId);
+    return isHomeServiceCategory(key) || isRepairCategory(key) || key == 'repair';
+  }
+
+  bool get isHomeOrRepair => isHomeOrRepairCategory(category);
 
   /// Standard fixed price for Home parent child categories.
   static double fixedPriceForHomeCategory(String category) {

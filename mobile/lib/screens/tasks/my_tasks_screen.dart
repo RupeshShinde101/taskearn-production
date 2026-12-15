@@ -868,6 +868,10 @@ class _PostedTaskList extends StatelessWidget {
 
   // ── Wallet check + price breakdown + payment ─────────────────────────────
   void _showPayNowDialog(BuildContext context, Task t) async {
+    if (t.isHomeOrRepair) {
+      context.push('/poster-task-in-progress/${t.id}');
+      return;
+    }
     final wallet = context.read<WalletProvider>();
     await wallet.fetchWallet();
     if (!context.mounted) return;

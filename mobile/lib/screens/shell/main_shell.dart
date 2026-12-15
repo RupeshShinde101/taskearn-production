@@ -21,9 +21,9 @@ class _MainShellState extends State<MainShell> with TickerProviderStateMixin {
     if (AppConfig.isPartnerApp) {
       final user = context.read<AuthProvider>().user;
       if (user?.isStorePartner == true) {
-        const storeTabs = ['/home', '/store-hub', '/wallet?role=store', '/profile'];
+        const storeTabs = ['/home', '/store-hub', '/store-catalog', '/profile'];
         final target = storeTabs[index];
-        if (target == '/store-hub' || target.startsWith('/wallet')) {
+        if (target == '/store-hub' || target == '/store-catalog') {
           context.push(target);
         } else {
           context.go(target);
@@ -100,7 +100,7 @@ class _FloatingNavBar extends StatelessWidget {
         return const [
           (Icons.storefront_rounded, 'Store'),
           (Icons.receipt_long_rounded, 'Orders'),
-          (Icons.account_balance_wallet_rounded, 'Wallet'),
+          (Icons.inventory_2_rounded, 'Catalog'),
           (Icons.person_rounded, 'Profile'),
         ];
       }

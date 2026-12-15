@@ -15,7 +15,8 @@ import 'store_subscription_dialog.dart';
 /// - Add products from Master Catalog template or custom SKU
 /// - Live Orders tab with Socket.IO + FCM 120s alarm popup and 4-digit Pickup OTP
 class StorePartnerHubScreen extends StatefulWidget {
-  const StorePartnerHubScreen({super.key});
+  final bool catalogOnly;
+  const StorePartnerHubScreen({super.key, this.catalogOnly = false});
 
   @override
   State<StorePartnerHubScreen> createState() => _StorePartnerHubScreenState();
@@ -689,9 +690,20 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
     }
 
     final store = _activeStore!;
+    if (widget.catalogOnly) {
+      return _buildCatalogTab(store['category']?.toString() ?? 'grocery');
+    }
     final isOpen = store['is_open'] == true;
     final isVerified = store['is_verified'] == true;
     final relScore = double.tryParse(store['reliability_score']?.toString() ?? '90') ?? 90;
+    final pendingCount = _orders.where((o) {
+      final st = (o['status'] ?? '').toString().toLowerCase();
+      return st == 'pending_store_accept' || st == 'pending' || st == 'new';
+    }).length;
+    final acceptedCount = _orders.where((o) {
+      final st = (o['status'] ?? '').toString().toLowerCase();
+      return st == 'accepted' || st == 'packing' || st == 'packed' || st == 'out_for_delivery' || st == 'picked_up';
+    }).length;
 
     return NestedScrollView(
       headerSliverBuilder: (context, _) => [
@@ -853,9 +865,9 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                     const SizedBox(height: 12),
                     Row(
                       children: [
-                        _HeroMetricPill(label: 'Orders:', value: '${_orders.length}'),
+                        _HeroMetricPill(label: 'Pending:', value: '$pendingCount'),
                         const SizedBox(width: 8),
-                        _HeroMetricPill(label: 'Catalog Items:', value: '${_products.length}'),
+                        _HeroMetricPill(label: 'Accepted:', value: '$acceptedCount'),
                         const SizedBox(width: 8),
                         _HeroMetricPill(label: 'Score:', value: '${relScore.toStringAsFixed(0)}%'),
                       ],
@@ -935,31 +947,28 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
             );
           }),
         ],
-        TabBar(
-          controller: _tabCtrl,
-          isScrollable: false,
-          labelColor: const Color(0xFF2563EB),
-          unselectedLabelColor: const Color(0xFF64748B),
-          indicatorColor: const Color(0xFF2563EB),
-          indicatorWeight: 2.8,
-          labelPadding: const EdgeInsets.symmetric(horizontal: 6),
-          labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
-          tabs: [
-            Tab(child: FittedBox(fit: BoxFit.scaleDown, child: Text('Orders (${_orders.length})'))),
-            Tab(child: FittedBox(fit: BoxFit.scaleDown, child: Text('Live Catalog (${_products.length})'))),
-          ],
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: Row(
+            children: [
+              const Icon(Icons.receipt_long_rounded, size: 18, color: Color(0xFF2563EB)),
+              const SizedBox(width: 6),
+              Text(
+                'Store Orders (${_orders.length})',
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+            ],
+          ),
         ),
             ],
           ),
         ),
       ],
-      body: TabBarView(
-        controller: _tabCtrl,
-        children: [
-          _buildOrdersTab(),
-          _buildCatalogTab(store['category']?.toString() ?? 'grocery'),
-        ],
-      ),
+      body: _buildOrdersTab(),
     );
   }
 

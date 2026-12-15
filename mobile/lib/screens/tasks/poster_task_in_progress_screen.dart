@@ -859,12 +859,7 @@ class _PosterTaskInProgressScreenState
       _jobOtpCtrl.clear();
       await _pollTaskStatusOnly();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('OTP verified! Please complete payment via Razorpay.'),
-          backgroundColor: Color(0xFF059669),
-        ),
-      );
+      await _verifyAndPay();
     } else {
       final err = context.read<TaskProvider>().error ?? 'Invalid OTP. Try again.';
       setState(() => _jobOtpError = err);

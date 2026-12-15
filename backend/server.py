@@ -6008,6 +6008,7 @@ def pay_helper(task_id):
 
                 poster_wallet = get_or_create_wallet(request.user_id)
                 poster_balance = float(poster_wallet.get('balance', 0))
+                poster_new_balance = poster_balance
                 cursor.execute(f'''
                     UPDATE wallets
                     SET total_spent = total_spent + {PH}, updated_at = {PH}
@@ -6028,6 +6029,7 @@ def pay_helper(task_id):
                 # ===== CHECK POSTER BALANCE FIRST =====
                 poster_wallet = get_or_create_wallet(request.user_id)
                 poster_balance = float(poster_wallet.get('balance', 0))
+                poster_new_balance = poster_balance
                 
                 print(f"\n👤 Poster Balance Check:")
                 print(f"   Current balance: ₹{poster_balance:.2f}")

@@ -22,12 +22,7 @@ class _MainShellState extends State<MainShell> with TickerProviderStateMixin {
       final user = context.read<AuthProvider>().user;
       if (user?.isStorePartner == true) {
         const storeTabs = ['/home', '/store-hub', '/store-catalog', '/profile'];
-        final target = storeTabs[index];
-        if (target == '/store-hub' || target == '/store-catalog') {
-          context.push(target);
-        } else {
-          context.go(target);
-        }
+        context.go(storeTabs[index]);
         return;
       }
     }
@@ -35,8 +30,14 @@ class _MainShellState extends State<MainShell> with TickerProviderStateMixin {
   }
 
   int _indexForPath(String location) {
-    if (location.startsWith('/browse') || location.startsWith('/partner-stores')) return 1;
-    if (location.startsWith('/my-tasks')) return 2;
+    if (location.startsWith('/browse') ||
+        location.startsWith('/partner-stores') ||
+        location.startsWith('/store-hub')) {
+      return 1;
+    }
+    if (location.startsWith('/my-tasks') || location.startsWith('/store-catalog')) {
+      return 2;
+    }
     if (location.startsWith('/profile')) return 3;
     return 0;
   }

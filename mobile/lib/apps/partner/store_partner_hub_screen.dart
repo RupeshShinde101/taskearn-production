@@ -16,7 +16,12 @@ import 'store_subscription_dialog.dart';
 /// - Live Orders tab with Socket.IO + FCM 120s alarm popup and 4-digit Pickup OTP
 class StorePartnerHubScreen extends StatefulWidget {
   final bool catalogOnly;
-  const StorePartnerHubScreen({super.key, this.catalogOnly = false});
+  final bool ordersOnly;
+  const StorePartnerHubScreen({
+    super.key,
+    this.catalogOnly = false,
+    this.ordersOnly = false,
+  });
 
   @override
   State<StorePartnerHubScreen> createState() => _StorePartnerHubScreenState();
@@ -693,6 +698,9 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
     if (widget.catalogOnly) {
       return _buildCatalogTab(store['category']?.toString() ?? 'grocery');
     }
+    if (widget.ordersOnly) {
+      return _buildOrdersTab();
+    }
     final isOpen = store['is_open'] == true;
     final isVerified = store['is_verified'] == true;
     final relScore = double.tryParse(store['reliability_score']?.toString() ?? '90') ?? 90;
@@ -1131,19 +1139,44 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
       final reachedStore = ord['reached_store_at'] != null;
       final otpVerified = ord['otp_verified_at'] != null;
       final isActivePrep = status == 'accepted_packing' || status == 'packed';
+      final stLower = status.toLowerCase();
+      final bool isPendingHandover = isPacked && (reachedStore || hasDp);
+      final Color cardBg;
+      final Color cardBorder;
+      if (isPending) {
+        cardBg = const Color(0xFFFFFBEB);
+        cardBorder = const Color(0xFFF59E0B);
+      } else if (stLower == 'accepted_packing' && !isPacked) {
+        cardBg = const Color(0xFFEFF6FF);
+        cardBorder = const Color(0xFF2563EB);
+      } else if (isPendingHandover) {
+        cardBg = const Color(0xFFECFEFF);
+        cardBorder = const Color(0xFF0891B2);
+      } else if (isPacked) {
+        cardBg = const Color(0xFFF5F3FF);
+        cardBorder = const Color(0xFF7C3AED);
+      } else if (stLower == 'handed_over' ||
+          stLower == 'picked_up' ||
+          stLower == 'delivered') {
+        cardBg = const Color(0xFFECFDF5);
+        cardBorder = const Color(0xFF059669);
+      } else {
+        cardBg = const Color(0xFFFEF2F2);
+        cardBorder = const Color(0xFFDC2626);
+      }
 
       return Container(
         margin: const EdgeInsets.only(bottom: 14),
         padding: const EdgeInsets.all(15),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: cardBg,
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0xFFE2E8F0)),
+          border: Border.all(color: cardBorder, width: 1.4),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.03),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
+              color: cardBorder.withValues(alpha: 0.10),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
             ),
           ],
         ),

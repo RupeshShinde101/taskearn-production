@@ -230,6 +230,20 @@ class _Workmate4uAppState extends State<Workmate4uApp>
               builder: (_, __) => const MyTasksScreen(),
             ),
             GoRoute(
+              path: '/store-hub',
+              builder: (_, __) => Scaffold(
+                appBar: AppBar(title: const Text('Store Orders')),
+                body: const StorePartnerHubScreen(ordersOnly: true),
+              ),
+            ),
+            GoRoute(
+              path: '/store-catalog',
+              builder: (_, __) => Scaffold(
+                appBar: AppBar(title: const Text('Store Catalog')),
+                body: const StorePartnerHubScreen(catalogOnly: true),
+              ),
+            ),
+            GoRoute(
               path: '/profile',
               builder: (_, __) => const ProfileScreen(),
             ),
@@ -253,20 +267,6 @@ class _Workmate4uAppState extends State<Workmate4uApp>
         GoRoute(
           path: '/partner-verifications',
           builder: (_, __) => const PartnerVerificationHubScreen(),
-        ),
-        GoRoute(
-          path: '/store-hub',
-          builder: (_, __) => Scaffold(
-            appBar: AppBar(title: const Text('Store Orders')),
-            body: const StorePartnerHubScreen(),
-          ),
-        ),
-        GoRoute(
-          path: '/store-catalog',
-          builder: (_, __) => Scaffold(
-            appBar: AppBar(title: const Text('Store Catalog')),
-            body: const StorePartnerHubScreen(catalogOnly: true),
-          ),
         ),
 
         // Full-screen routes

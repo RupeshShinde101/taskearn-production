@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../core/services/partner_api_service.dart';
 import '../../providers/auth_provider.dart';
@@ -35,6 +34,7 @@ class _PartnerAccountSettingsScreenState
 
   Map<String, dynamic>? _storeProfile;
   bool _savingProfile = false;
+  bool _showStoreInfo = false;
 
   @override
   void initState() {
@@ -98,16 +98,6 @@ class _PartnerAccountSettingsScreenState
         ),
       );
     }
-  }
-
-  String _format12h(String raw) {
-    final parts = raw.trim().split(':');
-    if (parts.length < 2) return raw;
-    final h = int.tryParse(parts[0]) ?? 0;
-    final m = int.tryParse(parts[1]) ?? 0;
-    final suffix = h >= 12 ? 'PM' : 'AM';
-    final h12 = h % 12 == 0 ? 12 : h % 12;
-    return '$h12:${m.toString().padLeft(2, '0')} $suffix';
   }
 
   Widget _buildActivePlanCard(BuildContext context) {
@@ -267,93 +257,86 @@ class _PartnerAccountSettingsScreenState
 
   Widget _buildStoreProfileReadOnlyCard() {
     final st = _storeProfile!;
-    final openTime = (st['open_time'] ?? '08:00').toString();
-    final closeTime = (st['close_time'] ?? '22:00').toString();
-    final hoursStr = '${_format12h(openTime)} - ${_format12h(closeTime)}';
-    const days = [
-      'Monday',
-      'Tuesday',
-      'Wednesday',
-      'Thursday',
-      'Friday',
-      'Saturday',
-      'Sunday',
-    ];
 
     return _sectionCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              const Icon(Icons.storefront_rounded,
-                  color: Color(0xFF2563EB), size: 21),
-              const SizedBox(width: 8),
-              const Expanded(
-                child: Text(
-                  'Store Profile',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFF0F172A),
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => setState(() => _showStoreInfo = !_showStoreInfo),
+            child: Row(
+              children: [
+                const Icon(Icons.storefront_rounded,
+                    color: Color(0xFF2563EB), size: 21),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Store Info',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF0F172A),
+                    ),
                   ),
                 ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF1F5F9),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.lock_outline_rounded,
-                        size: 12, color: Color(0xFF64748B)),
-                    SizedBox(width: 4),
-                    Text(
-                      'Read Only',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF64748B),
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.lock_outline_rounded,
+                          size: 12, color: Color(0xFF64748B)),
+                      SizedBox(width: 4),
+                      Text(
+                        'Read Only',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF64748B),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _infoRow('Store Name', (st['store_name'] ?? 'My Store').toString()),
-          if ((st['owner_name'] ?? '').toString().isNotEmpty)
-            _infoRow('Business Owner', st['owner_name'].toString()),
-          _infoRow(
-            'Category',
-            (st['category'] ?? '').toString().replaceAll('_', ' ').toUpperCase(),
-          ),
-          _infoRow('Address', (st['address'] ?? '').toString()),
-          _infoRow(
-            'GST Status',
-            st['gst_enabled'] == true
-                ? 'Enabled • ${st['gst_number'] ?? ''} (${st['gst_rate'] ?? 5}%)'
-                : 'Not Registered',
-          ),
-          _infoRow(
-            'Order Performance',
-            'Accepted: ${st['accepted_count'] ?? 0} • Rejected: ${st['rejected_count'] ?? 0}',
-          ),
-          const Divider(height: 18),
-          const Text(
-            'Day-wise Store Timings',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w800,
-              color: Color(0xFF0F172A),
+                const SizedBox(width: 6),
+                Icon(
+                  _showStoreInfo
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
+                  color: const Color(0xFF64748B),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 8),
-          ...days.map((d) => _infoRow(d, hoursStr)),
+          if (_showStoreInfo) ...[
+            const SizedBox(height: 12),
+            _infoRow('Store Name', (st['store_name'] ?? 'My Store').toString()),
+            if ((st['owner_name'] ?? '').toString().isNotEmpty)
+              _infoRow('Business Owner', st['owner_name'].toString()),
+            _infoRow(
+              'Category',
+              (st['category'] ?? '').toString().replaceAll('_', ' ').toUpperCase(),
+            ),
+            _infoRow('Address', (st['address'] ?? '').toString()),
+            _infoRow(
+              'GST Status',
+              st['gst_enabled'] == true
+                  ? 'Enabled • ${st['gst_number'] ?? ''} (${st['gst_rate'] ?? 5}%)'
+                  : 'Not Registered',
+            ),
+            _infoRow(
+              'Order Performance',
+              'Accepted: ${st['accepted_count'] ?? 0} • Rejected: ${st['rejected_count'] ?? 0}',
+            ),
+          ],
         ],
       ),
     );
@@ -536,48 +519,6 @@ class _PartnerAccountSettingsScreenState
               const SizedBox(height: 14),
               _buildStoreProfileReadOnlyCard(),
             ],
-            const SizedBox(height: 14),
-            _sectionCard(
-              child: Column(
-                children: [
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.help_outline_rounded),
-                    title: const Text('Help & Support',
-                        style: TextStyle(fontWeight: FontWeight.w600)),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => context.push('/help-support'),
-                  ),
-                  const Divider(height: 1),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.play_circle_outline_rounded),
-                    title: const Text('How to Use (Tutorial)',
-                        style: TextStyle(fontWeight: FontWeight.w600)),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => context.push('/tutorial'),
-                  ),
-                  const Divider(height: 1),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.policy_outlined),
-                    title: const Text('Privacy Policy',
-                        style: TextStyle(fontWeight: FontWeight.w600)),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => context.push('/privacy'),
-                  ),
-                  const Divider(height: 1),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.description_outlined),
-                    title: const Text('Terms of Service',
-                        style: TextStyle(fontWeight: FontWeight.w600)),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => context.push('/terms'),
-                  ),
-                ],
-              ),
-            ),
           ],
         ),
       ),

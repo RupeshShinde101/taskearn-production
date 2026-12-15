@@ -14460,10 +14460,47 @@ def submit_kyc():
         print(f"[KYC SUBMIT] dup-check failed: {_e}")
         num_dup = None
 
+    def _cleanup_unverified_partner_onboarding(cursor_obj):
+        """Remove unverified Store/Vehicle/Physical onboarding rows when Partner KYC is rejected/duplicate."""
+        if not is_partner_kyc:
+            return
+        uid_str = str(request.user_id)
+        for sql_stmt, sql_params in (
+            (
+                f"DELETE FROM store_products WHERE store_id IN (SELECT id FROM partner_stores WHERE CAST(owner_partner_id AS VARCHAR) = {PH} AND is_verified = FALSE)",
+                (uid_str,),
+            ),
+            (
+                f"DELETE FROM partner_stores WHERE CAST(owner_partner_id AS VARCHAR) = {PH} AND is_verified = FALSE",
+                (uid_str,),
+            ),
+            (
+                f"DELETE FROM partner_vehicles WHERE CAST(partner_id AS VARCHAR) = {PH} AND LOWER(COALESCE(status, 'pending')) = 'pending'",
+                (uid_str,),
+            ),
+            (
+                f"DELETE FROM physical_onboarding_requests WHERE CAST(user_id AS VARCHAR) = {PH} AND LOWER(COALESCE(status, 'pending')) = 'pending'",
+                (uid_str,),
+            ),
+            (
+                f"DELETE FROM partner_skill_verifications WHERE CAST(partner_id AS VARCHAR) = {PH} AND LOWER(COALESCE(status, 'pending')) = 'pending'",
+                (uid_str,),
+            ),
+            (
+                f"UPDATE users SET partner_onboarding_status = 'none', partner_onboarding_submitted_at = NULL WHERE id = {PH} AND LOWER(COALESCE(partner_onboarding_status, 'none')) = 'pending'",
+                (request.user_id,),
+            ),
+        ):
+            try:
+                cursor_obj.execute(sql_stmt, sql_params)
+            except Exception:
+                pass
+
     if duplicate_user_id:
         # Hard reject — same image already submitted by another user
         try:
             with get_db() as (cursor, conn):
+                _cleanup_unverified_partner_onboarding(cursor)
                 cursor.execute(
                     f"UPDATE users SET kyc_status = 'rejected', kyc_flag_reason = {PH} WHERE id = {PH}",
                     (f'Duplicate document image (also used by user {duplicate_user_id})', request.user_id),
@@ -14484,6 +14521,11 @@ def submit_kyc():
         }), 409
 
     if num_dup:
+        try:
+            with get_db() as (cursor, conn):
+                _cleanup_unverified_partner_onboarding(cursor)
+        except Exception:
+            pass
         return jsonify({
             'success': False,
             'message': str(num_dup),

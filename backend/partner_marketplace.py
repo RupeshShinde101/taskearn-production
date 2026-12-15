@@ -3957,8 +3957,9 @@ def start_marketplace_sweeper():
 # STORE PARTNER SUBSCRIPTION (30d FREE TRIAL + 7d GRACE + 2 PLANS)
 # ==========================================================
 
-STORE_TRIAL_DAYS = 30
+STORE_TRIAL_DAYS = 90
 STORE_GRACE_DAYS = 7
+STORE_REMINDER_DAYS = 7
 STORE_GST_RATE = 18.0
 
 # ONLY TWO PLANS: Monthly (₹99 + 18% GST) & Yearly (₹49/mo + 18% GST = ₹693.84)
@@ -4074,18 +4075,22 @@ def _compute_store_subscription_state(store: dict, cursor=None) -> dict:
     plan = (store.get('subscription_plan') or 'trial').strip().lower()
     db_status = (store.get('subscription_status') or '').strip().lower()
 
+    plan_grace_end_dt = (sub_exp_dt + datetime.timedelta(days=STORE_GRACE_DAYS)) if sub_exp_dt else None
+
     if db_status == 'locked' and not (sub_exp_dt and sub_exp_dt > now_dt):
         # Respect explicit admin lock if no active paid plan covers now
-        is_manual_lock = bool(store.get('subscription_locked_at')) and now_dt <= grace_end_dt
+        is_manual_lock = bool(store.get('subscription_locked_at')) and (
+            now_dt <= grace_end_dt or (plan_grace_end_dt is not None and now_dt <= plan_grace_end_dt)
+        )
     else:
         is_manual_lock = False
 
     if sub_exp_dt and sub_exp_dt > now_dt and plan in ('monthly', 'yearly'):
         status = 'active'
         is_locked = False
-        show_popup = False
         can_dismiss = True
         days_left_plan = max(0, (sub_exp_dt - now_dt).days + (1 if (sub_exp_dt - now_dt).seconds > 0 else 0))
+        show_popup = days_left_plan <= STORE_REMINDER_DAYS
         days_left_trial = 0
         days_left_grace = 0
     elif is_manual_lock:
@@ -4096,12 +4101,20 @@ def _compute_store_subscription_state(store: dict, cursor=None) -> dict:
         days_left_plan = 0
         days_left_trial = 0
         days_left_grace = 0
+    elif plan_grace_end_dt and now_dt <= plan_grace_end_dt and plan in ('monthly', 'yearly'):
+        status = 'grace_period'
+        is_locked = False
+        show_popup = True
+        can_dismiss = True
+        days_left_trial = 0
+        days_left_grace = max(0, (plan_grace_end_dt - now_dt).days + (1 if (plan_grace_end_dt - now_dt).seconds > 0 else 0))
+        days_left_plan = 0
     elif now_dt <= trial_end_dt:
         status = 'trial'
         is_locked = False
-        show_popup = False
         can_dismiss = True
         days_left_trial = max(0, (trial_end_dt - now_dt).days + (1 if (trial_end_dt - now_dt).seconds > 0 else 0))
+        show_popup = days_left_trial <= STORE_REMINDER_DAYS
         days_left_grace = STORE_GRACE_DAYS
         days_left_plan = 0
     elif now_dt <= grace_end_dt:

@@ -870,6 +870,11 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
             final isLocked = sub['isLocked'] == true;
             final isGrace = status == 'grace_period';
             final isActive = status == 'active';
+            final showPopup = sub['showPopup'] == true;
+            // Keep trial duration hidden until 7 days before ending, during 7-day grace, or when locked.
+            if (!isLocked && !isGrace && !showPopup) {
+              return const SizedBox.shrink();
+            }
             final bg = isLocked
                 ? const Color(0xFFFEE2E2)
                 : isGrace
@@ -887,10 +892,10 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
             final label = isLocked
                 ? 'Store Locked • Tap to purchase plan'
                 : isGrace
-                    ? 'Trial ended • ${sub['daysLeftInGrace'] ?? 0}d grace left • Upgrade'
+                    ? 'Subscription ended • ${sub['daysLeftInGrace'] ?? 0}d grace left • Upgrade'
                     : isActive
-                        ? '${(sub['plan'] ?? '').toString().toUpperCase()} Plan Active • ${sub['daysLeftInPlan'] ?? 0}d left'
-                        : 'Free Trial • ${sub['daysLeftInTrial'] ?? 0}d left • View Plans';
+                        ? '${(sub['plan'] ?? '').toString().toUpperCase()} Plan ending in ${sub['daysLeftInPlan'] ?? 0}d • Renew'
+                        : 'Free Trial ending in ${sub['daysLeftInTrial'] ?? 0}d • View Plans';
             return InkWell(
               onTap: () => _maybeShowSubscriptionDialog(force: true),
               child: Container(

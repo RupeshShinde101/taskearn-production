@@ -65,6 +65,8 @@ class _StoreSubscriptionDialogState extends State<StoreSubscriptionDialog> {
       int.tryParse('${widget.subscription['daysLeftInGrace'] ?? 0}') ?? 0;
   int get _daysLeftTrial =>
       int.tryParse('${widget.subscription['daysLeftInTrial'] ?? 0}') ?? 0;
+  int get _daysLeftPlan =>
+      int.tryParse('${widget.subscription['daysLeftInPlan'] ?? 0}') ?? 0;
 
   double get _selectedTotal => _selectedPlan == 'yearly' ? 693.84 : 116.82;
 
@@ -179,10 +181,10 @@ class _StoreSubscriptionDialogState extends State<StoreSubscriptionDialog> {
     final badgeText = _status == 'locked'
         ? 'Account Locked • Subscribe to Continue'
         : _status == 'grace_period'
-            ? '30-Day Trial Ended • $_daysLeftGrace ${_daysLeftGrace == 1 ? 'Day' : 'Days'} Left in Grace Period'
+            ? 'Trial / Plan Ended • $_daysLeftGrace ${_daysLeftGrace == 1 ? 'Day' : 'Days'} Left in Grace Period'
             : _status == 'active'
-                ? 'Subscription Active'
-                : '30-Day Free Trial • $_daysLeftTrial ${_daysLeftTrial == 1 ? 'Day' : 'Days'} Left';
+                ? 'Plan Ending Soon • $_daysLeftPlan ${_daysLeftPlan == 1 ? 'Day' : 'Days'} Left'
+                : 'Free Trial Ending Soon • $_daysLeftTrial ${_daysLeftTrial == 1 ? 'Day' : 'Days'} Left';
 
     final badgeBg = _status == 'locked'
         ? const Color(0xFFFEE2E2)

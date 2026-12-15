@@ -411,9 +411,20 @@ class _PartnerAccountSettingsScreenState
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
-        child: Column(
+      body: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(
+            parent: BouncingScrollPhysics(),
+          ),
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: EdgeInsets.fromLTRB(
+            16,
+            14,
+            16,
+            MediaQuery.of(context).viewPadding.bottom + 80,
+          ),
+          child: Column(
           children: [
             if (isStore) ...[
               _buildActivePlanCard(context),
@@ -520,6 +531,7 @@ class _PartnerAccountSettingsScreenState
               _buildStoreProfileReadOnlyCard(),
             ],
           ],
+        ),
         ),
       ),
     );

@@ -163,9 +163,9 @@ class HomeServiceConfigurator extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Hours / Session Box — Warm Sand tint (#FEF7EE)
+                  // Hours / Visit Box — Warm Sand tint (#FEF7EE)
                   Expanded(
-                    flex: 10,
+                    flex: 11,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 10, vertical: 10),
@@ -181,7 +181,7 @@ class HomeServiceConfigurator extends StatelessWidget {
                         children: [
                           Text(
                             selectedPackage!.isPerSession
-                                ? 'Session'
+                                ? 'Visit'
                                 : 'Duration',
                             style: const TextStyle(
                               fontSize: 11.5,
@@ -195,7 +195,7 @@ class HomeServiceConfigurator extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  '1 Session',
+                                  '1 Visit',
                                   style: TextStyle(
                                     fontSize: 14,
                                     fontWeight: FontWeight.w900,
@@ -230,13 +230,23 @@ class HomeServiceConfigurator extends StatelessWidget {
                                     );
                                   },
                                 ),
-                                Text(
-                                  HomeServiceCatalog.formatDuration(hours,
-                                      package: selectedPackage),
-                                  style: const TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w900,
-                                    color: Color(0xFF0F172A),
+                                Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 4),
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        HomeServiceCatalog.formatDuration(hours,
+                                            package: selectedPackage),
+                                        maxLines: 1,
+                                        style: const TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w900,
+                                          color: Color(0xFF0F172A),
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ),
                                 _CompactStepBtn(
@@ -262,7 +272,7 @@ class HomeServiceConfigurator extends StatelessWidget {
 
                   // Dynamic Time Slot Dropdown — Pale Sky tint (#EEF2FF)
                   Expanded(
-                    flex: 13,
+                    flex: 12,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 10),
@@ -278,7 +288,7 @@ class HomeServiceConfigurator extends StatelessWidget {
                         children: [
                           Text(
                             selectedPackage!.isPerSession
-                                ? 'Slot (1 session)'
+                                ? 'Slot (1 visit)'
                                 : 'Slot (${HomeServiceCatalog.formatDuration(hours, package: selectedPackage)})',
                             style: const TextStyle(
                               fontSize: 11.5,
@@ -356,7 +366,7 @@ class HomeServiceConfigurator extends StatelessWidget {
         // 1. Kitchen Cleaning
         _RadioOptionRow(
           label: '${kitchenPkg.label} (incl. dish washing)',
-          rateText: '₹${kitchenPkg.hourlyRate.toInt()}/session',
+          rateText: '₹${kitchenPkg.hourlyRate.toInt()}/visit',
           selected: isKitchenSel,
           onTap: () => onPackageSelected(kitchenPkg),
         ),

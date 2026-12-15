@@ -693,9 +693,12 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
     final isVerified = store['is_verified'] == true;
     final relScore = double.tryParse(store['reliability_score']?.toString() ?? '90') ?? 90;
 
-    return Column(
-      children: [
-        Padding(
+    return NestedScrollView(
+      headerSliverBuilder: (context, _) => [
+        SliverToBoxAdapter(
+          child: Column(
+            children: [
+              Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -946,16 +949,17 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
             Tab(child: FittedBox(fit: BoxFit.scaleDown, child: Text('Live Catalog (${_products.length})'))),
           ],
         ),
-        Expanded(
-          child: TabBarView(
-            controller: _tabCtrl,
-            children: [
-              _buildOrdersTab(),
-              _buildCatalogTab(store['category']?.toString() ?? 'grocery'),
             ],
           ),
         ),
       ],
+      body: TabBarView(
+        controller: _tabCtrl,
+        children: [
+          _buildOrdersTab(),
+          _buildCatalogTab(store['category']?.toString() ?? 'grocery'),
+        ],
+      ),
     );
   }
 

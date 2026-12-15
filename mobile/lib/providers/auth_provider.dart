@@ -203,8 +203,15 @@ class AuthProvider extends ChangeNotifier {
       await StorageService.saveUserJson(userJson); // keep cache fresh
       final gatePending =
           StorageService.getBool('poster_profile_gate_pending') == true;
+      final partnerConsentDone =
+          StorageService.getBool('partner_consent_accepted_${_user!.id}') ==
+              true;
       _googleAgeConsentRequired =
           (_user!.authProvider == 'google' && _user!.dob == null) ||
+          isPartnerConsentMissing(_user) ||
+          (AppConfig.isPartnerApp &&
+              _user!.partnerOnboardingStatus == 'none' &&
+              !partnerConsentDone) ||
           (!AppConfig.isPartnerApp &&
               gatePending &&
               isPosterProfileIncomplete(_user));
@@ -261,6 +268,13 @@ class AuthProvider extends ChangeNotifier {
           StorageService.saveUserJson(_user!.toJson()),
         ]);
         _applyMultiPartnerAccounts(data);
+        final partnerConsentDone =
+            StorageService.getBool('partner_consent_accepted_${_user!.id}') ==
+                true;
+        _googleAgeConsentRequired = isPartnerConsentMissing(_user) ||
+            (AppConfig.isPartnerApp &&
+                _user!.partnerOnboardingStatus == 'none' &&
+                !partnerConsentDone);
         _status = AuthStatus.authenticated;
         _loading = false;
         notifyListeners();
@@ -358,6 +372,11 @@ class AuthProvider extends ChangeNotifier {
         user.dob == null;
   }
 
+  static bool isPartnerConsentMissing(User? user) {
+    if (user == null || !AppConfig.isPartnerApp) return false;
+    return user.dob == null || !user.locationTrackingConsent;
+  }
+
   Future<bool> register({
     required String name,
     required String email,
@@ -449,8 +468,12 @@ class AuthProvider extends ChangeNotifier {
           await StorageService.saveUserJson(_user!.toJson());
           await StorageService.touchSessionActivity();
           _status = AuthStatus.authenticated;
-          _googleAgeConsentRequired =
-              !AppConfig.isPartnerApp && isPosterProfileIncomplete(_user);
+          if (AppConfig.isPartnerApp) {
+            await StorageService.setBool(
+                'partner_consent_accepted_${_user!.id}', true);
+          }
+          _googleAgeConsentRequired = isPartnerConsentMissing(_user) ||
+              (!AppConfig.isPartnerApp && isPosterProfileIncomplete(_user));
           await StorageService.setBool(
               'poster_profile_gate_pending', _googleAgeConsentRequired);
           _pendingSuccessScreen = true;
@@ -732,8 +755,16 @@ class AuthProvider extends ChangeNotifier {
           userJson['partnerOnboardingNotes'] = rejectedStore['reject_reason'];
           await StorageService.setString('partner_setup_status', 'rejected');
         } else if (stores.isNotEmpty) {
-          userJson['partnerOnboardingStatus'] = 'pending';
-          await StorageService.setString('partner_setup_status', 'pending');
+          final hasKyc = kycSt == 'pending' ||
+              kycSt == 'verified' ||
+              kycSt == 'approved';
+          if (hasKyc) {
+            userJson['partnerOnboardingStatus'] = 'pending';
+            await StorageService.setString('partner_setup_status', 'pending');
+          } else {
+            userJson['partnerOnboardingStatus'] = 'none';
+            await StorageService.setString('partner_setup_status', 'none');
+          }
         } else if (srvSt.isNotEmpty && srvSt != 'none') {
           userJson['partnerOnboardingStatus'] = srvSt;
           await StorageService.setString('partner_setup_status', srvSt);
@@ -756,7 +787,9 @@ class AuthProvider extends ChangeNotifier {
       userJson['partnerOnboardingStatus'] = 'rejected';
       await StorageService.setString('partner_setup_status', 'rejected');
     } else if (srvSt == 'pending' ||
-        (localCat == 'delivery' && vehSt == 'pending') ||
+        (localCat == 'delivery' &&
+            vehSt == 'pending' &&
+            (kycSt == 'pending' || kycSt == 'verified' || kycSt == 'approved')) ||
         ((localCat == 'home' || localCat == 'repair') && phySt == 'pending')) {
       userJson['partnerOnboardingStatus'] = 'pending';
       await StorageService.setString('partner_setup_status', 'pending');
@@ -1271,8 +1304,15 @@ class AuthProvider extends ChangeNotifier {
         _status = AuthStatus.authenticated;
 
         final isNewUser = data['isNewUser'] == true;
+        final partnerConsentDone =
+            StorageService.getBool('partner_consent_accepted_${_user!.id}') ==
+                true;
         _googleAgeConsentRequired = isNewUser ||
             _user!.dob == null ||
+            isPartnerConsentMissing(_user) ||
+            (AppConfig.isPartnerApp &&
+                _user!.partnerOnboardingStatus == 'none' &&
+                !partnerConsentDone) ||
             (!AppConfig.isPartnerApp && isPosterProfileIncomplete(_user));
         await StorageService.setBool(
             'poster_profile_gate_pending', _googleAgeConsentRequired);
@@ -1409,6 +1449,13 @@ class AuthProvider extends ChangeNotifier {
         await StorageService.touchSessionActivity();
         await StorageService.setBool('poster_profile_gate_pending', false);
         _applyMultiPartnerAccounts(data);
+        final partnerConsentDone =
+            StorageService.getBool('partner_consent_accepted_${_user!.id}') ==
+                true;
+        _googleAgeConsentRequired = isPartnerConsentMissing(_user) ||
+            (AppConfig.isPartnerApp &&
+                _user!.partnerOnboardingStatus == 'none' &&
+                !partnerConsentDone);
         _status = AuthStatus.authenticated;
         _pendingGoogleCredential = null;
         _pendingGoogleEmail = null;
@@ -1459,6 +1506,10 @@ class AuthProvider extends ChangeNotifier {
         await StorageService.saveUserJson(_user!.toJson());
       }
       await StorageService.setBool('poster_profile_gate_pending', false);
+      if (AppConfig.isPartnerApp && _user != null) {
+        await StorageService.setBool(
+            'partner_consent_accepted_${_user!.id}', true);
+      }
       _googleAgeConsentRequired = false;
       _pendingSuccessScreen = false;
       notifyListeners();

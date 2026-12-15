@@ -820,7 +820,7 @@ class _PartnerVehicleDocsScreenState extends State<PartnerVehicleDocsScreen> {
       await PartnerApiService.saveLocalPartnerState(
         category: 'delivery',
         subcategory: widget.selectedVehicle.id,
-        status: 'pending',
+        status: needsKyc ? 'none' : 'pending',
         step: needsKyc ? 'kyc' : 'pending',
         address: widget.address,
       );

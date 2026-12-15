@@ -887,7 +887,7 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
       await PartnerApiService.saveLocalPartnerState(
         category: 'store',
         subcategory: widget.storeCategory,
-        status: 'pending',
+        status: needsKyc ? 'none' : 'pending',
         step: needsKyc ? 'kyc' : 'pending',
         address: widget.address,
         pincode: widget.pincode,

@@ -1819,7 +1819,7 @@ def _normalize_partner_onboarding_status(user, app_type='poster'):
                             resolved = 'verified'
                         elif (st_d.get('reject_reason') or '').strip():
                             resolved = 'rejected'
-                        elif raw in ('none', ''):
+                        elif raw in ('none', '') and str(user.get('kyc_status') or 'none').strip().lower() in ('pending', 'verified', 'approved'):
                             resolved = 'pending'
             except Exception:
                 pass

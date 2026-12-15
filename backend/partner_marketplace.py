@@ -1569,8 +1569,16 @@ def _create_or_update_store():
             f'''UPDATE users
                 SET partner_category = 'store',
                     partner_subcategory = {PH},
-                    partner_onboarding_status = 'pending',
-                    partner_onboarding_submitted_at = {PH},
+                    partner_onboarding_status = CASE
+                        WHEN LOWER(COALESCE(kyc_status, 'none')) IN ('pending', 'verified', 'approved')
+                        THEN 'pending'
+                        ELSE COALESCE(NULLIF(partner_onboarding_status, ''), 'none')
+                    END,
+                    partner_onboarding_submitted_at = CASE
+                        WHEN LOWER(COALESCE(kyc_status, 'none')) IN ('pending', 'verified', 'approved')
+                        THEN {PH}
+                        ELSE partner_onboarding_submitted_at
+                    END,
                     partner_onboarding_notes = NULL,
                     partner_address = COALESCE(NULLIF({PH}, ''), partner_address),
                     partner_pincode = COALESCE(NULLIF({PH}, ''), partner_pincode),

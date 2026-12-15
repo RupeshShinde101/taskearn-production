@@ -3969,6 +3969,7 @@ def create_task():
                 f'Your task "{data["title"]}" has been posted. Budget: ₹{data["price"]}. It will expire in 24 hours.',
                 data={'type': 'task_posted', 'task_id': str(task_id)},
                 channel='workmate4u_main',
+                app_type='poster',
             )
         except Exception:
             pass
@@ -4239,6 +4240,7 @@ def accept_task(task_id):
                 f'You accepted "{task["title"]}". Complete it to earn ₹{task["price"]}.',
                 data={'type': 'task_assigned', 'task_id': str(task_id)},
                 channel='workmate4u_main',
+                app_type='partner',
             )
         except Exception:
             pass
@@ -4282,6 +4284,7 @@ def accept_task(task_id):
                                     'accepted_by': str(_acc_uid),
                                 },
                                 channel='workmate4u_main',
+                                app_type='partner',
                             )
                         except Exception:
                             pass
@@ -4378,6 +4381,7 @@ def abandon_task(task_id):
                         f'₹{release_penalty:.2f} penalty deducted from your wallet for releasing the task.',
                         data={'type': 'penalty_deducted', 'amount': str(release_penalty), 'taskId': str(task_id)},
                         channel='workmate4u_payment',
+                        app_type='partner',
                     )
                 except Exception as fcm_err:
                     print(f"⚠️ Failed to send penalty FCM notification: {fcm_err}")
@@ -4460,6 +4464,7 @@ def abandon_task(task_id):
                             f'{h_name} has released your task "{t["title"]}". It is now available for other helpers to accept.',
                             data={'type': 'task_released', 'taskId': str(task_id)},
                             channel='workmate4u_main',
+                            app_type='poster',
                         )
                     except Exception:
                         pass
@@ -4608,6 +4613,7 @@ def poster_cancel_accepted_task(task_id):
                 _cancel_msg,
                 data={'type': 'task_cancelled_by_poster', 'task_id': str(task_id)},
                 channel='workmate4u_main',
+                app_type='partner',
             )
 
         _poster_cancel_msg = f'Your task "{task_title}" has been cancelled and removed.'
@@ -4620,6 +4626,7 @@ def poster_cancel_accepted_task(task_id):
             _poster_cancel_msg,
             data={'type': 'task_cancelled_confirmation', 'task_id': str(task_id)},
             channel='workmate4u_main',
+            app_type='poster',
         )
 
         return jsonify({
@@ -5540,6 +5547,15 @@ def mark_job_done(task_id):
                         f'{helper_name} finished "{task["title"]}". Enter the 4-digit OTP to verify & pay.',
                         data={'type': 'verify_and_pay', 'task_id': str(task_id)},
                         channel='workmate4u_payment',
+                        app_type='poster',
+                    )
+                    send_fcm_to_user(
+                        helper_id,
+                        'Job Done! Share OTP 🔐',
+                        f'Share OTP {otp} with the poster for "{task["title"]}" to proceed to payment.',
+                        data={'type': 'job_done_sent', 'task_id': str(task_id), 'otp': str(otp)},
+                        channel='workmate4u_main',
+                        app_type='partner',
                     )
                 except Exception:
                     pass
@@ -5596,6 +5612,19 @@ def verify_job_otp(task_id):
                     UPDATE tasks SET job_otp_verified_at = {PH} WHERE id = {PH}
                 ''', (now, task_id))
                 conn.commit()
+                helper_id = task.get('accepted_by')
+                if helper_id:
+                    try:
+                        send_fcm_to_user(
+                            helper_id,
+                            'OTP Verified! ⏳',
+                            f'Poster verified OTP for "{task["title"]}". Payment via Razorpay is in progress.',
+                            data={'type': 'job_otp_verified', 'task_id': str(task_id)},
+                            channel='workmate4u_payment',
+                            app_type='partner',
+                        )
+                    except Exception:
+                        pass
 
             return jsonify({
                 'success': True,
@@ -5693,6 +5722,7 @@ def mark_task_completed(task_id):
                 data={'type': 'task_final_completed', 'task_id': str(task_id),
                       'earnings': str(round(helper_earnings, 2))},
                 channel='workmate4u_payment',
+                app_type='partner',
             )
         except Exception:
             pass
@@ -5707,6 +5737,7 @@ def mark_task_completed(task_id):
                     f'Your task "{task["title"]}" has been fully completed by the helper.',
                     data={'type': 'task_final_completed_poster', 'task_id': str(task_id)},
                     channel='workmate4u_main',
+                    app_type='poster',
                 )
             except Exception:
                 pass
@@ -6311,18 +6342,20 @@ def pay_helper(task_id):
                 if is_new_flow:
                     send_fcm_to_user(
                         helper_id,
-                        'Payment Released! 🎉',
-                        f'₹{helper_earnings:.2f} released for "{task["title"]}". Tap to mark task as completed.',
+                        'Wallet Credited! 💰 Payment Released',
+                        f'₹{helper_earnings:.2f} credited to your wallet for "{task["title"]}". Tap to mark task as completed.',
                         data={'type': 'payment_released', 'task_id': str(task_id), 'amount': str(round(helper_earnings, 2))},
                         channel='workmate4u_payment',
+                        app_type='partner',
                     )
                 else:
                     send_fcm_to_user(
                         helper_id,
-                        'Payment Received! 💰',
+                        'Wallet Credited! 💰',
                         f'You received ₹{helper_earnings:.2f} for "{task["title"]}".',
                         data={'type': 'payment_received', 'task_id': str(task_id), 'amount': str(round(helper_earnings, 2))},
                         channel='workmate4u_payment',
+                        app_type='partner',
                     )
             except Exception:
                 pass
@@ -6335,6 +6368,7 @@ def pay_helper(task_id):
                     f'You paid ₹{total_poster_cost:.2f} for "{task["title"]}". Helper has been notified.',
                     data={'type': 'payment_done', 'task_id': str(task_id), 'amount': str(round(total_poster_cost, 2))},
                     channel='workmate4u_payment',
+                    app_type='poster',
                 )
             except Exception:
                 pass
@@ -13158,28 +13192,28 @@ def _do_notify_skill_matched(task_id, poster_user_id):
                         _nconn.commit()
                 except Exception:
                     pass
-                if user.get('fcm_token'):
-                    send_fcm_to_user(
-                        user['id'],
-                        n_title,
-                        n_body,
-                        data={
-                            'type': 'skill_matched',
-                            'task_id': str(task_id),
-                            'title': str(title_raw),
-                            'category': str(cat_disp),
-                            'description': str(desc_raw),
-                            'price': str(price),
-                            'address': str(t_addr),
-                            'lat': '' if t_lat is None else str(t_lat),
-                            'lng': '' if t_lng is None else str(t_lng),
-                            'time_slot': str(time_slot),
-                            'radius_km': str(radius_km),
-                            'posted_by': str(poster_user_id),
-                            'distance_km': '' if dist_km is None else f'{dist_km:.1f}',
-                        },
-                        channel='workmate4u_matched',
-                    )
+                send_fcm_to_user(
+                    user['id'],
+                    n_title,
+                    n_body,
+                    data={
+                        'type': 'skill_matched',
+                        'task_id': str(task_id),
+                        'title': str(title_raw),
+                        'category': str(cat_disp),
+                        'description': str(desc_raw),
+                        'price': str(price),
+                        'address': str(t_addr),
+                        'lat': '' if t_lat is None else str(t_lat),
+                        'lng': '' if t_lng is None else str(t_lng),
+                        'time_slot': str(time_slot),
+                        'radius_km': str(radius_km),
+                        'posted_by': str(poster_user_id),
+                        'distance_km': '' if dist_km is None else f'{dist_km:.1f}',
+                    },
+                    channel='workmate4u_matched',
+                    app_type='partner',
+                )
                 notified += 1
             except Exception:
                 pass
@@ -13308,32 +13342,39 @@ def _do_notify_nearby(task_id, poster_user_id):
                         _nconn.commit()
                 except Exception:
                     pass
-                if user.get('fcm_token'):
-                    send_fcm_to_user(
-                        user['id'],
-                        n_title,
-                        n_body,
-                        data={
-                            'type': 'nearby_task',
-                            'task_id': str(task_id),
-                            'title': str(title_raw),
-                            'category': str(cat_disp),
-                            'description': str(desc_raw),
-                            'price': str(price),
-                            'address': str(t_addr),
-                            'lat': str(t_lat),
-                            'lng': str(t_lng),
-                            'time_slot': str(time_slot),
-                            'radius_km': str(radius_km),
-                            'posted_by': str(poster_user_id),
-                            'distance_km': f'{dist_km:.1f}',
-                        },
-                        channel='workmate4u_matched',
-                    )
+                send_fcm_to_user(
+                    user['id'],
+                    n_title,
+                    n_body,
+                    data={
+                        'type': 'nearby_task',
+                        'task_id': str(task_id),
+                        'title': str(title_raw),
+                        'category': str(cat_disp),
+                        'description': str(desc_raw),
+                        'price': str(price),
+                        'address': str(t_addr),
+                        'lat': str(t_lat),
+                        'lng': str(t_lng),
+                        'time_slot': str(time_slot),
+                        'radius_km': str(radius_km),
+                        'posted_by': str(poster_user_id),
+                        'distance_km': f'{dist_km:.1f}',
+                    },
+                    channel='workmate4u_matched',
+                    app_type='partner',
+                )
                 notified += 1
             except Exception:
                 pass
-        if nearby_uids and str(cat_disp).lower() in ('delivery', 'moving', 'transport', 'pickup'):
+        _OFFER_CATS = {
+            'delivery', 'moving', 'transport', 'pickup',
+            'electrician', 'plumbing', 'carpentry', 'vehicle', 'painting', 'repair',
+            'cleaning', 'cooking', 'laundry', 'gardening', 'beauty', 'home',
+            'household', 'pet_care', 'child_care', 'elder_care',
+            'groceries', 'grocery', 'shopping',
+        }
+        if nearby_uids and str(cat_disp).lower() in _OFFER_CATS:
             try:
                 socketio.emit('new_task_offer', {
                     'task_id': str(task_id),

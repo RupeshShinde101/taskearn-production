@@ -205,9 +205,12 @@ class TaskOfferQueueService extends ChangeNotifier {
     if (user.skills.isEmpty) return false;
 
     final catNorm = _norm(category);
+    final isHomeOrRepairCat = repairOfferCategories.contains(category.toLowerCase().trim()) ||
+        homeOfferCategories.contains(category.toLowerCase().trim());
     final acceptedTerms = <String>{
       catNorm,
       ...(_skillAliases[category.toLowerCase().trim()] ?? const <String>{}),
+      if (isHomeOrRepairCat) ...{'home services', 'home and repair', 'repair services', 'home repair'},
     }.map(_norm).toSet();
 
     for (final s in user.skills) {
@@ -526,9 +529,17 @@ class TaskOfferQueueService extends ChangeNotifier {
     if (postedBy.isNotEmpty && postedBy == user.id) return false;
     if (!isOfferPopupCategory(category)) return false;
 
-    // Require verified skills for Repair / Home / Grocery & Shopping categories.
+    // Require verified skills for Repair / Home / Grocery & Shopping categories
+    // unless the backend explicitly broadcast this as a nearby offer (require_verified_skill == false).
     final isDelivery = deliveryOfferCategories.contains(category.toLowerCase().trim());
-    if (!isDelivery && !helperHasVerifiedSkillForCategory(user, category)) {
+    final requireSkill = payload['require_verified_skill'] != false;
+    final isKycOk = user.isKycVerified ||
+        (user.kycStatus ?? '').toLowerCase() == 'approved' ||
+        (user.kycStatus ?? '').toLowerCase() == 'verified';
+    if (!isDelivery && requireSkill && !helperHasVerifiedSkillForCategory(user, category)) {
+      return false;
+    }
+    if (!isDelivery && !requireSkill && !isKycOk) {
       return false;
     }
     final isVehVerified =

@@ -69,7 +69,7 @@ class HomeBookingDetails {
     }
     if (isPerSession) {
       return '• Service Option: $packageLabel\n'
-          '• Session: 1 clean-up session (incl. dish washing)\n'
+          '• Visit: 1 clean-up visit (incl. dish washing)\n'
           '• Time Slot: $timeRange\n'
           '• Location: $address\n'
           '[HOME_BOOKING]$payload[/HOME_BOOKING]';
@@ -450,7 +450,7 @@ class HomeServiceCatalog {
     HomeServicePackage? package,
     bool isWeightBased = false,
   }) {
-    if (package?.isPerSession == true) return '1 session';
+    if (package?.isPerSession == true) return '1 visit';
     if (isWeightBased) return '$hours kg';
     if (hours <= 0) return '30 mins';
     return '$hours ${hours == 1 ? 'hr' : 'hrs'}';

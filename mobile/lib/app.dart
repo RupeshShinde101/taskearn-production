@@ -257,8 +257,15 @@ class _Workmate4uAppState extends State<Workmate4uApp>
         GoRoute(
           path: '/store-hub',
           builder: (_, __) => Scaffold(
-            appBar: AppBar(title: const Text('Store Partner Hub')),
+            appBar: AppBar(title: const Text('Store Orders')),
             body: const StorePartnerHubScreen(),
+          ),
+        ),
+        GoRoute(
+          path: '/store-catalog',
+          builder: (_, __) => Scaffold(
+            appBar: AppBar(title: const Text('Store Catalog')),
+            body: const StorePartnerHubScreen(catalogOnly: true),
           ),
         ),
 

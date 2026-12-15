@@ -37,7 +37,6 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   bool _showSkills = false;
-  bool _showStoreInfo = false;
   Map<String, dynamic>? _storeProfile;
 
   @override
@@ -73,16 +72,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final role = auth.user?.isStorePartner == true ? 'store' : 'partner';
       await context.read<WalletProvider>().fetchWallet(role: role);
     }
-  }
-
-  String _formatStoreTime12h(String raw) {
-    final parts = raw.trim().split(':');
-    if (parts.length < 2) return raw;
-    final h = int.tryParse(parts[0]) ?? 0;
-    final m = int.tryParse(parts[1]) ?? 0;
-    final suffix = h >= 12 ? 'PM' : 'AM';
-    final h12 = h % 12 == 0 ? 12 : h % 12;
-    return '$h12:${m.toString().padLeft(2, '0')} $suffix';
   }
 
   Widget _buildStoreActivePlanCard(BuildContext context) {
@@ -1780,146 +1769,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
         const SizedBox(height: 14),
 
-        // 2. Store Info Expandable Dropdown Card (exclusively on Profile for Store Partners)
-        if (isStore && _storeProfile != null) ...[
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.03),
-                  blurRadius: 10,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                InkWell(
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: () => setState(() => _showStoreInfo = !_showStoreInfo),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.storefront_rounded,
-                          color: Color(0xFF2563EB), size: 21),
-                      const SizedBox(width: 8),
-                      const Expanded(
-                        child: Text(
-                          'Store Info',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 16.5,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF0F172A),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: _storeProfile!['is_open'] == true
-                              ? const Color(0xFFDCFCE7)
-                              : const Color(0xFFFEE2E2),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          _storeProfile!['is_open'] == true ? 'OPEN' : 'CLOSED',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w800,
-                            color: _storeProfile!['is_open'] == true
-                                ? const Color(0xFF166534)
-                                : const Color(0xFF991B1B),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Icon(
-                        _showStoreInfo
-                            ? Icons.keyboard_arrow_up_rounded
-                            : Icons.keyboard_arrow_down_rounded,
-                        color: const Color(0xFF64748B),
-                      ),
-                    ],
-                  ),
-                ),
-                if (_showStoreInfo) ...[
-                  const SizedBox(height: 14),
-                  _StoreProfileRow(
-                    label: 'Store Name',
-                    value: _storeProfile!['store_name']?.toString() ?? 'My Store',
-                  ),
-                  if ((_storeProfile!['owner_name'] ?? '').toString().isNotEmpty)
-                    _StoreProfileRow(
-                      label: 'Business Owner',
-                      value: _storeProfile!['owner_name'].toString(),
-                    ),
-                  _StoreProfileRow(
-                    label: 'Category',
-                    value: (_storeProfile!['category'] ?? '')
-                        .toString()
-                        .replaceAll('_', ' ')
-                        .toUpperCase(),
-                  ),
-                  _StoreProfileRow(
-                    label: 'Address',
-                    value: (_storeProfile!['address'] ?? '').toString(),
-                  ),
-                  _StoreProfileRow(
-                    label: 'GST Status',
-                    value: _storeProfile!['gst_enabled'] == true
-                        ? 'Enabled • ${_storeProfile!['gst_number'] ?? ''} (${_storeProfile!['gst_rate'] ?? 5}%)'
-                        : 'Not Registered',
-                  ),
-                  _StoreProfileRow(
-                    label: 'Order Performance',
-                    value:
-                        'Accepted: ${_storeProfile!['accepted_count'] ?? 0} • Rejected: ${_storeProfile!['rejected_count'] ?? 0}',
-                  ),
-                  const Divider(height: 16),
-                  const Text(
-                    'Day-wise Store Timings',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF0F172A),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  ...() {
-                    final openT = _formatStoreTime12h(
-                        (_storeProfile!['open_time'] ?? '08:00').toString());
-                    final closeT = _formatStoreTime12h(
-                        (_storeProfile!['close_time'] ?? '22:00').toString());
-                    final range = '$openT - $closeT';
-                    const days = [
-                      'Monday',
-                      'Tuesday',
-                      'Wednesday',
-                      'Thursday',
-                      'Friday',
-                      'Saturday',
-                      'Sunday',
-                    ];
-                    return days
-                        .map((d) => _StoreProfileRow(label: d, value: range))
-                        .toList();
-                  }(),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-        ],
-
-        // 3. 2-Column Stats Card (Tasks Completed | Earnings)
+        // 2. 2-Column Stats Card (Tasks Completed | Earnings)
         Container(
           width: double.infinity,
           padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),

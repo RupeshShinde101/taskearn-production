@@ -527,7 +527,7 @@ class _PartnerStorePriceBreakdownScreenState
                             value: _fmtMoney(_quote!['deliveryFee']),
                           ),
                           _BreakdownRow(
-                            label: 'Platform Fee',
+                            label: 'Platform Fee (incl. GST)',
                             value: _fmtMoney(_quote!['posterPlatformFee']),
                           ),
                           const Divider(height: 20),

@@ -119,6 +119,12 @@ STORE_OFFER_TIMEOUT_SECONDS = 120
 MAX_STORE_FALLBACK_ATTEMPTS = 3
 PARTNER_COMMISSION_RATE = 0.12
 POSTER_PLATFORM_FEE = 12.0
+# Grocery & Shopping reduced pricing (incl. GST). Other categories stay at 12% / ₹12 flat.
+GROCERY_PARTNER_COMMISSION_RATE = 0.10
+GROCERY_POSTER_PLATFORM_FEE = 8.0
+GROCERY_DELIVERY_FEE_MIN = 25.0
+GROCERY_DELIVERY_FEE_BASE = 20.0
+GROCERY_DELIVERY_FEE_PER_KM = 10.0
 AUTO_RELEASE_HOURS = 24
 
 
@@ -150,6 +156,41 @@ def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     dl = math.radians(lng2 - lng1)
     a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
     return 2 * r * math.asin(min(1.0, math.sqrt(a)))
+
+
+_ROAD_DIST_CACHE = {}
+
+
+def road_distance_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    """Actual road driving distance in km via OSRM, with cached 1.35x Haversine fallback."""
+    straight = haversine_km(lat1, lng1, lat2, lng2)
+    if straight <= 0.02:
+        return round(straight, 2)
+    key = (round(lat1, 4), round(lng1, 4), round(lat2, 4), round(lng2, 4))
+    cached = _ROAD_DIST_CACHE.get(key)
+    if cached is not None:
+        return cached
+    road_km = None
+    try:
+        import urllib.request
+        url = (
+            f'https://router.project-osrm.org/route/v1/driving/'
+            f'{lng1:.6f},{lat1:.6f};{lng2:.6f},{lat2:.6f}?overview=false'
+        )
+        req = urllib.request.Request(url, headers={'User-Agent': 'Workmate4u/1.0'})
+        with urllib.request.urlopen(req, timeout=2.5) as resp:
+            payload = json.loads(resp.read().decode('utf-8'))
+            routes = payload.get('routes') or []
+            if routes and routes[0].get('distance') is not None:
+                road_km = round(float(routes[0]['distance']) / 1000.0, 2)
+    except Exception:
+        road_km = None
+    if road_km is None or road_km < straight:
+        road_km = round(straight * 1.35, 2)
+    if len(_ROAD_DIST_CACHE) > 2000:
+        _ROAD_DIST_CACHE.clear()
+    _ROAD_DIST_CACHE[key] = road_km
+    return road_km
 
 
 def _srv():
@@ -620,6 +661,7 @@ def _select_partner_onboarding_category():
             UPDATE users
             SET partner_category = {PH},
                 partner_subcategory = {PH},
+                partner_onboarding_status = CASE WHEN COALESCE(partner_onboarding_status, 'none') = 'verified' THEN 'verified' ELSE 'none' END,
                 location_tracking_consent = CASE WHEN {PH} THEN TRUE ELSE COALESCE(location_tracking_consent, FALSE) END
             WHERE id = {PH}
             ''',
@@ -965,13 +1007,8 @@ def _submit_partner_vehicle_verification():
             (uid,),
         )
         urow = s.dict_from_row(cursor.fetchone()) or {}
-        has_both_on_file = bool(urow.get('aadhaar_number') and urow.get('pan_number'))
-        if not has_both_on_file:
-            if not aadhaar_num or not aadhaar_front or not aadhaar_back or not pan_num or not pan_front:
-                return jsonify({
-                    'success': False,
-                    'message': 'Both Aadhaar Card (number, front & back) and PAN Card (number & front) are mandatory for Partner onboarding.',
-                }), 400
+        has_kyc_already = (urow.get('kyc_status') or '').lower() in ('verified', 'approved', 'pending')
+        next_onb_status = 'pending' if (has_kyc_already or (aadhaar_num and pan_num)) else 'none'
         ok_dup, dup_msg = s._check_identity_duplicates(
             cursor, uid, phone=phone, aadhaar_number=aadhaar_num, pan_number=pan_num,
             app_type='partner', target_category='delivery',
@@ -1005,26 +1042,38 @@ def _submit_partner_vehicle_verification():
         req_id = s.dict_from_row(cursor.fetchone())['id']
 
         # Also mirror into vehicle_verification_requests for WorkmateAdmin compatibility
+        # Use SAVEPOINT in PostgreSQL so any mirror error never aborts the main transaction.
         try:
+            if PH == '%s':
+                cursor.execute('SAVEPOINT sp_vvr')
             cursor.execute(
                 f'''
                 INSERT INTO vehicle_verification_requests
-                    (user_id, user_name, address, primary_phone, vehicle_type, dl_number, rc_number,
-                     dl_image, rc_image, notes, status, created_at, updated_at)
-                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'pending', NOW(), NOW())
+                    (user_id, user_name, address, primary_phone, alternative_phone, skills,
+                     vehicle_type, dl_number, rc_number, dl_image, rc_image, notes, status, created_at, updated_at)
+                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'pending', NOW(), NOW())
                 ''',
-                (uid, full_name or 'Partner', address or 'India', phone or '', vehicle_type, dl_number, rc_number,
+                (uid, full_name or 'Partner', address or 'India', phone or '', '', vehicle_type or 'delivery',
+                 vehicle_type, dl_number, rc_number,
                  dl_image, rc_image, f'Ins:{insurance_number} PUC:{puc_number} {notes}'.strip()),
             )
-        except Exception:
-            pass
+            if PH == '%s':
+                cursor.execute('RELEASE SAVEPOINT sp_vvr')
+        except Exception as _vvr_err:
+            print(f'[VehicleSubmit] vehicle_verification_requests mirror note: {_vvr_err}')
+            if PH == '%s':
+                try:
+                    cursor.execute('ROLLBACK TO SAVEPOINT sp_vvr')
+                except Exception:
+                    pass
 
+        next_kyc_status = 'pending' if (has_kyc_already or (aadhaar_num and pan_num)) else (urow.get('kyc_status') or 'none')
         cursor.execute(
             f'''UPDATE users
                 SET vehicle_verification_status = 'pending',
                     partner_category = 'delivery',
                     partner_subcategory = {PH},
-                    partner_onboarding_status = 'pending',
+                    partner_onboarding_status = CASE WHEN COALESCE(partner_onboarding_status, 'none') = 'verified' THEN 'verified' ELSE {PH} END,
                     partner_onboarding_submitted_at = {PH},
                     partner_onboarding_notes = NULL,
                     location_tracking_consent = CASE WHEN {PH} THEN TRUE ELSE COALESCE(location_tracking_consent, FALSE) END,
@@ -1036,10 +1085,10 @@ def _submit_partner_vehicle_verification():
                     pan_number = COALESCE(NULLIF({PH}, ''), pan_number),
                     pan_front_image = COALESCE({PH}, pan_front_image),
                     kyc_live_selfie = COALESCE({PH}, kyc_live_selfie),
-                    kyc_status = CASE WHEN kyc_status IN ('approved', 'verified') THEN kyc_status ELSE 'pending' END
+                    kyc_status = CASE WHEN kyc_status IN ('approved', 'verified') THEN kyc_status ELSE {PH} END
                 WHERE id = {PH}''',
-            (v_cat, now, loc_consent, address, live_photo,
-             aadhaar_num, aadhaar_front, aadhaar_back, pan_num, pan_front, live_photo, uid),
+            (v_cat, next_onb_status, now, loc_consent, address, live_photo,
+             aadhaar_num, aadhaar_front, aadhaar_back, pan_num, pan_front, live_photo, next_kyc_status, uid),
         )
         conn.commit()
 
@@ -1333,7 +1382,7 @@ def _get_partner_eligible_tasks():
                     LEFT JOIN users u ON u.id = t.posted_by
                     LEFT JOIN partner_stores ps ON ps.id = t.store_id
                     LEFT JOIN store_orders so ON so.task_id = t.id
-                    WHERE t.status = 'active'
+                    WHERE t.status IN ('active', 'open', 'posted')
                       AND t.posted_by != {PH}
                     ORDER BY t.posted_at DESC
                     LIMIT 100
@@ -1352,7 +1401,7 @@ def _get_partner_eligible_tasks():
                            COALESCE(u.rating, 5.0) AS poster_rating
                     FROM tasks t
                     LEFT JOIN users u ON u.id = t.posted_by
-                    WHERE t.status = 'active'
+                    WHERE t.status IN ('active', 'open', 'posted')
                       AND t.posted_by != {PH}
                     ORDER BY t.posted_at DESC
                     LIMIT 100
@@ -1377,8 +1426,10 @@ def _get_partner_eligible_tasks():
                 )
                 if not ok:
                     continue
-                if lat is not None and lng is not None and task.get('location_lat') and task.get('location_lng'):
-                    dist = haversine_km(lat, lng, float(task['location_lat']), float(task['location_lng']))
+                t_lat = task.get('location_lat') or task.get('store_lat')
+                t_lng = task.get('location_lng') or task.get('store_lng')
+                if lat is not None and lng is not None and t_lat and t_lng:
+                    dist = haversine_km(lat, lng, float(t_lat), float(t_lng))
                     if dist > radius_km:
                         continue
                     task['distanceKm'] = round(dist, 2)
@@ -1397,6 +1448,7 @@ def _get_partner_eligible_tasks():
         traceback.print_exc()
         return jsonify({'success': False, 'message': f'Failed to load partner tasks: {e}', 'tasks': []}), 500
 
+    eligible_tasks.sort(key=lambda t: float(t.get('distanceKm')) if t.get('distanceKm') is not None else 999999.0)
     return jsonify({'success': True, 'tasks': eligible_tasks})
 
 
@@ -1467,20 +1519,31 @@ def _create_or_update_store():
         )
         if not ok_dup:
             return jsonify({'success': False, 'message': dup_msg}), 409
+        _ensure_store_subscription_schema(cursor, conn)
+        _now_dt = datetime.datetime.now(datetime.timezone.utc)
+        _trial_end_iso = (_now_dt + datetime.timedelta(days=STORE_TRIAL_DAYS)).isoformat()
+        _grace_end_iso = (_now_dt + datetime.timedelta(days=STORE_TRIAL_DAYS + STORE_GRACE_DAYS)).isoformat()
         cursor.execute(
             f'''
             INSERT INTO partner_stores
                 (owner_partner_id, owner_name, store_name, category, address, pincode, lat, lng,
                  open_time, close_time, kyc_doc_url, gst_enabled, gst_number, gst_rate,
-                 store_owner_photo, is_verified, is_open, created_at, updated_at)
+                 store_owner_photo, is_verified, is_open,
+                 trial_started_at, trial_ends_at, grace_ends_at,
+                 subscription_plan, subscription_status,
+                 created_at, updated_at)
             VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
                     {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
-                    {PH}, FALSE, TRUE, {PH}, {PH})
+                    {PH}, FALSE, TRUE,
+                    {PH}, {PH}, {PH},
+                    'trial', 'trial',
+                    {PH}, {PH})
             RETURNING *
             ''',
             (uid, owner_name or None, store_name, category, full_address, pincode or None,
              float(lat), float(lng), open_time, close_time, kyc_doc_url,
-             gst_enabled, gst_number, gst_rate, store_owner_photo, now, now),
+             gst_enabled, gst_number, gst_rate, store_owner_photo,
+             now, _trial_end_iso, _grace_end_iso, now, now),
         )
         store = s.dict_from_row(cursor.fetchone())
         store_id = store['id']
@@ -1578,19 +1641,25 @@ def get_my_stores():
 def _get_my_stores():
     s = _srv()
     PH = s.PH
-    with s.get_db() as (cursor, _):
+    with s.get_db() as (cursor, conn):
+        _ensure_store_subscription_schema(cursor, conn)
         cursor.execute(
             f'SELECT * FROM partner_stores WHERE owner_partner_id = {PH} ORDER BY created_at DESC',
             (str(request.user_id),),
         )
-        stores = [
-            _coerce_numeric_dict(
+        stores = []
+        for r in cursor.fetchall():
+            st = _coerce_numeric_dict(
                 s.dict_from_row(r),
                 float_keys=('lat', 'lng', 'reliability_score', 'rating', 'gst_rate'),
                 int_keys=('id', 'consecutive_accepts', 'accepted_count', 'rejected_count', 'timeout_count'),
             )
-            for r in cursor.fetchall()
-        ]
+            sub = _compute_store_subscription_state(st, cursor=cursor)
+            st['subscription'] = sub
+            st['subscription_status'] = sub['status']
+            st['subscription_plan'] = sub['plan']
+            st['is_subscription_locked'] = sub['isLocked']
+            stores.append(st)
     return jsonify({'success': True, 'stores': stores})
 
 
@@ -1607,14 +1676,30 @@ def _toggle_store_open(store_id):
     is_open = bool(data.get('isOpen', True))
     now = _now_iso()
     with s.get_db() as (cursor, conn):
+        _ensure_store_subscription_schema(cursor, conn)
+        cursor.execute(
+            f'SELECT * FROM partner_stores WHERE id = {PH} AND owner_partner_id = {PH}',
+            (store_id, str(request.user_id)),
+        )
+        cur_row = cursor.fetchone()
+        if not cur_row:
+            return jsonify({'success': False, 'message': 'Store not found'}), 404
+        cur_store = s.dict_from_row(cur_row)
+        sub = _compute_store_subscription_state(cur_store, cursor=cursor)
+        if is_open and sub['isLocked']:
+            return jsonify({
+                'success': False,
+                'subscriptionLocked': True,
+                'subscription': sub,
+                'message': 'Store account is locked after the 30-day free trial and 7-day grace period. Please purchase a plan to reopen.',
+            }), 402
         cursor.execute(
             f'UPDATE partner_stores SET is_open = {PH}, updated_at = {PH} WHERE id = {PH} AND owner_partner_id = {PH} RETURNING *',
             (is_open, now, store_id, str(request.user_id)),
         )
         row = cursor.fetchone()
-        if not row:
-            return jsonify({'success': False, 'message': 'Store not found'}), 404
         store = s.dict_from_row(row)
+        store['subscription'] = sub
         conn.commit()
     return jsonify({'success': True, 'store': store})
 
@@ -1833,10 +1918,14 @@ def _get_nearby_partner_stores():
         return jsonify({'success': False, 'message': 'Delivery lat and lng are required.'}), 400
 
     with s.get_db() as (cursor, conn):
+        _ensure_store_subscription_schema(cursor, conn)
         sql = '''
             SELECT id, owner_partner_id, store_name, category, address, lat, lng,
                    open_time, close_time, reliability_score, consecutive_accepts,
-                   accepted_count, rejected_count, rating
+                   accepted_count, rejected_count, rating,
+                   created_at, trial_started_at, trial_ends_at, grace_ends_at,
+                   subscription_plan, subscription_status, subscription_expires_at,
+                   subscription_locked_at
             FROM partner_stores
             WHERE is_verified = TRUE AND is_open = TRUE
         '''
@@ -1856,8 +1945,12 @@ def _get_nearby_partner_stores():
 
         results = []
         for st in rows:
-            dist = haversine_km(lat, lng, float(st['lat']), float(st['lng']))
-            if dist <= radius_km:
+            sub = _compute_store_subscription_state(st)
+            if sub['isLocked']:
+                continue
+            straight_dist = haversine_km(lat, lng, float(st['lat']), float(st['lng']))
+            if straight_dist <= radius_km:
+                dist = road_distance_km(lat, lng, float(st['lat']), float(st['lng']))
                 rel = float(st.get('reliability_score') or 80.0)
                 rat = float(st.get('rating') or 4.8)
                 rank_score = (rel * 0.65) + (rat * 7.0) - (dist * 3.0)
@@ -1942,9 +2035,10 @@ def _compute_quote(cursor, store_id: int, items_req: list, drop_lat: float, drop
         float_keys=('lat', 'lng', 'reliability_score', 'rating', 'gst_rate'),
         int_keys=('id', 'consecutive_accepts', 'accepted_count', 'rejected_count', 'timeout_count'),
     )
-    dist_km = haversine_km(float(store['lat']), float(store['lng']), float(drop_lat), float(drop_lng))
-    if dist_km > MAX_STORE_RADIUS_KM:
-        return None, f'Store is {dist_km:.1f} km away, outside the strict {MAX_STORE_RADIUS_KM:.0f} km radius.'
+    straight_km = haversine_km(float(store['lat']), float(store['lng']), float(drop_lat), float(drop_lng))
+    if straight_km > MAX_STORE_RADIUS_KM:
+        return None, f'Store is {straight_km:.1f} km away, outside the strict {MAX_STORE_RADIUS_KM:.0f} km radius.'
+    dist_km = road_distance_km(float(store['lat']), float(store['lng']), float(drop_lat), float(drop_lng))
 
     locked_items = []
     items_amount = 0.0
@@ -1982,8 +2076,11 @@ def _compute_quote(cursor, store_id: int, items_req: list, drop_lat: float, drop
     gst_rate = float(store.get('gst_rate') or (5.0 if gst_enabled else 0.0))
     gst_amount = round(items_subtotal * (gst_rate / 100.0), 2) if gst_enabled and gst_rate > 0 else 0.0
     items_amount = round(items_subtotal + gst_amount, 2)
-    delivery_fee = round(max(30.0, 25.0 + dist_km * 10.0), 2)
-    poster_fee = POSTER_PLATFORM_FEE
+    delivery_fee = round(
+        max(GROCERY_DELIVERY_FEE_MIN, GROCERY_DELIVERY_FEE_BASE + dist_km * GROCERY_DELIVERY_FEE_PER_KM),
+        2,
+    )
+    poster_fee = GROCERY_POSTER_PLATFORM_FEE
     total_paid = round(items_amount + delivery_fee + poster_fee, 2)
     return {
         'store': store,
@@ -2089,6 +2186,23 @@ def _format_utc_iso(val) -> str:
     return s
 
 
+def generate_unique_pickup_otp(cursor) -> str:
+    """Generate a unique 4-digit Pickup OTP not currently used by any active/recent store order."""
+    s = _srv()
+    PH = s.PH
+    for _ in range(40):
+        candidate = str(1000 + secrets.randbelow(9000))
+        if len(set(candidate)) == 1:
+            continue
+        cursor.execute(
+            f"SELECT 1 FROM store_orders WHERE pickup_otp = {PH} AND status NOT IN ('delivered', 'cancelled') LIMIT 1",
+            (candidate,),
+        )
+        if not cursor.fetchone():
+            return candidate
+    return str(1000 + secrets.randbelow(9000))
+
+
 def ensure_store_order_milestone_cols(cursor, conn):
     global _MILESTONE_COLS_READY
     if _MILESTONE_COLS_READY:
@@ -2102,6 +2216,12 @@ def ensure_store_order_milestone_cols(cursor, conn):
             'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS reached_store_at TIMESTAMP',
             'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS otp_verified_at TIMESTAMP',
             'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS picked_up_at TIMESTAMP',
+            'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS reached_delivery_at TIMESTAMP',
+            'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS delivery_otp VARCHAR(6)',
+            'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS delivery_otp_verified_at TIMESTAMP',
+            'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS reached_delivery_at TIMESTAMP',
+            'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS delivery_otp VARCHAR(6)',
+            'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS delivery_otp_verified_at TIMESTAMP',
             'ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS reliability_score DECIMAL(5,2) DEFAULT 80.0',
             'ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS consecutive_accepts INTEGER DEFAULT 0',
             'ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS accepted_count INTEGER DEFAULT 0',
@@ -2179,10 +2299,12 @@ def _dispatch_store_order_to_delivery_partners(task_id: int):
                 dist_km = None
                 if t_lat is not None and t_lng is not None and user.get('last_lat') is not None and user.get('last_lng') is not None:
                     dist_km = haversine_km(float(t_lat), float(t_lng), float(user['last_lat']), float(user['last_lng']))
-                    if dist_km > 15.0:
+                    if dist_km > 30.0:
                         continue
+                gross_price = float(task.get('price') or 0)
+                net_payout = round(gross_price * 0.88, 2)
                 n_title = 'New Store Delivery Task! 🛵'
-                n_body = f'Pickup from {task.get("store_name") or "Partner Store"} • Delivery Fee ₹{float(task.get("price") or 0):.0f}'
+                n_body = f'Pickup from {task.get("store_name") or "Partner Store"} • Earn ₹{net_payout:.0f}'
                 try:
                     cursor.execute(
                         f'''
@@ -2196,19 +2318,24 @@ def _dispatch_store_order_to_delivery_partners(task_id: int):
                 notified_ids.append((uid, dist_km))
             conn.commit()
 
+        gross_price = float(task.get('price') or 0)
+        net_payout = round(gross_price * 0.88, 2)
         for uid, dist_km in notified_ids:
             try:
                 s.send_fcm_to_user(
                     uid,
                     'New Store Delivery Task! 🛵',
-                    f'Pickup from {task.get("store_name") or "Partner Store"} • Earn ₹{float(task.get("price") or 0):.0f}',
+                    f'Pickup from {task.get("store_name") or "Partner Store"} • Earn ₹{net_payout:.0f}',
                     data={
                         'type': 'nearby_task',
                         'task_id': str(task_id),
                         'title': str(task.get('title') or ''),
                         'category': str(task.get('category') or 'grocery'),
-                        'price': str(task.get('price') or 0),
+                        'price': str(gross_price),
+                        'net_price': str(net_payout),
                         'address': str(task.get('location_address') or ''),
+                        'lat': str(t_lat) if t_lat is not None else '',
+                        'lng': str(t_lng) if t_lng is not None else '',
                         'distance_km': f'{dist_km:.1f}' if dist_km is not None else '',
                     },
                     channel='workmate4u_matched',
@@ -2217,16 +2344,31 @@ def _dispatch_store_order_to_delivery_partners(task_id: int):
             except Exception:
                 pass
         if notified_ids:
+            offer_payload = {
+                'task_id': str(task_id),
+                'posted_by': poster_id,
+                'category': str(task.get('category') or 'grocery'),
+                'price': gross_price,
+                'net_price': net_payout,
+                'title': str(task.get('title') or ''),
+                'description': str(task.get('description') or ''),
+                'address': str(task.get('location_address') or ''),
+                'drop_location_address': str(task.get('drop_location_address') or ''),
+                'order_type': str(task.get('order_type') or 'store_delivery'),
+                'store_name': str(task.get('store_name') or ''),
+                'lat': float(t_lat) if t_lat is not None else None,
+                'lng': float(t_lng) if t_lng is not None else None,
+                'target_user_ids': [u for u, _ in notified_ids],
+            }
+            for uid, _ in notified_ids:
+                try:
+                    s.socketio.emit('new_task_offer', offer_payload, room=f'user_{uid}')
+                except Exception:
+                    pass
             try:
-                s.socketio.emit('new_task_offer', {
-                    'task_id': str(task_id),
-                    'posted_by': poster_id,
-                    'category': str(task.get('category') or 'grocery'),
-                    'price': float(task.get('price') or 0),
-                    'title': str(task.get('title') or ''),
-                    'target_user_ids': [u for u, _ in notified_ids],
-                })
+                s.socketio.emit('new_task_offer', offer_payload)
             except Exception:
+                pass
                 pass
     except Exception as disp_err:
         print(f'⚠️ _dispatch_store_order_to_delivery_partners({task_id}) error: {disp_err}')
@@ -2541,25 +2683,11 @@ def _checkout_store_order():
             ).hexdigest()
             if not hmac.compare_digest(expected_sig, rzp_signature):
                 return jsonify({'success': False, 'message': 'Invalid Razorpay signature.'}), 400
-        elif payment_method == 'wallet':
-            poster_wallet = s.get_or_create_wallet(request.user_id, wallet_role='poster')
-            if float(poster_wallet['balance']) < total_paid:
-                return jsonify({'success': False, 'message': 'Insufficient Poster wallet balance.'}), 400
-            new_bal = round(float(poster_wallet['balance']) - total_paid, 2)
-            now_w = _now_iso()
-            cursor.execute(
-                f'UPDATE wallets SET balance = {PH}, total_spent = total_spent + {PH}, updated_at = {PH} WHERE id = {PH}',
-                (new_bal, total_paid, now_w, poster_wallet['id']),
-            )
-            cursor.execute(
-                f'''
-                INSERT INTO wallet_transactions (wallet_id, user_id, type, amount, balance_after, description, created_at)
-                VALUES ({PH}, {PH}, 'debit', {PH}, {PH}, {PH}, {PH})
-                ''',
-                (poster_wallet['id'], str(request.user_id), total_paid, new_bal, f'Prepaid store order at {store["store_name"]}', now_w),
-            )
         else:
-            return jsonify({'success': False, 'message': 'Unsupported paymentMethod'}), 400
+            return jsonify({
+                'success': False,
+                'message': 'Grocery & Shopping orders require upfront Razorpay payment (wallet payment is disabled).'
+            }), 400
 
         task_id, store_order_id, offer_expires_at = _insert_store_order_records(
             cursor, conn, str(request.user_id), store_id, quote,
@@ -2824,7 +2952,7 @@ def _respond_store_order(order_id):
                 return jsonify({'success': False, 'message': f'Order already {order["status"]}'}), 409
 
             if action == 'accept':
-                pickup_otp = ''.join(str(secrets.randbelow(10)) for _ in range(4))
+                pickup_otp = generate_unique_pickup_otp(cursor)
                 _apply_store_score_event(cursor, int(order['store_id']), accepted=True)
                 cursor.execute(
                     f'''
@@ -3080,9 +3208,12 @@ def _mark_delivery_reached_store(order_id):
             if order['status'] in ('picked_up', 'delivered', 'cancelled'):
                 return jsonify({'success': False, 'message': f'Order is already {order["status"]}'}), 409
 
+            pickup_otp = str(order.get('pickup_otp') or '').strip()
+            if not pickup_otp:
+                pickup_otp = generate_unique_pickup_otp(cursor)
             cursor.execute(
-                f"UPDATE store_orders SET reached_store_at = COALESCE(reached_store_at, {PH}), updated_at = {PH} WHERE id = {PH}",
-                (now, now, order_id),
+                f"UPDATE store_orders SET reached_store_at = COALESCE(reached_store_at, {PH}), pickup_otp = COALESCE(NULLIF(pickup_otp, ''), {PH}), updated_at = {PH} WHERE id = {PH}",
+                (now, pickup_otp, now, order_id),
             )
             conn.commit()
     except Exception as exc:
@@ -3112,7 +3243,7 @@ def _mark_delivery_reached_store(order_id):
         channel='workmate4u_main',
         app_type='partner',
     )
-    return jsonify({'success': True, 'reachedStoreAt': now})
+    return jsonify({'success': True, 'reachedStoreAt': now, 'pickupOtp': pickup_otp})
 
 
 @partner_bp.route('/api/partner/store-orders/<int:order_id>/verify-otp', methods=['POST'])
@@ -3133,12 +3264,17 @@ def _verify_store_pickup_otp(order_id):
             order = _fetch_locked_store_order(cursor, order_id)
             if not order:
                 return jsonify({'success': False, 'message': 'Store order not found'}), 404
-            if str(order.get('accepted_by')) != str(request.user_id):
-                return jsonify({'success': False, 'message': 'Only the assigned Delivery Partner can verify pickup OTP.'}), 403
+            uid = str(request.user_id)
+            is_owner = str(order.get('owner_partner_id') or '') == uid
+            is_dp = str(order.get('accepted_by') or '') == uid
+            if not is_owner and not is_dp:
+                return jsonify({'success': False, 'message': 'Only the Store Partner or assigned Delivery Partner can verify pickup OTP.'}), 403
+            if not order.get('accepted_by'):
+                return jsonify({'success': False, 'message': 'Wait for a Delivery Partner to accept this order first.'}), 409
             if order['status'] not in ('accepted_packing', 'packed'):
                 return jsonify({'success': False, 'message': f'Order cannot be verified in status {order["status"]}'}), 409
-            if not otp or otp != str(order.get('pickup_otp') or ''):
-                return jsonify({'success': False, 'message': 'Invalid 4-digit Pickup OTP from store.'}), 400
+            if not otp or otp != str(order.get('pickup_otp') or '').strip():
+                return jsonify({'success': False, 'message': 'Invalid 4-digit Pickup OTP.'}), 400
 
             cursor.execute(
                 f"UPDATE store_orders SET otp_verified_at = COALESCE(otp_verified_at, {PH}), reached_store_at = COALESCE(reached_store_at, {PH}), updated_at = {PH} WHERE id = {PH}",
@@ -3154,14 +3290,24 @@ def _verify_store_pickup_otp(order_id):
         int(order['store_id']),
         {'taskId': order['task_id'], 'storeOrderId': order_id, 'otpVerifiedAt': now},
     )
-    s.send_fcm_to_user(
-        order['owner_partner_id'],
-        'Pickup OTP Verified! ✅',
-        f'Delivery partner verified OTP for Order #{order_id}. Tap Handover to release your store payment.',
-        data={'type': 'store_otp_verified', 'taskId': str(order['task_id']), 'storeOrderId': str(order_id)},
-        channel='workmate4u_main',
-        app_type='partner',
-    )
+    if order.get('accepted_by'):
+        s.send_fcm_to_user(
+            order['accepted_by'],
+            'Pickup OTP Verified! ✅',
+            f'Store verified your OTP for Order #{order_id}. Collect order upon handover.',
+            data={'type': 'store_otp_verified', 'taskId': str(order['task_id']), 'storeOrderId': str(order_id)},
+            channel='workmate4u_main',
+            app_type='partner',
+        )
+    if order.get('owner_partner_id') and str(order.get('owner_partner_id')) != str(request.user_id):
+        s.send_fcm_to_user(
+            order['owner_partner_id'],
+            'Pickup OTP Verified! ✅',
+            f'Delivery partner verified OTP for Order #{order_id}. Tap Handover to release your store payment.',
+            data={'type': 'store_otp_verified', 'taskId': str(order['task_id']), 'storeOrderId': str(order_id)},
+            channel='workmate4u_main',
+            app_type='partner',
+        )
     return jsonify({'success': True, 'otpVerifiedAt': now})
 
 
@@ -3191,7 +3337,7 @@ def _handover_store_order(order_id):
             if not order.get('accepted_by'):
                 return jsonify({'success': False, 'message': 'Wait for a Delivery Partner to accept the task first.'}), 409
             if not order.get('otp_verified_at'):
-                if not otp or otp != str(order.get('pickup_otp') or ''):
+                if not otp or otp != str(order.get('pickup_otp') or '').strip():
                     return jsonify({'success': False, 'message': 'Delivery Partner must verify the Pickup OTP before handover.'}), 400
                 cursor.execute(
                     f"UPDATE store_orders SET otp_verified_at = {PH} WHERE id = {PH}",
@@ -3233,10 +3379,11 @@ def _mark_store_order_picked_up(order_id):
 
             if str(order.get('accepted_by')) != str(request.user_id):
                 return jsonify({'success': False, 'message': 'Only the assigned Delivery Partner can mark pickup.'}), 403
-            if order['status'] not in ('accepted_packing', 'packed'):
+            if order['status'] not in ('accepted_packing', 'packed', 'handed_over'):
                 return jsonify({'success': False, 'message': f'Cannot pick up order in status {order["status"]}'}), 409
-            if not otp or otp != str(order.get('pickup_otp') or ''):
-                return jsonify({'success': False, 'message': 'Invalid 4-digit Pickup OTP from store.'}), 400
+            if not order.get('otp_verified_at'):
+                if not otp or otp != str(order.get('pickup_otp') or '').strip():
+                    return jsonify({'success': False, 'message': 'Store Partner must verify your Pickup OTP before you can mark Order Picked Up.'}), 400
 
             cursor.execute(
                 f"UPDATE store_orders SET otp_verified_at = COALESCE(otp_verified_at, {PH}), reached_store_at = COALESCE(reached_store_at, {PH}) WHERE id = {PH}",
@@ -3256,46 +3403,69 @@ def _mark_store_order_picked_up(order_id):
 
 
 def _release_delivery_escrow_locked(cursor, escrow: dict, now: str):
-    """Atomic Stage 2 Settlement: 88% delivery_fee -> Partner wallet, 12% + poster_fee -> Platform wallet."""
+    """Atomic Stage 2 Settlement for Grocery & Shopping orders:
+    - Credits Delivery Partner wallet with gross delivery_fee, then deducts 10% platform fee (incl. GST)
+      (net 90% to Delivery Partner).
+    - Credits Workmate4u platform wallet ('1') with 10% commission + flat ₹8 poster platform fee (incl. GST).
+    - Updates Delivery Partner's tasks_completed and total_earnings, and clears pending verify notifications.
+    """
     s = _srv()
     PH = s.PH
+    task_id = escrow['task_id']
     delivery_fee = float(escrow['delivery_fee'])
-    poster_fee = float(escrow.get('poster_platform_fee') or 0)
-    commission = round(delivery_fee * PARTNER_COMMISSION_RATE, 2)
+    poster_fee = float(escrow.get('poster_platform_fee') if escrow.get('poster_platform_fee') is not None else GROCERY_POSTER_PLATFORM_FEE)
+    comm_rate = GROCERY_PARTNER_COMMISSION_RATE
+    commission = round(delivery_fee * comm_rate, 2)
     partner_net = round(delivery_fee - commission, 2)
 
     partner_id = str(escrow['partner_id'])
     partner_wallet = s.get_or_create_wallet(partner_id, wallet_role='partner')
-    new_partner_bal = round(float(partner_wallet['balance']) + partner_net, 2)
+    partner_bal = float(partner_wallet.get('balance') or 0)
+    partner_bal_after_credit = round(partner_bal + delivery_fee, 2)
+    new_partner_bal = round(partner_bal_after_credit - commission, 2)
 
     cursor.execute(
         f'''
         UPDATE wallets
-        SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH}
+        SET balance = {PH}, total_earned = COALESCE(total_earned, 0) + {PH}, updated_at = {PH}
         WHERE id = {PH}
         ''',
-        (new_partner_bal, partner_net, now, partner_wallet['id']),
+        (new_partner_bal, delivery_fee, now, partner_wallet['id']),
     )
     cursor.execute(
         f'''
         INSERT INTO wallet_transactions
-            (wallet_id, user_id, type, amount, balance_after, description, task_id, created_at)
-        VALUES ({PH}, {PH}, 'credit', {PH}, {PH}, {PH}, {PH}, {PH})
+            (wallet_id, user_id, type, amount, balance_after, description, reference_id, task_id, created_at)
+        VALUES ({PH}, {PH}, 'credit', {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
         ''',
         (
-            partner_wallet['id'], partner_id, partner_net, new_partner_bal,
-            f'Delivery payout for Task #{escrow["task_id"]} (₹{delivery_fee:.2f} - 12% commission ₹{commission:.2f})',
-            escrow['task_id'], now,
+            partner_wallet['id'], partner_id, delivery_fee, partner_bal_after_credit,
+            f'Delivery payout received for Task #{task_id}: ₹{delivery_fee:.2f}',
+            f'task-earning-{task_id}', task_id, now,
+        ),
+    )
+    cursor.execute(
+        f'''
+        INSERT INTO wallet_transactions
+            (wallet_id, user_id, type, amount, balance_after, description, reference_id, task_id, created_at)
+        VALUES ({PH}, {PH}, 'deduction', {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+        ''',
+        (
+            partner_wallet['id'], partner_id, -commission, new_partner_bal,
+            f'Platform commission ({round(comm_rate * 100)}%): ₹{commission:.2f}',
+            f'task-commission-{task_id}', task_id, now,
         ),
     )
 
     platform_income = round(commission + poster_fee, 2)
     platform_wallet = s.get_or_create_wallet('1', wallet_role='poster')
-    new_plat_bal = round(float(platform_wallet['balance']) + platform_income, 2)
+    plat_bal = float(platform_wallet.get('balance') or 0)
+    plat_after_comm = round(plat_bal + commission, 2)
+    new_plat_bal = round(plat_bal + platform_income, 2)
     cursor.execute(
         f'''
         UPDATE wallets
-        SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH}
+        SET balance = {PH}, total_earned = COALESCE(total_earned, 0) + {PH}, updated_at = {PH}
         WHERE id = {PH}
         ''',
         (new_plat_bal, platform_income, now, platform_wallet['id']),
@@ -3303,15 +3473,28 @@ def _release_delivery_escrow_locked(cursor, escrow: dict, now: str):
     cursor.execute(
         f'''
         INSERT INTO wallet_transactions
-            (wallet_id, user_id, type, amount, balance_after, description, task_id, created_at)
-        VALUES ({PH}, '1', 'commission', {PH}, {PH}, {PH}, {PH}, {PH})
+            (wallet_id, user_id, type, amount, balance_after, description, reference_id, task_id, created_at)
+        VALUES ({PH}, '1', 'commission', {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
         ''',
         (
-            platform_wallet['id'], platform_income, new_plat_bal,
-            f'12% delivery commission (₹{commission:.2f}) + poster fee (₹{poster_fee:.2f}) for Task #{escrow["task_id"]}',
-            escrow['task_id'], now,
+            platform_wallet['id'], commission, plat_after_comm,
+            f'Delivery partner commission ({round(comm_rate * 100)}%) from task #{task_id}: ₹{commission:.2f}',
+            f'task-commission-{task_id}', task_id, now,
         ),
     )
+    if poster_fee > 0:
+        cursor.execute(
+            f'''
+            INSERT INTO wallet_transactions
+                (wallet_id, user_id, type, amount, balance_after, description, reference_id, task_id, created_at)
+            VALUES ({PH}, '1', 'commission', {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+            ''',
+            (
+                platform_wallet['id'], poster_fee, new_plat_bal,
+                f'Poster platform fee & GST (Flat ₹{poster_fee:.0f}) from task #{task_id}: ₹{poster_fee:.2f}',
+                f'task-poster-fee-{task_id}', task_id, now,
+            ),
+        )
 
     cursor.execute(
         f'''
@@ -3323,12 +3506,21 @@ def _release_delivery_escrow_locked(cursor, escrow: dict, now: str):
     )
     cursor.execute(
         f"UPDATE tasks SET status = 'paid', verified_at = {PH}, payment_released_at = {PH} WHERE id = {PH}",
-        (now, now, escrow['task_id']),
+        (now, now, task_id),
     )
     cursor.execute(
         f"UPDATE store_orders SET status = 'delivered', updated_at = {PH} WHERE task_id = {PH}",
-        (now, escrow['task_id']),
+        (now, task_id),
     )
+    if escrow.get('poster_id'):
+        cursor.execute(
+            f'''
+            DELETE FROM notifications
+            WHERE task_id = {PH} AND user_id = {PH}
+              AND notification_type IN ('task_completed', 'verify_and_pay', 'delivery_proof_uploaded')
+            ''',
+            (task_id, str(escrow['poster_id'])),
+        )
     cursor.execute(
         f'''
         INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, data, created_at)
@@ -3336,14 +3528,33 @@ def _release_delivery_escrow_locked(cursor, escrow: dict, now: str):
         ''',
         (
             partner_id,
-            escrow['task_id'],
+            task_id,
             'Delivery Payment Received! 💸',
-            f'Poster confirmed delivery for Task #{escrow["task_id"]}. ₹{partner_net:.2f} (after 12% commission) credited to your wallet!',
-            json.dumps({'type': 'payment_released', 'taskId': escrow['task_id'], 'amount': partner_net}),
+            f'Poster verified delivery for Task #{task_id}. ₹{partner_net:.2f} (after {round(comm_rate * 100)}% platform fee) credited to your wallet!',
+            json.dumps({
+                'type': 'payment_released',
+                'taskId': task_id,
+                'amount': partner_net,
+                'deliveryFee': delivery_fee,
+                'commission': commission,
+                'commissionPct': round(comm_rate * 100),
+                'posterFee': poster_fee,
+                'partnerNewBalance': new_partner_bal,
+            }),
             now,
         ),
     )
-    return {'partnerNet': partner_net, 'commission': commission, 'partnerId': partner_id, 'storeId': escrow.get('store_id')}
+    return {
+        'partnerNet': partner_net,
+        'commission': commission,
+        'deliveryFee': delivery_fee,
+        'posterFee': poster_fee,
+        'itemsAmount': float(escrow.get('items_amount') or 0),
+        'totalPaid': float(escrow.get('total_paid') or 0),
+        'partnerNewBalance': new_partner_bal,
+        'partnerId': partner_id,
+        'storeId': escrow.get('store_id'),
+    }
 
 
 @partner_bp.route('/api/poster/tasks/<int:task_id>/confirm-received', methods=['POST'])
@@ -3384,6 +3595,245 @@ def _poster_confirm_received(task_id):
         app_type='partner',
     )
     return jsonify({'success': True, **res})
+
+
+@partner_bp.route('/api/partner/delivery/<int:task_id>/reached-delivery', methods=['POST'])
+def mark_delivery_reached_location(task_id):
+    """Delivery Partner marks arrival at the customer's delivery location."""
+    s = _srv()
+    return s.require_auth(s.require_app('partner')(_mark_delivery_reached_location))(task_id)
+
+
+def _mark_delivery_reached_location(task_id):
+    s = _srv()
+    PH = s.PH
+    now = _now_iso()
+    try:
+        with s.get_db() as (cursor, conn):
+            ensure_store_order_milestone_cols(cursor, conn)
+            cursor.execute(f'SELECT id, posted_by, accepted_by, title FROM tasks WHERE id = {PH}', (task_id,))
+            row = cursor.fetchone()
+            if not row:
+                return jsonify({'success': False, 'message': 'Task not found'}), 404
+            task = s.dict_from_row(row)
+            if str(task.get('accepted_by') or '') != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Only the assigned Delivery Partner can mark arrival.'}), 403
+
+            cursor.execute(
+                f'UPDATE tasks SET reached_delivery_at = COALESCE(reached_delivery_at, {PH}) WHERE id = {PH}',
+                (now, task_id),
+            )
+            cursor.execute(
+                f'UPDATE store_orders SET reached_delivery_at = COALESCE(reached_delivery_at, {PH}), updated_at = {PH} WHERE task_id = {PH}',
+                (now, now, task_id),
+            )
+            conn.commit()
+    except Exception as exc:
+        traceback.print_exc()
+        return jsonify({'success': False, 'message': f'Could not mark delivery arrival: {exc}'}), 500
+
+    if task.get('posted_by'):
+        s.send_fcm_to_user(
+            task['posted_by'],
+            'Delivery Partner Arrived! 📍',
+            f'Your Delivery Partner has reached the delivery location for "{task.get("title") or "your order"}".',
+            data={'type': 'delivery_reached_location', 'taskId': str(task_id)},
+            channel='workmate4u_main',
+            app_type='poster',
+        )
+    return jsonify({'success': True, 'reachedDeliveryAt': now})
+
+
+@partner_bp.route('/api/poster/tasks/<int:task_id>/verify-proof-otp', methods=['POST'])
+def poster_verify_proof_generate_otp(task_id):
+    """Poster verifies submitted proof photo and generates a 4-digit Delivery OTP."""
+    s = _srv()
+    return s.require_auth(s.require_app('poster')(_poster_verify_proof_generate_otp))(task_id)
+
+
+def _poster_verify_proof_generate_otp(task_id):
+    s = _srv()
+    PH = s.PH
+    now = _now_iso()
+    try:
+        with s.get_db() as (cursor, conn):
+            ensure_store_order_milestone_cols(cursor, conn)
+            cursor.execute(f'SELECT id, posted_by, accepted_by, title, delivery_otp FROM tasks WHERE id = {PH}', (task_id,))
+            row = cursor.fetchone()
+            if not row:
+                return jsonify({'success': False, 'message': 'Task not found'}), 404
+            task = s.dict_from_row(row)
+            if str(task.get('posted_by') or '') != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Only the Poster can verify proof and generate Delivery OTP.'}), 403
+
+            delivery_otp = str(task.get('delivery_otp') or '').strip()
+            if not delivery_otp:
+                delivery_otp = generate_unique_pickup_otp(cursor)
+                cursor.execute(
+                    f'UPDATE tasks SET delivery_otp = {PH} WHERE id = {PH}',
+                    (delivery_otp, task_id),
+                )
+                cursor.execute(
+                    f'UPDATE store_orders SET delivery_otp = {PH}, updated_at = {PH} WHERE task_id = {PH}',
+                    (delivery_otp, now, task_id),
+                )
+                conn.commit()
+    except Exception as exc:
+        traceback.print_exc()
+        return jsonify({'success': False, 'message': f'Could not generate Delivery OTP: {exc}'}), 500
+
+    if task.get('accepted_by'):
+        s.send_fcm_to_user(
+            task['accepted_by'],
+            'Proof Verified! Enter Delivery OTP 🔐',
+            f'Poster verified your proof for Task #{task_id}. Ask Poster for the 4-digit Delivery OTP to complete & receive payout.',
+            data={'type': 'delivery_otp_ready', 'taskId': str(task_id)},
+            channel='workmate4u_main',
+            app_type='partner',
+        )
+    return jsonify({'success': True, 'deliveryOtp': delivery_otp})
+
+
+@partner_bp.route('/api/partner/delivery/<int:task_id>/verify-delivery-otp', methods=['POST'])
+def verify_delivery_completion_otp(task_id):
+    """Delivery Partner enters Poster's 4-digit Delivery OTP -> completes task & settles 88% net payout / 12% commission."""
+    s = _srv()
+    return s.require_auth(s.require_app('partner')(_verify_delivery_completion_otp))(task_id)
+
+
+def _verify_delivery_completion_otp(task_id):
+    s = _srv()
+    PH = s.PH
+    data = request.get_json(silent=True) or {}
+    otp = (data.get('deliveryOtp') or data.get('delivery_otp') or data.get('otp') or '').strip()
+    now = _now_iso()
+    if not otp or len(otp) != 4:
+        return jsonify({'success': False, 'message': 'Please enter the 4-digit Delivery OTP from the Poster.'}), 400
+
+    try:
+        with s.get_db() as (cursor, conn):
+            ensure_store_order_milestone_cols(cursor, conn)
+            cursor.execute(f'SELECT * FROM tasks WHERE id = {PH}', (task_id,))
+            t_row = cursor.fetchone()
+            if not t_row:
+                return jsonify({'success': False, 'message': 'Task not found'}), 404
+            task = s.dict_from_row(t_row)
+            if str(task.get('accepted_by') or '') != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Only the assigned Delivery Partner can complete this delivery.'}), 403
+
+            expected_otp = str(task.get('delivery_otp') or '').strip()
+            if not expected_otp:
+                cursor.execute(f'SELECT delivery_otp FROM store_orders WHERE task_id = {PH} LIMIT 1', (task_id,))
+                so_r = cursor.fetchone()
+                if so_r:
+                    expected_otp = str(s.dict_from_row(so_r).get('delivery_otp') or '').strip()
+            if not expected_otp:
+                return jsonify({'success': False, 'message': 'Poster has not verified your proof photo yet. Wait for Poster to generate Delivery OTP.'}), 409
+            if otp != expected_otp:
+                return jsonify({'success': False, 'message': 'Invalid 4-digit Delivery OTP. Please check with Poster.'}), 400
+
+            cursor.execute(
+                f'UPDATE tasks SET delivery_otp_verified_at = COALESCE(delivery_otp_verified_at, {PH}) WHERE id = {PH}',
+                (now, task_id),
+            )
+            cursor.execute(
+                f'UPDATE store_orders SET delivery_otp_verified_at = COALESCE(delivery_otp_verified_at, {PH}), updated_at = {PH} WHERE task_id = {PH}',
+                (now, now, task_id),
+            )
+
+            cursor.execute(f'SELECT * FROM task_escrow WHERE task_id = {PH} FOR UPDATE', (task_id,))
+            escrow_row = cursor.fetchone()
+            partner_net = 0.0
+            commission = 0.0
+            store_id = None
+            if escrow_row:
+                escrow = s.dict_from_row(escrow_row)
+                store_id = escrow.get('store_id')
+                if escrow.get('delivery_status') == 'held':
+                    res = _release_delivery_escrow_locked(cursor, escrow, now)
+                    partner_net = float(res['partnerNet'])
+                    commission = float(res['commission'])
+                else:
+                    delivery_fee = float(escrow.get('delivery_fee') or 0)
+                    commission = round(delivery_fee * GROCERY_PARTNER_COMMISSION_RATE, 2)
+                    partner_net = round(delivery_fee - commission, 2)
+            else:
+                gross = float(task.get('price') or 0) + float(task.get('service_charge') or 0)
+                _task_cat = str(task.get('category') or '').strip().lower()
+                _eff_comm_rate = GROCERY_PARTNER_COMMISSION_RATE if _task_cat in ('grocery', 'groceries', 'shopping') else PARTNER_COMMISSION_RATE
+                commission = round(gross * _eff_comm_rate, 2)
+                partner_net = round(gross - commission, 2)
+                partner_id = str(request.user_id)
+                partner_wallet = s.get_or_create_wallet(partner_id, wallet_role='partner')
+                new_partner_bal = round(float(partner_wallet['balance']) + partner_net, 2)
+                cursor.execute(
+                    f'UPDATE wallets SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH} WHERE id = {PH}',
+                    (new_partner_bal, partner_net, now, partner_wallet['id']),
+                )
+                cursor.execute(
+                    f'''
+                    INSERT INTO wallet_transactions
+                        (wallet_id, user_id, type, amount, balance_after, description, task_id, created_at)
+                    VALUES ({PH}, {PH}, 'credit', {PH}, {PH}, {PH}, {PH}, {PH})
+                    ''',
+                    (
+                        partner_wallet['id'], partner_id, partner_net, new_partner_bal,
+                        f'Delivery payout for Task #{task_id} (₹{gross:.2f} - {round(_eff_comm_rate * 100)}% commission ₹{commission:.2f})',
+                        task_id, now,
+                    ),
+                )
+                platform_wallet = s.get_or_create_wallet('1', wallet_role='poster')
+                new_plat_bal = round(float(platform_wallet['balance']) + commission, 2)
+                cursor.execute(
+                    f'UPDATE wallets SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH} WHERE id = {PH}',
+                    (new_plat_bal, commission, now, platform_wallet['id']),
+                )
+                cursor.execute(
+                    f'''
+                    INSERT INTO wallet_transactions
+                        (wallet_id, user_id, type, amount, balance_after, description, task_id, created_at)
+                    VALUES ({PH}, '1', 'commission', {PH}, {PH}, {PH}, {PH}, {PH})
+                    ''',
+                    (
+                        platform_wallet['id'], commission, new_plat_bal,
+                        f'12% delivery commission (₹{commission:.2f}) for Task #{task_id}',
+                        task_id, now,
+                    ),
+                )
+                cursor.execute(
+                    f"UPDATE tasks SET status = 'paid', verified_at = COALESCE(verified_at, {PH}), payment_released_at = {PH}, completed_at = COALESCE(completed_at, {PH}) WHERE id = {PH}",
+                    (now, now, now, task_id),
+                )
+            conn.commit()
+    except Exception as exc:
+        traceback.print_exc()
+        return jsonify({'success': False, 'message': f'Could not complete delivery: {exc}'}), 500
+
+    if store_id:
+        _emit_store_order_event(int(task_id), int(store_id), {'taskId': task_id, 'status': 'delivered'})
+    if task.get('posted_by'):
+        s.send_fcm_to_user(
+            task['posted_by'],
+            'Order Delivered & Completed! 🎉',
+            f'Delivery Partner confirmed your Delivery OTP for Task #{task_id}. Task completed!',
+            data={'type': 'task_final_completed_poster', 'taskId': str(task_id)},
+            channel='workmate4u_main',
+            app_type='poster',
+        )
+    s.send_fcm_to_user(
+        str(request.user_id),
+        'Delivery Completed & Paid! 💸',
+        f'₹{partner_net:.2f} credited (12% platform fee ₹{commission:.2f} deducted) for Task #{task_id}.',
+        data={'type': 'payment_released', 'taskId': str(task_id), 'amount': str(partner_net)},
+        channel='workmate4u_payment',
+        app_type='partner',
+    )
+    return jsonify({
+        'success': True,
+        'status': 'paid',
+        'partnerNet': partner_net,
+        'commission': commission,
+    })
 
 
 @partner_bp.route('/api/tasks/<int:task_id>/dispute-escrow', methods=['POST'])
@@ -3501,3 +3951,396 @@ def start_marketplace_sweeper():
             time.sleep(10)
 
     threading.Thread(target=_loop, daemon=True, name='marketplace-sweeper').start()
+
+
+# ==========================================================
+# STORE PARTNER SUBSCRIPTION (30d FREE TRIAL + 7d GRACE + 2 PLANS)
+# ==========================================================
+
+STORE_TRIAL_DAYS = 30
+STORE_GRACE_DAYS = 7
+STORE_GST_RATE = 18.0
+
+# ONLY TWO PLANS: Monthly (₹99 + 18% GST) & Yearly (₹49/mo + 18% GST = ₹693.84)
+STORE_SUBSCRIPTION_PLANS = {
+    'monthly': {
+        'code': 'monthly',
+        'name': 'Monthly Plan',
+        'monthlyDisplayPrice': 99.0,
+        'baseAmount': 99.0,
+        'gstRate': 18.0,
+        'gstAmount': 17.82,
+        'totalAmount': 116.82,
+        'amountPaise': 11682,
+        'durationDays': 30,
+        'billingLabel': '₹99/month + 18% GST',
+        'badge': None,
+    },
+    'yearly': {
+        'code': 'yearly',
+        'name': 'Yearly Plan',
+        'monthlyDisplayPrice': 49.0,
+        'baseAmount': 588.0,
+        'gstRate': 18.0,
+        'gstAmount': 105.84,
+        'totalAmount': 693.84,
+        'amountPaise': 69384,
+        'durationDays': 365,
+        'billingLabel': '₹49/month + 18% GST (billed yearly)',
+        'badge': 'BEST VALUE • SAVE 50%',
+    },
+}
+
+_store_sub_schema_ready = False
+
+
+def _ensure_store_subscription_schema(cursor, conn):
+    global _store_sub_schema_ready
+    if _store_sub_schema_ready:
+        return
+    alters = [
+        "ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS trial_started_at TEXT",
+        "ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS trial_ends_at TEXT",
+        "ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS grace_ends_at TEXT",
+        "ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS subscription_plan VARCHAR(20) DEFAULT 'trial'",
+        "ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS subscription_status VARCHAR(24) DEFAULT 'trial'",
+        "ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS subscription_started_at TEXT",
+        "ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS subscription_expires_at TEXT",
+        "ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS subscription_locked_at TEXT",
+    ]
+    for stmt in alters:
+        try:
+            cursor.execute(stmt)
+            conn.commit()
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+    try:
+        cursor.execute(
+            '''
+            CREATE TABLE IF NOT EXISTS store_subscription_payments (
+                id SERIAL PRIMARY KEY,
+                store_id INTEGER NOT NULL,
+                owner_partner_id VARCHAR(100) NOT NULL,
+                plan_code VARCHAR(20) NOT NULL,
+                plan_name VARCHAR(60) NOT NULL,
+                base_amount DECIMAL(10,2) NOT NULL,
+                gst_rate DECIMAL(5,2) DEFAULT 18.00,
+                gst_amount DECIMAL(10,2) NOT NULL,
+                total_amount DECIMAL(10,2) NOT NULL,
+                duration_days INTEGER NOT NULL,
+                razorpay_order_id VARCHAR(120),
+                razorpay_payment_id VARCHAR(120),
+                razorpay_signature TEXT,
+                status VARCHAR(24) DEFAULT 'paid',
+                period_start TEXT,
+                period_end TEXT,
+                created_at TEXT
+            )
+            '''
+        )
+        conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+    _store_sub_schema_ready = True
+
+
+def _parse_iso_dt(raw):
+    if not raw:
+        return None
+    if isinstance(raw, datetime.datetime):
+        return raw if raw.tzinfo else raw.replace(tzinfo=datetime.timezone.utc)
+    try:
+        s_val = str(raw).strip().replace('Z', '+00:00')
+        dt = datetime.datetime.fromisoformat(s_val)
+        return dt if dt.tzinfo else dt.replace(tzinfo=datetime.timezone.utc)
+    except Exception:
+        return None
+
+
+def _compute_store_subscription_state(store: dict, cursor=None) -> dict:
+    """Compute live trial / grace_period / active / locked state for a partner store."""
+    now_dt = datetime.datetime.now(datetime.timezone.utc)
+    created_dt = _parse_iso_dt(store.get('created_at')) or now_dt
+    trial_start_dt = _parse_iso_dt(store.get('trial_started_at')) or created_dt
+    trial_end_dt = _parse_iso_dt(store.get('trial_ends_at')) or (trial_start_dt + datetime.timedelta(days=STORE_TRIAL_DAYS))
+    grace_end_dt = _parse_iso_dt(store.get('grace_ends_at')) or (trial_end_dt + datetime.timedelta(days=STORE_GRACE_DAYS))
+    sub_exp_dt = _parse_iso_dt(store.get('subscription_expires_at'))
+    plan = (store.get('subscription_plan') or 'trial').strip().lower()
+    db_status = (store.get('subscription_status') or '').strip().lower()
+
+    if db_status == 'locked' and not (sub_exp_dt and sub_exp_dt > now_dt):
+        # Respect explicit admin lock if no active paid plan covers now
+        is_manual_lock = bool(store.get('subscription_locked_at')) and now_dt <= grace_end_dt
+    else:
+        is_manual_lock = False
+
+    if sub_exp_dt and sub_exp_dt > now_dt and plan in ('monthly', 'yearly'):
+        status = 'active'
+        is_locked = False
+        show_popup = False
+        can_dismiss = True
+        days_left_plan = max(0, (sub_exp_dt - now_dt).days + (1 if (sub_exp_dt - now_dt).seconds > 0 else 0))
+        days_left_trial = 0
+        days_left_grace = 0
+    elif is_manual_lock:
+        status = 'locked'
+        is_locked = True
+        show_popup = True
+        can_dismiss = False
+        days_left_plan = 0
+        days_left_trial = 0
+        days_left_grace = 0
+    elif now_dt <= trial_end_dt:
+        status = 'trial'
+        is_locked = False
+        show_popup = False
+        can_dismiss = True
+        days_left_trial = max(0, (trial_end_dt - now_dt).days + (1 if (trial_end_dt - now_dt).seconds > 0 else 0))
+        days_left_grace = STORE_GRACE_DAYS
+        days_left_plan = 0
+    elif now_dt <= grace_end_dt:
+        status = 'grace_period'
+        is_locked = False
+        show_popup = True
+        can_dismiss = True
+        days_left_trial = 0
+        days_left_grace = max(0, (grace_end_dt - now_dt).days + (1 if (grace_end_dt - now_dt).seconds > 0 else 0))
+        days_left_plan = 0
+    else:
+        status = 'locked'
+        is_locked = True
+        show_popup = True
+        can_dismiss = False
+        days_left_trial = 0
+        days_left_grace = 0
+        days_left_plan = 0
+
+    return {
+        'status': status,
+        'plan': plan,
+        'isLocked': is_locked,
+        'showPopup': show_popup,
+        'canDismissPopup': can_dismiss,
+        'trialStartedAt': trial_start_dt.isoformat(),
+        'trialEndsAt': trial_end_dt.isoformat(),
+        'graceEndsAt': grace_end_dt.isoformat(),
+        'subscriptionExpiresAt': sub_exp_dt.isoformat() if sub_exp_dt else None,
+        'daysLeftInTrial': days_left_trial,
+        'daysLeftInGrace': days_left_grace,
+        'daysLeftInPlan': days_left_plan,
+        'plans': [STORE_SUBSCRIPTION_PLANS['monthly'], STORE_SUBSCRIPTION_PLANS['yearly']],
+    }
+
+
+@partner_bp.route('/api/partner/stores/<int:store_id>/subscription', methods=['GET'])
+def get_store_subscription(store_id):
+    s = _srv()
+    return s.require_auth(s.require_app('partner')(_get_store_subscription))(store_id)
+
+
+def _get_store_subscription(store_id):
+    s = _srv()
+    PH = s.PH
+    with s.get_db() as (cursor, conn):
+        _ensure_store_subscription_schema(cursor, conn)
+        cursor.execute(
+            f'SELECT * FROM partner_stores WHERE id = {PH} AND owner_partner_id = {PH}',
+            (store_id, str(request.user_id)),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return jsonify({'success': False, 'message': 'Store not found'}), 404
+        store = s.dict_from_row(row)
+        sub = _compute_store_subscription_state(store, cursor=cursor)
+        cursor.execute(
+            f'''
+            SELECT id, plan_code, plan_name, base_amount, gst_rate, gst_amount, total_amount,
+                   duration_days, razorpay_payment_id, status, period_start, period_end, created_at
+            FROM store_subscription_payments
+            WHERE store_id = {PH}
+            ORDER BY id DESC
+            LIMIT 20
+            ''',
+            (store_id,),
+        )
+        history = [
+            _coerce_numeric_dict(
+                s.dict_from_row(r),
+                float_keys=('base_amount', 'gst_rate', 'gst_amount', 'total_amount'),
+                int_keys=('id', 'duration_days'),
+            )
+            for r in cursor.fetchall()
+        ]
+    return jsonify({'success': True, 'subscription': sub, 'payments': history})
+
+
+@partner_bp.route('/api/partner/stores/<int:store_id>/subscription/create-razorpay-order', methods=['POST'])
+def create_store_subscription_order(store_id):
+    s = _srv()
+    return s.require_auth(s.require_app('partner')(_create_store_subscription_order))(store_id)
+
+
+def _create_store_subscription_order(store_id):
+    s = _srv()
+    PH = s.PH
+    data = request.get_json(silent=True) or {}
+    plan_code = str(data.get('planCode') or data.get('plan_code') or '').strip().lower()
+    if plan_code not in STORE_SUBSCRIPTION_PLANS:
+        return jsonify({'success': False, 'message': 'Invalid planCode. Choose monthly or yearly.'}), 400
+    plan = STORE_SUBSCRIPTION_PLANS[plan_code]
+
+    with s.get_db() as (cursor, conn):
+        _ensure_store_subscription_schema(cursor, conn)
+        cursor.execute(
+            f'SELECT id, store_name FROM partner_stores WHERE id = {PH} AND owner_partner_id = {PH}',
+            (store_id, str(request.user_id)),
+        )
+        st_row = cursor.fetchone()
+        if not st_row:
+            return jsonify({'success': False, 'message': 'Store not found'}), 404
+
+    client, rzp_key = s.get_razorpay_client_and_key()
+    if not client or not rzp_key:
+        return jsonify({'success': False, 'message': 'Razorpay gateway is not configured on server.'}), 503
+
+    rzp_order = client.order.create({
+        'amount': plan['amountPaise'],
+        'currency': 'INR',
+        'receipt': f'wm_sub_{store_id}_{plan_code}_{int(time.time())}',
+        'payment_capture': 1,
+        'notes': {
+            'store_id': str(store_id),
+            'owner_partner_id': str(request.user_id),
+            'plan_code': plan_code,
+        },
+    })
+    return jsonify({
+        'success': True,
+        'razorpayOrderId': rzp_order['id'],
+        'razorpayKeyId': rzp_key,
+        'amountPaise': plan['amountPaise'],
+        'plan': plan,
+    })
+
+
+@partner_bp.route('/api/partner/stores/<int:store_id>/subscription/verify', methods=['POST'])
+def verify_store_subscription_payment(store_id):
+    s = _srv()
+    return s.require_auth(s.require_app('partner')(_verify_store_subscription_payment))(store_id)
+
+
+def _verify_store_subscription_payment(store_id):
+    s = _srv()
+    PH = s.PH
+    data = request.get_json(silent=True) or {}
+    plan_code = str(data.get('planCode') or data.get('plan_code') or '').strip().lower()
+    rzp_order_id = str(data.get('razorpayOrderId') or '').strip()
+    rzp_payment_id = str(data.get('razorpayPaymentId') or '').strip()
+    rzp_signature = str(data.get('razorpaySignature') or '').strip()
+
+    if plan_code not in STORE_SUBSCRIPTION_PLANS:
+        return jsonify({'success': False, 'message': 'Invalid planCode. Choose monthly or yearly.'}), 400
+    if not (rzp_order_id and rzp_payment_id and rzp_signature):
+        return jsonify({'success': False, 'message': 'Razorpay payment verification fields are required.'}), 400
+
+    s.get_razorpay_client_and_key()
+    if not s.config.RAZORPAY_KEY_SECRET:
+        return jsonify({'success': False, 'message': 'Razorpay secret is not configured.'}), 503
+    expected_sig = hmac.new(
+        s.config.RAZORPAY_KEY_SECRET.encode(),
+        f'{rzp_order_id}|{rzp_payment_id}'.encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(expected_sig, rzp_signature):
+        return jsonify({'success': False, 'message': 'Invalid Razorpay signature.'}), 400
+
+    plan = STORE_SUBSCRIPTION_PLANS[plan_code]
+    now_dt = datetime.datetime.now(datetime.timezone.utc)
+    now = now_dt.isoformat()
+
+    with s.get_db() as (cursor, conn):
+        _ensure_store_subscription_schema(cursor, conn)
+        cursor.execute(
+            f'SELECT * FROM partner_stores WHERE id = {PH} AND owner_partner_id = {PH} FOR UPDATE',
+            (store_id, str(request.user_id)),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return jsonify({'success': False, 'message': 'Store not found'}), 404
+        store = s.dict_from_row(row)
+
+        # Idempotency check
+        cursor.execute(
+            f'SELECT id FROM store_subscription_payments WHERE razorpay_payment_id = {PH} LIMIT 1',
+            (rzp_payment_id,),
+        )
+        if not cursor.fetchone():
+            cur_exp = _parse_iso_dt(store.get('subscription_expires_at'))
+            start_dt = cur_exp if (cur_exp and cur_exp > now_dt) else now_dt
+            end_dt = start_dt + datetime.timedelta(days=plan['durationDays'])
+            period_start = start_dt.isoformat()
+            period_end = end_dt.isoformat()
+
+            cursor.execute(
+                f'''
+                INSERT INTO store_subscription_payments
+                    (store_id, owner_partner_id, plan_code, plan_name, base_amount, gst_rate,
+                     gst_amount, total_amount, duration_days, razorpay_order_id, razorpay_payment_id,
+                     razorpay_signature, status, period_start, period_end, created_at)
+                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'paid', {PH}, {PH}, {PH})
+                ''',
+                (
+                    store_id, str(request.user_id), plan['code'], plan['name'],
+                    plan['baseAmount'], plan['gstRate'], plan['gstAmount'], plan['totalAmount'],
+                    plan['durationDays'], rzp_order_id, rzp_payment_id, rzp_signature,
+                    period_start, period_end, now,
+                ),
+            )
+            cursor.execute(
+                f'''
+                UPDATE partner_stores
+                SET subscription_plan = {PH},
+                    subscription_status = 'active',
+                    subscription_started_at = {PH},
+                    subscription_expires_at = {PH},
+                    subscription_locked_at = NULL,
+                    is_open = TRUE,
+                    updated_at = {PH}
+                WHERE id = {PH}
+                ''',
+                (plan['code'], period_start, period_end, now, store_id),
+            )
+
+            # Credit Workmate4u platform wallet ('1')
+            platform_wallet = s.get_or_create_wallet('1', wallet_role='poster')
+            new_plat_bal = round(float(platform_wallet.get('balance') or 0) + plan['totalAmount'], 2)
+            cursor.execute(
+                f'UPDATE wallets SET balance = {PH}, total_earned = COALESCE(total_earned, 0) + {PH}, updated_at = {PH} WHERE id = {PH}',
+                (new_plat_bal, plan['totalAmount'], now, platform_wallet['id']),
+            )
+            cursor.execute(
+                f'''
+                INSERT INTO wallet_transactions
+                    (wallet_id, user_id, type, amount, balance_after, description, reference_id, created_at)
+                VALUES ({PH}, '1', 'subscription', {PH}, {PH}, {PH}, {PH}, {PH})
+                ''',
+                (
+                    platform_wallet['id'], plan['totalAmount'], new_plat_bal,
+                    f'Store {plan["name"]} (incl. 18% GST) for Store #{store_id} ({store.get("store_name", "")})',
+                    f'store-sub-{rzp_payment_id}', now,
+                ),
+            )
+            conn.commit()
+
+        cursor.execute(f'SELECT * FROM partner_stores WHERE id = {PH}', (store_id,))
+        updated_store = s.dict_from_row(cursor.fetchone())
+        sub = _compute_store_subscription_state(updated_store, cursor=cursor)
+        updated_store['subscription'] = sub
+
+    return jsonify({'success': True, 'subscription': sub, 'store': updated_store})

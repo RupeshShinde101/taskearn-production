@@ -1,5 +1,6 @@
 import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
+import '../core/app_config.dart';
 import '../models/task.dart';
 import '../services/task_offer_queue_service.dart';
 
@@ -425,7 +426,7 @@ class _OfferPopupCard extends StatelessWidget {
                   border: Border.all(color: const Color(0xFFC7D2FE)),
                 ),
                 child: Text(
-                  '₹${offer.price.toStringAsFixed(0)}',
+                  '₹${(AppConfig.isPartnerApp ? offer.price * 0.88 : offer.price).toStringAsFixed(0)}',
                   style: const TextStyle(
                     fontWeight: FontWeight.w900,
                     fontSize: 16.5,

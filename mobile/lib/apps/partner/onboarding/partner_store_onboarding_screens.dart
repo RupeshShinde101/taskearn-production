@@ -28,6 +28,7 @@ class PartnerStoreDetailsScreen extends StatefulWidget {
 class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _ownerNameCtrl;
+  late final TextEditingController _phoneCtrl;
   final _storeNameCtrl = TextEditingController();
   final _gstNumberCtrl = TextEditingController();
   final _addressCtrl = TextEditingController();
@@ -47,6 +48,7 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
     super.initState();
     final user = context.read<AuthProvider>().user;
     _ownerNameCtrl = TextEditingController(text: user?.name ?? '');
+    _phoneCtrl = TextEditingController(text: user?.phone ?? '');
     _addressCtrl.text =
         user?.partnerAddress ?? StorageService.getString('partner_setup_address') ?? '';
     _pincodeCtrl.text =
@@ -65,6 +67,7 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
   @override
   void dispose() {
     _ownerNameCtrl.dispose();
+    _phoneCtrl.dispose();
     _storeNameCtrl.dispose();
     _gstNumberCtrl.dispose();
     _addressCtrl.dispose();
@@ -183,38 +186,12 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
     );
 
     if (!mounted) return;
-    final auth = context.read<AuthProvider>();
-    final user = auth.user;
-    final kycSt = (user?.kycStatus ?? 'none').toLowerCase();
-    final needsKyc = kycSt != 'verified' &&
-        kycSt != 'approved' &&
-        kycSt != 'pending';
-
-    if (needsKyc) {
-      // KycScreen calls GoRouter's context.pop(), so push it via GoRouter!
-      await context.push('/kyc');
-      if (!mounted) return;
-      await auth.refreshUser();
-      final updatedKyc = (auth.user?.kycStatus ?? 'none').toLowerCase();
-      if (updatedKyc == 'none' || updatedKyc == 'rejected') {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Please complete User KYC to continue store setup.'),
-              backgroundColor: OnboardingPalette.danger,
-            ),
-          );
-        }
-        return;
-      }
-    }
-
-    if (!mounted) return;
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => PartnerStoreCatalogScreen(
           storeCategory: widget.storeCategory,
           ownerName: _ownerNameCtrl.text.trim(),
+          ownerPhone: _phoneCtrl.text.trim(),
           storeName: _storeNameCtrl.text.trim(),
           gstEnabled: _gstEnabled,
           gstNumber:
@@ -236,16 +213,32 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
 
     return Theme(
       data: OnboardingPalette.themeOverlay(context),
-      child: Scaffold(
-        backgroundColor: OnboardingPalette.bg,
-        appBar: AppBar(
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && Navigator.of(context).canPop()) {
+            Navigator.of(context).pop();
+          }
+        },
+        child: Scaffold(
           backgroundColor: OnboardingPalette.bg,
-          title: FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text('$catTitle Setup', maxLines: 1, softWrap: false),
+          appBar: AppBar(
+            backgroundColor: OnboardingPalette.bg,
+            leading: IconButton(
+              icon: const Icon(Icons.arrow_back_rounded,
+                  color: OnboardingPalette.black),
+              onPressed: () {
+                if (Navigator.of(context).canPop()) {
+                  Navigator.of(context).pop();
+                }
+              },
+            ),
+            title: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text('$catTitle Setup', maxLines: 1, softWrap: false),
+            ),
           ),
-        ),
         body: Form(
           key: _formKey,
           child: Column(
@@ -292,6 +285,22 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
                         validator: (v) => (v == null || v.trim().length < 2)
                             ? 'Enter business owner name'
                             : null,
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _phoneCtrl,
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(
+                          labelText: 'Mobile Number *',
+                          hintText: '10-digit mobile number',
+                          prefixIcon: Icon(Icons.phone_outlined),
+                        ),
+                        validator: (v) {
+                          final digits = (v ?? '').replaceAll(RegExp(r'\D'), '');
+                          return digits.length < 10
+                              ? 'Enter valid 10-digit mobile number'
+                              : null;
+                        },
                       ),
                       const SizedBox(height: 12),
                       TextFormField(
@@ -584,7 +593,7 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
                   height: 54,
                   child: ElevatedButton(
                     onPressed: _onContinue,
-                    child: const Text('Continue to User KYC & Catalog'),
+                    child: const Text('Continue to Product Catalog'),
                   ),
                 ),
               ),
@@ -592,6 +601,7 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -600,6 +610,7 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
 class PartnerStoreCatalogScreen extends StatefulWidget {
   final String storeCategory;
   final String ownerName;
+  final String ownerPhone;
   final String storeName;
   final bool gstEnabled;
   final String? gstNumber;
@@ -614,6 +625,7 @@ class PartnerStoreCatalogScreen extends StatefulWidget {
     super.key,
     required this.storeCategory,
     required this.ownerName,
+    this.ownerPhone = '',
     required this.storeName,
     required this.gstEnabled,
     this.gstNumber,
@@ -846,13 +858,18 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
     }
 
     setState(() => _submitting = true);
-    showPartnerAnimatedLoading(
-      context,
-      title: 'Submitting Store & Catalog…',
-      subtitle: 'Sending business proof, KYC & catalog for 24h verification',
-    );
 
     try {
+      final auth = context.read<AuthProvider>();
+      final kycSt = (auth.user?.kycStatus ?? 'none').toLowerCase();
+      final needsKyc =
+          kycSt != 'verified' && kycSt != 'approved' && kycSt != 'pending';
+
+      final cleanPhone = widget.ownerPhone.trim();
+      if (cleanPhone.isNotEmpty && cleanPhone != (auth.user?.phone ?? '').trim()) {
+        await auth.updateProfile(phone: cleanPhone);
+      }
+
       await PartnerApiService.createStore(
         ownerName: widget.ownerName,
         storeName: widget.storeName,
@@ -871,23 +888,36 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
         category: 'store',
         subcategory: widget.storeCategory,
         status: 'pending',
-        step: 'pending',
+        step: needsKyc ? 'kyc' : 'pending',
         address: widget.address,
         pincode: widget.pincode,
       );
-      if (mounted) {
-        await context.read<AuthProvider>().refreshUser();
-      }
       if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
       setState(() => _submitting = false);
 
+      if (needsKyc) {
+        // Redirect to KYC verification screen right after catalog step
+        await context.push('/kyc');
+        if (!mounted) return;
+        await auth.refreshUser();
+        final updatedKyc = (auth.user?.kycStatus ?? 'none').toLowerCase();
+        if (updatedKyc == 'pending' ||
+            updatedKyc == 'verified' ||
+            updatedKyc == 'approved') {
+          if (mounted) {
+            context.go('/partner-verification-pending',
+                extra: 'Store Partner');
+          }
+        }
+        return;
+      }
+
+      await auth.refreshUser();
       if (mounted) {
         context.go('/partner-verification-pending', extra: 'Store Partner');
       }
     } catch (e) {
       if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
       setState(() => _submitting = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -904,16 +934,32 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
 
     return Theme(
       data: OnboardingPalette.themeOverlay(context),
-      child: Scaffold(
-        backgroundColor: OnboardingPalette.bg,
-        appBar: AppBar(
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && Navigator.of(context).canPop()) {
+            Navigator.of(context).pop();
+          }
+        },
+        child: Scaffold(
           backgroundColor: OnboardingPalette.bg,
-          title: FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text('$catTitle Catalog', maxLines: 1, softWrap: false),
-          ),
-          actions: [
+          appBar: AppBar(
+            backgroundColor: OnboardingPalette.bg,
+            leading: IconButton(
+              icon: const Icon(Icons.arrow_back_rounded,
+                  color: OnboardingPalette.black),
+              onPressed: () {
+                if (Navigator.of(context).canPop()) {
+                  Navigator.of(context).pop();
+                }
+              },
+            ),
+            title: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text('$catTitle Catalog', maxLines: 1, softWrap: false),
+            ),
+            actions: [
             TextButton.icon(
               onPressed: _addCustomItemDialog,
               icon: const Icon(Icons.add_rounded,
@@ -1168,13 +1214,37 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
                 height: 54,
                 child: ElevatedButton(
                   onPressed: _submitting ? null : _submitStore,
-                  child: const Text('Submit Store & Catalog'),
+                  child: _submitting
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Text(
+                          (() {
+                            final kycSt = (context
+                                        .watch<AuthProvider>()
+                                        .user
+                                        ?.kycStatus ??
+                                    'none')
+                                .toLowerCase();
+                            return (kycSt != 'verified' &&
+                                    kycSt != 'approved' &&
+                                    kycSt != 'pending')
+                                ? 'Continue to KYC Verification'
+                                : 'Submit Store & Catalog';
+                          })(),
+                        ),
                 ),
               ),
             ),
           ],
         ),
       ),
+    ),
     );
   }
 }

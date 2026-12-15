@@ -3467,7 +3467,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     }
     final isDelivery = const {'delivery', 'pickup', 'transport', 'moving'}.contains(_selectedCategory);
     final charge = isDelivery ? Task.serviceChargeForCategory(_selectedCategory).toDouble() : 0.0;
-    const posterFee = Task.posterPlatformFeeFlat;
+    final posterFee = Task.posterPlatformFeeForCategory(_selectedCategory);
     final total  = budget + charge + posterFee;
 
     // Confirm posting — payment is collected AFTER the helper completes the task
@@ -3732,6 +3732,12 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         'groceryItems': _selectedGroceryItems.map((e) => e.toJson()).toList(),
       },
     };
+
+    if (Task.isGroceryOrShoppingCategory(_selectedCategory)) {
+      setState(() => _loading = false);
+      await _openGroceryItemPicker();
+      return;
+    }
 
     final isVehicleCategory = _isDelivery ||
         _selectedCategory == 'moving' ||
@@ -8602,7 +8608,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                 : rawBudget);
         final isDelivery = const {'delivery', 'pickup', 'transport', 'moving'}.contains(_selectedCategory);
         final charge = isDelivery ? Task.serviceChargeForCategory(_selectedCategory).toDouble() : 0.0;
-        const posterFee = Task.posterPlatformFeeFlat;
+        final posterFee = Task.posterPlatformFeeForCategory(_selectedCategory);
         final total = budget + charge + posterFee;
         final isGroceryLocationsPending = isGrocery &&
             (_dropAddrCtrl.text.trim().isEmpty ||

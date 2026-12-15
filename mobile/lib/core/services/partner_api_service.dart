@@ -742,9 +742,30 @@ class PartnerApiService {
   }
 
   static Future<Map<String, dynamic>> markOrderPickedUp(
-      int orderId, String pickupOtp) async {
+      int orderId, {String? pickupOtp}) async {
     final res = await ApiService.post('/partner/store-orders/$orderId/pickup',
-        body: {'pickupOtp': pickupOtp});
+        body: {
+          if (pickupOtp != null && pickupOtp.isNotEmpty) 'pickupOtp': pickupOtp,
+        });
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  static Future<Map<String, dynamic>> markReachedDeliveryLocation(int taskId) async {
+    final res = await ApiService.post('/partner/delivery/$taskId/reached-delivery');
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  static Future<Map<String, dynamic>> posterVerifyProofGenerateOtp(int taskId) async {
+    final res = await ApiService.post('/poster/tasks/$taskId/verify-proof-otp');
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  static Future<Map<String, dynamic>> verifyDeliveryCompletionOtp(
+      int taskId, String deliveryOtp) async {
+    final res = await ApiService.post(
+      '/partner/delivery/$taskId/verify-delivery-otp',
+      body: {'deliveryOtp': deliveryOtp},
+    );
     return Map<String, dynamic>.from(res as Map);
   }
 
@@ -926,6 +947,42 @@ class PartnerApiService {
       String targetUserId) async {
     final res = await ApiService.post('/auth/partner-select-account',
         body: {'targetUserId': targetUserId});
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  // ── Store Partner Subscription (30d Free Trial + 7d Grace + 2 Plans) ───
+
+  static Future<Map<String, dynamic>> getStoreSubscription(int storeId) async {
+    final res =
+        await ApiService.get('/partner/stores/$storeId/subscription');
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  static Future<Map<String, dynamic>> createStoreSubscriptionOrder(
+      int storeId, String planCode) async {
+    final res = await ApiService.post(
+      '/partner/stores/$storeId/subscription/create-razorpay-order',
+      body: {'planCode': planCode},
+    );
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  static Future<Map<String, dynamic>> verifyStoreSubscriptionPayment({
+    required int storeId,
+    required String planCode,
+    required String razorpayOrderId,
+    required String razorpayPaymentId,
+    required String razorpaySignature,
+  }) async {
+    final res = await ApiService.post(
+      '/partner/stores/$storeId/subscription/verify',
+      body: {
+        'planCode': planCode,
+        'razorpayOrderId': razorpayOrderId,
+        'razorpayPaymentId': razorpayPaymentId,
+        'razorpaySignature': razorpaySignature,
+      },
+    );
     return Map<String, dynamic>.from(res as Map);
   }
 }

@@ -167,6 +167,18 @@ class _PostedTaskList extends StatelessWidget {
         itemBuilder: (_, i) {
           final t = visibleTasks[i];
           final hasHelper = t.helperId != null && t.helperId!.isNotEmpty;
+          final stLower = t.status.toLowerCase();
+          final storeStLower = (t.storeOrderStatus ?? '').toLowerCase();
+          final openInProgress = hasHelper ||
+              stLower == 'in_progress' ||
+              stLower == 'assigned' ||
+              stLower == 'completed' ||
+              stLower == 'verify_pending' ||
+              (t.isStoreDeliveryOrder &&
+                  storeStLower.isNotEmpty &&
+                  storeStLower != 'pending_store_acceptance' &&
+                  storeStLower != 'rejected' &&
+                  storeStLower != 'expired');
           final canCancel = _cancellableStatuses.contains(t.status);
           final needsVerify = t.status == 'completed' || t.status == 'verify_pending';
           final canEdit = !hasHelper &&
@@ -187,7 +199,7 @@ class _PostedTaskList extends StatelessWidget {
             ),
             margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
             child: InkWell(
-              onTap: () => hasHelper
+              onTap: () => openInProgress
                   ? context.push('/poster-task-in-progress/${t.id}')
                   : context.push('/task/${t.id}'),
               borderRadius: BorderRadius.circular(16),
@@ -457,49 +469,70 @@ class _PostedTaskList extends StatelessWidget {
                     // ── Verify / Pay Now action buttons ────────────────
                     if (needsVerify) ...[
                       const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              icon: const Icon(Icons.remove_red_eye_outlined,
-                                  size: 16),
-                              label: const Text('Verify'),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: const Color(0xFFFF6B35),
-                                side: const BorderSide(
-                                    color: Color(0xFFFF6B35)),
-                                minimumSize:
-                                    const Size(double.infinity, 38),
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 8),
-                              ),
-                              onPressed: () =>
-                                  _showProofDialog(context, t),
+                      if (t.isPrepaid ||
+                          t.orderType == 'store_delivery' ||
+                          Task.isGroceryOrShoppingCategory(t.category))
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton.icon(
+                            icon: const Icon(Icons.verified_user_rounded,
+                                size: 17),
+                            label: const Text('Verify Proof'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF059669),
+                              foregroundColor: Colors.white,
+                              minimumSize: const Size(double.infinity, 40),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10)),
                             ),
+                            onPressed: () =>
+                                context.push('/poster-task-in-progress/${t.id}'),
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: ElevatedButton.icon(
-                              icon: const Icon(Icons.payments_outlined,
-                                  size: 16),
-                              label: const Text('Pay Now'),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFFFF6B35),
-                                foregroundColor: Colors.white,
-                                minimumSize:
-                                    const Size(double.infinity, 38),
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 8),
-                                shape: RoundedRectangleBorder(
-                                    borderRadius:
-                                        BorderRadius.circular(8)),
+                        )
+                      else
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                icon: const Icon(Icons.remove_red_eye_outlined,
+                                    size: 16),
+                                label: const Text('Verify'),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFFFF6B35),
+                                  side: const BorderSide(
+                                      color: Color(0xFFFF6B35)),
+                                  minimumSize:
+                                      const Size(double.infinity, 38),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8),
+                                ),
+                                onPressed: () =>
+                                    _showProofDialog(context, t),
                               ),
-                              onPressed: () =>
-                                  _showPayNowDialog(context, t),
                             ),
-                          ),
-                        ],
-                      ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: ElevatedButton.icon(
+                                icon: const Icon(Icons.payments_outlined,
+                                    size: 16),
+                                label: const Text('Pay Now'),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFFFF6B35),
+                                  foregroundColor: Colors.white,
+                                  minimumSize:
+                                      const Size(double.infinity, 38),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8),
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius:
+                                          BorderRadius.circular(8)),
+                                ),
+                                onPressed: () =>
+                                    _showPayNowDialog(context, t),
+                              ),
+                            ),
+                          ],
+                        ),
                     ],
                   ],
                 ),
@@ -928,7 +961,17 @@ class _CompletedTaskList extends StatelessWidget {
     final currentUserId = auth.user?.id;
     final currentUserPhone = auth.user?.phone;
 
-    final visible = tasks;
+    final isPartnerApp = AppConfig.isPartnerApp;
+    final visible = tasks.where((t) {
+      final isPoster = currentUserId != null &&
+          (t.posterId == currentUserId ||
+              (currentUserPhone != null &&
+                  currentUserPhone.isNotEmpty &&
+                  t.posterPhone == currentUserPhone));
+      // Keep Completed tab strictly role-scoped so Poster tasks never appear
+      // in Partner "My Partner Jobs → Completed" (and vice versa).
+      return isPartnerApp ? !isPoster : isPoster;
+    }).toList();
 
     if (visible.isEmpty) {
       return LayoutBuilder(

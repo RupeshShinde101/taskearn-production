@@ -69,7 +69,25 @@ class Task {
   final int? storeId;
   final int? storeOrderId;
   final Map<String, dynamic>? storeOrder;
+  final String? reachedDeliveryAt;
+  final bool hasDeliveryOtp;
+  final String? deliveryOtp;
+  final String? deliveryOtpVerifiedAt;
 
+  bool get isDeliveryReachedLocation =>
+      (reachedDeliveryAt != null && reachedDeliveryAt!.isNotEmpty) ||
+      (storeOrder?['reached_delivery_at'] != null) ||
+      isDeliveryOtpVerified;
+  bool get isDeliveryOtpVerified =>
+      (deliveryOtpVerifiedAt != null && deliveryOtpVerifiedAt!.isNotEmpty) ||
+      (storeOrder?['delivery_otp_verified_at'] != null);
+
+  static const double kPlatformFeeRate = 0.12;
+  double get partnerNetPayout =>
+      double.parse((budget * (1.0 - kPlatformFeeRate)).toStringAsFixed(2));
+
+  bool get isStoreDeliveryOrder =>
+      orderType == 'store_delivery' || storeOrderId != null || storeOrder != null;
   String? get storeOrderStatus => storeOrder?['status']?.toString();
   bool get isStoreOrderPacked =>
       storeOrder?['packed_at'] != null ||
@@ -84,6 +102,13 @@ class Task {
       storeOrderStatus == 'delivered' ||
       storeOrder?['picked_up_at'] != null;
   String? get storeOrderName => storeOrder?['store_name']?.toString();
+  String? get storeOrderAddress => storeOrder?['store_address']?.toString();
+  String? get storeOrderPhone => storeOrder?['store_phone']?.toString();
+  String? get storePickupOtp =>
+      (storeOrder?['pickup_otp'] ?? storeOrder?['pickupOtp'])?.toString();
+  double? get storeItemsTotal => double.tryParse(
+      (storeOrder?['items_total'] ?? storeOrder?['itemsTotal'] ?? '').toString());
+  dynamic get storeItemsJson => storeOrder?['items_json'];
 
   Task({
     required this.id,
@@ -128,6 +153,10 @@ class Task {
     this.storeId,
     this.storeOrderId,
     this.storeOrder,
+    this.reachedDeliveryAt,
+    this.hasDeliveryOtp = false,
+    this.deliveryOtp,
+    this.deliveryOtpVerifiedAt,
   });
 
   // ── Timestamp parsing ────────────────────────────────────────────────────
@@ -392,6 +421,10 @@ class Task {
       storeOrder: json['store_order'] is Map
           ? Map<String, dynamic>.from(json['store_order'] as Map)
           : null,
+      reachedDeliveryAt: (json['reached_delivery_at'] ?? json['reachedDeliveryAt'])?.toString(),
+      hasDeliveryOtp: json['has_delivery_otp'] == true || json['hasDeliveryOtp'] == true,
+      deliveryOtp: (json['delivery_otp'] ?? json['deliveryOtp'])?.toString(),
+      deliveryOtpVerifiedAt: (json['delivery_otp_verified_at'] ?? json['deliveryOtpVerifiedAt'])?.toString(),
       posterHasRatedHelper: json['poster_has_rated_helper'] == true,
       helperHasRatedPoster: json['helper_has_rated_poster'] == true,
       pickupAddress: _unescapeNullable((() {
@@ -611,20 +644,34 @@ class Task {
     return null;
   }
 
-  /// Helper platform fee / commission rate (12% inclusive of GST).
+  /// Helper platform fee / commission rate (12% inclusive of GST for general categories).
   static const double platformCommission = 0.12;
 
-  /// Flat poster platform fee (₹12 inclusive of GST across all categories).
+  /// Reduced helper platform fee / commission rate for Grocery & Shopping (10% inclusive of GST).
+  static const double groceryPlatformCommission = 0.10;
+
+  /// Flat poster platform fee (₹12 inclusive of GST for general categories).
   static const double posterPlatformFeeFlat = 12.0;
 
-  /// Per-task helper platform fee rate (12% for all categories, inclusive of GST).
-  double get commissionRate => platformCommission;
+  /// Reduced flat poster platform fee for Grocery & Shopping (₹8 inclusive of GST).
+  static const double groceryPosterPlatformFeeFlat = 8.0;
 
-  /// Poster percentage commission rate (0% — replaced by flat ₹12 platform fee).
+  /// Category-aware helper commission rate (10% for Grocery & Shopping, 12% otherwise).
+  static double commissionRateForCategory(String categoryId) =>
+      isGroceryOrShoppingCategory(categoryId) ? groceryPlatformCommission : platformCommission;
+
+  /// Category-aware flat poster platform fee (₹8 for Grocery & Shopping, ₹12 otherwise).
+  static double posterPlatformFeeForCategory(String categoryId) =>
+      isGroceryOrShoppingCategory(categoryId) ? groceryPosterPlatformFeeFlat : posterPlatformFeeFlat;
+
+  /// Per-task helper platform fee rate (10% for Grocery & Shopping, 12% for other categories, inclusive of GST).
+  double get commissionRate => commissionRateForCategory(category);
+
+  /// Poster percentage commission rate (0% — replaced by flat platform fee).
   double get posterCommissionRate => 0.0;
 
-  /// Poster's platform fee: flat ₹12 inclusive of GST across all categories.
-  double get posterFee => posterPlatformFeeFlat;
+  /// Poster's platform fee: flat ₹8 for Grocery & Shopping, flat ₹12 for other categories (inclusive of GST).
+  double get posterFee => posterPlatformFeeForCategory(category);
 
   /// Total base task value before helper commission: budget + service charge.
   double get totalTaskValue => budget + (serviceCharge ?? 0);
@@ -781,11 +828,14 @@ class Task {
   /// Calculates the price (in ₹) based on distance, category, and vehicle.
   static double calculateDistancePrice(double distanceKm, String category, {String vehicle = 'bike'}) {
     final cat = _normalizeCategoryKey(category);
-    if (cat == 'groceries' || cat == 'grocery') {
-      // Grocery: ₹50 minimum base value + accurate ₹12/km from store to delivery location
-      const base = 50.0;
+    if (cat == 'groceries' || cat == 'grocery' || cat == 'shopping') {
+      // Grocery & Shopping: min ₹25, or ₹20 base + ₹10/km
+      const minFare = 25.0;
+      const base = 20.0;
+      const perKm = 10.0;
       final safeKm = distanceKm > 0 ? distanceKm : 0.0;
-      return base + (safeKm * 12.0).roundToDouble();
+      final raw = base + (safeKm * perKm);
+      return (raw < minFare ? minFare : raw).roundToDouble();
     }
     if (distanceKm <= 0) return 0.0;
     switch (cat) {

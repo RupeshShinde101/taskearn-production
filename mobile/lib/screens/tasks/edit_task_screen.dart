@@ -170,7 +170,8 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
     final cat = Task.normalizeCategoryKey(_selectedCategory);
     if (_isHomeService) {
       if (_selectedHomePackage != null) {
-        return _selectedHomePackage!.hourlyRate * _homeHours;
+        return HomeServiceCatalog.computePrice(
+            _selectedHomePackage!, _homeHours);
       }
       return Task.fixedPriceForHomeCategory(_selectedCategory);
     }
@@ -965,7 +966,16 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
                   hours: _homeHours,
                   startTime: _homeStartTime,
                   onPackageSelected: (pkg) {
-                    setState(() => _selectedHomePackage = pkg);
+                    setState(() {
+                      _selectedHomePackage = pkg;
+                      if (pkg.id == '1rk') {
+                        _homeHours = 0;
+                      } else if (pkg.isPerSession || _homeHours < 1) {
+                        _homeHours = 1;
+                      }
+                      _homeStartTime = HomeServiceCatalog.matchSlotForStart(
+                          _homeStartTime, _homeHours);
+                    });
                     _effectiveBudgetNotifier.value = _computeEffectiveBudget();
                   },
                   onHoursChanged: (h) {
@@ -1053,18 +1063,19 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
                     customItems: (_isHomeService && _selectedHomePackage != null)
                         ? [
                             PriceBreakdownItem(
-                              label: Task.normalizeCategoryKey(_selectedCategory) == 'laundry'
-                                  ? '${_selectedHomePackage!.label} ($_homeHours kg)'
-                                  : '${_selectedHomePackage!.label} ($_homeHours ${_homeHours == 1 ? 'hr' : 'hrs'})',
+                              label:
+                                  '${_selectedHomePackage!.label} (${HomeServiceCatalog.formatDuration(_homeHours, package: _selectedHomePackage, isWeightBased: Task.normalizeCategoryKey(_selectedCategory) == 'laundry')})',
                               value:
-                                  '₹${(_selectedHomePackage!.hourlyRate * _homeHours).toInt()}',
+                                  '₹${HomeServiceCatalog.computePrice(_selectedHomePackage!, _homeHours).toInt()}',
                             ),
                             if (Task.normalizeCategoryKey(_selectedCategory) != 'laundry')
                               PriceBreakdownItem(
                                 label:
                                     'Time Slot (${HomeServiceCatalog.computeTimeRange(_homeStartTime, _homeHours)})',
-                                value:
-                                    '$_homeHours ${_homeHours == 1 ? 'hr' : 'hrs'}',
+                                value: HomeServiceCatalog.formatDuration(
+                                  _homeHours,
+                                  package: _selectedHomePackage,
+                                ),
                                 isMuted: true,
                               ),
                             if (_priceBoost > 0)

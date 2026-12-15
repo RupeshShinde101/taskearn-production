@@ -163,7 +163,7 @@ class HomeServiceConfigurator extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Hours Box — Warm Sand tint (#FEF7EE)
+                  // Hours / Session Box — Warm Sand tint (#FEF7EE)
                   Expanded(
                     flex: 10,
                     child: Container(
@@ -179,52 +179,80 @@ class HomeServiceConfigurator extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text(
-                            'Hours',
-                            style: TextStyle(
+                          Text(
+                            selectedPackage!.isPerSession
+                                ? 'Session'
+                                : 'Duration',
+                            style: const TextStyle(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w800,
                               color: Color(0xFF9A3412),
                             ),
                           ),
                           const SizedBox(height: 6),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              _CompactStepBtn(
-                                icon: Icons.remove_rounded,
-                                enabled: hours > 1,
-                                onTap: () {
-                                  final nextH = hours - 1;
-                                  onHoursChanged(nextH);
-                                  onStartTimeChanged(
-                                    HomeServiceCatalog.matchSlotForStart(
-                                        activeSlot, nextH),
-                                  );
-                                },
-                              ),
-                              Text(
-                                '$hours ${hours == 1 ? 'hr' : 'hrs'}',
-                                style: const TextStyle(
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w900,
-                                  color: Color(0xFF0F172A),
+                          if (selectedPackage!.isPerSession)
+                            const Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '1 Session',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w900,
+                                    color: Color(0xFF0F172A),
+                                  ),
                                 ),
-                              ),
-                              _CompactStepBtn(
-                                icon: Icons.add_rounded,
-                                enabled: hours < 8,
-                                onTap: () {
-                                  final nextH = hours + 1;
-                                  onHoursChanged(nextH);
-                                  onStartTimeChanged(
-                                    HomeServiceCatalog.matchSlotForStart(
-                                        activeSlot, nextH),
-                                  );
-                                },
-                              ),
-                            ],
-                          ),
+                                Text(
+                                  'Incl. dish washing',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF9A3412),
+                                  ),
+                                ),
+                              ],
+                            )
+                          else
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                _CompactStepBtn(
+                                  icon: Icons.remove_rounded,
+                                  enabled: hours >
+                                      HomeServiceCatalog.minHoursFor(
+                                          selectedPackage),
+                                  onTap: () {
+                                    final nextH = hours - 1;
+                                    onHoursChanged(nextH);
+                                    onStartTimeChanged(
+                                      HomeServiceCatalog.matchSlotForStart(
+                                          activeSlot, nextH),
+                                    );
+                                  },
+                                ),
+                                Text(
+                                  HomeServiceCatalog.formatDuration(hours,
+                                      package: selectedPackage),
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w900,
+                                    color: Color(0xFF0F172A),
+                                  ),
+                                ),
+                                _CompactStepBtn(
+                                  icon: Icons.add_rounded,
+                                  enabled: hours < 8,
+                                  onTap: () {
+                                    final nextH = hours + 1;
+                                    onHoursChanged(nextH);
+                                    onStartTimeChanged(
+                                      HomeServiceCatalog.matchSlotForStart(
+                                          activeSlot, nextH),
+                                    );
+                                  },
+                                ),
+                              ],
+                            ),
                         ],
                       ),
                     ),
@@ -249,7 +277,9 @@ class HomeServiceConfigurator extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Text(
-                            'Slot ($hours-${hours == 1 ? 'hr' : 'hrs'})',
+                            selectedPackage!.isPerSession
+                                ? 'Slot (1 session)'
+                                : 'Slot (${HomeServiceCatalog.formatDuration(hours, package: selectedPackage)})',
                             style: const TextStyle(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w800,
@@ -325,8 +355,8 @@ class HomeServiceConfigurator extends StatelessWidget {
       children: [
         // 1. Kitchen Cleaning
         _RadioOptionRow(
-          label: kitchenPkg.label,
-          rateText: '₹${kitchenPkg.hourlyRate.toInt()}/hr',
+          label: '${kitchenPkg.label} (incl. dish washing)',
+          rateText: '₹${kitchenPkg.hourlyRate.toInt()}/session',
           selected: isKitchenSel,
           onTap: () => onPackageSelected(kitchenPkg),
         ),
@@ -425,7 +455,9 @@ class HomeServiceConfigurator extends StatelessWidget {
                   ),
                   const Spacer(),
                   _RatePill(
-                    text: '₹${activeBhkPkg.hourlyRate.toInt()}/hr',
+                    text: activeBhkPkg.id == '1rk'
+                        ? (hours <= 0 ? '₹60/30m' : '₹99/hr')
+                        : '₹${activeBhkPkg.hourlyRate.toInt()}/hr',
                     selected: isBhkSel,
                   ),
                 ],

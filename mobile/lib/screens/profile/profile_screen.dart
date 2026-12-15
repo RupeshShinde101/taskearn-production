@@ -2064,6 +2064,30 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   if (mounted) await _refresh();
                 },
               ),
+              const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+              _MenuItem(
+                icon: Icons.help_outline_rounded,
+                title: 'Help & Support',
+                onTap: () => context.push('/help-support'),
+              ),
+              const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+              _MenuItem(
+                icon: Icons.play_circle_outline_rounded,
+                title: 'How to Use (Tutorial)',
+                onTap: () => context.push('/tutorial'),
+              ),
+              const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+              _MenuItem(
+                icon: Icons.policy_outlined,
+                title: 'Privacy Policy',
+                onTap: () => context.push('/privacy'),
+              ),
+              const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+              _MenuItem(
+                icon: Icons.description_outlined,
+                title: 'Terms of Service',
+                onTap: () => context.push('/terms'),
+              ),
             ],
           ),
         ),

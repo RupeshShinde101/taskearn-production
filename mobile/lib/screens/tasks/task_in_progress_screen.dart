@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'package:url_launcher/url_launcher.dart';
 import 'proof_camera_screen.dart';
@@ -20,7 +21,6 @@ import '../../services/notification_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/task_released_dialog.dart';
-import '../../widgets/task_structured_info_card.dart';
 
 class TaskInProgressScreen extends StatefulWidget {
   final String taskId;
@@ -106,6 +106,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
         _showCancelledDialog(body);
       }
     });
+    _restoreLocalDeliveryMilestones();
     _load();
     _connectOrderSocket();
     // Poll for status changes every 4 s so the helper is redirected
@@ -788,9 +789,34 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     }
   }
 
+  Future<void> _restoreLocalDeliveryMilestones() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final rs = prefs.getBool('delivery_reached_pickup_${widget.taskId}') ?? false;
+      final pu = prefs.getBool('delivery_picked_up_${widget.taskId}') ?? false;
+      final rd = prefs.getBool('delivery_reached_drop_${widget.taskId}') ?? false;
+      if (!mounted) return;
+      if (rs || pu || rd) {
+        setState(() {
+          if (rs) _localReachedStore = true;
+          if (pu) _localPickedUp = true;
+          if (rd) _localReachedDelivery = true;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveLocalDeliveryMilestone(String kind) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('${kind}_${widget.taskId}', true);
+    } catch (_) {}
+  }
+
   Future<void> _markReachedStore(int storeOrderId) async {
     try {
       await PartnerApiService.markDeliveryReachedStore(storeOrderId);
+      await _saveLocalDeliveryMilestone('delivery_reached_pickup');
       if (!mounted) return;
       setState(() => _localReachedStore = true);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -799,7 +825,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
           backgroundColor: Color(0xFF2563EB),
         ),
       );
-      _load();
+      _restoreLocalDeliveryMilestones();
+    _load();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -814,6 +841,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
   Future<void> _markOrderPickedUp(int storeOrderId) async {
     try {
       await PartnerApiService.markOrderPickedUp(storeOrderId);
+      await _saveLocalDeliveryMilestone('delivery_picked_up');
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -821,7 +849,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
           backgroundColor: Color(0xFF16A34A),
         ),
       );
-      _load();
+      _restoreLocalDeliveryMilestones();
+    _load();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -836,6 +865,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
   Future<void> _markReachedDelivery(int taskId) async {
     try {
       await PartnerApiService.markReachedDeliveryLocation(taskId);
+      await _saveLocalDeliveryMilestone('delivery_reached_drop');
       if (!mounted) return;
       setState(() => _localReachedDelivery = true);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -844,7 +874,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
           backgroundColor: Color(0xFF2563EB),
         ),
       );
-      _load();
+      _restoreLocalDeliveryMilestones();
+    _load();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -882,7 +913,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
           backgroundColor: const Color(0xFF16A34A),
         ),
       );
-      _load();
+      _restoreLocalDeliveryMilestones();
+    _load();
     } catch (e) {
       if (!mounted) return;
       setState(() => _verifyingDeliveryOtp = false);
@@ -996,13 +1028,23 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                           if (task.storeOrderId != null) {
                                             _markReachedStore(task.storeOrderId!);
                                           } else {
-                                            setState(() => _localReachedStore = true);
+                                            _saveLocalDeliveryMilestone(
+                                                'delivery_reached_pickup');
+                                            setState(
+                                                () => _localReachedStore = true);
                                           }
                                         },
-                                  icon: const Icon(Icons.store_mall_directory_rounded, size: 19),
-                                  label: const Text(
-                                    'Reached to Store',
-                                    style: TextStyle(
+                                  icon: Icon(
+                                    _isStoreOrder(task)
+                                        ? Icons.store_mall_directory_rounded
+                                        : Icons.location_on_rounded,
+                                    size: 19,
+                                  ),
+                                  label: Text(
+                                    _isStoreOrder(task)
+                                        ? 'Reached to Store'
+                                        : 'Reach to Pick Up Location',
+                                    style: const TextStyle(
                                       fontSize: 15,
                                       fontWeight: FontWeight.w700,
                                       letterSpacing: 0.1,
@@ -1068,6 +1110,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                           if (task.storeOrderId != null) {
                                             _markOrderPickedUp(task.storeOrderId!);
                                           } else {
+                                            _saveLocalDeliveryMilestone(
+                                                'delivery_picked_up');
                                             setState(() => _localPickedUp = true);
                                           }
                                         },
@@ -1102,7 +1146,10 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                           if (tid != null) {
                                             _markReachedDelivery(tid);
                                           } else {
-                                            setState(() => _localReachedDelivery = true);
+                                            _saveLocalDeliveryMilestone(
+                                                'delivery_reached_drop');
+                                            setState(() =>
+                                                _localReachedDelivery = true);
                                           }
                                         },
                                   icon: const Icon(Icons.location_on_rounded, size: 19),
@@ -1777,9 +1824,11 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                     border: Border.all(
                                         color: const Color(0xFFE2E8F0)),
                                   ),
-                                  child: const Text(
-                                    'Delivery address unlocks after you tap "Reached to Store"',
-                                    style: TextStyle(
+                                  child: Text(
+                                    _isStoreOrder(task)
+                                        ? 'Delivery address unlocks after you tap "Reached to Store"'
+                                        : 'Delivery address unlocks after you tap "Reach to Pick Up Location"',
+                                    style: const TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w600,
                                       color: Color(0xFF64748B),
@@ -1967,31 +2016,18 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                       ],
                     ),
                   );
-                })
-              else
-                // ── Task Overview (non-grocery tasks) ────────────────────
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _SectionCard(
-                      title: 'Task Summary',
-                      icon: Icons.fact_check_outlined,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _DetailRow('Category', TaskCategory.labelFor(task.category)),
-                          const Divider(height: 14),
-                          _DetailRow(
-                              'Earning', '₹${task.partnerNetPayout.toStringAsFixed(0)}'),
-                          const Divider(height: 14),
-                          _DetailRow('Status', task.statusLabel),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TaskStructuredInfoCard(task: task),
-                  ],
-                ),
+                }),
+
+              // ── Delivery & Transport OTP Box (visible immediately after task acceptance) ─
+              if (task.isDeliveryCategory &&
+                  !_isStoreOrder(task) &&
+                  !task.isDeliveryOtpVerified &&
+                  !_isDone &&
+                  !_isPaymentReleased &&
+                  !(_isVerifyPending || _proofSubmitted)) ...[
+                const SizedBox(height: 14),
+                _buildDeliveryOtpInputCard(task),
+              ],
 
               const SizedBox(height: 14),
 
@@ -2905,6 +2941,111 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     );
   }
 
+  Widget _buildDeliveryOtpInputCard(Task task) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFF3B43E6), width: 1.2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            task.hasDeliveryOtp
+                ? (_isStoreOrder(task)
+                    ? 'Poster Verified Proof ✓ — Enter Delivery OTP'
+                    : 'Enter 4-Digit Delivery OTP from Poster')
+                : 'Enter 4-Digit Delivery OTP from Poster',
+            style: const TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w800,
+              color: Color(0xFF0F172A),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            !_isStoreOrder(task)
+                ? 'Ask the Poster for the 4-digit Delivery OTP shown on their screen to verify delivery & release your payout.'
+                : (task.hasDeliveryOtp
+                    ? 'Ask the Poster for the 4-digit Delivery OTP shown on their screen to complete & release your payout.'
+                    : 'Once the Poster taps Verified on your proof photo, enter their 4-digit Delivery OTP below to auto-release payout.'),
+            style: const TextStyle(
+              fontSize: 11.5,
+              color: Color(0xFF475569),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _deliveryOtpCtrl,
+                  keyboardType: TextInputType.number,
+                  maxLength: 4,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 6,
+                  ),
+                  decoration: InputDecoration(
+                    counterText: '',
+                    hintText: '4-digit OTP',
+                    hintStyle: const TextStyle(
+                      fontSize: 13,
+                      letterSpacing: 0,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              ElevatedButton(
+                onPressed: _verifyingDeliveryOtp
+                    ? null
+                    : () {
+                        final tid = int.tryParse(task.id);
+                        if (tid != null) _verifyDeliveryOtp(tid);
+                      },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF16A34A),
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(0, 48),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 18, vertical: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                child: _verifyingDeliveryOtp
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Text(
+                        'Verify OTP',
+                        style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildWaitingBanner(Task task) {
     return Container(
       width: double.infinity,
@@ -2953,108 +3094,12 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
               ),
             ],
           ),
-          if (_isDeliveryFlow(task) &&
-              _hasReachedDelivery(task) &&
-              !task.isDeliveryOtpVerified) ...[
+          if (((_isStoreOrder(task) && _hasReachedDelivery(task)) ||
+                  (task.isDeliveryCategory && !_isStoreOrder(task))) &&
+              !task.isDeliveryOtpVerified &&
+              !_isDone) ...[
             const SizedBox(height: 14),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: const Color(0xFF3B43E6), width: 1.2),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    task.hasDeliveryOtp
-                        ? 'Poster Verified Proof ✓ — Enter Delivery OTP'
-                        : 'Enter 4-Digit Delivery OTP from Poster',
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF0F172A),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    task.hasDeliveryOtp
-                        ? 'Ask the Poster for the 4-digit Delivery OTP shown on their screen to complete & release your payout.'
-                        : 'Once the Poster taps Verified on your proof photo, enter their 4-digit Delivery OTP below to auto-release payout.',
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      color: Color(0xFF475569),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _deliveryOtpCtrl,
-                          keyboardType: TextInputType.number,
-                          maxLength: 4,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 6,
-                          ),
-                          decoration: InputDecoration(
-                            counterText: '',
-                            hintText: '4-digit OTP',
-                            hintStyle: const TextStyle(
-                              fontSize: 13,
-                              letterSpacing: 0,
-                              fontWeight: FontWeight.w500,
-                            ),
-                            contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 10),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      ElevatedButton(
-                        onPressed: _verifyingDeliveryOtp
-                            ? null
-                            : () {
-                                final tid = int.tryParse(task.id);
-                                if (tid != null) _verifyDeliveryOtp(tid);
-                              },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF16A34A),
-                          foregroundColor: Colors.white,
-                          minimumSize: const Size(0, 48),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 18, vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        child: _verifyingDeliveryOtp
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Text(
-                                'Verify OTP',
-                                style: TextStyle(fontWeight: FontWeight.w800),
-                              ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
+            _buildDeliveryOtpInputCard(task),
           ],
           if (task.completionProof != null &&
               task.completionProof!.isNotEmpty) ...[  // proof stored as base64 data URI or URL
@@ -3222,48 +3267,6 @@ class _BreakdownRow extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _SectionCard extends StatelessWidget {
-  final String title;
-  final IconData icon;
-  final Widget child;
-
-  const _SectionCard(
-      {required this.title, required this.icon, required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, size: 19, color: AppColors.primary),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 17.5,
-                      color: Color(0xFF102A56),
-                      letterSpacing: -0.2,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            child,
-          ],
-        ),
-      ),
     );
   }
 }
@@ -3552,34 +3555,4 @@ class _DashedRRectPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _DashedRRectPainter oldDelegate) =>
       oldDelegate.color != color || oldDelegate.borderRadius != borderRadius;
-}
-
-class _DetailRow extends StatelessWidget {
-  final String label;
-  final String value;
-  const _DetailRow(this.label, this.value);
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label,
-            style: const TextStyle(color: AppColors.gray, fontSize: 13)),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Text(
-            value,
-            style: const TextStyle(
-                fontWeight: FontWeight.w600,
-                color: AppColors.dark,
-                fontSize: 13),
-            textAlign: TextAlign.end,
-            overflow: TextOverflow.ellipsis,
-            maxLines: 2,
-          ),
-        ),
-      ],
-    );
-  }
 }

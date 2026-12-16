@@ -4147,10 +4147,28 @@ def accept_task(task_id):
             # ── 8. Accept + notify (all in same transaction) ─────────────────
             helper_name = u.get('name') or 'Someone'
             accepted_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
-            cursor.execute(f'''
-                UPDATE tasks SET status = 'accepted', accepted_by = {PH}, partner_id = {PH}, accepted_at = {PH}
-                WHERE id = {PH}
-            ''', (request.user_id, request.user_id, accepted_at, task_id))
+            _acc_cat = str(task.get('category') or '').strip().lower()
+            _is_delivery_transport = (
+                _acc_cat in ('delivery', 'transport', 'moving', 'pickup')
+                and task.get('order_type') != 'store_delivery'
+            )
+            if _is_delivery_transport:
+                import random as _rand_otp
+                _deliv_otp = str(_rand_otp.randint(1000, 9999))
+                cursor.execute(f'''
+                    UPDATE tasks
+                    SET status = 'accepted',
+                        accepted_by = {PH},
+                        partner_id = {PH},
+                        accepted_at = {PH},
+                        delivery_otp = COALESCE(NULLIF(delivery_otp, ''), {PH})
+                    WHERE id = {PH}
+                ''', (request.user_id, request.user_id, accepted_at, _deliv_otp, task_id))
+            else:
+                cursor.execute(f'''
+                    UPDATE tasks SET status = 'accepted', accepted_by = {PH}, partner_id = {PH}, accepted_at = {PH}
+                    WHERE id = {PH}
+                ''', (request.user_id, request.user_id, accepted_at, task_id))
             if task.get('order_type') == 'store_delivery':
                 cursor.execute(
                     f'UPDATE task_escrow SET partner_id = {PH}, updated_at = {PH} WHERE task_id = {PH}',

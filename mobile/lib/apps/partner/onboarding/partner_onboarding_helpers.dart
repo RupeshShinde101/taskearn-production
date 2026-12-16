@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
+import '../../../screens/tasks/proof_camera_screen.dart';
 import '../../../widgets/document_camera_screen.dart';
 
 /// Shared Editorial #6395EE & #F2F0EF Design Tokens for Partner Onboarding
@@ -265,14 +266,34 @@ String? productAssetForStoreCategory(
   if (cat == 'garage') return null;
 
   final name = (item?['name'] ?? '').toString().toLowerCase();
+  if (name.contains('ketchup') || name.contains('sauce')) {
+    return 'assets/images/items/item_ketchup.png';
+  }
+  if (name.contains('hair oil') ||
+      name.contains('parachute') ||
+      name.contains('coconut')) {
+    return 'assets/images/items/item_hair_oil.png';
+  }
   if (name.contains('tomato')) return 'assets/images/items/item_tomatoes.png';
   if (name.contains('onion')) return 'assets/images/items/item_onions.png';
   if (name.contains('potato')) return 'assets/images/items/item_potatoes.png';
-  if (name.contains('spinach') || name.contains('palak') || name.contains('coriander') || name.contains('methi') || name.contains('chilli') && name.contains('green')) {
+  if (name.contains('bhindi') || name.contains('okra') || name.contains('lady finger')) {
+    return 'assets/images/items/item_bhindi.png';
+  }
+  if (name.contains('spinach') ||
+      name.contains('palak') ||
+      name.contains('coriander') ||
+      name.contains('methi') ||
+      name.contains('cauliflower') ||
+      name.contains('gobhi') ||
+      name.contains('ginger') ||
+      name.contains('garlic') ||
+      (name.contains('chilli') && name.contains('green'))) {
     return 'assets/images/items/item_spinach.png';
   }
   if (name.contains('banana')) return 'assets/images/items/item_bananas.png';
-  if (name.contains('apple') || name.contains('orange')) return 'assets/images/items/item_apples.png';
+  if (name.contains('orange')) return 'assets/images/items/item_oranges.png';
+  if (name.contains('apple')) return 'assets/images/items/item_apples.png';
   if (name.contains('pomegranate') || name.contains('anar')) {
     return 'assets/images/items/item_pomegranate.png';
   }
@@ -289,23 +310,135 @@ String? productAssetForStoreCategory(
   if (name.contains('ghee')) return 'assets/images/items/item_ghee.png';
   if (name.contains('cheese')) return 'assets/images/items/item_cheese.png';
   if (name.contains('milk')) return 'assets/images/items/item_milk.png';
-  if (name.contains('atta') || name.contains('wheat') || name.contains('flour') || name.contains('besan') || name.contains('sooji') || name.contains('rava')) {
+  if (name.contains('bread')) return 'assets/images/items/item_bread.png';
+  if (name.contains('egg')) return 'assets/images/items/item_eggs.png';
+  if (name.contains('tea')) return 'assets/images/items/item_tea.png';
+  if (name.contains('coffee') || name.contains('bournvita')) {
+    return 'assets/images/items/item_coffee.png';
+  }
+  if (name.contains('water') || name.contains('bisleri')) {
+    return 'assets/images/items/item_water.png';
+  }
+  if (name.contains('cola') ||
+      name.contains('thums') ||
+      name.contains('soft drink') ||
+      name.contains('soda')) {
+    return 'assets/images/items/item_soft_drink.png';
+  }
+  if (name.contains('juice')) return 'assets/images/items/item_juice.png';
+  if (name.contains('noodle') || name.contains('maggi')) {
+    return 'assets/images/items/item_noodles.png';
+  }
+  if (name.contains('biscuit') ||
+      name.contains('cookie') ||
+      name.contains('parle') ||
+      name.contains('marie') ||
+      name.contains('good day')) {
+    return 'assets/images/items/item_biscuits.png';
+  }
+  if (name.contains('bhujia') ||
+      name.contains('chips') ||
+      name.contains('lays') ||
+      name.contains('sev') ||
+      name.contains('namkeen')) {
+    return 'assets/images/items/item_snacks.png';
+  }
+  if (name.contains('oats') || name.contains('corn flake')) {
+    return 'assets/images/items/item_cereal.png';
+  }
+  if (name.contains('almond') ||
+      name.contains('badam') ||
+      name.contains('cashew') ||
+      name.contains('kaju') ||
+      name.contains('raisin') ||
+      name.contains('kishmish')) {
+    return 'assets/images/items/item_dry_fruits.png';
+  }
+  if (name.contains('toothpaste') || name.contains('colgate')) {
+    return 'assets/images/items/item_toothpaste.png';
+  }
+  if (name.contains('soap') ||
+      name.contains('dettol') ||
+      name.contains('dove') ||
+      name.contains('bathing bar')) {
+    return 'assets/images/items/item_soap.png';
+  }
+  if (name.contains('shampoo')) return 'assets/images/items/item_shampoo.png';
+  if (name.contains('detergent') ||
+      name.contains('surf') ||
+      name.contains('tide')) {
+    return 'assets/images/items/item_detergent.png';
+  }
+  if (name.contains('dishwash') || name.contains('vim')) {
+    return 'assets/images/items/item_dishwash.png';
+  }
+  if (name.contains('harpic') ||
+      name.contains('lizol') ||
+      name.contains('cleaner')) {
+    return 'assets/images/items/item_cleaner.png';
+  }
+  if (name.contains('good knight') ||
+      name.contains('mosquito') ||
+      name.contains('refill')) {
+    return 'assets/images/items/item_mosquito_repellent.png';
+  }
+  if (name.contains('matchbox') ||
+      name.contains('agarbatti') ||
+      name.contains('incense')) {
+    return 'assets/images/items/item_agarbatti.png';
+  }
+  if (name.contains('atta') ||
+      name.contains('wheat') ||
+      name.contains('flour') ||
+      name.contains('besan') ||
+      name.contains('sooji') ||
+      name.contains('rava') ||
+      name.contains('maida') ||
+      name.contains('daliya')) {
     return 'assets/images/items/item_atta.png';
   }
   if (name.contains('oil')) return 'assets/images/items/item_oil.png';
-  if (name.contains('sugar') || name.contains('jaggery') || name.contains('gud')) return 'assets/images/items/item_sugar.png';
+  if (name.contains('sugar') || name.contains('jaggery') || name.contains('gud')) {
+    return 'assets/images/items/item_sugar.png';
+  }
   if (name.contains('salt')) return 'assets/images/items/item_salt.png';
-  if (name.contains('rice') || name.contains('basmati') || name.contains('poha') || name.contains('kolam')) {
+  if (name.contains('rice') ||
+      name.contains('basmati') ||
+      name.contains('poha') ||
+      name.contains('kolam') ||
+      name.contains('sabudana')) {
     return 'assets/images/items/item_rice.png';
   }
   if (name.contains('moong')) return 'assets/images/items/item_moong_dal.png';
-  if (name.contains('toor') || name.contains('dal') || name.contains('chana') || name.contains('masoor') || name.contains('lentil')) {
+  if (name.contains('toor') ||
+      name.contains('dal') ||
+      name.contains('chana') ||
+      name.contains('masoor') ||
+      name.contains('urad') ||
+      name.contains('rajma') ||
+      name.contains('peanut') ||
+      name.contains('shengdana') ||
+      name.contains('lentil')) {
     return 'assets/images/items/item_toor_dal.png';
   }
   if (name.contains('spice') ||
       name.contains('turmeric') ||
+      name.contains('haldi') ||
       name.contains('chilli') ||
-      name.contains('masala')) {
+      name.contains('coriander') ||
+      name.contains('dhaniya') ||
+      name.contains('masala') ||
+      name.contains('jeera') ||
+      name.contains('cumin') ||
+      name.contains('rai') ||
+      name.contains('mustard seed') ||
+      name.contains('hing') ||
+      name.contains('pepper') ||
+      name.contains('mirch') ||
+      name.contains('cardamom') ||
+      name.contains('elaichi') ||
+      name.contains('tamarind') ||
+      name.contains('imli')) {
     return 'assets/images/items/item_spices.png';
   }
   if (name.contains('kurti')) return 'assets/images/items/item_kurti.png';
@@ -560,20 +693,23 @@ Future<CapturedImageResult?> captureLivePhoto(
   final ok = await ensureCameraPermission(context);
   if (!ok || !context.mounted) return null;
   try {
-    final picker = ImagePicker();
-    final picked = await picker.pickImage(
-      source: ImageSource.camera,
-      preferredCameraDevice:
-          frontCamera ? CameraDevice.front : CameraDevice.rear,
-      imageQuality: 65,
-      maxWidth: 960,
+    // Use the in-app ProofCameraScreen instead of ImagePicker(source: camera)
+    // so Android never launches an external Camera activity that can kill
+    // MainActivity in the background and restart the app on OK.
+    final capturedPath = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => ProofCameraScreen(
+          initialFrontCamera: frontCamera,
+          title: frontCamera ? 'Live Selfie' : 'Live Photo',
+        ),
+      ),
     );
-    if (picked == null) return null;
-    final bytes = await picked.readAsBytes();
-    final ext = picked.path.toLowerCase().endsWith('.png') ? 'png' : 'jpeg';
+    if (capturedPath == null || capturedPath.isEmpty) return null;
+    final bytes = await File(capturedPath).readAsBytes();
+    final ext = capturedPath.toLowerCase().endsWith('.png') ? 'png' : 'jpeg';
     final dataUri = 'data:image/$ext;base64,${base64Encode(bytes)}';
     return CapturedImageResult(
-      path: picked.path,
+      path: capturedPath,
       dataUri: dataUri,
       sizeBytes: bytes.length,
     );

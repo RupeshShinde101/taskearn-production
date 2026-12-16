@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:go_router/go_router.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import '../../core/services/app_socket_helper.dart';
 import '../../core/services/partner_api_service.dart';
@@ -452,7 +453,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
     }
 
     if (!mounted) return;
-    final created = await showModalBottomSheet<bool>(
+    final created = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
@@ -521,7 +522,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                     if (nameCtrl.text.trim().isEmpty || addrCtrl.text.trim().isEmpty) {
                       return;
                     }
-                    await PartnerApiService.createStore(
+                    final res = await PartnerApiService.createStore(
                       storeName: nameCtrl.text.trim(),
                       category: category,
                       address: addrCtrl.text.trim(),
@@ -529,7 +530,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                       lng: lng ?? 73.8567,
                       kycDocUrl: docCtrl.text.trim().isNotEmpty ? docCtrl.text.trim() : null,
                     );
-                    if (ctx.mounted) Navigator.pop(ctx, true);
+                    if (ctx.mounted) Navigator.pop(ctx, res);
                   },
                   child: const Text('Submit Store for Verification'),
                 ),
@@ -540,8 +541,37 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
       ),
     );
 
-    if (created == true && mounted) {
+    if (created is Map<String, dynamic> && mounted) {
+      final createdMap = created;
       await _loadAll();
+      if (!mounted) return;
+      final storeName = nameCtrl.text.trim();
+      final wantUpgrade = await StoreTrialActivatedDialog.show(
+        context,
+        storeName: storeName,
+      );
+      if (wantUpgrade == true && mounted) {
+        final storeMap = createdMap['store'] is Map
+            ? Map<String, dynamic>.from(createdMap['store'] as Map)
+            : (_activeStore ?? <String, dynamic>{});
+        final sid = parseSafeInt(createdMap['storeId'] ?? storeMap['id']) ?? 0;
+        if (sid > 0) {
+          final sub = storeMap['subscription'] is Map
+              ? Map<String, dynamic>.from(storeMap['subscription'] as Map)
+              : <String, dynamic>{
+                  'status': 'trial',
+                  'plan': 'trial',
+                  'daysLeftInTrial': 90,
+                  'canDismissPopup': true,
+                };
+          await StoreSubscriptionDialog.show(
+            context,
+            storeId: sid,
+            storeName: storeName,
+            subscription: sub,
+          );
+        }
+      }
     }
   }
 
@@ -615,26 +645,14 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                                       m['default_price'].toString()) ??
                                   50;
                               final isChecked = selected.containsKey(id);
-                              final assetPath =
-                                  productAssetForStoreCategory(cat, m);
                               return CheckboxListTile(
                                 value: isChecked,
-                                secondary: assetPath != null
-                                    ? ClipRRect(
-                                        borderRadius: BorderRadius.circular(8),
-                                        child: Image.asset(
-                                          assetPath,
-                                          width: 40,
-                                          height: 40,
-                                          fit: BoxFit.cover,
-                                          errorBuilder: (_, __, ___) =>
-                                              const Icon(
-                                            Icons.inventory_2_outlined,
-                                            size: 24,
-                                          ),
-                                        ),
-                                      )
-                                    : null,
+                                secondary: StoreProductThumbnail(
+                                  storeCategory: cat,
+                                  item: m,
+                                  size: 44,
+                                  borderRadius: 8,
+                                ),
                                 title: Text(
                                   m['name'].toString(),
                                   maxLines: 2,
@@ -737,15 +755,25 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
     }
     final isOpen = store['is_open'] == true;
     final isVerified = store['is_verified'] == true;
-    final relScore = double.tryParse(store['reliability_score']?.toString() ?? '90') ?? 90;
-    final pendingCount = _orders.where((o) {
+    final storeCat = (store['category'] ?? 'grocery').toString().toLowerCase();
+    final isGroceryCat = storeCat == 'grocery' || storeCat == 'groceries';
+    final isShoppingCat = storeCat == 'shopping' || storeCat == 'clothing';
+    final storeCatLabel = isGroceryCat
+        ? 'Grocery & Kirana'
+        : isShoppingCat
+            ? 'Shopping & Retail'
+            : formatPartnerSubcategoryLabel(storeCat);
+    final ratingVal = double.tryParse(store['rating']?.toString() ?? '5.0') ?? 5.0;
+    final storeEarnings = _orders.fold<double>(0.0, (sum, o) {
       final st = (o['status'] ?? '').toString().toLowerCase();
-      return st == 'pending_store_accept' || st == 'pending' || st == 'new';
-    }).length;
-    final acceptedCount = _orders.where((o) {
-      final st = (o['status'] ?? '').toString().toLowerCase();
-      return st == 'accepted' || st == 'packing' || st == 'packed' || st == 'out_for_delivery' || st == 'picked_up';
-    }).length;
+      if (st == 'rejected' || st == 'cancelled') return sum;
+      final val = double.tryParse((o['items_total'] ?? o['itemsTotal'] ?? 0).toString()) ?? 0.0;
+      return sum + val;
+    });
+    final subMap = store['subscription'] is Map
+        ? Map<String, dynamic>.from(store['subscription'] as Map)
+        : null;
+    final isTrialActive = (subMap?['status'] ?? 'trial').toString() == 'trial';
 
     return NestedScrollView(
       headerSliverBuilder: (context, _) => [
@@ -766,29 +794,73 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                       children: [
                         Row(
                           children: [
-                            Text(
-                              isVerified ? 'Verified Partner Store' : 'Pending Verification',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: isVerified
-                                    ? const Color(0xFF15803D)
-                                    : const Color(0xFFB45309),
+                            Flexible(
+                              child: Text(
+                                store['store_name'].toString(),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w900,
+                                  color: Color(0xFF0F172A),
+                                  letterSpacing: -0.3,
+                                ),
+                              ),
+                            ),
+                            if (isVerified) ...[
+                              const SizedBox(width: 5),
+                              const Icon(Icons.verified_rounded,
+                                  color: Color(0xFF059669), size: 18),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            if (isTrialActive)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFECFDF5),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: const Text(
+                                  '90-Day Trial Active',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF047857),
+                                  ),
+                                ),
+                              ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: isGroceryCat
+                                    ? const Color(0xFFEFF6FF)
+                                    : isShoppingCat
+                                        ? const Color(0xFFEEF2FF)
+                                        : const Color(0xFFF1F5F9),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                storeCatLabel,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: isGroceryCat
+                                      ? const Color(0xFF1D4ED8)
+                                      : isShoppingCat
+                                          ? const Color(0xFF4338CA)
+                                          : const Color(0xFF475569),
+                                ),
                               ),
                             ),
                           ],
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          store['store_name'].toString(),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w900,
-                            color: Color(0xFF0F172A),
-                            letterSpacing: -0.3,
-                          ),
                         ),
                       ],
                     ),
@@ -835,87 +907,89 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
-              // Royal-Blue Hero Status Card (Mockup 1)
-              Container(
-                padding: const EdgeInsets.fromLTRB(16, 15, 16, 14),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: isOpen
-                        ? const [Color(0xFF4C8DF6), Color(0xFF2563EB)]
-                        : const [Color(0xFF475569), Color(0xFF334155)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
+              const SizedBox(height: 14),
+              // 3-Column Stats Row
+              Row(
+                children: [
+                  Expanded(
+                    child: _StoreStatCard(
+                      icon: Icons.shopping_bag_rounded,
+                      iconColor: const Color(0xFF2563EB),
+                      iconBg: const Color(0xFFEFF6FF),
+                      value: '${_orders.length}',
+                      label: 'Orders',
+                    ),
                   ),
-                  borderRadius: BorderRadius.circular(18),
-                  boxShadow: [
-                    BoxShadow(
-                      color: (isOpen ? const Color(0xFF2563EB) : const Color(0xFF334155))
-                          .withValues(alpha: 0.22),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _StoreStatCard(
+                      icon: Icons.account_balance_wallet_rounded,
+                      iconColor: const Color(0xFF059669),
+                      iconBg: const Color(0xFFECFDF5),
+                      value: '₹${storeEarnings.toStringAsFixed(0)}',
+                      label: 'Earnings',
                     ),
-                  ],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  isOpen ? 'Store Open' : 'Store Closed',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Container(
-                                  width: 10,
-                                  height: 10,
-                                  decoration: BoxDecoration(
-                                    color: isOpen
-                                        ? const Color(0xFF22C55E)
-                                        : const Color(0xFFF87171),
-                                    shape: BoxShape.circle,
-                                    border: Border.all(color: Colors.white, width: 1.4),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  isOpen ? 'Taking Orders' : 'Paused for Customers',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 17,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _StoreStatCard(
+                      icon: Icons.star_rounded,
+                      iconColor: const Color(0xFFF59E0B),
+                      iconBg: const Color(0xFFFEF3C7),
+                      value: '${ratingVal.toStringAsFixed(1)} ★',
+                      label: 'Rating',
                     ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        _HeroMetricPill(label: 'Pending:', value: '$pendingCount'),
-                        const SizedBox(width: 8),
-                        _HeroMetricPill(label: 'Accepted:', value: '$acceptedCount'),
-                        const SizedBox(width: 8),
-                        _HeroMetricPill(label: 'Score:', value: '${relScore.toStringAsFixed(0)}%'),
-                      ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              // 2x2 Quick Actions Grid
+              Row(
+                children: [
+                  Expanded(
+                    child: _StoreQuickActionTile(
+                      icon: Icons.playlist_add_rounded,
+                      iconColor: const Color(0xFF059669),
+                      iconBg: const Color(0xFFECFDF5),
+                      label: 'Add from Master Catalog',
+                      onTap: _showAddFromMasterCatalog,
                     ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _StoreQuickActionTile(
+                      icon: Icons.inventory_2_rounded,
+                      iconColor: const Color(0xFF2563EB),
+                      iconBg: const Color(0xFFEFF6FF),
+                      label: 'Manage Stock',
+                      onTap: () => context.go('/store-catalog'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: _StoreQuickActionTile(
+                      icon: Icons.account_balance_rounded,
+                      iconColor: const Color(0xFF4F46E5),
+                      iconBg: const Color(0xFFEEF2FF),
+                      label: 'Store Payouts',
+                      onTap: () => context.push('/wallet'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _StoreQuickActionTile(
+                      icon: Icons.store_mall_directory_rounded,
+                      iconColor: const Color(0xFF059669),
+                      iconBg: const Color(0xFFECFDF5),
+                      label: 'Account Settings',
+                      onTap: () => context.push('/partner-account-settings'),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -1464,7 +1538,8 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
     return RefreshIndicator(
       onRefresh: _loadOrders,
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.fromLTRB(
+            16, 16, 16, MediaQuery.of(context).padding.bottom + 24),
         children: [
           Row(
             children: [
@@ -1539,52 +1614,115 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
       return matchesCat && matchesQuery;
     }).toList();
 
+    final scLower = storeCategory.toLowerCase().trim();
+    final isGrocery = scLower == 'grocery' || scLower == 'groceries';
+    final isShopping = scLower == 'shopping' || scLower == 'clothing';
+    final catalogHeaderTitle = isGrocery
+        ? 'Grocery & Kirana Catalog'
+        : isShopping
+            ? 'Shopping Store Catalog'
+            : '${formatPartnerSubcategoryLabel(scLower)} Catalog';
+    final inStockCount =
+        _products.where((p) => p['in_stock'] != false).length;
+
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-          child: Row(
-            children: [
-              Expanded(
-                child: ElevatedButton.icon(
-                  icon: const Icon(Icons.playlist_add_rounded, size: 18),
-                  label: const FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text('Add Master Catalog', maxLines: 1),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: OnboardingPalette.border),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: isGrocery
+                        ? const Color(0xFFECFDF5)
+                        : const Color(0xFFEEF2FF),
+                    borderRadius: BorderRadius.circular(10),
                   ),
-                  style: ElevatedButton.styleFrom(
-                    minimumSize: const Size(0, 44),
-                    backgroundColor: const Color(0xFF2563EB),
-                    foregroundColor: Colors.white,
+                  child: Icon(
+                    isGrocery
+                        ? Icons.local_grocery_store_rounded
+                        : isShopping
+                            ? Icons.shopping_bag_rounded
+                            : Icons.storefront_rounded,
+                    color: isGrocery
+                        ? const Color(0xFF059669)
+                        : const Color(0xFF4F46E5),
+                    size: 20,
                   ),
-                  onPressed: _showAddFromMasterCatalog,
                 ),
-              ),
-              const SizedBox(width: 8),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('Custom'),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(0, 44),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        catalogHeaderTitle,
+                        style: const TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                      Text(
+                        '$inStockCount In Stock',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF059669),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                onPressed: () => _showAddCustomProductDialog(storeCategory),
-              ),
-            ],
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: isGrocery
+                        ? const Color(0xFFECFDF5)
+                        : const Color(0xFFEEF2FF),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    '${_products.length} Items',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: isGrocery
+                          ? const Color(0xFF047857)
+                          : const Color(0xFF4338CA),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
         if (_products.isNotEmpty) ...[
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
             child: TextField(
               onChanged: (v) => setState(() => _catalogSearch = v),
               decoration: InputDecoration(
-                hintText: 'Search your store catalog...',
+                hintText: isGrocery
+                    ? 'Search Atta, Dal, Oil, Soap...'
+                    : isShopping
+                        ? 'Search Kurtis, Shirts, Accessories...'
+                        : 'Search your store catalog...',
                 prefixIcon: const Icon(Icons.search_rounded, size: 20),
                 filled: true,
                 fillColor: Colors.white,
                 isDense: true,
-                contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                contentPadding: const EdgeInsets.symmetric(vertical: 11),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                   borderSide: const BorderSide(color: OnboardingPalette.border),
@@ -1598,7 +1736,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
           ),
           if (categories.length > 2)
             SizedBox(
-              height: 40,
+              height: 42,
               child: ListView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1616,7 +1754,9 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                         ),
                       ),
                       selected: selected,
-                      selectedColor: const Color(0xFF2563EB),
+                      selectedColor: isGrocery
+                          ? const Color(0xFF059669)
+                          : const Color(0xFF2563EB),
                       backgroundColor: Colors.white,
                       onSelected: (_) =>
                           setState(() => _selectedCatalogCategory = cat),
@@ -1631,20 +1771,16 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
               ? Center(
                   child: Text(
                     _products.isEmpty
-                        ? 'No products added yet.'
+                        ? 'No products added yet. Tap below to add from Master Catalog.'
                         : 'No matching catalog items.',
+                    textAlign: TextAlign.center,
                     style: const TextStyle(color: OnboardingPalette.subInk),
                   ),
                 )
-              : GridView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 2,
-                    mainAxisSpacing: 10,
-                    crossAxisSpacing: 10,
-                    childAspectRatio: 0.64,
-                  ),
+              : ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                   itemCount: filtered.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 10),
                   itemBuilder: (_, i) {
                     final p = filtered[i];
                     final inStock = p['in_stock'] != false;
@@ -1652,7 +1788,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                       borderRadius: BorderRadius.circular(16),
                       onTap: () => _showEditProductSheet(p),
                       child: Container(
-                        padding: const EdgeInsets.all(11),
+                        padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(16),
@@ -1662,98 +1798,116 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                                 : const Color(0xFFFCA5A5),
                           ),
                         ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                        child: Row(
                           children: [
-                            Center(
-                              child: StoreProductThumbnail(
-                                storeCategory: storeCategory,
-                                item: p,
-                                size: 60,
-                                borderRadius: 12,
-                              ),
+                            StoreProductThumbnail(
+                              storeCategory: storeCategory,
+                              item: p,
+                              size: 58,
+                              borderRadius: 12,
                             ),
-                            const SizedBox(height: 8),
-                            Text(
-                              '${p['name']} (${p['unit'] ?? '1 pc'})',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 13,
-                                color: Color(0xFF0F172A),
-                                height: 1.2,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            // Price + "Edit Price" Row (Mockup 1)
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    '₹${p['price']}',
-                                    maxLines: 1,
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    p['name'].toString(),
+                                    maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w900,
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13.5,
                                       color: Color(0xFF0F172A),
+                                      height: 1.25,
                                     ),
                                   ),
-                                ),
-                                const SizedBox(width: 4),
-                                InkWell(
-                                  onTap: () => _showEditProductSheet(p),
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
+                                  const SizedBox(height: 4),
+                                  Row(
                                     children: [
-                                      Icon(Icons.edit_outlined,
-                                          size: 13, color: Color(0xFF475569)),
-                                      SizedBox(width: 2),
                                       Text(
-                                        'Edit Price',
-                                        style: TextStyle(
-                                          fontSize: 11,
+                                        '${p['unit'] ?? '1 pc'} • ',
+                                        style: const TextStyle(
+                                          fontSize: 12,
                                           fontWeight: FontWeight.w600,
-                                          color: Color(0xFF475569),
+                                          color: Color(0xFF64748B),
+                                        ),
+                                      ),
+                                      Text(
+                                        '₹${p['price']}',
+                                        style: const TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w900,
+                                          color: Color(0xFF0F172A),
                                         ),
                                       ),
                                     ],
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
-                            const Divider(height: 12, color: Color(0xFFE2E8F0)),
-                            const Spacer(),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            const SizedBox(width: 8),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
-                                Flexible(
-                                  child: Text(
-                                    inStock ? 'In Stock' : 'Out of Stock',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w800,
-                                      color: inStock
-                                          ? const Color(0xFF166534)
-                                          : const Color(0xFF991B1B),
+                                InkWell(
+                                  onTap: () => _showEditProductSheet(p),
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFF1F5F9),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(Icons.edit_outlined,
+                                            size: 12, color: Color(0xFF334155)),
+                                        SizedBox(width: 3),
+                                        Text(
+                                          'Edit Price',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: Color(0xFF334155),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
-                                SizedBox(
-                                  height: 26,
-                                  child: Transform.scale(
-                                    scale: 0.72,
-                                    alignment: Alignment.centerRight,
-                                    child: Switch(
-                                      value: inStock,
-                                      activeThumbColor: const Color(0xFF15803D),
-                                      onChanged: (v) => _toggleProductStock(p, v),
+                                const SizedBox(height: 6),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      inStock ? 'In Stock' : 'Out',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: inStock
+                                            ? const Color(0xFF059669)
+                                            : const Color(0xFFDC2626),
+                                      ),
                                     ),
-                                  ),
+                                    const SizedBox(width: 2),
+                                    SizedBox(
+                                      height: 26,
+                                      child: Transform.scale(
+                                        scale: 0.74,
+                                        alignment: Alignment.centerRight,
+                                        child: Switch(
+                                          value: inStock,
+                                          activeThumbColor:
+                                              const Color(0xFF059669),
+                                          onChanged: (v) =>
+                                              _toggleProductStock(p, v),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),
@@ -1764,44 +1918,185 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                   },
                 ),
         ),
+        Container(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            10,
+            16,
+            MediaQuery.of(context).padding.bottom > 20
+                ? MediaQuery.of(context).padding.bottom + 8
+                : 14,
+          ),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            border: const Border(
+              top: BorderSide(color: Color(0xFFE2E8F0)),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.04),
+                blurRadius: 10,
+                offset: const Offset(0, -2),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  icon: const Icon(Icons.playlist_add_rounded, size: 19),
+                  label: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text('Add item', maxLines: 1),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    minimumSize: const Size(0, 46),
+                    backgroundColor: isGrocery
+                        ? const Color(0xFF059669)
+                        : const Color(0xFF2563EB),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onPressed: _showAddFromMasterCatalog,
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('Custom'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 46),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                onPressed: () => _showAddCustomProductDialog(storeCategory),
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }
 }
 
-class _HeroMetricPill extends StatelessWidget {
-  final String label;
+class _StoreStatCard extends StatelessWidget {
+  final IconData icon;
+  final Color iconColor;
+  final Color iconBg;
   final String value;
-  const _HeroMetricPill({required this.label, required this.value});
+  final String label;
+  const _StoreStatCard({
+    required this.icon,
+    required this.iconColor,
+    required this.iconBg,
+    required this.value,
+    required this.label,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.88),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: iconBg,
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Icon(icon, color: iconColor, size: 17),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w900,
+              color: Color(0xFF0F172A),
+            ),
+          ),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF64748B),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StoreQuickActionTile extends StatelessWidget {
+  final IconData icon;
+  final Color iconColor;
+  final Color iconBg;
+  final String label;
+  final VoidCallback onTap;
+  const _StoreQuickActionTile({
+    required this.icon,
+    required this.iconColor,
+    required this.iconBg,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 11),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
           child: Row(
-            mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                '$label ',
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFF1E293B),
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: iconBg,
+                  borderRadius: BorderRadius.circular(9),
                 ),
+                child: Icon(icon, color: iconColor, size: 17),
               ),
-              Text(
-                value,
-                style: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w900,
-                  color: Color(0xFF0F172A),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0F172A),
+                    height: 1.2,
+                  ),
                 ),
               ),
             ],

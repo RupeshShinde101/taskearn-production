@@ -15,6 +15,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/wallet_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/image_utils.dart';
+import '../tasks/proof_camera_screen.dart';
 import 'physical_onboarding_screen.dart';
 import 'vehicle_verification_screen.dart';
 import '../../widgets/task_screen_watermark.dart';
@@ -2766,6 +2767,19 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
         }
         return;
       }
+      if (!mounted) return;
+      final capturedPath = await Navigator.of(context).push<String>(
+        MaterialPageRoute(
+          builder: (_) => const ProofCameraScreen(
+            initialFrontCamera: true,
+            title: 'Profile Photo',
+          ),
+        ),
+      );
+      if (capturedPath != null && capturedPath.isNotEmpty && mounted) {
+        setState(() => _pickedImage = File(capturedPath));
+      }
+      return;
     }
 
     final picker = ImagePicker();

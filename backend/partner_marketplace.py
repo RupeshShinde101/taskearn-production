@@ -2227,6 +2227,7 @@ def ensure_store_order_milestone_cols(cursor, conn):
             'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS reached_delivery_at TIMESTAMP',
             'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS delivery_otp VARCHAR(6)',
             'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS delivery_otp_verified_at TIMESTAMP',
+            'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS reached_store_at TIMESTAMP',
             'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS reached_delivery_at TIMESTAMP',
             'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS delivery_otp VARCHAR(6)',
             'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS delivery_otp_verified_at TIMESTAMP',
@@ -3605,6 +3606,56 @@ def _poster_confirm_received(task_id):
     return jsonify({'success': True, **res})
 
 
+@partner_bp.route('/api/partner/delivery/<int:task_id>/reached-pickup', methods=['POST'])
+def mark_delivery_reached_pickup(task_id):
+    """Delivery Partner marks arrival at pickup location -> unlocks Pickup OTP for Poster & Partner."""
+    s = _srv()
+    return s.require_auth(s.require_app('partner')(_mark_delivery_reached_pickup))(task_id)
+
+
+def _mark_delivery_reached_pickup(task_id):
+    s = _srv()
+    PH = s.PH
+    now = _now_iso()
+    try:
+        with s.get_db() as (cursor, conn):
+            ensure_store_order_milestone_cols(cursor, conn)
+            cursor.execute(f'SELECT id, posted_by, accepted_by, title, delivery_otp FROM tasks WHERE id = {PH}', (task_id,))
+            row = cursor.fetchone()
+            if not row:
+                return jsonify({'success': False, 'message': 'Task not found'}), 404
+            task = s.dict_from_row(row)
+            if str(task.get('accepted_by') or '') != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Only the assigned Delivery Partner can mark pickup arrival.'}), 403
+
+            delivery_otp = str(task.get('delivery_otp') or '').strip()
+            if not delivery_otp:
+                delivery_otp = generate_unique_pickup_otp(cursor)
+            cursor.execute(
+                f'UPDATE tasks SET reached_store_at = COALESCE(reached_store_at, {PH}), delivery_otp = COALESCE(NULLIF(delivery_otp, \'\'), {PH}) WHERE id = {PH}',
+                (now, delivery_otp, task_id),
+            )
+            conn.commit()
+    except Exception as exc:
+        traceback.print_exc()
+        return jsonify({'success': False, 'message': f'Could not mark pickup arrival: {exc}'}), 500
+
+    try:
+        s.socketio.emit('store_order_updated', {'taskId': task_id, 'status': 'reached_pickup'}, room=f'task_{task_id}')
+    except Exception:
+        pass
+    if task.get('posted_by'):
+        s.send_fcm_to_user(
+            task['posted_by'],
+            'Partner Reached Pick Up Location! 📍',
+            f'Your Delivery Partner reached the pickup location for "{task.get("title") or "your task"}". Share your Pickup OTP to unlock drop location.',
+            data={'type': 'delivery_reached_pickup', 'taskId': str(task_id)},
+            channel='workmate4u_main',
+            app_type='poster',
+        )
+    return jsonify({'success': True, 'reachedStoreAt': now, 'deliveryOtpReady': True})
+
+
 @partner_bp.route('/api/partner/delivery/<int:task_id>/reached-delivery', methods=['POST'])
 def mark_delivery_reached_location(task_id):
     """Delivery Partner marks arrival at the customer's delivery location."""
@@ -3751,6 +3802,26 @@ def _verify_delivery_completion_otp(task_id):
 
             cursor.execute(f'SELECT * FROM task_escrow WHERE task_id = {PH} FOR UPDATE', (task_id,))
             escrow_row = cursor.fetchone()
+            _task_cat = str(task.get('category') or '').strip().lower()
+            _is_store_order_task = (task.get('order_type') == 'store_delivery') or bool(escrow_row)
+            if not _is_store_order_task and _task_cat in ('delivery', 'transport', 'moving', 'pickup'):
+                conn.commit()
+                if task.get('posted_by'):
+                    s.send_fcm_to_user(
+                        task['posted_by'],
+                        'Pickup OTP Verified! 📦',
+                        f'Delivery Partner verified your Pickup OTP for Task #{task_id} and is heading to the drop location.',
+                        data={'type': 'pickup_otp_verified', 'taskId': str(task_id)},
+                        channel='workmate4u_main',
+                        app_type='poster',
+                    )
+                return jsonify({
+                    'success': True,
+                    'pickupOtpVerified': True,
+                    'deliveryOtpVerifiedAt': now,
+                    'message': 'Pickup OTP verified! Drop location unlocked.',
+                })
+
             partner_net = 0.0
             commission = 0.0
             store_id = None

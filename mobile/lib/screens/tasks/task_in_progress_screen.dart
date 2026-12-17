@@ -88,9 +88,15 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
   bool _isStoreOrder(Task t) => t.isStoreDeliveryOrder && t.storeOrderId != null;
   bool _isDeliveryFlow(Task t) => _isStoreOrder(t) || t.isDeliveryCategory;
   bool _hasReachedStore(Task t) =>
-      _isStoreOrder(t) ? (t.isDeliveryReachedStore || _localReachedStore) : _localReachedStore;
+      _isStoreOrder(t)
+          ? (t.isDeliveryReachedStore || _localReachedStore)
+          : (t.isDeliveryReachedStore ||
+              _localReachedStore ||
+              t.isDeliveryOtpVerified);
   bool _hasPickedUp(Task t) =>
-      _isStoreOrder(t) ? (t.isStoreOrderPickedUp || _localPickedUp) : _localPickedUp;
+      _isStoreOrder(t)
+          ? (t.isStoreOrderPickedUp || _localPickedUp)
+          : (_localPickedUp || t.isDeliveryOtpVerified);
   bool _hasReachedDelivery(Task t) =>
       t.isDeliveryReachedLocation || _localReachedDelivery;
 
@@ -862,6 +868,25 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     }
   }
 
+  Future<void> _markReachedPickupLocation(int taskId) async {
+    try {
+      await PartnerApiService.markReachedPickupLocation(taskId);
+    } catch (_) {
+      // Fallback: keep local state even if backend endpoint is unavailable
+    }
+    await _saveLocalDeliveryMilestone('delivery_reached_pickup');
+    if (!mounted) return;
+    setState(() => _localReachedStore = true);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+            'Marked Reached at Pick Up Location! Ask Poster for the Pickup OTP.'),
+        backgroundColor: Color(0xFF2563EB),
+      ),
+    );
+    _load();
+  }
+
   Future<void> _markReachedDelivery(int taskId) async {
     try {
       await PartnerApiService.markReachedDeliveryLocation(taskId);
@@ -903,6 +928,25 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
       final res = await PartnerApiService.verifyDeliveryCompletionOtp(taskId, otp);
       if (!mounted) return;
       setState(() => _verifyingDeliveryOtp = false);
+      final isPickupOnly = res['pickupOtpVerified'] == true ||
+          (_task != null && !_isStoreOrder(_task!));
+      if (isPickupOnly) {
+        await _saveLocalDeliveryMilestone('delivery_reached_pickup');
+        await _saveLocalDeliveryMilestone('delivery_picked_up');
+        if (!mounted) return;
+        setState(() {
+          _localReachedStore = true;
+          _localPickedUp = true;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Pickup OTP Verified! Drop location unlocked.'),
+            backgroundColor: Color(0xFF16A34A),
+          ),
+        );
+        _load();
+        return;
+      }
       final net = res['partnerNet'];
       final feePct = ((_task?.commissionRate ?? Task.groceryPlatformCommission) * 100).round();
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1028,10 +1072,15 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                           if (task.storeOrderId != null) {
                                             _markReachedStore(task.storeOrderId!);
                                           } else {
-                                            _saveLocalDeliveryMilestone(
-                                                'delivery_reached_pickup');
-                                            setState(
-                                                () => _localReachedStore = true);
+                                            final tid = int.tryParse(task.id);
+                                            if (tid != null) {
+                                              _markReachedPickupLocation(tid);
+                                            } else {
+                                              _saveLocalDeliveryMilestone(
+                                                  'delivery_reached_pickup');
+                                              setState(() =>
+                                                  _localReachedStore = true);
+                                            }
                                           }
                                         },
                                   icon: Icon(
@@ -1720,8 +1769,11 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                 ],
                               ),
 
-                              if (!(_isDeliveryFlow(task) &&
-                                  !_hasReachedStore(task))) ...[
+                              if (_isStoreOrder(task)
+                                  ? _hasReachedStore(task)
+                                  : (_isDeliveryFlow(task)
+                                      ? task.isDeliveryOtpVerified
+                                      : true)) ...[
                                 // Vertical dotted connector + divider
                                 Padding(
                                   padding:
@@ -1827,7 +1879,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                   child: Text(
                                     _isStoreOrder(task)
                                         ? 'Delivery address unlocks after you tap "Reached to Store"'
-                                        : 'Delivery address unlocks after you tap "Reach to Pick Up Location"',
+                                        : 'Drop location unlocks after you verify the Delivery OTP',
                                     style: const TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w600,
@@ -2018,9 +2070,10 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                   );
                 }),
 
-              // ── Delivery & Transport OTP Box (visible immediately after task acceptance) ─
+              // ── Delivery & Transport OTP Box (visible after Reach to Pick Up Location) ─
               if (task.isDeliveryCategory &&
                   !_isStoreOrder(task) &&
+                  _hasReachedStore(task) &&
                   !task.isDeliveryOtpVerified &&
                   !_isDone &&
                   !_isPaymentReleased &&
@@ -2954,11 +3007,11 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            task.hasDeliveryOtp
-                ? (_isStoreOrder(task)
+            _isStoreOrder(task)
+                ? (task.hasDeliveryOtp
                     ? 'Poster Verified Proof ✓ — Enter Delivery OTP'
                     : 'Enter 4-Digit Delivery OTP from Poster')
-                : 'Enter 4-Digit Delivery OTP from Poster',
+                : 'Enter 4-Digit Pickup OTP from Poster',
             style: const TextStyle(
               fontSize: 13.5,
               fontWeight: FontWeight.w800,
@@ -2968,7 +3021,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
           const SizedBox(height: 4),
           Text(
             !_isStoreOrder(task)
-                ? 'Ask the Poster for the 4-digit Delivery OTP shown on their screen to verify delivery & release your payout.'
+                ? 'Ask the Poster for the 4-digit Pickup OTP shown on their screen to unlock the drop location.'
                 : (task.hasDeliveryOtp
                     ? 'Ask the Poster for the 4-digit Delivery OTP shown on their screen to complete & release your payout.'
                     : 'Once the Poster taps Verified on your proof photo, enter their 4-digit Delivery OTP below to auto-release payout.'),

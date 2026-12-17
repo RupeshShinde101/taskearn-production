@@ -69,6 +69,7 @@ class Task {
   final int? storeId;
   final int? storeOrderId;
   final Map<String, dynamic>? storeOrder;
+  final String? reachedStoreAt;
   final String? reachedDeliveryAt;
   final bool hasDeliveryOtp;
   final String? deliveryOtp;
@@ -101,7 +102,9 @@ class Task {
       storeOrderStatus == 'packed' ||
       isStoreOrderPickedUp;
   bool get isDeliveryReachedStore =>
-      storeOrder?['reached_store_at'] != null || isStoreOrderPickedUp;
+      (reachedStoreAt != null && reachedStoreAt!.isNotEmpty) ||
+      storeOrder?['reached_store_at'] != null ||
+      isStoreOrderPickedUp;
   bool get isStoreOtpVerified =>
       storeOrder?['otp_verified_at'] != null || isStoreOrderPickedUp;
   bool get isStoreOrderPickedUp =>
@@ -160,6 +163,7 @@ class Task {
     this.storeId,
     this.storeOrderId,
     this.storeOrder,
+    this.reachedStoreAt,
     this.reachedDeliveryAt,
     this.hasDeliveryOtp = false,
     this.deliveryOtp,
@@ -432,6 +436,7 @@ class Task {
       storeOrder: json['store_order'] is Map
           ? Map<String, dynamic>.from(json['store_order'] as Map)
           : null,
+      reachedStoreAt: (json['reached_store_at'] ?? json['reachedStoreAt'])?.toString(),
       reachedDeliveryAt: (json['reached_delivery_at'] ?? json['reachedDeliveryAt'])?.toString(),
       hasDeliveryOtp: json['has_delivery_otp'] == true || json['hasDeliveryOtp'] == true,
       deliveryOtp: (json['delivery_otp'] ?? json['deliveryOtp'])?.toString(),

@@ -750,6 +750,11 @@ class PartnerApiService {
     return Map<String, dynamic>.from(res as Map);
   }
 
+  static Future<Map<String, dynamic>> markReachedPickupLocation(int taskId) async {
+    final res = await ApiService.post('/partner/delivery/$taskId/reached-pickup');
+    return Map<String, dynamic>.from(res as Map);
+  }
+
   static Future<Map<String, dynamic>> markReachedDeliveryLocation(int taskId) async {
     final res = await ApiService.post('/partner/delivery/$taskId/reached-delivery');
     return Map<String, dynamic>.from(res as Map);

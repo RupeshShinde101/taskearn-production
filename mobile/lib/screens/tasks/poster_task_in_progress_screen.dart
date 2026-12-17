@@ -1172,6 +1172,7 @@ class _PosterTaskInProgressScreenState
   Future<void> _ensureDeliveryOtpForPoster(Task task) async {
     if (!task.isDeliveryCategory ||
         _isStoreOrder ||
+        !task.isDeliveryReachedStore ||
         task.isDeliveryOtpVerified ||
         !_hasAssignedDeliveryPartner ||
         _effectiveDeliveryOtp(task).isNotEmpty ||
@@ -1207,9 +1208,11 @@ class _PosterTaskInProgressScreenState
       ),
       child: Column(
         children: [
-          const Text(
-            'Delivery Verification OTP',
-            style: TextStyle(
+          Text(
+            (!_isStoreOrder && task.isDeliveryCategory)
+                ? 'Pickup Verification OTP'
+                : 'Delivery Verification OTP',
+            style: const TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.w800,
               color: Color(0xFF166534),
@@ -1226,10 +1229,12 @@ class _PosterTaskInProgressScreenState
             ),
           ),
           const SizedBox(height: 4),
-          const Text(
-            'Share this 4-digit OTP with your Delivery Partner. Payout releases automatically once verified.',
+          Text(
+            (!_isStoreOrder && task.isDeliveryCategory)
+                ? 'Share this 4-digit Pickup OTP with your Delivery Partner to unlock the drop location.'
+                : 'Share this 4-digit OTP with your Delivery Partner. Payout releases automatically once verified.',
             textAlign: TextAlign.center,
-            style: TextStyle(
+            style: const TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w600,
               color: Color(0xFF15803D),
@@ -1561,8 +1566,7 @@ class _PosterTaskInProgressScreenState
             const SizedBox(height: 14),
             if ((task.isPrepaid ||
                     task.orderType == 'store_delivery' ||
-                    Task.isGroceryOrShoppingCategory(task.category) ||
-                    task.isDeliveryCategory) &&
+                    Task.isGroceryOrShoppingCategory(task.category)) &&
                 _effectiveDeliveryOtp(task).isNotEmpty) ...[
               _buildDeliveryOtpBanner(task),
             ] else ...[
@@ -2489,9 +2493,10 @@ class _PosterTaskInProgressScreenState
                 ),
               ),
 
-              // ── Delivery & Transport OTP Banner (visible immediately after partner accepts) ─
+              // ── Delivery & Transport OTP Banner (visible after Partner reaches pickup location) ─
               if (task.isDeliveryCategory &&
                   !_isStoreOrder &&
+                  task.isDeliveryReachedStore &&
                   !task.isDeliveryOtpVerified &&
                   _effectiveDeliveryOtp(task).isNotEmpty)
                 Padding(

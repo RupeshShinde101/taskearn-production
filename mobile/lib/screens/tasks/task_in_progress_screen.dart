@@ -1089,14 +1089,18 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                         : Icons.location_on_rounded,
                                     size: 19,
                                   ),
-                                  label: Text(
-                                    _isStoreOrder(task)
-                                        ? 'Reached to Store'
-                                        : 'Reach to Pick Up Location',
-                                    style: const TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: 0.1,
+                                  label: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      _isStoreOrder(task)
+                                          ? 'Reached to Store'
+                                          : 'Reach to Pick Up Location',
+                                      maxLines: 1,
+                                      style: const TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: 0.1,
+                                      ),
                                     ),
                                   ),
                                   style: ElevatedButton.styleFrom(
@@ -1202,12 +1206,16 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                           }
                                         },
                                   icon: const Icon(Icons.location_on_rounded, size: 19),
-                                  label: const Text(
-                                    'Reached at Delivery Location',
-                                    style: TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: 0.1,
+                                  label: const FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      'Reached at Delivery Location',
+                                      maxLines: 1,
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: 0.1,
+                                      ),
                                     ),
                                   ),
                                   style: ElevatedButton.styleFrom(
@@ -1402,13 +1410,27 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
           preferredSize: Size.fromHeight(1),
           child: Divider(height: 1, color: Color(0xFFE2E8F0)),
         ),
-        title: const Text(
-          'Task In Progress',
-          style: TextStyle(
-            fontWeight: FontWeight.w800,
-            fontSize: 18,
-            color: Color(0xFF0F172A),
-          ),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: const [
+            Text(
+              'WorkMate4U',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 11,
+                color: Color(0xFF64748B),
+              ),
+            ),
+            Text(
+              'Task In Progress',
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 18,
+                color: Color(0xFF0F172A),
+              ),
+            ),
+          ],
         ),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios_new_rounded,
@@ -1422,6 +1444,27 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
           },
         ),
         actions: [
+          Center(
+            child: Container(
+              margin: const EdgeInsets.only(right: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: _isDone
+                    ? const Color(0xFFDCFCE7)
+                    : const Color(0xFFD1FAE5),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Text(
+                _isDone ? 'COMPLETED' : 'IN PROGRESS',
+                style: const TextStyle(
+                  color: Color(0xFF047857),
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.4,
+                ),
+              ),
+            ),
+          ),
           IconButton(
             icon: const Icon(Icons.refresh_rounded, color: Color(0xFF0F172A)),
             tooltip: 'Refresh',
@@ -1496,7 +1539,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                         ),
                       ),
                       child: CircleAvatar(
-                        radius: 26,
+                        radius: 22,
                         backgroundColor: const Color(0xFF5B4BDB),
                         backgroundImage: (task.posterAvatar != null &&
                                 task.posterAvatar!.isNotEmpty)
@@ -1516,13 +1559,13 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                 style: const TextStyle(
                                   color: Colors.white,
                                   fontWeight: FontWeight.w800,
-                                  fontSize: 20,
+                                  fontSize: 18,
                                 ),
                               )
                             : null,
                       ),
                     ),
-                    const SizedBox(width: 14),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1535,42 +1578,50 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                 : 'Task Poster',
                             style: const TextStyle(
                               fontWeight: FontWeight.w800,
-                              fontSize: 17.5,
+                              fontSize: 16.5,
                               color: Color(0xFF0F172A),
                               letterSpacing: -0.2,
                             ),
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            maxLines: 1,
                           ),
                           const SizedBox(height: 4),
-                          Row(
+                          Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 6,
+                            runSpacing: 2,
                             children: [
                               const Text(
                                 'Task Poster',
                                 style: TextStyle(
                                   color: Color(0xFF64748B),
-                                  fontSize: 13.5,
+                                  fontSize: 13,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
                               if (task.posterRating > 0) ...[
-                                const Text(
-                                  '  •  ',
-                                  style: TextStyle(
-                                    color: Color(0xFF94A3B8),
-                                    fontSize: 13,
-                                  ),
-                                ),
-                                const Icon(Icons.star_rounded,
-                                    size: 16, color: AppColors.warning),
-                                const SizedBox(width: 2),
-                                Text(
-                                  task.posterRating.toStringAsFixed(1),
-                                  style: const TextStyle(
-                                    color: Color(0xFF334155),
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Text(
+                                      '•  ',
+                                      style: TextStyle(
+                                        color: Color(0xFF94A3B8),
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                    const Icon(Icons.star_rounded,
+                                        size: 16, color: AppColors.warning),
+                                    const SizedBox(width: 2),
+                                    Text(
+                                      task.posterRating.toStringAsFixed(1),
+                                      style: const TextStyle(
+                                        color: Color(0xFF334155),
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ],
                             ],
@@ -1578,7 +1629,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                         ],
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 8),
                     // Improved Call icon button
                     Tooltip(
                       message: hasPhone ? 'Call Poster' : 'Phone not available',
@@ -1586,19 +1637,19 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                         color: hasPhone
                             ? const Color(0xFF16A34A)
                             : const Color(0xFFE2E8F0),
-                        borderRadius: BorderRadius.circular(14),
+                        borderRadius: BorderRadius.circular(12),
                         elevation: hasPhone ? 2 : 0,
                         shadowColor:
                             const Color(0xFF16A34A).withValues(alpha: 0.35),
                         child: InkWell(
                           onTap: _callPoster,
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.circular(12),
                           child: SizedBox(
-                            width: 48,
-                            height: 48,
+                            width: 42,
+                            height: 42,
                             child: Icon(
                               Icons.phone_in_talk_rounded,
-                              size: 23,
+                              size: 20,
                               color: hasPhone
                                   ? Colors.white
                                   : const Color(0xFF94A3B8),
@@ -1607,13 +1658,13 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                         ),
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 8),
                     // Improved Message icon button
                     Tooltip(
                       message: 'Message Poster',
                       child: Material(
                         color: const Color(0xFF4F46E5),
-                        borderRadius: BorderRadius.circular(14),
+                        borderRadius: BorderRadius.circular(12),
                         elevation: 2,
                         shadowColor:
                             const Color(0xFF4F46E5).withValues(alpha: 0.35),
@@ -1635,13 +1686,13 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                               },
                             );
                           },
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.circular(12),
                           child: const SizedBox(
-                            width: 48,
-                            height: 48,
+                            width: 42,
+                            height: 42,
                             child: Icon(
                               Icons.forum_rounded,
-                              size: 22,
+                              size: 20,
                               color: Colors.white,
                             ),
                           ),
@@ -2370,48 +2421,59 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
           child: Column(
             children: [
               Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: bgTint,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
+                  Expanded(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Icon(badgeIcon, size: 14, color: accent),
-                        const SizedBox(width: 5),
-                        Text(
-                          badgeLabel,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w800,
-                            color: accent,
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: bgTint,
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(badgeIcon, size: 14, color: accent),
+                              const SizedBox(width: 5),
+                              Text(
+                                badgeLabel,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: accent,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            isStore
+                                ? 'Order #${task.storeOrderId}'
+                                : 'Task #${task.id}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF475569),
+                            ),
                           ),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF1F5F9),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      isStore ? 'Order #${task.storeOrderId}' : 'Task #${task.id}',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF475569),
-                      ),
-                    ),
-                  ),
-                  const Spacer(),
+                  const SizedBox(width: 10),
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
@@ -2440,7 +2502,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
               const SizedBox(height: 12),
               Row(
                 children: [
-                  stepPill('1', 'At Store',
+                  stepPill('1', isStore ? 'At Store' : 'At Pickup',
                       done: reached, active: !reached),
                   stepPill('2', 'OTP',
                       done: otpVerified && reached,
@@ -2454,7 +2516,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
             ],
           ),
         ),
-        if (!delivered) ...[
+        if (!delivered && isStore) ...[
           const SizedBox(height: 10),
           if (!reached)
             Container(

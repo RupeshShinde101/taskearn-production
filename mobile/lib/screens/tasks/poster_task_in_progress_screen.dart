@@ -40,7 +40,6 @@ class _PosterTaskInProgressScreenState
   Task? _task;
   bool _loading = true;
   bool _initialLoad = true;
-  int _selectedTab = 0; // 0 = Items & Route, 1 = Proof & Pay
 
   // Live helper tracking & authoritative helper profile state
   LatLng? _helperLatLng;
@@ -271,7 +270,6 @@ class _PosterTaskInProgressScreenState
         }
       }
 
-      final wasNeedsVerify = _needsVerify;
       setState(() {
         _task = task;
         if (!_isPlaceholderName(seedName)) _helperName = seedName;
@@ -281,9 +279,6 @@ class _PosterTaskInProgressScreenState
         if (seedRating != null && seedRating > 0) _helperRating = seedRating;
         _loading = false;
         _initialLoad = false;
-        if (!wasNeedsVerify && _verifyPendingStatuses.contains(task.status)) {
-          _selectedTab = 1; // Auto-switch to Proof & Pay when proof arrives
-        }
       });
       _syncProof(task);
       unawaited(_ensureDeliveryOtpForPoster(task));
@@ -332,16 +327,12 @@ class _PosterTaskInProgressScreenState
         fresh.helperPhone!.trim().isNotEmpty;
 
     if (statusChanged || proofChanged || storeOrderChanged || jobOtpChanged || nameChanged || phoneChanged) {
-      final wasNeedsVerify = _needsVerify;
       final wasPaidOrDone = _isPaidOrDone;
       final prevStatus = _task?.status;
       setState(() {
         _task = fresh;
         if (nameChanged) _helperName = fresh.helperName;
         if (phoneChanged) _helperPhone = fresh.helperPhone!.trim();
-        if (!wasNeedsVerify && _verifyPendingStatuses.contains(fresh.status)) {
-          _selectedTab = 1;
-        }
       });
       _syncProof(fresh);
       const completedRedirectStatuses = {'done', 'finished', 'verified'};
@@ -563,32 +554,6 @@ class _PosterTaskInProgressScreenState
     return _pickupLatLng ?? _dropLatLng ?? const LatLng(18.5204, 73.8567);
   }
 
-  /// Computes a clean numeric ETA badge ("8" / "mins") or fallback status badge.
-  ({String top, String bottom}) get _etaBox {
-    if (_isPaidOrDone) return (top: '✓', bottom: 'Done');
-    if (_needsVerify) return (top: '✓', bottom: 'Verify');
-    if (_isCancelled) return (top: '—', bottom: 'Closed');
-
-    if (_etaText != null && _etaText!.isNotEmpty) {
-      final match = RegExp(r'(\d+)').firstMatch(_etaText!);
-      if (match != null) {
-        return (top: match.group(1)!, bottom: 'mins');
-      }
-      if (_etaText!.toLowerCase().contains('arriv')) {
-        return (top: '1', bottom: 'min');
-      }
-    }
-
-    // Fallback: estimate from helper → pickup if coords available
-    if (_helperLatLng != null && _pickupLatLng != null) {
-      final km = _haversineKm(_helperLatLng!, _pickupLatLng!);
-      final mins = math.max(1, (km / 20.0 * 60).round());
-      return (top: '$mins', bottom: mins == 1 ? 'min' : 'mins');
-    }
-
-    return (top: 'LIVE', bottom: 'GPS');
-  }
-
   String get _liveDistanceLabel {
     if (_distanceText != null &&
         _distanceText!.isNotEmpty &&
@@ -623,63 +588,6 @@ class _PosterTaskInProgressScreenState
   bool get _hasAssignedDeliveryPartner {
     final t = _task;
     return t != null && t.helperId != null && t.helperId!.trim().isNotEmpty;
-  }
-
-  String get _headerTitle {
-    final t = _task;
-    if (_isCancelled) return 'Task Cancelled';
-    if (_isPaidOrDone) return 'Order Delivered & Completed';
-    if (_needsVerify) {
-      return _isStoreOrder ? 'Order Delivered!' : 'Proof Submitted!';
-    }
-    if (t != null && _isStoreOrder) {
-      if (t.status == 'pending_store_acceptance' ||
-          t.storeOrderStatus == 'pending_store_acceptance') {
-        return 'Waiting for Store Confirmation';
-      }
-      if (t.isStoreOrderPickedUp) {
-        return 'Order Picked Up!';
-      }
-      return t.isStoreOrderPacked ? 'Order is packed' : 'Order is being packed';
-    }
-    return 'Helper on the way';
-  }
-
-  String get _headerSubtitle {
-    final t = _task;
-    if (t == null) return '';
-    if (_isCancelled) return 'This task has been cancelled';
-    if (_isPaidOrDone) return 'Payment released — thank you!';
-    if (_needsVerify) {
-      return _isStoreOrder
-          ? 'Confirm delivery received to release payout'
-          : 'Review proof photo & release payment';
-    }
-    if (_isStoreOrder) {
-      if (t.status == 'pending_store_acceptance' ||
-          t.storeOrderStatus == 'pending_store_acceptance') {
-        return 'Waiting for ${t.storeOrderName ?? 'Partner Store'} to accept (120s)';
-      }
-      if (t.reachedDeliveryAt != null && t.reachedDeliveryAt!.isNotEmpty) {
-        return 'Delivery partner has reached your delivery location';
-      }
-      if (t.isStoreOrderPickedUp) {
-        return 'Delivery partner picked your order and will be at delivery location soon';
-      }
-      if (t.isDeliveryReachedStore) {
-        return 'Delivery partner has reached the store • Preparing handover';
-      }
-      if (_hasAssignedDeliveryPartner) {
-        return 'Delivery partner assigned ($_resolvedHelperName) • On the way to store';
-      }
-      return 'Delivery partner will be assigned shortly';
-    }
-    final dest = GroceryCatalog.unescapeHtml(
-      t.effectivePickupAddress.isNotEmpty
-          ? t.effectivePickupAddress
-          : (t.address ?? t.title),
-    );
-    return 'Heading to $dest';
   }
 
   Future<void> _callHelper() async {
@@ -1504,7 +1412,7 @@ class _PosterTaskInProgressScreenState
                       )
                     : const Icon(Icons.payment_rounded, size: 19),
                 label: Text(
-                  'Pay Now (₹${total.toStringAsFixed(total % 1 == 0 ? 0 : 2)})',
+                  'Pay ₹${total.toStringAsFixed(total % 1 == 0 ? 0 : 2)}',
                   style: const TextStyle(
                     fontWeight: FontWeight.w800,
                     fontSize: 15,
@@ -1526,6 +1434,17 @@ class _PosterTaskInProgressScreenState
     }
 
     if (_needsVerify) {
+      final isPrepaidOrStore = task.isPrepaid ||
+          task.orderType == 'store_delivery' ||
+          Task.isGroceryOrShoppingCategory(task.category);
+      final fare = task.budget;
+      final charge = task.serviceCharge ?? 0;
+      final posterFee = Task.posterPlatformFeeForCategory(task.category);
+      final totalPayable = task.totalPosterCost;
+      final fareLabel = task.isDeliveryCategory
+          ? 'Task / Delivery Fare'
+          : 'Service / Task Amount';
+
       return Container(
         width: double.infinity,
         padding: const EdgeInsets.all(14),
@@ -1537,9 +1456,11 @@ class _PosterTaskInProgressScreenState
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Completion Proof Photo',
-              style: TextStyle(
+            Text(
+              (task.isDeliveryCategory && !_isStoreOrder)
+                  ? 'Submitted Drop Proof Photo'
+                  : 'Completion Proof Photo',
+              style: const TextStyle(
                 fontWeight: FontWeight.w800,
                 fontSize: 15.5,
                 color: Color(0xFF0F172A),
@@ -1564,12 +1485,32 @@ class _PosterTaskInProgressScreenState
                 ),
               ),
             const SizedBox(height: 14),
-            if ((task.isPrepaid ||
-                    task.orderType == 'store_delivery' ||
-                    Task.isGroceryOrShoppingCategory(task.category)) &&
-                _effectiveDeliveryOtp(task).isNotEmpty) ...[
+            if (isPrepaidOrStore && _effectiveDeliveryOtp(task).isNotEmpty) ...[
               _buildDeliveryOtpBanner(task),
             ] else ...[
+              if (!isPrepaidOrStore) ...[
+                _payRow(fareLabel,
+                    '₹${fare.toStringAsFixed(fare % 1 == 0 ? 0 : 2)}'),
+                if (charge > 0) ...[
+                  const SizedBox(height: 6),
+                  _payRow('Service Charge',
+                      '₹${charge.toStringAsFixed(charge % 1 == 0 ? 0 : 2)}'),
+                ],
+                const SizedBox(height: 6),
+                _payRow(
+                    'Platform Fee & GST',
+                    '₹${posterFee.toStringAsFixed(posterFee % 1 == 0 ? 0 : 2)}'),
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Divider(height: 1, color: Color(0xFFE2E8F0)),
+                ),
+                _payRow(
+                  'Total Payable',
+                  '₹${totalPayable.toStringAsFixed(totalPayable % 1 == 0 ? 0 : 2)}',
+                  bold: true,
+                ),
+                const SizedBox(height: 12),
+              ],
               SizedBox(
                 width: double.infinity,
                 height: 48,
@@ -1577,9 +1518,7 @@ class _PosterTaskInProgressScreenState
                   onPressed: _paying
                       ? null
                       : () async {
-                          if (task.isPrepaid ||
-                              task.orderType == 'store_delivery' ||
-                              Task.isGroceryOrShoppingCategory(task.category)) {
+                          if (isPrepaidOrStore) {
                             setState(() => _paying = true);
                             try {
                               await PartnerApiService.posterVerifyProofGenerateOtp(
@@ -1611,16 +1550,19 @@ class _PosterTaskInProgressScreenState
                             color: Colors.white,
                           ),
                         )
-                      : const Icon(Icons.verified_user_rounded, size: 19),
+                      : Icon(
+                          isPrepaidOrStore
+                              ? Icons.verified_user_rounded
+                              : Icons.payment_rounded,
+                          size: 19,
+                        ),
                   label: Text(
-                    (task.isPrepaid ||
-                            task.orderType == 'store_delivery' ||
-                            Task.isGroceryOrShoppingCategory(task.category))
+                    isPrepaidOrStore
                         ? 'Verified'
-                        : 'Verify & Release Payment',
+                        : 'Pay ₹${totalPayable.toStringAsFixed(totalPayable % 1 == 0 ? 0 : 2)}',
                     style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 14.5,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 15,
                     ),
                   ),
                   style: ElevatedButton.styleFrom(
@@ -1668,7 +1610,11 @@ class _PosterTaskInProgressScreenState
       );
     }
 
-    // Active — waiting for helper to finish and upload proof
+    // Active — only show waiting card for Home & Repair OTP flow;
+    // for Delivery/Transport & others, show proof section only once proof image is uploaded.
+    if (!task.isHomeOrRepair) {
+      return const SizedBox.shrink();
+    }
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(20),
@@ -1869,54 +1815,68 @@ class _PosterTaskInProgressScreenState
             const Divider(height: 18, color: Color(0xFFF1F5F9)),
           ],
 
-          // Route strip (Store -> Delivery OR single Task Location)
+          // Route strip (Pickup -> Drop dotted pin layout matching approved UI)
           if (task.isDeliveryCategory && dropAddr != null)
-            Row(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF1F5F9),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      pickupAddr,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF1E293B),
+                Row(
+                  children: [
+                    Container(
+                      width: 10,
+                      height: 10,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFF059669),
+                        shape: BoxShape.circle,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                     ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Pickup: $pickupAddr',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF0F172A),
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Container(
+                    width: 2,
+                    height: 14,
+                    color: const Color(0xFFCBD5E1),
                   ),
                 ),
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 6),
-                  child: Icon(Icons.arrow_forward_rounded,
-                      size: 15, color: Color(0xFF64748B)),
-                ),
-                Expanded(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF1F5F9),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      dropAddr,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF1E293B),
+                Row(
+                  children: [
+                    Container(
+                      width: 10,
+                      height: 10,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFEF4444),
+                        shape: BoxShape.circle,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                     ),
-                  ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Drop: $dropAddr',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF0F172A),
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             )
@@ -2005,132 +1965,85 @@ class _PosterTaskInProgressScreenState
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // ── Top Emerald-to-Teal Status Header (Original Design 4) ──
+              // ── Clean White Status Header (Matching Approved UI) ──
               Container(
                 decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [Color(0xFF059669), Color(0xFF0D9488)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
+                  color: Colors.white,
+                  border: Border(
+                    bottom: BorderSide(color: Color(0xFFE2E8F0)),
                   ),
                 ),
                 child: SafeArea(
                   bottom: false,
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 6, 16, 20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    padding: const EdgeInsets.fromLTRB(6, 8, 12, 12),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            IconButton(
-                              onPressed: () {
-                                if (GoRouter.of(context).canPop()) {
-                                  context.pop();
-                                } else {
-                                  context.go('/my-tasks');
-                                }
-                              },
-                              icon: const Icon(Icons.arrow_back_rounded,
-                                  color: Colors.white, size: 24),
-                            ),
-                            IconButton(
-                              onPressed: _loadAll,
-                              icon: const Icon(Icons.refresh_rounded,
-                                  color: Colors.white, size: 22),
-                              tooltip: 'Refresh',
-                            ),
-                          ],
+                        IconButton(
+                          onPressed: () {
+                            if (GoRouter.of(context).canPop()) {
+                              context.pop();
+                            } else {
+                              context.go('/my-tasks');
+                            }
+                          },
+                          icon: const Icon(Icons.arrow_back_rounded,
+                              color: Color(0xFF0F172A), size: 22),
                         ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      _headerTitle,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 20,
-                                        letterSpacing: -0.3,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      _headerSubtitle,
-                                      style: TextStyle(
-                                        color: Colors.white
-                                            .withValues(alpha: 0.92),
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w500,
-                                        height: 1.3,
-                                      ),
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ],
+                              const Text(
+                                'WorkMate4U',
+                                style: TextStyle(
+                                  color: Color(0xFF64748B),
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
-                              const SizedBox(width: 10),
-                              // Compact white boxed ETA / LIVE GPS badge (updates independently)
-                              ValueListenableBuilder<
-                                  ({String? eta, String? distance})>(
-                                valueListenable: _liveMetaNotifier,
-                                builder: (_, __, ___) {
-                                  final liveEta = _etaBox;
-                                  return Container(
-                                    constraints:
-                                        const BoxConstraints(minWidth: 50),
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 9, vertical: 6),
-                                    decoration: BoxDecoration(
-                                      color: Colors.white,
-                                      borderRadius: BorderRadius.circular(11),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: Colors.black
-                                              .withValues(alpha: 0.1),
-                                          blurRadius: 6,
-                                          offset: const Offset(0, 2),
-                                        ),
-                                      ],
-                                    ),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          liveEta.top,
-                                          style: TextStyle(
-                                            color: const Color(0xFF0F172A),
-                                            fontWeight: FontWeight.w900,
-                                            fontSize: liveEta.top.length > 2
-                                                ? 11.5
-                                                : 16,
-                                            height: 1.1,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 1),
-                                        Text(
-                                          liveEta.bottom,
-                                          style: const TextStyle(
-                                            color: Color(0xFF475569),
-                                            fontWeight: FontWeight.w700,
-                                            fontSize: 9.5,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                },
+                              Text(
+                                _isPaidOrDone
+                                    ? 'Task Completed'
+                                    : 'Task In Progress',
+                                style: const TextStyle(
+                                  color: Color(0xFF0F172A),
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 18,
+                                  letterSpacing: -0.3,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ],
                           ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: _isPaidOrDone
+                                ? const Color(0xFFDCFCE7)
+                                : const Color(0xFFD1FAE5),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            _isPaidOrDone ? 'COMPLETED' : 'IN PROGRESS',
+                            style: const TextStyle(
+                              color: Color(0xFF047857),
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.4,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: _loadAll,
+                          icon: const Icon(Icons.refresh_rounded,
+                              color: Color(0xFF475569), size: 20),
+                          tooltip: 'Refresh',
                         ),
                       ],
                     ),
@@ -2346,14 +2259,18 @@ class _PosterTaskInProgressScreenState
                                 const Icon(Icons.star_rounded,
                                     size: 14, color: Color(0xFF0F172A)),
                                 const SizedBox(width: 2),
-                                Text(
-                                  (helperRating != null && helperRating > 0)
-                                      ? '${helperRating.toStringAsFixed(1)} • Verified'
-                                      : 'Verified Helper',
-                                  style: const TextStyle(
-                                    color: Color(0xFF64748B),
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600,
+                                Flexible(
+                                  child: Text(
+                                    (helperRating != null && helperRating > 0)
+                                        ? '${helperRating.toStringAsFixed(1)} • Verified'
+                                        : 'Verified Helper',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Color(0xFF64748B),
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
                                 ),
                               ],
@@ -2410,88 +2327,7 @@ class _PosterTaskInProgressScreenState
                 ),
               ),
 
-              // ── Segmented Control Pill Tabs ("Items & Route" | "Proof & Pay")
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
-                child: Container(
-                  padding: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFE2E8F0),
-                    borderRadius: BorderRadius.circular(24),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () => setState(() => _selectedTab = 0),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 180),
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            decoration: BoxDecoration(
-                              color: _selectedTab == 0
-                                  ? const Color(0xFF3730A3)
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Text(
-                              'Items & Route',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: _selectedTab == 0
-                                    ? Colors.white
-                                    : const Color(0xFF475569),
-                                fontWeight: FontWeight.w700,
-                                fontSize: 13.5,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () => setState(() => _selectedTab = 1),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 180),
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            decoration: BoxDecoration(
-                              color: _selectedTab == 1
-                                  ? const Color(0xFF3730A3)
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text(
-                                  'Proof & Pay',
-                                  style: TextStyle(
-                                    color: _selectedTab == 1
-                                        ? Colors.white
-                                        : const Color(0xFF475569),
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 13.5,
-                                  ),
-                                ),
-                                if (_needsVerify) ...[
-                                  const SizedBox(width: 6),
-                                  Container(
-                                    width: 8,
-                                    height: 8,
-                                    decoration: const BoxDecoration(
-                                      color: Color(0xFF22C55E),
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              const SizedBox(height: 14),
 
               // ── Delivery & Transport OTP Banner (visible after Partner reaches pickup location) ─
               if (task.isDeliveryCategory &&
@@ -2504,12 +2340,16 @@ class _PosterTaskInProgressScreenState
                   child: _buildDeliveryOtpBanner(task),
                 ),
 
-              // ── Active Tab Body ──────────────────────────────────────
+              // ── Unified Route, Items & Proof/Verify Body (all on one page) ─
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: _selectedTab == 0
-                    ? _buildItemsAndRouteTab(task)
-                    : _buildProofContent(task),
+                child: Column(
+                  children: [
+                    _buildItemsAndRouteTab(task),
+                    const SizedBox(height: 14),
+                    _buildProofContent(task),
+                  ],
+                ),
               ),
 
               // ── Subtle Footer Cancel Action (Original Design 4) ──────

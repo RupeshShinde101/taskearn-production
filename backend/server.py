@@ -5840,7 +5840,7 @@ def request_task_revision(task_id):
                 return jsonify({'success': False, 'message': f'Maximum {max_rev} revisions reached for this project.'}), 409
 
             cursor.execute(
-                f"UPDATE tasks SET status = 'accepted', revision_note = {PH}, revision_count = COALESCE(revision_count, 0) + 1 WHERE id = {PH}",
+                f"UPDATE tasks SET status = 'accepted', revision_note = {PH}, revision_count = COALESCE(revision_count, 0) + 1, deliverable_url = NULL, deliverable_note = NULL, completion_proof = NULL WHERE id = {PH}",
                 (note, task_id),
             )
 

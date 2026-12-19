@@ -184,8 +184,13 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     setState(() {
       _task = currentTask;
       _prevStatus = currentTask.status;
-      if (currentTask.status == 'accepted' && _proofSubmitted) {
+      if (currentTask.status == 'accepted' &&
+          (_proofSubmitted || (oldStatus != null && oldStatus != 'accepted'))) {
         _proofSubmitted = false;
+        _submittedProofPath = null;
+        _proofPath = null;
+        _deliverableUrlCtrl.clear();
+        _deliverableNoteCtrl.clear();
       }
       _loading = false;
       _initialLoad = false;
@@ -803,6 +808,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
         _proofSubmitted = true; // lock Phase 1 immediately, before network refresh
         _submittedProofPath = _proofPath; // keep local path for proof preview fallback
         _proofPath = null;
+        _deliverableUrlCtrl.clear();
+        _deliverableNoteCtrl.clear();
       });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(

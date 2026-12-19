@@ -858,7 +858,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
             if ((!AppConfig.isPartnerApp && auth.isHelperMode) ||
                 (AppConfig.isPartnerApp &&
                     (user?.isHomePartner == true ||
-                        user?.isRepairPartner == true))) ...[
+                        user?.isRepairPartner == true ||
+                        user?.isFreelancerPartner == true))) ...[
               Row(
                 children: [
                   Expanded(
@@ -1579,8 +1580,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final wallet = context.watch<WalletProvider>();
     final isStore = user?.isStorePartner == true;
     final isDelivery = user?.isDeliveryPartner == true;
-    final isHomeOrRepair =
-        user?.isHomePartner == true || user?.isRepairPartner == true;
+    final isHomeOrRepair = user?.isHomePartner == true ||
+        user?.isRepairPartner == true ||
+        user?.isFreelancerPartner == true;
     final earnings = isStore
         ? (wallet.storeBalance.totalEarned > 0
             ? wallet.storeBalance.totalEarned

@@ -602,6 +602,7 @@ class Task {
       case 'laundry':
         return 60.0;
       case 'cooking':
+        return 79.0;
       case 'gardening':
         return 250.0;
       case 'beauty':
@@ -772,6 +773,7 @@ class Task {
       case 'tailoring':
         return 150.0;
       case 'cooking':
+        return 79.0;
       case 'gardening':
       case 'fitness':
         return 250.0;

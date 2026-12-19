@@ -40,7 +40,7 @@ class TaskOfferItem {
     this.address = '',
     this.timeSlot = '',
     this.distanceKm,
-    this.secondsRemaining = 10,
+    this.secondsRemaining = 30,
     this.timerEnded = false,
     this.isMissed = false,
     this.isAccepting = false,
@@ -86,7 +86,7 @@ class TaskOfferQueueService extends ChangeNotifier {
   @visibleForTesting
   TaskOfferQueueService.testable();
 
-  static const int offerCountdownSeconds = 10;
+  static const int offerCountdownSeconds = 30;
   static const int maxVisibleStackSize = 4;
   static const int ignoreThresholdForThrottle = 3;
 
@@ -129,6 +129,16 @@ class TaskOfferQueueService extends ChangeNotifier {
     'pickup',
   };
 
+  static const Set<String> freelancerOfferCategories = {
+    'freelancer',
+    'graphic_design',
+    'web_app_tech',
+    'video_audio_editing',
+    'photography',
+    'drawing',
+    'event_help',
+  };
+
   static const Map<String, Set<String>> _skillAliases = {
     'electrician': {'electrician', 'electrical', 'repair'},
     'plumbing': {'plumbing', 'plumber', 'repair'},
@@ -153,12 +163,36 @@ class TaskOfferQueueService extends ChangeNotifier {
     'moving': {'moving', 'moving packing', 'moving and packing', 'packing', 'delivery'},
     'transport': {'transport', 'delivery', 'driving'},
     'pickup': {'pickup', 'delivery'},
+    'freelancer': {
+      'freelancer',
+      'graphic design',
+      'graphic design and branding',
+      'web app and tech projects',
+      'video and audio editing',
+      'photography',
+      'drawing',
+      'drawing and sketching',
+      'event help',
+    },
+    'graphic_design': {'graphic design', 'graphic design and branding', 'branding', 'freelancer'},
+    'web_app_tech': {'web app and tech projects', 'web, app, and tech projects', 'web development', 'freelancer'},
+    'video_audio_editing': {'video and audio editing', 'video editing', 'audio editing', 'freelancer'},
+    'photography': {'photography', 'photographer', 'freelancer'},
+    'drawing': {'drawing', 'drawing and sketching', 'sketching', 'freelancer'},
+    'event_help': {'event help', 'events', 'freelancer'},
   };
+
+  static bool isDeliveryCategory(String category) {
+    final c = category.toLowerCase().trim();
+    return deliveryOfferCategories.contains(c) ||
+        c.contains('delivery') ||
+        c.contains('transport') ||
+        c.contains('moving');
+  }
 
   /// 30 km for Delivery/Moving/Transport; 10 km for Repair, Home, Grocery & Shopping.
   static double maxRadiusKmForCategory(String category) {
-    final c = category.toLowerCase().trim();
-    if (deliveryOfferCategories.contains(c)) return 30.0;
+    if (isDeliveryCategory(category)) return 30.0;
     return 10.0;
   }
 
@@ -167,7 +201,8 @@ class TaskOfferQueueService extends ChangeNotifier {
     return repairOfferCategories.contains(c) ||
         groceryOfferCategories.contains(c) ||
         homeOfferCategories.contains(c) ||
-        deliveryOfferCategories.contains(c);
+        freelancerOfferCategories.contains(c) ||
+        isDeliveryCategory(c);
   }
 
   /// Computes Haversine distance in km (pure Dart so tests require no plugins).
@@ -531,7 +566,7 @@ class TaskOfferQueueService extends ChangeNotifier {
 
     // Require verified skills for Repair / Home / Grocery & Shopping categories
     // unless the backend explicitly broadcast this as a nearby offer (require_verified_skill == false).
-    final isDelivery = deliveryOfferCategories.contains(category.toLowerCase().trim());
+    final isDelivery = isDeliveryCategory(category);
     final requireSkill = payload['require_verified_skill'] != false;
     final isKycOk = user.isKycVerified ||
         (user.kycStatus ?? '').toLowerCase() == 'approved' ||

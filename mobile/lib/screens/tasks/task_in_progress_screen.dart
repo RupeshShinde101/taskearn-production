@@ -971,6 +971,52 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     }
   }
 
+  Widget _buildBottomActionButton({
+    required VoidCallback? onPressed,
+    required IconData icon,
+    required String label,
+    required Color color,
+    bool loading = false,
+  }) {
+    return SizedBox(
+      width: double.infinity,
+      height: 48,
+      child: ElevatedButton.icon(
+        onPressed: onPressed,
+        icon: loading
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.2,
+                  color: Colors.white,
+                ),
+              )
+            : Icon(icon, size: 19),
+        label: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            label,
+            maxLines: 1,
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.1,
+            ),
+          ),
+        ),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: color,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -1062,56 +1108,31 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                         children: [
                           if (_isDeliveryFlow(task)) ...[
                             if (!_hasReachedStore(task)) ...[
-                              SizedBox(
-                                width: double.infinity,
-                                height: 48,
-                                child: ElevatedButton.icon(
-                                  onPressed: busy
-                                      ? null
-                                      : () {
-                                          if (task.storeOrderId != null) {
-                                            _markReachedStore(task.storeOrderId!);
+                              _buildBottomActionButton(
+                                onPressed: busy
+                                    ? null
+                                    : () {
+                                        if (task.storeOrderId != null) {
+                                          _markReachedStore(task.storeOrderId!);
+                                        } else {
+                                          final tid = int.tryParse(task.id);
+                                          if (tid != null) {
+                                            _markReachedPickupLocation(tid);
                                           } else {
-                                            final tid = int.tryParse(task.id);
-                                            if (tid != null) {
-                                              _markReachedPickupLocation(tid);
-                                            } else {
-                                              _saveLocalDeliveryMilestone(
-                                                  'delivery_reached_pickup');
-                                              setState(() =>
-                                                  _localReachedStore = true);
-                                            }
+                                            _saveLocalDeliveryMilestone(
+                                                'delivery_reached_pickup');
+                                            setState(
+                                                () => _localReachedStore = true);
                                           }
-                                        },
-                                  icon: Icon(
-                                    _isStoreOrder(task)
-                                        ? Icons.store_mall_directory_rounded
-                                        : Icons.location_on_rounded,
-                                    size: 19,
-                                  ),
-                                  label: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: Text(
-                                      _isStoreOrder(task)
-                                          ? 'Reached to Store'
-                                          : 'Reach to Pick Up Location',
-                                      maxLines: 1,
-                                      style: const TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: 0.1,
-                                      ),
-                                    ),
-                                  ),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFF2563EB),
-                                    foregroundColor: Colors.white,
-                                    elevation: 0,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(24),
-                                    ),
-                                  ),
-                                ),
+                                        }
+                                      },
+                                icon: _isStoreOrder(task)
+                                    ? Icons.store_mall_directory_rounded
+                                    : Icons.location_on_rounded,
+                                label: _isStoreOrder(task)
+                                    ? 'Reached to Store'
+                                    : 'Reach to Pick Up Location',
+                                color: const Color(0xFF2563EB),
                               ),
                             ] else if (_isStoreOrder(task) && !task.isStoreOtpVerified) ...[
                               Container(
@@ -1153,212 +1174,72 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                 ),
                               ),
                             ] else if (!_hasPickedUp(task)) ...[
-                              SizedBox(
-                                width: double.infinity,
-                                height: 48,
-                                child: ElevatedButton.icon(
-                                  onPressed: busy
-                                      ? null
-                                      : () {
-                                          if (task.storeOrderId != null) {
-                                            _markOrderPickedUp(task.storeOrderId!);
-                                          } else {
-                                            _saveLocalDeliveryMilestone(
-                                                'delivery_picked_up');
-                                            setState(() => _localPickedUp = true);
-                                          }
-                                        },
-                                  icon: const Icon(Icons.inventory_2_rounded, size: 19),
-                                  label: const Text(
-                                    'Order Picked Up',
-                                    style: TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: 0.1,
-                                    ),
-                                  ),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFF16A34A),
-                                    foregroundColor: Colors.white,
-                                    elevation: 0,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(24),
-                                    ),
-                                  ),
-                                ),
+                              _buildBottomActionButton(
+                                onPressed: busy
+                                    ? null
+                                    : () {
+                                        if (task.storeOrderId != null) {
+                                          _markOrderPickedUp(task.storeOrderId!);
+                                        } else {
+                                          _saveLocalDeliveryMilestone(
+                                              'delivery_picked_up');
+                                          setState(() => _localPickedUp = true);
+                                        }
+                                      },
+                                icon: Icons.inventory_2_rounded,
+                                label: 'Order Picked Up',
+                                color: const Color(0xFF16A34A),
                               ),
                             ] else if (!_hasReachedDelivery(task)) ...[
-                              SizedBox(
-                                width: double.infinity,
-                                height: 48,
-                                child: ElevatedButton.icon(
-                                  onPressed: busy
-                                      ? null
-                                      : () {
-                                          final tid = int.tryParse(task.id);
-                                          if (tid != null) {
-                                            _markReachedDelivery(tid);
-                                          } else {
-                                            _saveLocalDeliveryMilestone(
-                                                'delivery_reached_drop');
-                                            setState(() =>
-                                                _localReachedDelivery = true);
-                                          }
-                                        },
-                                  icon: const Icon(Icons.location_on_rounded, size: 19),
-                                  label: const FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: Text(
-                                      'Reached at Delivery Location',
-                                      maxLines: 1,
-                                      style: TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: 0.1,
-                                      ),
-                                    ),
-                                  ),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFF2563EB),
-                                    foregroundColor: Colors.white,
-                                    elevation: 0,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(24),
-                                    ),
-                                  ),
-                                ),
+                              _buildBottomActionButton(
+                                onPressed: busy
+                                    ? null
+                                    : () {
+                                        final tid = int.tryParse(task.id);
+                                        if (tid != null) {
+                                          _markReachedDelivery(tid);
+                                        } else {
+                                          _saveLocalDeliveryMilestone(
+                                              'delivery_reached_drop');
+                                          setState(
+                                              () => _localReachedDelivery = true);
+                                        }
+                                      },
+                                icon: Icons.location_on_rounded,
+                                label: 'Reached at Delivery Location',
+                                color: const Color(0xFF2563EB),
                               ),
                             ] else if (_proofPath == null) ...[
-                              SizedBox(
-                                width: double.infinity,
-                                height: 48,
-                                child: ElevatedButton.icon(
-                                  onPressed: busy ? null : _pickProof,
-                                  icon: const Icon(Icons.camera_alt_rounded,
-                                      size: 19),
-                                  label: const Text(
-                                    'Capture Delivery Proof',
-                                    style: TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: 0.1,
-                                    ),
-                                  ),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFF0F766E),
-                                    foregroundColor: Colors.white,
-                                    elevation: 0,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(24),
-                                    ),
-                                  ),
-                                ),
+                              _buildBottomActionButton(
+                                onPressed: busy ? null : _pickProof,
+                                icon: Icons.camera_alt_rounded,
+                                label: 'Capture Delivery Proof',
+                                color: const Color(0xFF0F766E),
                               ),
                             ] else ...[
-                              SizedBox(
-                                width: double.infinity,
-                                height: 48,
-                                child: ElevatedButton.icon(
-                                  onPressed: busy ? null : _submitForVerification,
-                                  icon: _submitting
-                                      ? const SizedBox(
-                                          width: 18,
-                                          height: 18,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2.2,
-                                            color: Colors.white,
-                                          ),
-                                        )
-                                      : const Icon(Icons.check_circle_outline,
-                                          size: 19),
-                                  label: const Text(
-                                    'Delivered',
-                                    style: TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: 0.1,
-                                    ),
-                                  ),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFF16A34A),
-                                    foregroundColor: Colors.white,
-                                    elevation: 0,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(24),
-                                    ),
-                                  ),
-                                ),
+                              _buildBottomActionButton(
+                                onPressed: busy ? null : _submitForVerification,
+                                icon: Icons.check_circle_outline,
+                                label: 'Delivered',
+                                color: const Color(0xFF16A34A),
+                                loading: _submitting,
                               ),
                             ],
                           ] else if (task.isHomeOrRepair) ...[
-                            SizedBox(
-                              width: double.infinity,
-                              height: 48,
-                              child: ElevatedButton.icon(
-                                onPressed: busy ? null : _markJobDone,
-                                icon: _submitting
-                                    ? const SizedBox(
-                                        width: 18,
-                                        height: 18,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2.2,
-                                          color: Colors.white,
-                                        ),
-                                      )
-                                    : const Icon(Icons.task_alt_rounded,
-                                        size: 19),
-                                label: const Text(
-                                  'Job Done',
-                                  style: TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: 0.1,
-                                  ),
-                                ),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFF16A34A),
-                                  foregroundColor: Colors.white,
-                                  elevation: 0,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(24),
-                                  ),
-                                ),
-                              ),
+                            _buildBottomActionButton(
+                              onPressed: busy ? null : _markJobDone,
+                              icon: Icons.task_alt_rounded,
+                              label: 'Job Done',
+                              color: const Color(0xFF16A34A),
+                              loading: _submitting,
                             ),
                           ] else ...[
-                            SizedBox(
-                              width: double.infinity,
-                              height: 48,
-                              child: ElevatedButton.icon(
-                                onPressed: busy ? null : _submitForVerification,
-                                icon: _submitting
-                                    ? const SizedBox(
-                                        width: 18,
-                                        height: 18,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2.2,
-                                          color: Colors.white,
-                                        ),
-                                      )
-                                    : const Icon(Icons.verified_outlined,
-                                        size: 19),
-                                label: const Text(
-                                  'Submit for Verification',
-                                  style: TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: 0.1,
-                                  ),
-                                ),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFF3B43E6),
-                                  foregroundColor: Colors.white,
-                                  elevation: 0,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(24),
-                                  ),
-                                ),
-                              ),
+                            _buildBottomActionButton(
+                              onPressed: busy ? null : _submitForVerification,
+                              icon: Icons.verified_outlined,
+                              label: 'Submit for Verification',
+                              color: const Color(0xFF3B43E6),
+                              loading: _submitting,
                             ),
                           ],
                           const SizedBox(height: 8),
@@ -1410,10 +1291,10 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
           preferredSize: Size.fromHeight(1),
           child: Divider(height: 1, color: Color(0xFFE2E8F0)),
         ),
-        title: Column(
+        title: const Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
-          children: const [
+          children: [
             Text(
               'WorkMate4U',
               style: TextStyle(
@@ -1826,19 +1707,18 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                       ? task.isDeliveryOtpVerified
                                       : true)) ...[
                                 // Vertical dotted connector + divider
-                                Padding(
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 6),
+                                const Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 6),
                                   child: Row(
                                     children: [
-                                      const SizedBox(
+                                      SizedBox(
                                         width: 34,
                                         child: Center(
                                           child: _DottedVerticalConnector(),
                                         ),
                                       ),
-                                      const SizedBox(width: 11),
-                                      const Expanded(
+                                      SizedBox(width: 11),
+                                      Expanded(
                                         child: Divider(
                                           height: 1,
                                           color: Color(0xFFF1F5F9),

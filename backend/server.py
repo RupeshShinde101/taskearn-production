@@ -1667,7 +1667,7 @@ CATEGORY_MIN_PRICES = {
     # Home & Household
     'laundry': 100.0,
     'household': 150.0,
-    'cooking': 250.0,
+    'cooking': 79.0,
     'gardening': 250.0,
     'cleaning': 300.0,
 
@@ -1873,12 +1873,12 @@ def _find_partner_accounts_for_user(user_row):
                     FROM users u
                     LEFT JOIN partner_stores ps ON CAST(ps.owner_partner_id AS VARCHAR) = CAST(u.id AS VARCHAR)
                     WHERE COALESCE(u.is_banned, FALSE) = FALSE
-                      AND LOWER(COALESCE(u.partner_category, '')) IN ('delivery', 'home', 'repair', 'store')
+                      AND LOWER(COALESCE(u.partner_category, '')) IN ('delivery', 'home', 'repair', 'store', 'freelancer')
                       AND LOWER(TRIM(COALESCE(u.email, ''))) = {PH}""",
                 (email,),
             )
             seen = set()
-            cat_order = {'delivery': 0, 'home': 1, 'repair': 2, 'store': 3}
+            cat_order = {'delivery': 0, 'home': 1, 'repair': 2, 'store': 3, 'freelancer': 4}
             for raw in (cursor.fetchall() or []):
                 r = dict_from_row(raw)
                 rid = str(r['id'])
@@ -13041,7 +13041,9 @@ def _do_notify_skill_matched(task_id, poster_user_id):
             .replace('_', ' ').replace('&', ' and ').replace('/', ' ').split())
 
     _aliases = {
-        'delivery':       {'delivery', 'deliver'},
+        'delivery':       {'delivery', 'deliver', 'transport'},
+        'transport':      {'transport', 'delivery', 'deliver', 'driving'},
+        'pickup':         {'pickup', 'delivery', 'deliver'},
         'moving':         {'moving', 'moving packing', 'moving and packing', 'packing'},
         'groceries':      {'groceries', 'grocery', 'shopping', 'errands'},
         'cooking':        {'cooking', 'cook'},
@@ -13133,11 +13135,17 @@ def _do_notify_skill_matched(task_id, poster_user_id):
         _ensure_fcm_token_column()
         with get_db() as (cursor, _):
             cursor.execute(f'''
-                SELECT id, fcm_token, skills, kyc_status, last_lat, last_lng FROM users
+                SELECT id, fcm_token, skills, kyc_status, last_lat, last_lng,
+                       is_delivery_partner, vehicle_verification_status
+                FROM users
                 WHERE id != {PH}
-                  AND kyc_status IN ('approved', 'verified')
-                  AND skills IS NOT NULL
-                  AND skills NOT IN ({PH}, {PH}, {PH})
+                  AND (
+                    (kyc_status IN ('approved', 'verified')
+                     AND skills IS NOT NULL
+                     AND skills NOT IN ({PH}, {PH}, {PH}))
+                    OR (is_delivery_partner = 1
+                        AND LOWER(COALESCE(vehicle_verification_status, '')) = 'verified')
+                  )
             ''', (poster_user_id, '[]', '', 'null'))
             candidates = [dict_from_row(r) for r in cursor.fetchall()]
 
@@ -13164,14 +13172,28 @@ def _do_notify_skill_matched(task_id, poster_user_id):
                     continue
 
                 raw = user.get('skills', '[]')
-                user_skills = [s.lower() for s in (
-                    _nsj.loads(raw) if isinstance(raw, str) else (raw or []))]
+                try:
+                    parsed_skills = _nsj.loads(raw) if isinstance(raw, str) else (raw or [])
+                except Exception:
+                    parsed_skills = []
+                user_skills = [str(s).lower() for s in (parsed_skills or [])]
                 matched = any(
                     any(t and t in search_text for t in _terms(sk))
                     for sk in user_skills
                 )
                 if not matched:
-                    continue
+                    is_deliv_cat = (
+                        cat in ('delivery', 'moving', 'transport', 'pickup')
+                        or 'delivery' in cat
+                        or 'transport' in cat
+                        or 'moving' in cat
+                    )
+                    is_deliv_partner = (
+                        bool(user.get('is_delivery_partner'))
+                        and str(user.get('vehicle_verification_status') or '').lower() == 'verified'
+                    )
+                    if not (is_deliv_cat and is_deliv_partner):
+                        continue
 
                 dist_km = None
                 if t_lat is not None and t_lng is not None:
@@ -13301,7 +13323,11 @@ def _do_notify_nearby(task_id, poster_user_id):
             cursor.execute(f'''
                 SELECT id, fcm_token, last_lat, last_lng FROM users
                 WHERE id != {PH}
-                  AND kyc_status IN ('approved', 'verified')
+                  AND (
+                    kyc_status IN ('approved', 'verified')
+                    OR (is_delivery_partner = 1
+                        AND LOWER(COALESCE(vehicle_verification_status, '')) = 'verified')
+                  )
                   AND last_lat IS NOT NULL
                   AND last_lng IS NOT NULL
             ''', (poster_user_id,))
@@ -13389,12 +13415,15 @@ def _do_notify_nearby(task_id, poster_user_id):
                 pass
         _OFFER_CATS = {
             'delivery', 'moving', 'transport', 'pickup',
+            'delivery & transport', 'delivery and transport', 'moving & packing',
             'electrician', 'plumbing', 'carpentry', 'vehicle', 'painting', 'repair',
             'cleaning', 'cooking', 'laundry', 'gardening', 'beauty', 'home',
             'household', 'pet_care', 'child_care', 'elder_care',
             'groceries', 'grocery', 'shopping',
+            'freelancer', 'graphic_design', 'web_app_tech',
+            'video_audio_editing', 'photography', 'drawing', 'event_help',
         }
-        if nearby_uids and str(cat_disp).lower() in _OFFER_CATS:
+        if nearby_uids and str(cat_disp or '').lower().strip() in _OFFER_CATS:
             try:
                 socketio.emit('new_task_offer', {
                     'task_id': str(task_id),

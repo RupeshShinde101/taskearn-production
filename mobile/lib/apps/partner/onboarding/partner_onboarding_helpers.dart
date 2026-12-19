@@ -240,6 +240,45 @@ const List<PartnerSubOption> kRepairServiceTypes = [
   ),
 ];
 
+const List<PartnerSubOption> kFreelancerServiceTypes = [
+  PartnerSubOption(
+    id: 'graphic_design',
+    label: 'Graphic Design and Branding',
+    subtitle: 'Logos, posters, social media & brand identity',
+    icon: Icons.palette_outlined,
+  ),
+  PartnerSubOption(
+    id: 'web_app_tech',
+    label: 'Web, App, and Tech Projects',
+    subtitle: 'Websites, mobile apps, scripts & tech fixes',
+    icon: Icons.code_rounded,
+  ),
+  PartnerSubOption(
+    id: 'video_audio_editing',
+    label: 'Video And Audio Editing',
+    subtitle: 'Reels, YouTube videos, podcasts & audio cleanup',
+    icon: Icons.movie_creation_outlined,
+  ),
+  PartnerSubOption(
+    id: 'photography',
+    label: 'Photography',
+    subtitle: 'Events, portraits, product & outdoor shoots',
+    icon: Icons.camera_alt_outlined,
+  ),
+  PartnerSubOption(
+    id: 'drawing',
+    label: 'Drawing and Sketching',
+    subtitle: 'Portraits, illustrations, artwork & custom sketches',
+    icon: Icons.brush_outlined,
+  ),
+  PartnerSubOption(
+    id: 'event_help',
+    label: 'Event Help',
+    subtitle: 'Event setup, coordination, hosting & on-site support',
+    icon: Icons.celebration_outlined,
+  ),
+];
+
 String formatPartnerCategoryTitle(String? category) {
   switch ((category ?? '').toLowerCase()) {
     case 'store':
@@ -250,6 +289,8 @@ String formatPartnerCategoryTitle(String? category) {
       return 'Home Service Partner';
     case 'delivery':
       return 'Delivery Partner';
+    case 'freelancer':
+      return 'Freelancer Partner';
     default:
       return 'Partner';
   }
@@ -607,7 +648,8 @@ String formatPartnerSubcategoryLabel(String? sub) {
   for (final list in [
     kStoreBusinessTypes,
     kHomeServiceTypes,
-    kRepairServiceTypes
+    kRepairServiceTypes,
+    kFreelancerServiceTypes,
   ]) {
     for (final opt in list) {
       if (opt.id == sub.toLowerCase()) return opt.label;

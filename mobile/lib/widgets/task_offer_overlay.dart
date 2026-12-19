@@ -290,7 +290,7 @@ class _OfferPopupCard extends StatelessWidget {
                     Icon(
                       Icons.circle,
                       size: 7,
-                      color: offer.secondsRemaining <= 3
+                      color: offer.secondsRemaining <= 5
                           ? const Color(0xFFEA580C)
                           : const Color(0xFF2563EB),
                     ),
@@ -358,7 +358,7 @@ class _OfferPopupCard extends StatelessWidget {
               minHeight: 4.5,
               backgroundColor: const Color(0xFFE2E8F0),
               valueColor: AlwaysStoppedAnimation<Color>(
-                offer.secondsRemaining <= 3
+                offer.secondsRemaining <= 5
                     ? const Color(0xFFEA580C)
                     : const Color(0xFF2563EB),
               ),

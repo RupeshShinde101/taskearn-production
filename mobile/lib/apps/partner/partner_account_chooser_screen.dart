@@ -30,6 +30,8 @@ class _PartnerAccountChooserScreenState
         return Icons.build_circle_outlined;
       case 'store':
         return Icons.storefront_rounded;
+      case 'freelancer':
+        return Icons.work_outline_rounded;
       default:
         return Icons.badge_outlined;
     }
@@ -45,6 +47,8 @@ class _PartnerAccountChooserScreenState
         return 'Repair & Maintenance';
       case 'store':
         return 'Store Partner';
+      case 'freelancer':
+        return 'Freelancer Partner';
       default:
         return 'Partner Account';
     }
@@ -60,6 +64,8 @@ class _PartnerAccountChooserScreenState
         return const Color(0xFFB45309);
       case 'store':
         return const Color(0xFF6D28D9);
+      case 'freelancer':
+        return const Color(0xFF0F766E);
       default:
         return OnboardingPalette.black;
     }

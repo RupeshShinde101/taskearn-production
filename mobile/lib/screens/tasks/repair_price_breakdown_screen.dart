@@ -60,6 +60,10 @@ class _RepairPriceBreakdownScreenState
         } else {
           _selectedHomePackage = packages.first;
         }
+        if (_selectedHomePackage!.isPerSession) {
+          _homeHours = 1;
+          _homeStartTime = HomeServiceCatalog.slotsForHours(1)[1];
+        }
       }
     }
   }

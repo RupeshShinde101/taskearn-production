@@ -9,6 +9,7 @@ class HomeServicePackage {
   final String subtitle;
   final double hourlyRate;
   final bool isPerSession;
+  final List<String> includedItems;
 
   const HomeServicePackage({
     required this.id,
@@ -16,6 +17,7 @@ class HomeServicePackage {
     required this.subtitle,
     required this.hourlyRate,
     this.isPerSession = false,
+    this.includedItems = const [],
   });
 }
 
@@ -43,7 +45,18 @@ class HomeBookingDetails {
   });
 
   bool get isWeightBased => categoryId == 'laundry';
-  bool get isPerSession => packageId == 'kitchen_cleaning';
+  bool get isPerSession => const {
+        'kitchen_cleaning',
+        'prep_chopping',
+        'breakfast_snacks',
+        'single_meal_basic',
+        'single_meal_family',
+        'single_meal_1_2',
+        'single_meal_3_4',
+        'single_meal_5_6',
+        'single_meal_7_plus',
+        'two_meal_combo',
+      }.contains(packageId);
   bool get isHalfHour => packageId == '1rk' && hours == 0;
   double get baseTotal =>
       isPerSession ? hourlyRate : (isHalfHour ? 60.0 : hourlyRate * hours);
@@ -292,34 +305,99 @@ class HomeServiceCatalog {
     ],
     'cooking': [
       HomeServicePackage(
-        id: 'breakfast_tiffin',
-        label: 'Breakfast / Tiffin',
-        subtitle: 'Fresh morning meal prep',
-        hourlyRate: 160,
+        id: 'prep_chopping',
+        label: 'Prep & Chopping Only',
+        subtitle: 'Vegetable cutting, kneading & prep',
+        hourlyRate: 79,
+        isPerSession: true,
+        includedItems: [
+          'Washing, peeling & chopping vegetables',
+          'Dough kneading (atta) & basic masala prep',
+          'Kitchen countertop tidy-up after prep',
+        ],
       ),
       HomeServicePackage(
-        id: 'single_meal',
-        label: 'Lunch / Dinner (1 Meal)',
-        subtitle: 'Home-style 1-time meal',
-        hourlyRate: 200,
+        id: 'breakfast_snacks',
+        label: 'Breakfast / Snacks',
+        subtitle: 'Poha, upma, paratha or evening snacks',
+        hourlyRate: 99,
+        isPerSession: true,
+        includedItems: [
+          'Fresh breakfast (Poha, Upma, Paratha, Sandwich, Chilla)',
+          'Tea / Coffee preparation',
+          'Serving & kitchen slab cleanup',
+        ],
       ),
       HomeServicePackage(
-        id: 'two_meals',
-        label: '2 Meals (Lunch & Dinner)',
-        subtitle: 'Two fresh meals daily',
-        hourlyRate: 250,
+        id: 'single_meal_1_2',
+        label: 'Single Meal (1–2 People)',
+        subtitle: 'Single meal for 1–2 people',
+        hourlyRate: 149,
+        isPerSession: true,
+        includedItems: [
+          '1 Dal or Curry + 1 Dry Sabzi',
+          'Steamed Rice & 4–6 Rotis / Phulkas',
+          'Fresh Salad & kitchen counter cleanup',
+        ],
       ),
       HomeServicePackage(
-        id: 'family_cooking',
-        label: 'Family Meal (4 People)',
-        subtitle: 'Complete 4-member meal',
-        hourlyRate: 300,
+        id: 'single_meal_3_4',
+        label: 'Single Meal (3–4 People)',
+        subtitle: 'Single meal for 3–4 people',
+        hourlyRate: 199,
+        isPerSession: true,
+        includedItems: [
+          '1 Dal or Curry + 1 Dry Sabzi',
+          'Steamed Rice & 10–14 Rotis / Phulkas',
+          'Raita / Salad & kitchen counter cleanup',
+        ],
       ),
       HomeServicePackage(
-        id: 'party_cooking',
-        label: 'Party / Guests Cooking',
-        subtitle: 'Multi-dish gathering prep',
-        hourlyRate: 400,
+        id: 'single_meal_5_6',
+        label: 'Single Meal (5–6 People)',
+        subtitle: 'Single meal for 5–6 people',
+        hourlyRate: 249,
+        isPerSession: true,
+        includedItems: [
+          '1 Dal + 2 Sabzis / Curries',
+          'Steamed Rice & 16–20 Rotis / Phulkas',
+          'Raita / Salad & stove cleanup',
+        ],
+      ),
+      HomeServicePackage(
+        id: 'single_meal_7_plus',
+        label: 'Single Meal (7+ People)',
+        subtitle: 'Single meal for 7+ people',
+        hourlyRate: 329,
+        isPerSession: true,
+        includedItems: [
+          '2 Curries + 1 Dal + 1 Dry Sabzi',
+          'Steamed Rice & 22+ Rotis / Phulkas',
+          'Raita, Salad & post-cooking cleanup',
+        ],
+      ),
+      HomeServicePackage(
+        id: 'two_meal_combo',
+        label: '2-Meal Same-Day Combo',
+        subtitle: 'Lunch + Dinner prepared in one visit',
+        hourlyRate: 279,
+        isPerSession: true,
+        includedItems: [
+          'Complete Lunch + Dinner cooked in a single visit',
+          'Dal, 2 Sabzis, Rice & Rotis for both meals',
+          'Stove & kitchen counter wipe-down',
+        ],
+      ),
+      HomeServicePackage(
+        id: 'special_guest_cooking',
+        label: 'Special Dish / Guest Cooking',
+        subtitle: 'Multi-dish or party prep (hourly)',
+        hourlyRate: 199,
+        includedItems: [
+          'Multi-dish party / guest menu (Biryani, Paneer, Starters)',
+          'Customised spice & oil preferences',
+          'Post-cooking stove & counter cleanup',
+        ],
       ),
     ],
     'laundry': [
@@ -422,6 +500,21 @@ class HomeServiceCatalog {
   static List<HomeServicePackage> cleaningBhkPackages() =>
       _byCategory['cleaning']!
           .where((p) => bhkCleaningIds.contains(p.id))
+          .toList();
+
+  static const Set<String> cookingFamilyMealIds = {
+    'single_meal_1_2',
+    'single_meal_3_4',
+    'single_meal_5_6',
+    'single_meal_7_plus',
+  };
+
+  static bool isCookingFamilyOption(String id) =>
+      cookingFamilyMealIds.contains(id.toLowerCase().trim());
+
+  static List<HomeServicePackage> cookingFamilyPackages() =>
+      _byCategory['cooking']!
+          .where((p) => cookingFamilyMealIds.contains(p.id))
           .toList();
 
   static List<HomeServicePackage> packagesForCategory(String categoryId) {

@@ -169,10 +169,13 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
           rawLower.contains('driv') ||
           rawLower.contains('errand');
     }
-    if (user.isHomePartner || user.isRepairPartner) {
+    if (user.isHomePartner ||
+        user.isRepairPartner ||
+        user.isFreelancerPartner) {
       final sub = (user.partnerSubcategory ?? '').trim().toLowerCase();
       if (sub.isEmpty) return true;
-      return norm.contains(sub) ||
+      return norm == sub ||
+          norm.contains(sub) ||
           user.skills.any((s) => s.toLowerCase().contains(norm));
     }
     return true;
@@ -195,7 +198,10 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
     if (user.isDeliveryPartner && !vehVerified) {
       return false;
     }
-    if ((user.isHomePartner || user.isRepairPartner) && !phyVerified) {
+    if ((user.isHomePartner ||
+            user.isRepairPartner ||
+            user.isFreelancerPartner) &&
+        !phyVerified) {
       return false;
     }
     return true;
@@ -287,10 +293,14 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
       );
       return;
     }
-    if ((cat == 'home' || cat == 'repair') &&
+    if ((cat == 'home' || cat == 'repair' || cat == 'freelancer') &&
         step == 'home_repair_info' &&
         sub.isNotEmpty) {
-      final list = cat == 'repair' ? kRepairServiceTypes : kHomeServiceTypes;
+      final list = cat == 'repair'
+          ? kRepairServiceTypes
+          : (cat == 'freelancer'
+              ? kFreelancerServiceTypes
+              : kHomeServiceTypes);
       final opt = list.firstWhere((o) => o.id == sub, orElse: () => list.first);
       Navigator.of(context).push(
         MaterialPageRoute(
@@ -414,7 +424,9 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                                 ? 'Live Delivery & Grocery Tasks'
                                 : user?.isHomePartner == true
                                     ? 'Live ${subTitle.isNotEmpty ? subTitle : "Home Service"} Tasks'
-                                    : 'Live ${subTitle.isNotEmpty ? subTitle : "Repair"} Requests',
+                                    : user?.isFreelancerPartner == true
+                                        ? 'Live ${subTitle.isNotEmpty ? subTitle : "Freelancer"} Tasks'
+                                        : 'Live ${subTitle.isNotEmpty ? subTitle : "Repair"} Requests',
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -822,7 +834,8 @@ class _CategoryHeroBanner extends StatelessWidget {
       );
     }
 
-    if (user.isHomePartner) {
+    if (user.isHomePartner || user.isFreelancerPartner) {
+      final isFreelancer = user.isFreelancerPartner;
       final subLabel = formatPartnerSubcategoryLabel(user.partnerSubcategory);
       final verifiedSkills = user.skills
           .where((s) => s.trim().isNotEmpty)
@@ -847,8 +860,12 @@ class _CategoryHeroBanner extends StatelessWidget {
                     color: OnboardingPalette.black,
                     borderRadius: BorderRadius.circular(14),
                   ),
-                  child: const Icon(Icons.home_work_outlined,
-                      color: Colors.white, size: 26),
+                  child: Icon(
+                      isFreelancer
+                          ? Icons.work_outline_rounded
+                          : Icons.home_work_outlined,
+                      color: Colors.white,
+                      size: 26),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -856,7 +873,7 @@ class _CategoryHeroBanner extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Hi $firstName • Home Services',
+                        'Hi $firstName • ${isFreelancer ? "Freelancer" : "Home Services"}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -867,7 +884,7 @@ class _CategoryHeroBanner extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Primary Service: ${subLabel.isNotEmpty ? subLabel : "Home Service"}',
+                        'Primary ${isFreelancer ? "Category" : "Service"}: ${subLabel.isNotEmpty ? subLabel : (isFreelancer ? "Freelancer" : "Home Service")}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -920,7 +937,9 @@ class _CategoryHeroBanner extends StatelessWidget {
                           horizontal: 10, vertical: 11),
                     ),
                     icon: const Icon(Icons.work_outline_rounded, size: 17),
-                    label: _heroLabel('Home Tasks', weight: FontWeight.w800),
+                    label: _heroLabel(
+                        isFreelancer ? 'Projects' : 'Home Tasks',
+                        weight: FontWeight.w800),
                   ),
                 ),
                 const SizedBox(width: 10),

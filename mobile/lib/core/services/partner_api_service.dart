@@ -79,10 +79,6 @@ class PartnerApiService {
     } catch (_) {}
   }
 
-  static Future<void> clearLocalOnboardingDraft() async {
-    await StorageService.setString('partner_setup_step', '');
-  }
-
   // ── Partner Onboarding & Category Selection ─────────────────────────────
 
   static Future<Map<String, dynamic>> selectPartnerCategory({

@@ -78,6 +78,9 @@ class Task {
   final String? jobDoneOtp;
   final String? jobDoneAt;
   final String? jobOtpVerifiedAt;
+  final String? deliverableUrl;
+  final String? deliverableNote;
+  final String? revisionNote;
 
   bool get isJobOtpVerified =>
       jobOtpVerifiedAt != null && jobOtpVerifiedAt!.isNotEmpty;
@@ -172,6 +175,9 @@ class Task {
     this.jobDoneOtp,
     this.jobDoneAt,
     this.jobOtpVerifiedAt,
+    this.deliverableUrl,
+    this.deliverableNote,
+    this.revisionNote,
   });
 
   // ── Timestamp parsing ────────────────────────────────────────────────────
@@ -445,6 +451,9 @@ class Task {
       jobDoneOtp: (json['job_done_otp'] ?? json['jobDoneOtp'])?.toString(),
       jobDoneAt: (json['job_done_at'] ?? json['jobDoneAt'])?.toString(),
       jobOtpVerifiedAt: (json['job_otp_verified_at'] ?? json['jobOtpVerifiedAt'])?.toString(),
+      deliverableUrl: (json['deliverable_url'] ?? json['deliverableUrl'])?.toString(),
+      deliverableNote: _unescapeNullable((json['deliverable_note'] ?? json['deliverableNote'])?.toString()),
+      revisionNote: _unescapeNullable((json['revision_note'] ?? json['revisionNote'])?.toString()),
       posterHasRatedHelper: json['poster_has_rated_helper'] == true,
       helperHasRatedPoster: json['helper_has_rated_poster'] == true,
       pickupAddress: _unescapeNullable((() {
@@ -944,6 +953,19 @@ class Task {
   static bool isFreelancerCategory(String category) {
     final c = _normalizeCategoryKey(category);
     return c == 'freelancer' || c == 'drawing' || TaskCategoryGroup.freelancerChildIds.contains(c);
+  }
+
+  /// Returns true for all Professional & Freelancer subcategories that open the dedicated brief & pricing flow.
+  static bool isProfessionalCategory(String category) {
+    final c = _normalizeCategoryKey(category);
+    return isFreelancerCategory(c) ||
+        const {
+          'data_entry',
+          'photography',
+          'tutoring',
+          'tech_support',
+          'event_help',
+        }.contains(c);
   }
 
   static const Map<String, FreelancerPricingConfig> _freelancerPricingConfigs = {

@@ -645,6 +645,7 @@ class StoreProductThumbnail extends StatelessWidget {
 
 String formatPartnerSubcategoryLabel(String? sub) {
   if (sub == null || sub.isEmpty) return '';
+  final subLower = sub.trim().toLowerCase();
   for (final list in [
     kStoreBusinessTypes,
     kHomeServiceTypes,
@@ -652,7 +653,9 @@ String formatPartnerSubcategoryLabel(String? sub) {
     kFreelancerServiceTypes,
   ]) {
     for (final opt in list) {
-      if (opt.id == sub.toLowerCase()) return opt.label;
+      if (opt.id == subLower || opt.label.toLowerCase() == subLower) {
+        return opt.label;
+      }
     }
   }
   switch (sub.toLowerCase()) {

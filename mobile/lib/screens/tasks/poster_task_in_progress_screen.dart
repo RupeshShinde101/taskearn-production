@@ -1155,8 +1155,9 @@ class _PosterTaskInProgressScreenState
 
   Widget _buildProofContent(Task task) {
     if (_isPaidOrDone) {
-      final isWaitingPartnerFinish =
-          task.isHomeOrRepair && task.status == 'payment_released';
+      final isWaitingPartnerFinish = (task.isHomeOrRepair ||
+              Task.isFreelancerCategory(task.category)) &&
+          task.status == 'payment_released';
       return Container(
         width: double.infinity,
         padding: const EdgeInsets.all(18),
@@ -1434,6 +1435,7 @@ class _PosterTaskInProgressScreenState
     }
 
     if (_needsVerify) {
+      final isFreelancer = Task.isFreelancerCategory(task.category);
       final isPrepaidOrStore = task.isPrepaid ||
           task.orderType == 'store_delivery' ||
           Task.isGroceryOrShoppingCategory(task.category);
@@ -1443,7 +1445,9 @@ class _PosterTaskInProgressScreenState
       final totalPayable = task.totalPosterCost;
       final fareLabel = task.isDeliveryCategory
           ? 'Task / Delivery Fare'
-          : 'Service / Task Amount';
+          : (isFreelancer ? 'Project Amount' : 'Service / Task Amount');
+      final delivUrl = (task.deliverableUrl ?? '').trim();
+      final delivNote = (task.deliverableNote ?? '').trim();
 
       return Container(
         width: double.infinity,
@@ -1457,9 +1461,11 @@ class _PosterTaskInProgressScreenState
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              (task.isDeliveryCategory && !_isStoreOrder)
-                  ? 'Submitted Drop Proof Photo'
-                  : 'Completion Proof Photo',
+              isFreelancer
+                  ? 'Submitted Deliverable'
+                  : (task.isDeliveryCategory && !_isStoreOrder)
+                      ? 'Submitted Drop Proof Photo'
+                      : 'Completion Proof Photo',
               style: const TextStyle(
                 fontWeight: FontWeight.w800,
                 fontSize: 15.5,
@@ -1467,9 +1473,10 @@ class _PosterTaskInProgressScreenState
               ),
             ),
             const SizedBox(height: 10),
-            if (_proofUrl != null)
-              _buildProofPhotoFrame()
-            else
+            if (_proofUrl != null) ...[
+              _buildProofPhotoFrame(),
+              const SizedBox(height: 10),
+            ] else if (!isFreelancer) ...[
               Container(
                 width: double.infinity,
                 height: 140,
@@ -1484,7 +1491,75 @@ class _PosterTaskInProgressScreenState
                   ),
                 ),
               ),
-            const SizedBox(height: 14),
+              const SizedBox(height: 10),
+            ],
+            if (isFreelancer && delivUrl.isNotEmpty) ...[
+              InkWell(
+                onTap: () async {
+                  final uri = Uri.tryParse(
+                    delivUrl.startsWith('http') ? delivUrl : 'https://$delivUrl',
+                  );
+                  if (uri != null) {
+                    await launchUrl(uri, mode: LaunchMode.externalApplication);
+                  }
+                },
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF6FF),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFBFDBFE)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.link_rounded,
+                          color: Color(0xFF1D4ED8), size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          delivUrl,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF1D4ED8),
+                            decoration: TextDecoration.underline,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      const Icon(Icons.open_in_new_rounded,
+                          color: Color(0xFF1D4ED8), size: 17),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+            if (isFreelancer && delivNote.isNotEmpty) ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: Text(
+                  delivNote,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: Color(0xFF334155),
+                    height: 1.4,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+            const SizedBox(height: 4),
             if (isPrepaidOrStore && _effectiveDeliveryOtp(task).isNotEmpty) ...[
               _buildDeliveryOtpBanner(task),
             ] else ...[
@@ -1510,6 +1585,37 @@ class _PosterTaskInProgressScreenState
                   bold: true,
                 ),
                 const SizedBox(height: 12),
+              ],
+              if (isFreelancer) ...[
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  margin: const EdgeInsets.only(bottom: 10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFFBEB),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFFDE68A)),
+                  ),
+                  child: const Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.info_outline_rounded,
+                          color: Color(0xFFD97706), size: 17),
+                      SizedBox(width: 7),
+                      Expanded(
+                        child: Text(
+                          'Note: Please do not use other payment methods. Only use recommended methods in Razorpay.',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF92400E),
+                            height: 1.3,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ],
               SizedBox(
                 width: double.infinity,
@@ -1559,7 +1665,7 @@ class _PosterTaskInProgressScreenState
                   label: Text(
                     isPrepaidOrStore
                         ? 'Verified'
-                        : 'Pay ₹${totalPayable.toStringAsFixed(totalPayable % 1 == 0 ? 0 : 2)}',
+                        : '${isFreelancer ? "Approve & Pay" : "Pay"} ₹${totalPayable.toStringAsFixed(totalPayable % 1 == 0 ? 0 : 2)}',
                     style: const TextStyle(
                       fontWeight: FontWeight.w800,
                       fontSize: 15,
@@ -1575,6 +1681,25 @@ class _PosterTaskInProgressScreenState
                   ),
                 ),
               ),
+              if (isFreelancer) ...[
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  height: 44,
+                  child: OutlinedButton.icon(
+                    onPressed: _paying ? null : () => _showRevisionDialog(task),
+                    icon: const Icon(Icons.rate_review_outlined, size: 18),
+                    label: const Text('Request Revision'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFB45309),
+                      side: const BorderSide(color: Color(0xFFF59E0B)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ],
             if (task.isPrepaid || task.orderType == 'store_delivery') ...[
               const SizedBox(height: 8),
@@ -1653,6 +1778,52 @@ class _PosterTaskInProgressScreenState
         ],
       ),
     );
+  }
+
+  Future<void> _showRevisionDialog(Task task) async {
+    final ctrl = TextEditingController();
+    final sent = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Request Revision'),
+        content: TextField(
+          controller: ctrl,
+          maxLines: 3,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: 'Explain what changes or fixes you need...',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              final note = ctrl.text.trim();
+              if (note.isEmpty) return;
+              final ok = await context
+                  .read<TaskProvider>()
+                  .requestRevision(task.id, note);
+              if (ctx.mounted) Navigator.pop(ctx, ok);
+            },
+            child: const Text('Send Feedback'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (sent == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Revision request sent to Freelancer.'),
+          backgroundColor: AppColors.success,
+        ),
+      );
+      await _loadAll();
+    }
   }
 
   Widget _buildProofPhotoFrame() {

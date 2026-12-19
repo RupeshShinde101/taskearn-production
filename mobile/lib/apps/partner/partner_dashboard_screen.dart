@@ -942,18 +942,20 @@ class _CategoryHeroBanner extends StatelessWidget {
                         weight: FontWeight.w800),
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: onVerificationTap,
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 11),
+                if (!isFreelancer) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: onVerificationTap,
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 11),
+                      ),
+                      icon: const Icon(Icons.add_task_rounded, size: 17),
+                      label: _heroLabel('Add Skill', weight: FontWeight.w700),
                     ),
-                    icon: const Icon(Icons.add_task_rounded, size: 17),
-                    label: _heroLabel('Add Skill', weight: FontWeight.w700),
                   ),
-                ),
+                ],
               ],
             ),
           ],

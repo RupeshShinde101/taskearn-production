@@ -744,7 +744,12 @@ def _ensure_completion_proof_column():
         return
     try:
         with get_db() as (cursor, conn):
-            _ensure_table_columns(cursor, conn, 'tasks', [('completion_proof', 'TEXT')])
+            _ensure_table_columns(cursor, conn, 'tasks', [
+                ('completion_proof', 'TEXT'),
+                ('deliverable_url', 'TEXT'),
+                ('deliverable_note', 'TEXT'),
+                ('revision_note', 'TEXT'),
+            ])
         _completion_proof_column_ensured = True
         print("✅ completion_proof column verified")
     except Exception as e:
@@ -4810,6 +4815,9 @@ def get_task(task_id):
                 'is_paid': task.get('is_paid', False),
                 'status': task.get('status', 'active'),
                 'completion_proof': task.get('completion_proof'),
+                'deliverable_url': task.get('deliverable_url'),
+                'deliverable_note': task.get('deliverable_note'),
+                'revision_note': task.get('revision_note'),
                 'reached_store_at': _iso(task.get('reached_store_at')) or (store_order_dict.get('reached_store_at') if store_order_dict else None),
                 'order_type': task.get('order_type') or ('store_delivery' if store_order_dict else None),
                 'is_prepaid': bool(task.get('is_prepaid')),
@@ -5120,6 +5128,9 @@ def get_task_details(task_id):
                 'pickup_address': task.get('location_address') or '',
                 'status': task['status'],
                 'completion_proof': task.get('completion_proof'),
+                'deliverable_url': task.get('deliverable_url'),
+                'deliverable_note': task.get('deliverable_note'),
+                'revision_note': task.get('revision_note'),
                 'reached_store_at': _iso(task.get('reached_store_at')) or (store_order_dict.get('reached_store_at') if store_order_dict else None),
                 'order_type': task.get('order_type') or ('store_delivery' if store_order_dict else None),
                 'is_prepaid': bool(task.get('is_prepaid')),
@@ -5194,9 +5205,11 @@ def complete_task(task_id):
         print(f"Helper: {request.user_id}")
         print('='*60)
 
-        # Accept proof image via multipart or JSON base64
+        # Accept proof image + optional freelancer deliverable URL/note via multipart or JSON
         import base64 as _b64
         proof_data_uri = None
+        deliverable_url = ''
+        deliverable_note = ''
         content_type = request.content_type or ''
         if 'multipart/form-data' in content_type:
             f = request.files.get('proofImage')
@@ -5204,9 +5217,13 @@ def complete_task(task_id):
                 raw = f.read()
                 mime = (f.content_type or 'image/jpeg').split(';')[0].strip()
                 proof_data_uri = f'data:{mime};base64,{_b64.b64encode(raw).decode()}'
+            deliverable_url = (request.form.get('deliverableUrl') or request.form.get('deliverable_url') or '').strip()
+            deliverable_note = (request.form.get('deliverableNote') or request.form.get('deliverable_note') or '').strip()
         else:
             body = request.get_json(silent=True) or {}
             proof_data_uri = body.get('proofImage') or body.get('proof_image')
+            deliverable_url = str(body.get('deliverableUrl') or body.get('deliverable_url') or '').strip()
+            deliverable_note = str(body.get('deliverableNote') or body.get('deliverable_note') or '').strip()
 
         with get_db() as (cursor, conn):
             # Check if task exists and is accepted by current user (the helper)
@@ -5243,9 +5260,14 @@ def complete_task(task_id):
             # ===== UPDATE TASK STATUS TO 'completed' =====
             cursor.execute(f'''
                 UPDATE tasks
-                SET status = 'completed', completed_at = {PH}, completion_proof = {PH}
+                SET status = 'completed',
+                    completed_at = {PH},
+                    completion_proof = COALESCE({PH}, completion_proof),
+                    deliverable_url = NULLIF({PH}, ''),
+                    deliverable_note = NULLIF({PH}, ''),
+                    revision_note = NULL
                 WHERE id = {PH}
-            ''', (now, proof_data_uri, task_id))
+            ''', (now, proof_data_uri, deliverable_url, deliverable_note, task_id))
 
             _cat_norm = str(task.get('category') or '').strip().lower()
             is_prepaid_store = (
@@ -5656,6 +5678,78 @@ def verify_job_otp(task_id):
         import traceback
         traceback.print_exc()
         return jsonify({'success': False, 'message': f'Failed to verify OTP: {str(e)}'}), 500
+
+
+@app.route('/api/tasks/<int:task_id>/request-revision', methods=['POST'])
+@require_auth
+def request_task_revision(task_id):
+    """Freelancer Mode A: Poster requests a revision on submitted deliverable before payment."""
+    try:
+        _ensure_completion_proof_column()
+        body = request.get_json(silent=True) or {}
+        note = str(body.get('note') or body.get('revisionNote') or '').strip()
+        if not note:
+            return jsonify({'success': False, 'message': 'Please enter revision feedback'}), 400
+
+        with get_db() as (cursor, conn):
+            cursor.execute(
+                f"SELECT id, posted_by, accepted_by, title, status FROM tasks WHERE id = {PH}",
+                (task_id,),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return jsonify({'success': False, 'message': 'Task not found'}), 404
+            task = dict_from_row(row)
+            if str(task.get('posted_by')) != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Only the task poster can request a revision'}), 403
+            if str(task.get('status') or '').lower() not in ('completed', 'verify_pending'):
+                return jsonify({'success': False, 'message': 'Revision can only be requested while deliverable is under review'}), 400
+
+            cursor.execute(
+                f"UPDATE tasks SET status = 'accepted', revision_note = {PH} WHERE id = {PH}",
+                (note, task_id),
+            )
+
+            helper_id = task.get('accepted_by')
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            if helper_id:
+                import json as _rj
+                n_title = 'Revision Requested 🔄'
+                n_body = f'Poster requested changes on "{task.get("title", "task")}": {note[:140]}'
+                try:
+                    cursor.execute(f'''
+                        INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, data, created_at)
+                        VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                    ''', (helper_id, task_id, 'revision_requested', n_title, n_body,
+                          'unread', _rj.dumps({'type': 'revision_requested', 'taskId': str(task_id)}), now))
+                except Exception:
+                    pass
+                conn.commit()
+                try:
+                    send_fcm_to_user(
+                        helper_id,
+                        n_title,
+                        n_body,
+                        data={'type': 'revision_requested', 'task_id': str(task_id)},
+                        channel='workmate4u_main',
+                        app_type='partner',
+                    )
+                except Exception:
+                    pass
+                try:
+                    socketio.emit('task_updated', {
+                        'task_id': str(task_id),
+                        'status': 'accepted',
+                        'revision_note': note,
+                    })
+                except Exception:
+                    pass
+            else:
+                conn.commit()
+
+        return jsonify({'success': True, 'message': 'Revision request sent to partner'})
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
 
 
 @app.route('/api/tasks/<int:task_id>/mark-completed', methods=['POST'])

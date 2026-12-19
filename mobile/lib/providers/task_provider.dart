@@ -666,17 +666,32 @@ class TaskProvider extends ChangeNotifier {
   }
 
   /// Helper submits proof for verification (Step 1 of completion flow).
-  Future<bool> markCompleted(String taskId, {String? proofPath}) async {
+  Future<bool> markCompleted(
+    String taskId, {
+    String? proofPath,
+    String? deliverableUrl,
+    String? deliverableNote,
+  }) async {
     try {
+      final extraFields = <String, String>{
+        if (deliverableUrl != null && deliverableUrl.trim().isNotEmpty)
+          'deliverableUrl': deliverableUrl.trim(),
+        if (deliverableNote != null && deliverableNote.trim().isNotEmpty)
+          'deliverableNote': deliverableNote.trim(),
+      };
       if (proofPath != null && !proofPath.startsWith('http')) {
         // Send proof image as multipart so backend can store it
         await ApiService.uploadFile(
           '/tasks/$taskId/complete',
           proofPath,
           'proofImage',
+          fields: extraFields.isEmpty ? null : extraFields,
         );
       } else {
-        await ApiService.post('/tasks/$taskId/complete');
+        await ApiService.post(
+          '/tasks/$taskId/complete',
+          body: extraFields.isEmpty ? null : extraFields,
+        );
       }
       // Invalidate detail cache so next load gets fresh status.
       _detailCache.remove(taskId);
@@ -687,6 +702,27 @@ class TaskProvider extends ChangeNotifier {
       notifyListeners();
       return false;
     } catch (e) {
+      _error = 'Network error. Please check your connection and try again.';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Freelancer Mode A: Poster requests revision on submitted deliverable before payment.
+  Future<bool> requestRevision(String taskId, String note) async {
+    try {
+      await ApiService.post(
+        '/tasks/$taskId/request-revision',
+        body: {'note': note.trim()},
+      );
+      _detailCache.remove(taskId);
+      await fetchMyTasks();
+      return true;
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return false;
+    } catch (_) {
       _error = 'Network error. Please check your connection and try again.';
       notifyListeners();
       return false;

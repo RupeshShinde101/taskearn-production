@@ -52,6 +52,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
   String? _cachedProofValue;
   Uint8List? _cachedProofBytes;
   final Set<int> _pickedItemIndices = {}; // tracks checked-off grocery items
+  final TextEditingController _deliverableUrlCtrl = TextEditingController();
+  final TextEditingController _deliverableNoteCtrl = TextEditingController();
 
   // ── statuses treated as "cancelled" — helper should be redirected away
   static const _cancelledStatuses = {
@@ -182,6 +184,9 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     setState(() {
       _task = currentTask;
       _prevStatus = currentTask.status;
+      if (currentTask.status == 'accepted' && _proofSubmitted) {
+        _proofSubmitted = false;
+      }
       _loading = false;
       _initialLoad = false;
     });
@@ -413,10 +418,161 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     _cancelSub?.cancel();
     _pollTimer?.cancel();
     _deliveryOtpCtrl.dispose();
+    _deliverableUrlCtrl.dispose();
+    _deliverableNoteCtrl.dispose();
     _gpsHeartbeatTimer?.cancel();
     _orderSocket?.dispose();
     _locationSub?.cancel();
     super.dispose();
+  }
+
+  Widget _buildFreelancerDeliverableCard(Task task) {
+    final rev = (task.revisionNote ?? '').trim();
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (rev.isNotEmpty) ...[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              margin: const EdgeInsets.only(bottom: 12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFFDE68A)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.rate_review_outlined,
+                      color: Color(0xFFD97706), size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Revision Requested by Poster',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF92400E),
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          rev,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: Color(0xFF78350F),
+                            height: 1.35,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const Row(
+            children: [
+              Icon(Icons.cloud_upload_outlined,
+                  color: Color(0xFF0F766E), size: 20),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Submit Deliverable for Review',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Share a preview link (Drive, Figma, GitHub, Frame.io), note, or screenshot. Poster will review and pay via Razorpay.',
+            style: TextStyle(
+              fontSize: 12.5,
+              color: Color(0xFF64748B),
+              height: 1.35,
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _deliverableUrlCtrl,
+            keyboardType: TextInputType.url,
+            decoration: InputDecoration(
+              labelText: 'Deliverable / Preview Link (optional)',
+              hintText: 'https://drive.google.com/...',
+              prefixIcon: const Icon(Icons.link_rounded, size: 19),
+              filled: true,
+              fillColor: const Color(0xFFF8FAFC),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              isDense: true,
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _deliverableNoteCtrl,
+            maxLines: 2,
+            decoration: InputDecoration(
+              labelText: 'Work Summary / Delivery Note (optional)',
+              hintText: 'Describe completed work or instructions...',
+              filled: true,
+              fillColor: const Color(0xFFF8FAFC),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              isDense: true,
+            ),
+          ),
+          const SizedBox(height: 10),
+          if (_proofPath != null) ...[
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Image.file(
+                File(_proofPath!),
+                width: double.infinity,
+                height: 140,
+                fit: BoxFit.cover,
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+          OutlinedButton.icon(
+            onPressed: _pickProof,
+            icon: Icon(
+                _proofPath == null
+                    ? Icons.add_a_photo_outlined
+                    : Icons.refresh_rounded,
+                size: 18),
+            label: Text(_proofPath == null
+                ? 'Attach Preview Photo (Optional)'
+                : 'Change Preview Photo'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(double.infinity, 42),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _pushHelperLatLng(
@@ -602,9 +758,24 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     }
   }
 
-  // ── Step 1: Helper submits proof for verification ─────────────────────────
+  // ── Step 1: Helper submits proof / deliverable for verification ────────────
   Future<void> _submitForVerification() async {
-    if (_proofPath == null) {
+    final isFreelancer =
+        _task != null && Task.isFreelancerCategory(_task!.category);
+    final urlText = _deliverableUrlCtrl.text.trim();
+    final noteText = _deliverableNoteCtrl.text.trim();
+    if (isFreelancer) {
+      if (_proofPath == null && urlText.isEmpty && noteText.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+                'Please add a deliverable link, note, or preview image before submitting.'),
+            backgroundColor: AppColors.warning,
+          ),
+        );
+        return;
+      }
+    } else if (_proofPath == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Please add a proof photo before submitting.'),
@@ -614,9 +785,12 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
       return;
     }
     setState(() => _submitting = true);
-    final ok = await context
-        .read<TaskProvider>()
-        .markCompleted(widget.taskId, proofPath: _proofPath);
+    final ok = await context.read<TaskProvider>().markCompleted(
+          widget.taskId,
+          proofPath: _proofPath,
+          deliverableUrl: isFreelancer ? urlText : null,
+          deliverableNote: isFreelancer ? noteText : null,
+        );
     if (!mounted) return;
     setState(() => _submitting = false);
     if (ok) {
@@ -1231,6 +1405,14 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                               icon: Icons.task_alt_rounded,
                               label: 'Job Done',
                               color: const Color(0xFF16A34A),
+                              loading: _submitting,
+                            ),
+                          ] else if (Task.isFreelancerCategory(task.category)) ...[
+                            _buildBottomActionButton(
+                              onPressed: busy ? null : _submitForVerification,
+                              icon: Icons.upload_file_rounded,
+                              label: 'Submit Deliverable',
+                              color: const Color(0xFF0F766E),
                               loading: _submitting,
                             ),
                           ] else ...[
@@ -2063,6 +2245,10 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                     ],
                   ),
                 ),
+              ] else if (!_isDone &&
+                  !_proofSubmitted &&
+                  Task.isFreelancerCategory(task.category)) ...[
+                _buildFreelancerDeliverableCard(task),
               ] else if (!_isDone &&
                   !_proofSubmitted &&
                   !(_isDeliveryFlow(task) && !_hasReachedDelivery(task))) ...[

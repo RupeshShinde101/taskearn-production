@@ -459,9 +459,9 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Revision Requested by Poster',
-                          style: TextStyle(
+                        Text(
+                          'Revision Requested by Poster (${task.revisionCount}/${task.maxRevisions})',
+                          style: const TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w800,
                             color: Color(0xFF92400E),
@@ -510,11 +510,11 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
             ),
           ),
           const SizedBox(height: 12),
-          TextField(
+            TextField(
             controller: _deliverableUrlCtrl,
             keyboardType: TextInputType.url,
             decoration: InputDecoration(
-              labelText: 'Deliverable / Preview Link (optional)',
+              labelText: 'Preview Link',
               hintText: 'https://drive.google.com/...',
               prefixIcon: const Icon(Icons.link_rounded, size: 19),
               filled: true,
@@ -530,7 +530,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
             controller: _deliverableNoteCtrl,
             maxLines: 2,
             decoration: InputDecoration(
-              labelText: 'Work Summary / Delivery Note (optional)',
+              labelText: 'Delivery Note',
               hintText: 'Describe completed work or instructions...',
               filled: true,
               fillColor: const Color(0xFFF8FAFC),
@@ -560,9 +560,14 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                     ? Icons.add_a_photo_outlined
                     : Icons.refresh_rounded,
                 size: 18),
-            label: Text(_proofPath == null
-                ? 'Attach Preview Photo (Optional)'
-                : 'Change Preview Photo'),
+            label: Text(
+              _proofPath == null
+                  ? 'Attach Preview Photo'
+                  : 'Change Preview Photo',
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+            ),
             style: OutlinedButton.styleFrom(
               minimumSize: const Size(double.infinity, 42),
               shape: RoundedRectangleBorder(
@@ -1473,6 +1478,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
           preferredSize: Size.fromHeight(1),
           child: Divider(height: 1, color: Color(0xFFE2E8F0)),
         ),
+        titleSpacing: 0,
         title: const Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -1485,12 +1491,17 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                 color: Color(0xFF64748B),
               ),
             ),
-            Text(
-              'Task In Progress',
-              style: TextStyle(
-                fontWeight: FontWeight.w800,
-                fontSize: 18,
-                color: Color(0xFF0F172A),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Task In Progress',
+                maxLines: 1,
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 17,
+                  color: Color(0xFF0F172A),
+                ),
               ),
             ),
           ],

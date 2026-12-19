@@ -749,6 +749,8 @@ def _ensure_completion_proof_column():
                 ('deliverable_url', 'TEXT'),
                 ('deliverable_note', 'TEXT'),
                 ('revision_note', 'TEXT'),
+                ('revision_count', 'INTEGER DEFAULT 0'),
+                ('max_revisions', 'INTEGER DEFAULT 5'),
             ])
         _completion_proof_column_ensured = True
         print("✅ completion_proof column verified")
@@ -4937,6 +4939,8 @@ def get_task(task_id):
                 'deliverable_url': task.get('deliverable_url'),
                 'deliverable_note': task.get('deliverable_note'),
                 'revision_note': task.get('revision_note'),
+                'revision_count': int(task.get('revision_count') or 0),
+                'max_revisions': int(task.get('max_revisions') or 5),
                 'applicants_count': _app_meta.get(str(task['id']), (0, False))[0],
                 'has_applied': _app_meta.get(str(task['id']), (0, False))[1],
                 'reached_store_at': _iso(task.get('reached_store_at')) or (store_order_dict.get('reached_store_at') if store_order_dict else None),
@@ -5253,6 +5257,8 @@ def get_task_details(task_id):
                 'deliverable_url': task.get('deliverable_url'),
                 'deliverable_note': task.get('deliverable_note'),
                 'revision_note': task.get('revision_note'),
+                'revision_count': int(task.get('revision_count') or 0),
+                'max_revisions': int(task.get('max_revisions') or 5),
                 'applicants_count': _app_meta_single.get(str(task['id']), (0, False))[0],
                 'has_applied': _app_meta_single.get(str(task['id']), (0, False))[1],
                 'reached_store_at': _iso(task.get('reached_store_at')) or (store_order_dict.get('reached_store_at') if store_order_dict else None),
@@ -5817,7 +5823,7 @@ def request_task_revision(task_id):
 
         with get_db() as (cursor, conn):
             cursor.execute(
-                f"SELECT id, posted_by, accepted_by, title, status FROM tasks WHERE id = {PH}",
+                f"SELECT id, posted_by, accepted_by, title, status, COALESCE(revision_count, 0) AS revision_count, COALESCE(max_revisions, 5) AS max_revisions FROM tasks WHERE id = {PH}",
                 (task_id,),
             )
             row = cursor.fetchone()
@@ -5828,9 +5834,13 @@ def request_task_revision(task_id):
                 return jsonify({'success': False, 'message': 'Only the task poster can request a revision'}), 403
             if str(task.get('status') or '').lower() not in ('completed', 'verify_pending'):
                 return jsonify({'success': False, 'message': 'Revision can only be requested while deliverable is under review'}), 400
+            rev_cnt = int(task.get('revision_count') or 0)
+            max_rev = int(task.get('max_revisions') or 5)
+            if rev_cnt >= max_rev:
+                return jsonify({'success': False, 'message': f'Maximum {max_rev} revisions reached for this project.'}), 409
 
             cursor.execute(
-                f"UPDATE tasks SET status = 'accepted', revision_note = {PH} WHERE id = {PH}",
+                f"UPDATE tasks SET status = 'accepted', revision_note = {PH}, revision_count = COALESCE(revision_count, 0) + 1 WHERE id = {PH}",
                 (note, task_id),
             )
 

@@ -81,6 +81,8 @@ class Task {
   final String? deliverableUrl;
   final String? deliverableNote;
   final String? revisionNote;
+  final int revisionCount;
+  final int maxRevisions;
   final int applicantsCount;
   final bool hasApplied;
 
@@ -180,6 +182,8 @@ class Task {
     this.deliverableUrl,
     this.deliverableNote,
     this.revisionNote,
+    this.revisionCount = 0,
+    this.maxRevisions = 5,
     this.applicantsCount = 0,
     this.hasApplied = false,
   });
@@ -458,6 +462,8 @@ class Task {
       deliverableUrl: (json['deliverable_url'] ?? json['deliverableUrl'])?.toString(),
       deliverableNote: _unescapeNullable((json['deliverable_note'] ?? json['deliverableNote'])?.toString()),
       revisionNote: _unescapeNullable((json['revision_note'] ?? json['revisionNote'])?.toString()),
+      revisionCount: int.tryParse((json['revision_count'] ?? json['revisionCount'] ?? 0).toString()) ?? 0,
+      maxRevisions: int.tryParse((json['max_revisions'] ?? json['maxRevisions'] ?? 5).toString()) ?? 5,
       applicantsCount: int.tryParse((json['applicants_count'] ?? json['applicantsCount'] ?? 0).toString()) ?? 0,
       hasApplied: json['has_applied'] == true || json['hasApplied'] == true,
       posterHasRatedHelper: json['poster_has_rated_helper'] == true,
@@ -525,6 +531,10 @@ class Task {
           : null,
     );
   }
+
+  int get revisionsRemaining =>
+      (maxRevisions - revisionCount).clamp(0, maxRevisions);
+  bool get canRequestRevision => revisionCount < maxRevisions;
 
   /// True for task categories that involve a pickup-to-drop delivery route.
   bool get isDeliveryType =>

@@ -22,6 +22,35 @@ class _TaskApplicantsScreenState extends State<TaskApplicantsScreen> {
   List<TaskApplicant> _applicants = [];
   bool _loading = true;
   int? _hiringAppId;
+  String _filter = 'all';
+  final Set<int> _expandedAppIds = {};
+
+  static const _timelineOrder = {
+    'same day': 0,
+    '24 hours': 1,
+    '2–3 days': 2,
+    '2-3 days': 2,
+    '1 week': 3,
+    'flexible': 4,
+  };
+
+  List<TaskApplicant> get _filteredApplicants {
+    final list = List<TaskApplicant>.from(_applicants);
+    if (_filter == 'top_rated') {
+      list.sort((a, b) => b.rating.compareTo(a.rating));
+    } else if (_filter == 'with_samples') {
+      return list
+          .where((a) => a.portfolioSamples.isNotEmpty || a.portfolioUrl.isNotEmpty)
+          .toList();
+    } else if (_filter == 'fastest') {
+      list.sort((a, b) {
+        final da = _timelineOrder[a.deliveryTimeline.toLowerCase()] ?? 9;
+        final db = _timelineOrder[b.deliveryTimeline.toLowerCase()] ?? 9;
+        return da.compareTo(db);
+      });
+    }
+    return list;
+  }
 
   @override
   void initState() {
@@ -37,6 +66,9 @@ class _TaskApplicantsScreenState extends State<TaskApplicantsScreen> {
     if (!mounted) return;
     setState(() {
       _applicants = list;
+      if (list.isNotEmpty && _expandedAppIds.isEmpty) {
+        _expandedAppIds.add(list.first.id);
+      }
       _loading = false;
     });
   }
@@ -71,6 +103,7 @@ class _TaskApplicantsScreenState extends State<TaskApplicantsScreen> {
   void _openApplicantDetail(TaskApplicant app) {
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
@@ -309,218 +342,614 @@ class _TaskApplicantsScreenState extends State<TaskApplicantsScreen> {
     );
   }
 
+  Widget _buildFilterChip(String id, String label) {
+    final active = _filter == id;
+    return GestureDetector(
+      onTap: () => setState(() => _filter = id),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: active ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+            color: active ? Colors.white : const Color(0xFF475569),
+            letterSpacing: -0.1,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatPill({
+    required String label,
+    required Color bg,
+    required Color fg,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+          color: fg,
+          letterSpacing: -0.1,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final visible = _filteredApplicants;
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: const Color(0xFFF5F7FB),
       appBar: AppBar(
         backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
         elevation: 0,
+        titleSpacing: 0,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
               'Review Applicants',
               style: TextStyle(
-                fontSize: 17,
+                fontSize: 18.5,
                 fontWeight: FontWeight.w800,
+                letterSpacing: -0.35,
                 color: Color(0xFF0F172A),
               ),
             ),
             Text(
-              '${_applicants.length}/20 Applied • ${widget.task.title}',
+              '${widget.task.title} • ₹${widget.task.budget.toStringAsFixed(0)}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: Color(0xFF64748B),
+              ),
             ),
           ],
         ),
+        actions: [
+          Container(
+            margin: const EdgeInsets.only(right: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: const Color(0xFFCCFBF1),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(
+              '${_applicants.length}/20',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF0F766E),
+              ),
+            ),
+          ),
+        ],
       ),
-      body: RefreshIndicator(
-        onRefresh: _load,
-        child: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : _applicants.isEmpty
-                ? ListView(
-                    children: const [
-                      SizedBox(height: 120),
-                      Center(
-                        child: Column(
-                          children: [
-                            Icon(Icons.people_outline_rounded,
-                                size: 54, color: Color(0xFF94A3B8)),
-                            SizedBox(height: 10),
-                            Text(
-                              'No applications yet',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                                color: Color(0xFF0F172A),
-                              ),
-                            ),
-                            SizedBox(height: 4),
-                            Text(
-                              'Up to 20 verified freelancers can apply.',
-                              style: TextStyle(
-                                  fontSize: 13, color: Color(0xFF64748B)),
-                            ),
-                          ],
-                        ),
-                      ),
+      body: Column(
+        children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              border: Border(
+                bottom: BorderSide(color: Color(0xFFE5E7EB)),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: LinearProgressIndicator(
+                    value: (_applicants.length / 20).clamp(0.0, 1.0),
+                    minHeight: 5,
+                    backgroundColor: const Color(0xFFE2E8F0),
+                    valueColor: const AlwaysStoppedAnimation<Color>(
+                      Color(0xFF0D9488),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 11),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _buildFilterChip('all', 'All (${_applicants.length})'),
+                      const SizedBox(width: 8),
+                      _buildFilterChip('top_rated', 'Top Rated'),
+                      const SizedBox(width: 8),
+                      _buildFilterChip('with_samples', 'With Samples'),
+                      const SizedBox(width: 8),
+                      _buildFilterChip('fastest', 'Fastest'),
                     ],
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.all(14),
-                    itemCount: _applicants.length,
-                    itemBuilder: (_, i) {
-                      final app = _applicants[i];
-                      final isHiring = _hiringAppId == app.id;
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: const Color(0xFFE2E8F0)),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: _load,
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : visible.isEmpty
+                      ? ListView(
                           children: [
-                            Row(
-                              children: [
-                                CircleAvatar(
-                                  radius: 20,
-                                  backgroundColor: const Color(0xFFCCFBF1),
-                                  child: Text(
-                                    app.partnerName.isNotEmpty
-                                        ? app.partnerName[0].toUpperCase()
-                                        : 'F',
+                            const SizedBox(height: 110),
+                            Center(
+                              child: Column(
+                                children: [
+                                  const Icon(Icons.people_outline_rounded,
+                                      size: 54, color: Color(0xFF94A3B8)),
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    _applicants.isEmpty
+                                        ? 'No applications yet'
+                                        : 'No matching applicants',
                                     style: const TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                      color: Color(0xFF0F766E),
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: -0.2,
+                                      color: Color(0xFF0F172A),
                                     ),
                                   ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          Flexible(
-                                            child: Text(
-                                              app.partnerName,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontSize: 15,
-                                                fontWeight: FontWeight.w800,
-                                                color: Color(0xFF0F172A),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    _applicants.isEmpty
+                                        ? 'Up to 20 verified freelancers can apply.'
+                                        : 'Try selecting another filter chip above.',
+                                    style: const TextStyle(
+                                        fontSize: 13, color: Color(0xFF64748B)),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(14, 14, 14, 96),
+                          itemCount: visible.length,
+                          itemBuilder: (_, i) {
+                            final app = visible[i];
+                            final isHiring = _hiringAppId == app.id;
+                            final isExpanded = _expandedAppIds.contains(app.id);
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 12),
+                              padding: const EdgeInsets.all(15),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(18),
+                                border:
+                                    Border.all(color: const Color(0xFFE5E7EB)),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.03),
+                                    blurRadius: 12,
+                                    offset: const Offset(0, 4),
+                                  ),
+                                ],
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(10),
+                                    onTap: () => setState(() {
+                                      if (isExpanded) {
+                                        _expandedAppIds.remove(app.id);
+                                      } else {
+                                        _expandedAppIds.add(app.id);
+                                      }
+                                    }),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Container(
+                                              width: 44,
+                                              height: 44,
+                                              decoration: const BoxDecoration(
+                                                shape: BoxShape.circle,
+                                                gradient: LinearGradient(
+                                                  colors: [
+                                                    Color(0xFF0D9488),
+                                                    Color(0xFF2563EB),
+                                                  ],
+                                                  begin: Alignment.topLeft,
+                                                  end: Alignment.bottomRight,
+                                                ),
+                                              ),
+                                              alignment: Alignment.center,
+                                              child: Text(
+                                                app.partnerName.isNotEmpty
+                                                    ? app.partnerName[0]
+                                                        .toUpperCase()
+                                                    : 'F',
+                                                style: const TextStyle(
+                                                  fontSize: 17,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: Colors.white,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 11),
+                                            Expanded(
+                                              child: Row(
+                                                children: [
+                                                  Flexible(
+                                                    child: Text(
+                                                      app.partnerName,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        fontSize: 15.5,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        letterSpacing: -0.25,
+                                                        color:
+                                                            Color(0xFF0F172A),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  if (app.isVerified) ...[
+                                                    const SizedBox(width: 5),
+                                                    const Icon(
+                                                      Icons.verified_rounded,
+                                                      size: 17,
+                                                      color: Color(0xFF059669),
+                                                    ),
+                                                  ],
+                                                ],
+                                              ),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            AnimatedRotation(
+                                              turns: isExpanded ? 0.5 : 0.0,
+                                              duration: const Duration(
+                                                  milliseconds: 200),
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.all(5),
+                                                decoration: BoxDecoration(
+                                                  color:
+                                                      const Color(0xFFF1F5F9),
+                                                  borderRadius:
+                                                      BorderRadius.circular(9),
+                                                ),
+                                                child: const Icon(
+                                                  Icons
+                                                      .keyboard_arrow_down_rounded,
+                                                  size: 20,
+                                                  color: Color(0xFF334155),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 10),
+                                        Wrap(
+                                          spacing: 6,
+                                          runSpacing: 6,
+                                          children: [
+                                            _buildStatPill(
+                                              label:
+                                                  '★ ${app.rating.toStringAsFixed(1)}',
+                                              bg: const Color(0xFFFEF3C7),
+                                              fg: const Color(0xFFB45309),
+                                            ),
+                                            _buildStatPill(
+                                              label:
+                                                  '${app.tasksCompleted} completed',
+                                              bg: const Color(0xFFF1F5F9),
+                                              fg: const Color(0xFF475569),
+                                            ),
+                                            if (app.deliveryTimeline.isNotEmpty)
+                                              _buildStatPill(
+                                                label:
+                                                    '${app.deliveryTimeline} delivery',
+                                                bg: const Color(0xFFCCFBF1),
+                                                fg: const Color(0xFF0F766E),
+                                              ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  AnimatedCrossFade(
+                                    firstChild: const SizedBox.shrink(),
+                                    secondChild: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        if (app.bio.isNotEmpty) ...[
+                                          const SizedBox(height: 11),
+                                          Text(
+                                            app.bio,
+                                            style: const TextStyle(
+                                              fontSize: 12.5,
+                                              color: Color(0xFF475569),
+                                              height: 1.4,
+                                            ),
+                                          ),
+                                        ],
+                                        if (app.proposalNote.isNotEmpty) ...[
+                                          const SizedBox(height: 11),
+                                          Container(
+                                            width: double.infinity,
+                                            padding: const EdgeInsets.all(11),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFF8FAFC),
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                              border: Border.all(
+                                                  color:
+                                                      const Color(0xFFE2E8F0)),
+                                            ),
+                                            child: Row(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                const Icon(
+                                                  Icons.format_quote_rounded,
+                                                  size: 18,
+                                                  color: Color(0xFF0D9488),
+                                                ),
+                                                const SizedBox(width: 6),
+                                                Expanded(
+                                                  child: Text(
+                                                    app.proposalNote,
+                                                    style: const TextStyle(
+                                                      fontSize: 13,
+                                                      color: Color(0xFF334155),
+                                                      height: 1.4,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                        if (app.portfolioSamples.isNotEmpty ||
+                                            app.portfolioUrl.isNotEmpty) ...[
+                                          const SizedBox(height: 12),
+                                          const Text(
+                                            'Portfolio & Samples',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              color: Color(0xFF475569),
+                                              letterSpacing: -0.1,
+                                            ),
+                                          ),
+                                        ],
+                                        if (app.portfolioUrl.isNotEmpty) ...[
+                                          const SizedBox(height: 8),
+                                          InkWell(
+                                            onTap: () async {
+                                              final u = Uri.tryParse(
+                                                  app.portfolioUrl
+                                                          .startsWith('http')
+                                                      ? app.portfolioUrl
+                                                      : 'https://${app.portfolioUrl}');
+                                              if (u != null) {
+                                                await launchUrl(u,
+                                                    mode: LaunchMode
+                                                        .externalApplication);
+                                              }
+                                            },
+                                            borderRadius:
+                                                BorderRadius.circular(10),
+                                            child: Container(
+                                              width: double.infinity,
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 10,
+                                                      vertical: 8),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFEFF6FF),
+                                                borderRadius:
+                                                    BorderRadius.circular(10),
+                                                border: Border.all(
+                                                    color: const Color(
+                                                        0xFFBFDBFE)),
+                                              ),
+                                              child: Row(
+                                                children: [
+                                                  const Icon(
+                                                      Icons.link_rounded,
+                                                      size: 16,
+                                                      color: Color(0xFF1D4ED8)),
+                                                  const SizedBox(width: 6),
+                                                  Expanded(
+                                                    child: Text(
+                                                      app.portfolioUrl,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        fontSize: 12,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color:
+                                                            Color(0xFF1D4ED8),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  const Icon(
+                                                      Icons
+                                                          .open_in_new_rounded,
+                                                      size: 14,
+                                                      color: Color(0xFF1D4ED8)),
+                                                ],
                                               ),
                                             ),
                                           ),
-                                          if (app.isVerified) ...[
-                                            const SizedBox(width: 4),
-                                            const Icon(Icons.verified_rounded,
-                                                size: 16,
-                                                color: Color(0xFF059669)),
-                                          ],
                                         ],
-                                      ),
-                                      Text(
-                                        '★ ${app.rating.toStringAsFixed(1)} • ${app.tasksCompleted} jobs${app.deliveryTimeline.isNotEmpty ? " • ${app.deliveryTimeline}" : ""}',
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: Color(0xFF64748B),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                            if (app.proposalNote.isNotEmpty) ...[
-                              const SizedBox(height: 10),
-                              Text(
-                                app.proposalNote,
-                                maxLines: 3,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  color: Color(0xFF334155),
-                                  height: 1.35,
-                                ),
-                              ),
-                            ],
-                            if (app.portfolioSamples.isNotEmpty) ...[
-                              const SizedBox(height: 10),
-                              SizedBox(
-                                height: 60,
-                                child: ListView.separated(
-                                  scrollDirection: Axis.horizontal,
-                                  itemCount: app.portfolioSamples.length,
-                                  separatorBuilder: (_, __) =>
-                                      const SizedBox(width: 6),
-                                  itemBuilder: (_, idx) => ClipRRect(
-                                    borderRadius: BorderRadius.circular(8),
-                                    child: SizedBox(
-                                      width: 72,
-                                      height: 60,
-                                      child: _PortfolioSampleImage(
-                                          src: app.portfolioSamples[idx]),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                            const SizedBox(height: 12),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: OutlinedButton(
-                                    onPressed: () => _openApplicantDetail(app),
-                                    style: OutlinedButton.styleFrom(
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                    ),
-                                    child: const Text('View Portfolio'),
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: ElevatedButton(
-                                    onPressed: isHiring
-                                        ? null
-                                        : () => _hireApplicant(app),
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: const Color(0xFF059669),
-                                      foregroundColor: Colors.white,
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                    ),
-                                    child: isHiring
-                                        ? const SizedBox(
-                                            width: 18,
-                                            height: 18,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                              color: Colors.white,
+                                        if (app.portfolioSamples.isNotEmpty) ...[
+                                          const SizedBox(height: 8),
+                                          SizedBox(
+                                            height: 72,
+                                            child: ListView.separated(
+                                              scrollDirection: Axis.horizontal,
+                                              itemCount:
+                                                  app.portfolioSamples.length,
+                                              separatorBuilder: (_, __) =>
+                                                  const SizedBox(width: 8),
+                                              itemBuilder: (_, idx) =>
+                                                  GestureDetector(
+                                                onTap: () =>
+                                                    _openApplicantDetail(app),
+                                                child: ClipRRect(
+                                                  borderRadius:
+                                                      BorderRadius.circular(12),
+                                                  child: SizedBox(
+                                                    width: 72,
+                                                    height: 72,
+                                                    child:
+                                                        _PortfolioSampleImage(
+                                                      src: app
+                                                          .portfolioSamples[idx],
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
                                             ),
-                                          )
-                                        : const Text('Accept & Hire'),
+                                          ),
+                                        ],
+                                        const SizedBox(height: 14),
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: SizedBox(
+                                                height: 44,
+                                                child: OutlinedButton(
+                                                  onPressed: () =>
+                                                      _openApplicantDetail(app),
+                                                  style:
+                                                      OutlinedButton.styleFrom(
+                                                    minimumSize: Size.zero,
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                        horizontal: 10),
+                                                    foregroundColor:
+                                                        const Color(0xFF1D4ED8),
+                                                    side: const BorderSide(
+                                                        color:
+                                                            Color(0xFFCBD5E1)),
+                                                    shape:
+                                                        RoundedRectangleBorder(
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              12),
+                                                    ),
+                                                  ),
+                                                  child: const Text(
+                                                    'View Portfolio',
+                                                    maxLines: 1,
+                                                    softWrap: false,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 13.5,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      letterSpacing: -0.1,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 10),
+                                            Expanded(
+                                              child: SizedBox(
+                                                height: 44,
+                                                child: ElevatedButton(
+                                                  onPressed: isHiring
+                                                      ? null
+                                                      : () =>
+                                                          _hireApplicant(app),
+                                                  style:
+                                                      ElevatedButton.styleFrom(
+                                                    minimumSize: Size.zero,
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                        horizontal: 10),
+                                                    backgroundColor:
+                                                        const Color(0xFF0D9488),
+                                                    foregroundColor:
+                                                        Colors.white,
+                                                    elevation: 0,
+                                                    shape:
+                                                        RoundedRectangleBorder(
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              12),
+                                                    ),
+                                                  ),
+                                                  child: isHiring
+                                                      ? const SizedBox(
+                                                          width: 18,
+                                                          height: 18,
+                                                          child:
+                                                              CircularProgressIndicator(
+                                                            strokeWidth: 2,
+                                                            color: Colors.white,
+                                                          ),
+                                                        )
+                                                      : const Text(
+                                                          'Accept & Hire',
+                                                          maxLines: 1,
+                                                          softWrap: false,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                          style: TextStyle(
+                                                            fontSize: 13.5,
+                                                            fontWeight:
+                                                                FontWeight.w700,
+                                                            letterSpacing: -0.1,
+                                                          ),
+                                                        ),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                    crossFadeState: isExpanded
+                                        ? CrossFadeState.showSecond
+                                        : CrossFadeState.showFirst,
+                                    duration: const Duration(milliseconds: 200),
                                   ),
-                                ),
-                              ],
-                            ),
-                          ],
+                                ],
+                              ),
+                            );
+                          },
                         ),
-                      );
-                    },
-                  ),
+            ),
+          ),
+        ],
       ),
     );
   }

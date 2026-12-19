@@ -1687,12 +1687,22 @@ class _PosterTaskInProgressScreenState
                   width: double.infinity,
                   height: 44,
                   child: OutlinedButton.icon(
-                    onPressed: _paying ? null : () => _showRevisionDialog(task),
+                    onPressed: (_paying || !task.canRequestRevision)
+                        ? null
+                        : () => _showRevisionDialog(task),
                     icon: const Icon(Icons.rate_review_outlined, size: 18),
-                    label: const Text('Request Revision'),
+                    label: Text(
+                      task.canRequestRevision
+                          ? 'Request Revision (${task.revisionsRemaining}/${task.maxRevisions} left)'
+                          : 'Max Revisions Used (${task.maxRevisions}/${task.maxRevisions})',
+                    ),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: const Color(0xFFB45309),
-                      side: const BorderSide(color: Color(0xFFF59E0B)),
+                      side: BorderSide(
+                        color: task.canRequestRevision
+                            ? const Color(0xFFF59E0B)
+                            : const Color(0xFFCBD5E1),
+                      ),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
                       ),
@@ -1730,6 +1740,94 @@ class _PosterTaskInProgressScreenState
                 ),
               ),
             ],
+          ],
+        ),
+      );
+    }
+
+    // Active — show Variant 1 Freelancer Milestone & Deliverable Status card
+    if (Task.isFreelancerCategory(task.category)) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.03),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(13),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0FDFA),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFF99F6E4)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.auto_awesome_rounded,
+                      color: Color(0xFF0F766E), size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Freelancer is working on your deliverable',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Once they submit the work link or files, you can review, request revisions, or approve & pay ₹${task.budget.toStringAsFixed(0)}.',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: Color(0xFF475569),
+                            height: 1.38,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Project Fee ₹${task.budget.toStringAsFixed(0)}',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+                const Text(
+                  'Pay only after you approve',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF0F766E),
+                  ),
+                ),
+              ],
+            ),
           ],
         ),
       );
@@ -1781,40 +1879,13 @@ class _PosterTaskInProgressScreenState
   }
 
   Future<void> _showRevisionDialog(Task task) async {
-    final ctrl = TextEditingController();
     final sent = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Request Revision'),
-        content: TextField(
-          controller: ctrl,
-          maxLines: 3,
-          autofocus: true,
-          decoration: const InputDecoration(
-            hintText: 'Explain what changes or fixes you need...',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              final note = ctrl.text.trim();
-              if (note.isEmpty) return;
-              final ok = await context
-                  .read<TaskProvider>()
-                  .requestRevision(task.id, note);
-              if (ctx.mounted) Navigator.pop(ctx, ok);
-            },
-            child: const Text('Send Feedback'),
-          ),
-        ],
+      builder: (_) => _RevisionDialog(
+        onSubmit: (note) =>
+            context.read<TaskProvider>().requestRevision(task.id, note),
       ),
     );
-    ctrl.dispose();
     if (sent == true && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -1865,7 +1936,152 @@ class _PosterTaskInProgressScreenState
     );
   }
 
+  Widget _freelancerStepChip(String label, {required bool done, bool active = false}) {
+    final bg = done
+        ? const Color(0xFFCCFBF1)
+        : (active ? const Color(0xFF0F766E) : const Color(0xFFF1F5F9));
+    final fg = done
+        ? const Color(0xFF0F766E)
+        : (active ? Colors.white : const Color(0xFF64748B));
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: fg,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildItemsAndRouteTab(Task task) {
+    if (Task.isFreelancerCategory(task.category)) {
+      final step2Done = _needsVerify || _isPaidOrDone;
+      final step3Active = _needsVerify && !_isPaidOrDone;
+      final step3Done = _isPaidOrDone;
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(15),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.03),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Text(
+                    task.title,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.25,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFDCFCE7),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    '₹${task.budget.toStringAsFixed(0)}',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF15803D),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFCCFBF1),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    task.category.replaceAll('_', ' '),
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF0F766E),
+                    ),
+                  ),
+                ),
+                const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.public_rounded,
+                        size: 15, color: Color(0xFF0F766E)),
+                    SizedBox(width: 4),
+                    Text(
+                      'Remote / Online Deliverable',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF475569),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                _freelancerStepChip('1. Hired ✓', done: true),
+                const SizedBox(width: 6),
+                _freelancerStepChip(
+                  step2Done ? '2. Submitted ✓' : '2. In Progress',
+                  done: step2Done,
+                  active: !step2Done,
+                ),
+                const SizedBox(width: 6),
+                _freelancerStepChip(
+                  step3Done ? '3. Paid ✓' : '3. Review & Pay',
+                  done: step3Done,
+                  active: step3Active,
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
     final isGrocery = Task.isGroceryCategory(task.category);
     final groceryItems = isGrocery
         ? ((task.groceryItems != null && task.groceryItems!.isNotEmpty)
@@ -2561,6 +2777,66 @@ class _PosterTaskInProgressScreenState
         ),
       ),
     ),
+    );
+  }
+}
+
+class _RevisionDialog extends StatefulWidget {
+  final Future<bool> Function(String note) onSubmit;
+  const _RevisionDialog({required this.onSubmit});
+
+  @override
+  State<_RevisionDialog> createState() => _RevisionDialogState();
+}
+
+class _RevisionDialogState extends State<_RevisionDialog> {
+  final _ctrl = TextEditingController();
+  bool _sending = false;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final note = _ctrl.text.trim();
+    if (note.isEmpty || _sending) return;
+    setState(() => _sending = true);
+    final ok = await widget.onSubmit(note);
+    if (!mounted) return;
+    Navigator.pop(context, ok);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Request Revision'),
+      content: TextField(
+        controller: _ctrl,
+        maxLines: 3,
+        autofocus: true,
+        decoration: const InputDecoration(
+          hintText: 'Explain what changes or fixes you need...',
+          border: OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _sending ? null : () => Navigator.pop(context, false),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: _sending ? null : _send,
+          child: _sending
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Send Feedback'),
+        ),
+      ],
     );
   }
 }

@@ -140,7 +140,7 @@ class _FreelancerBookingScreenState extends State<FreelancerBookingScreen> {
             _row('Payable on Approval', '₹${total.toInt()}', bold: true),
             const SizedBox(height: 8),
             const Text(
-              'Pay via Razorpay only after reviewing the submitted deliverable.',
+              'Pay via Razorpay only after reviewing the submitted deliverable. Includes up to 5 revisions.',
               style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
             ),
           ],
@@ -254,6 +254,8 @@ class _FreelancerBookingScreenState extends State<FreelancerBookingScreen> {
       'budget': budget,
       'service_charge': 0.0,
       'serviceCharge': 0.0,
+      'max_revisions': 5,
+      'maxRevisions': 5,
       'location': {
         'lat': 0.0,
         'lng': 0.0,

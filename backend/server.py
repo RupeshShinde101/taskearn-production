@@ -6015,10 +6015,11 @@ def get_task_applications(task_id):
                 return jsonify({'success': False, 'message': 'Only the project poster can view applicants.'}), 403
 
             cursor.execute(f'''
-                SELECT ta.*, u.name AS partner_name, u.avatar AS partner_avatar,
+                SELECT ta.*, u.name AS partner_name, u.profile_photo AS partner_avatar,
                        COALESCE(u.rating, 5.0) AS rating,
                        COALESCE(u.tasks_completed, 0) AS tasks_completed,
-                       u.partner_subcategory, u.physical_verification_status, u.kyc_status,
+                       u.partner_subcategory, u.physical_verification_status,
+                       u.kyc_status, u.partner_onboarding_status,
                        u.portfolio_bio, u.portfolio_url AS user_portfolio_url,
                        u.portfolio_samples AS user_portfolio_samples
                 FROM task_applications ta
@@ -6046,6 +6047,7 @@ def get_task_applications(task_id):
                     'isVerified': (
                         str(r.get('physical_verification_status') or '').lower() in ('verified', 'approved')
                         or str(r.get('kyc_status') or '').lower() in ('verified', 'approved')
+                        or str(r.get('partner_onboarding_status') or '').lower() in ('verified', 'approved')
                     ),
                     'partnerSubcategory': r.get('partner_subcategory') or '',
                     'proposalNote': r.get('proposal_note') or '',

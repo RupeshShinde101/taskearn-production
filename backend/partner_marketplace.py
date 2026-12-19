@@ -1442,6 +1442,16 @@ def _get_partner_eligible_tasks():
                         except Exception:
                             pass
                 eligible_tasks.append(task)
+            if eligible_tasks:
+                _app_meta = s._get_applicants_meta(
+                    cursor,
+                    [t.get('id') for t in eligible_tasks if t.get('id') is not None],
+                    request.user_id,
+                )
+                for _et in eligible_tasks:
+                    _cnt, _ha = _app_meta.get(str(_et.get('id')), (0, False))
+                    _et['applicants_count'] = _cnt
+                    _et['has_applied'] = _ha
     except Exception as e:
         import traceback
         print(f'[/api/partner/tasks] Error: {e}')

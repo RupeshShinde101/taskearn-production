@@ -638,6 +638,11 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                                                 applicantsCount: appCount,
                                               );
                                               if (applied == true && mounted) {
+                                                setState(() {
+                                                  t['has_applied'] = true;
+                                                  t['applicants_count'] =
+                                                      appCount + 1;
+                                                });
                                                 _loadEligibleTasks();
                                               }
                                             } else {

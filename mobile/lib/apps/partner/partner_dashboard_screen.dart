@@ -13,6 +13,7 @@ import 'onboarding/partner_home_repair_onboarding_screen.dart';
 import 'onboarding/partner_onboarding_helpers.dart';
 import 'onboarding/partner_store_onboarding_screens.dart';
 import 'store_partner_hub_screen.dart';
+import '../../widgets/freelancer_apply_sheet.dart';
 
 /// Main Home Screen for `Workmate4u Partner`.
 /// Displays role-specific UI tailored strictly to the Partner's selected category:
@@ -597,26 +598,68 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                                   ),
                                 ),
                               const SizedBox(height: 10),
-                              SizedBox(
-                                width: double.infinity,
-                                child: ElevatedButton(
-                                  onPressed: () => _acceptEligibleTask(tid),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: _canPartnerAccept(user)
-                                        ? OnboardingPalette.black
-                                        : const Color(0xFFB5B0AC),
-                                    foregroundColor: Colors.white,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12),
+                              Builder(builder: (context) {
+                                final isFreelancerTask =
+                                    Task.isProfessionalCategory(
+                                        t['category']?.toString() ?? '');
+                                final appCount = int.tryParse(
+                                        (t['applicants_count'] ?? 0)
+                                            .toString()) ??
+                                    0;
+                                final hasApplied = t['has_applied'] == true;
+                                final isFull =
+                                    isFreelancerTask && appCount >= 20;
+                                final canAct = _canPartnerAccept(user) &&
+                                    !hasApplied &&
+                                    !isFull;
+                                final btnLabel = !_canPartnerAccept(user)
+                                    ? 'Verification Pending'
+                                    : isFreelancerTask
+                                        ? (hasApplied
+                                            ? 'Applied ✓ ($appCount/20)'
+                                            : (isFull
+                                                ? 'Applications Full (20/20)'
+                                                : 'Apply Now ($appCount/20)'))
+                                        : 'Accept Task';
+                                return SizedBox(
+                                  width: double.infinity,
+                                  child: ElevatedButton(
+                                    onPressed: canAct
+                                        ? () async {
+                                            if (isFreelancerTask) {
+                                              final applied =
+                                                  await FreelancerApplySheet.show(
+                                                context,
+                                                taskId: tid.toString(),
+                                                taskTitle:
+                                                    t['title']?.toString() ??
+                                                        'Project',
+                                                applicantsCount: appCount,
+                                              );
+                                              if (applied == true && mounted) {
+                                                _loadEligibleTasks();
+                                              }
+                                            } else {
+                                              _acceptEligibleTask(tid);
+                                            }
+                                          }
+                                        : null,
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: canAct
+                                          ? (isFreelancerTask
+                                              ? const Color(0xFF0F766E)
+                                              : OnboardingPalette.black)
+                                          : const Color(0xFFB5B0AC),
+                                      foregroundColor: Colors.white,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius:
+                                            BorderRadius.circular(12),
+                                      ),
                                     ),
+                                    child: Text(btnLabel),
                                   ),
-                                  child: Text(
-                                    _canPartnerAccept(user)
-                                        ? 'Accept Task'
-                                        : 'Verification Pending',
-                                  ),
-                                ),
-                              ),
+                                );
+                              }),
                             ],
                           ),
                         );
@@ -942,7 +985,21 @@ class _CategoryHeroBanner extends StatelessWidget {
                         weight: FontWeight.w800),
                   ),
                 ),
-                if (!isFreelancer) ...[
+                if (isFreelancer) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => FreelancerPortfolioSheet.show(context),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 11),
+                      ),
+                      icon: const Icon(Icons.collections_bookmark_outlined,
+                          size: 17),
+                      label: _heroLabel('My Portfolio', weight: FontWeight.w700),
+                    ),
+                  ),
+                ] else ...[
                   const SizedBox(width: 10),
                   Expanded(
                     child: OutlinedButton.icon(

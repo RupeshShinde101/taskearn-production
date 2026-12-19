@@ -15,6 +15,7 @@ import '../../widgets/confirm_payment_dialog.dart';
 import '../../widgets/task_empty_state_illustration.dart';
 import '../../services/notification_service.dart';
 import 'edit_task_screen.dart';
+import 'task_applicants_screen.dart';
 
 class MyTasksScreen extends StatefulWidget {
   const MyTasksScreen({super.key});
@@ -285,6 +286,36 @@ class _PostedTaskList extends StatelessWidget {
                           ),
                       ],
                     ),
+
+                    // ── Freelancer Applicants CTA (shown before hiring) ───
+                    if (!hasHelper && Task.isProfessionalCategory(t.category)) ...[
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            await Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => TaskApplicantsScreen(task: t),
+                              ),
+                            );
+                            if (context.mounted) {
+                              context.read<TaskProvider>().fetchMyTasks();
+                            }
+                          },
+                          icon: const Icon(Icons.people_outline_rounded, size: 18),
+                          label: Text(
+                              'Review Applicants (${t.applicantsCount}/20)'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFF0F766E),
+                            side: const BorderSide(color: Color(0xFF0F766E)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
 
                     // ── Helper info (shown when task is accepted) ───────
                     if (hasHelper) ...[

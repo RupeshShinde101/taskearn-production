@@ -81,6 +81,8 @@ class Task {
   final String? deliverableUrl;
   final String? deliverableNote;
   final String? revisionNote;
+  final int applicantsCount;
+  final bool hasApplied;
 
   bool get isJobOtpVerified =>
       jobOtpVerifiedAt != null && jobOtpVerifiedAt!.isNotEmpty;
@@ -178,6 +180,8 @@ class Task {
     this.deliverableUrl,
     this.deliverableNote,
     this.revisionNote,
+    this.applicantsCount = 0,
+    this.hasApplied = false,
   });
 
   // ── Timestamp parsing ────────────────────────────────────────────────────
@@ -454,6 +458,8 @@ class Task {
       deliverableUrl: (json['deliverable_url'] ?? json['deliverableUrl'])?.toString(),
       deliverableNote: _unescapeNullable((json['deliverable_note'] ?? json['deliverableNote'])?.toString()),
       revisionNote: _unescapeNullable((json['revision_note'] ?? json['revisionNote'])?.toString()),
+      applicantsCount: int.tryParse((json['applicants_count'] ?? json['applicantsCount'] ?? 0).toString()) ?? 0,
+      hasApplied: json['has_applied'] == true || json['hasApplied'] == true,
       posterHasRatedHelper: json['poster_has_rated_helper'] == true,
       helperHasRatedPoster: json['helper_has_rated_poster'] == true,
       pickupAddress: _unescapeNullable((() {
@@ -2543,6 +2549,69 @@ class TaskCategory {
         .where((w) => w.isNotEmpty)
         .map((w) => w[0].toUpperCase() + w.substring(1).toLowerCase())
         .join(' ');
+  }
+}
+
+class TaskApplicant {
+  final int id;
+  final String taskId;
+  final String partnerId;
+  final String partnerName;
+  final String partnerAvatar;
+  final double rating;
+  final int tasksCompleted;
+  final bool isVerified;
+  final String partnerSubcategory;
+  final String proposalNote;
+  final String deliveryTimeline;
+  final String portfolioUrl;
+  final List<String> portfolioSamples;
+  final String bio;
+  final String status;
+  final String createdAt;
+
+  const TaskApplicant({
+    required this.id,
+    required this.taskId,
+    required this.partnerId,
+    required this.partnerName,
+    this.partnerAvatar = '',
+    this.rating = 5.0,
+    this.tasksCompleted = 0,
+    this.isVerified = false,
+    this.partnerSubcategory = '',
+    this.proposalNote = '',
+    this.deliveryTimeline = '',
+    this.portfolioUrl = '',
+    this.portfolioSamples = const [],
+    this.bio = '',
+    this.status = 'pending',
+    this.createdAt = '',
+  });
+
+  factory TaskApplicant.fromJson(Map<String, dynamic> json) {
+    final rawSamples = json['portfolioSamples'] ?? json['portfolio_samples'];
+    final samples = rawSamples is List
+        ? rawSamples.map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
+        : const <String>[];
+    return TaskApplicant(
+      id: int.tryParse((json['id'] ?? 0).toString()) ?? 0,
+      taskId: (json['taskId'] ?? json['task_id'] ?? '').toString(),
+      partnerId: (json['partnerId'] ?? json['partner_id'] ?? '').toString(),
+      partnerName: (json['partnerName'] ?? json['partner_name'] ?? 'Freelancer').toString(),
+      partnerAvatar: (json['partnerAvatar'] ?? json['partner_avatar'] ?? '').toString(),
+      rating: double.tryParse((json['rating'] ?? 5.0).toString()) ?? 5.0,
+      tasksCompleted: int.tryParse((json['tasksCompleted'] ?? json['tasks_completed'] ?? 0).toString()) ?? 0,
+      isVerified: json['isVerified'] == true,
+      partnerSubcategory: (json['partnerSubcategory'] ?? json['partner_subcategory'] ?? '').toString(),
+      proposalNote: (json['proposalNote'] ?? json['proposal_note'] ?? '').toString(),
+      deliveryTimeline: (json['deliveryTimeline'] ?? json['delivery_timeline'] ?? '').toString(),
+      portfolioUrl: (json['portfolioUrl'] ?? json['portfolio_url'] ?? '').toString(),
+      portfolioSamples: samples,
+      bio: (json['bio'] ?? '').toString(),
+      status: (json['status'] ?? 'pending').toString(),
+      createdAt: (json['createdAt'] ?? json['created_at'] ?? '').toString(),
+    );
   }
 }
 

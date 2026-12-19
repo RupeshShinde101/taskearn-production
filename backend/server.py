@@ -756,6 +756,105 @@ def _ensure_completion_proof_column():
         print(f"⚠️ _ensure_completion_proof_column error: {e}")
 
 
+_applications_tables_ensured = False
+
+def _ensure_applications_tables():
+    """Ensure task_applications table and users portfolio columns exist (idempotent)."""
+    global _applications_tables_ensured
+    if _applications_tables_ensured:
+        return
+    try:
+        with get_db() as (cursor, conn):
+            if config.USE_POSTGRES:
+                cursor.execute('''
+                    CREATE TABLE IF NOT EXISTS task_applications (
+                        id SERIAL PRIMARY KEY,
+                        task_id INTEGER NOT NULL,
+                        partner_id VARCHAR(64) NOT NULL,
+                        proposal_note TEXT,
+                        delivery_timeline VARCHAR(80),
+                        portfolio_url TEXT,
+                        portfolio_samples TEXT,
+                        status VARCHAR(30) DEFAULT 'pending',
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        UNIQUE(task_id, partner_id)
+                    )
+                ''')
+            else:
+                cursor.execute('''
+                    CREATE TABLE IF NOT EXISTS task_applications (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        task_id INTEGER NOT NULL,
+                        partner_id TEXT NOT NULL,
+                        proposal_note TEXT,
+                        delivery_timeline TEXT,
+                        portfolio_url TEXT,
+                        portfolio_samples TEXT,
+                        status TEXT DEFAULT 'pending',
+                        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                        UNIQUE(task_id, partner_id)
+                    )
+                ''')
+            _ensure_table_columns(cursor, conn, 'users', [
+                ('portfolio_bio', 'TEXT'),
+                ('portfolio_url', 'TEXT'),
+                ('portfolio_samples', 'TEXT'),
+            ])
+            conn.commit()
+        _applications_tables_ensured = True
+    except Exception as e:
+        print(f"⚠️ _ensure_applications_tables error: {e}")
+
+
+_FREELANCER_APPLY_CATS = {
+    'freelancer',
+    'graphic_design',
+    'web_app_tech',
+    'video_audio_editing',
+    'photography',
+    'drawing',
+    'event_help',
+    'data_entry',
+    'tutoring',
+    'tech_support',
+}
+
+
+def _is_freelancer_apply_category(cat):
+    return str(cat or '').strip().lower() in _FREELANCER_APPLY_CATS
+
+
+def _get_applicants_meta(cursor, task_ids, user_id=None):
+    """Batch-fetch applicants_count and has_applied for a list of task IDs."""
+    meta = {}
+    if not task_ids:
+        return meta
+    try:
+        _ensure_applications_tables()
+        clean_ids = [int(tid) for tid in task_ids if str(tid).isdigit()]
+        if not clean_ids:
+            return meta
+        placeholders = ','.join([PH] * len(clean_ids))
+        cursor.execute(f'''
+            SELECT task_id,
+                   COUNT(*) AS cnt,
+                   MAX(CASE WHEN CAST(partner_id AS VARCHAR) = {PH} THEN 1 ELSE 0 END) AS applied
+            FROM task_applications
+            WHERE task_id IN ({placeholders})
+              AND LOWER(COALESCE(status, 'pending')) != 'withdrawn'
+            GROUP BY task_id
+        ''', [str(user_id or '')] + clean_ids)
+        for r in (cursor.fetchall() or []):
+            rd = dict_from_row(r)
+            meta[str(rd['task_id'])] = (
+                int(rd.get('cnt') or 0),
+                bool(rd.get('applied')),
+            )
+    except Exception:
+        pass
+    return meta
+
+
 # ==========================================================
 # KYC validation helpers (anti-fraud)
 # ==========================================================
@@ -3624,15 +3723,24 @@ def get_tasks():
                     ''', tuple(base_params))
 
                 rows = cursor.fetchall()
+                _uid_for_meta = getattr(request, 'user_id', None)
+                _browse_app_meta = _get_applicants_meta(
+                    cursor,
+                    [dict_from_row(r).get('id') for r in rows],
+                    _uid_for_meta,
+                )
 
                 task_list = []
                 for row in rows:
                     task = dict_from_row(row)
+                    _tid_s = str(task['id'])
                     task_list.append({
                         'id': task['id'],
                         'title': task['title'],
                         'description': task['description'],
                         'category': task['category'],
+                        'applicants_count': _browse_app_meta.get(_tid_s, (0, False))[0],
+                        'has_applied': _browse_app_meta.get(_tid_s, (0, False))[1],
                         'location': {
                             'lat': task['location_lat'],
                             'lng': task['location_lng'],
@@ -4135,6 +4243,15 @@ def accept_task(task_id):
                         'success': False,
                         'message': 'This store order is awaiting store confirmation.',
                     }), 409
+
+            # ── 6b. Freelancer tasks require Apply -> Poster Review ───────────
+            _acc_cat = str(task.get('category') or '').strip().lower()
+            if _is_freelancer_apply_category(_acc_cat):
+                return jsonify({
+                    'success': False,
+                    'message': 'Freelancer projects require applying first. Please submit an application with your portfolio.',
+                    'requiresApplication': True,
+                }), 400
 
             # ── 7. One-task-at-a-time check ──────────────────────────────────
             cursor.execute(f'SELECT id, title FROM tasks WHERE accepted_by = {PH} AND status = {PH}', (request.user_id, 'accepted'))
@@ -4772,6 +4889,8 @@ def get_task(task_id):
         if not row:
             return jsonify({'success': False, 'message': 'Task not found'}), 404
         task = dict_from_row(row)
+        with get_db() as (_mc, _):
+            _app_meta = _get_applicants_meta(_mc, [task['id']], request.user_id)
         show_poster_phone = (str(task.get('accepted_by') or '') == str(request.user_id))
         show_helper_phone = (str(task.get('posted_by') or '') == str(request.user_id))
         completed_at = task.get('completed_at') or task.get('helper_final_completed_at')
@@ -4818,6 +4937,8 @@ def get_task(task_id):
                 'deliverable_url': task.get('deliverable_url'),
                 'deliverable_note': task.get('deliverable_note'),
                 'revision_note': task.get('revision_note'),
+                'applicants_count': _app_meta.get(str(task['id']), (0, False))[0],
+                'has_applied': _app_meta.get(str(task['id']), (0, False))[1],
                 'reached_store_at': _iso(task.get('reached_store_at')) or (store_order_dict.get('reached_store_at') if store_order_dict else None),
                 'order_type': task.get('order_type') or ('store_delivery' if store_order_dict else None),
                 'is_prepaid': bool(task.get('is_prepaid')),
@@ -5088,6 +5209,7 @@ def get_task_details(task_id):
         
         task = dict_from_row(task)
         store_order_dict = _fetch_store_order_dict(cursor, conn, task_id, task, request.user_id)
+        _app_meta_single = _get_applicants_meta(cursor, [task_id], request.user_id)
 
         # Check who has already rated for this task
         poster_has_rated_helper = False
@@ -5131,6 +5253,8 @@ def get_task_details(task_id):
                 'deliverable_url': task.get('deliverable_url'),
                 'deliverable_note': task.get('deliverable_note'),
                 'revision_note': task.get('revision_note'),
+                'applicants_count': _app_meta_single.get(str(task['id']), (0, False))[0],
+                'has_applied': _app_meta_single.get(str(task['id']), (0, False))[1],
                 'reached_store_at': _iso(task.get('reached_store_at')) or (store_order_dict.get('reached_store_at') if store_order_dict else None),
                 'order_type': task.get('order_type') or ('store_delivery' if store_order_dict else None),
                 'is_prepaid': bool(task.get('is_prepaid')),
@@ -5748,6 +5872,349 @@ def request_task_revision(task_id):
                 conn.commit()
 
         return jsonify({'success': True, 'message': 'Revision request sent to partner'})
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@app.route('/api/tasks/<int:task_id>/apply', methods=['POST'])
+@require_auth
+def apply_for_task(task_id):
+    """Freelancer Mode: Partner applies to a task (max 20 applicants) with pitch + portfolio."""
+    import json as _aj
+    try:
+        _ensure_applications_tables()
+        body = request.get_json(silent=True) or {}
+        proposal_note = str(body.get('proposalNote') or body.get('proposal_note') or '').strip()
+        delivery_timeline = str(body.get('deliveryTimeline') or body.get('delivery_timeline') or '').strip()
+        portfolio_url = str(body.get('portfolioUrl') or body.get('portfolio_url') or '').strip()
+        portfolio_samples = body.get('portfolioSamples') or body.get('portfolio_samples')
+
+        with get_db() as (cursor, conn):
+            cursor.execute(f'''
+                SELECT id, name, phone, kyc_status, physical_verification_status,
+                       is_banned, is_suspended, portfolio_url, portfolio_samples
+                FROM users WHERE id = {PH}
+            ''', (request.user_id,))
+            u_row = cursor.fetchone()
+            if not u_row:
+                return jsonify({'success': False, 'message': 'User not found'}), 404
+            u = dict_from_row(u_row)
+            if u.get('is_banned') or u.get('is_suspended'):
+                return jsonify({'success': False, 'message': 'Account is restricted from applying.'}), 403
+            kyc_ok = str(u.get('kyc_status') or '').lower() in ('approved', 'verified')
+            phy_ok = str(u.get('physical_verification_status') or '').lower() in ('approved', 'verified')
+            if not (kyc_ok or phy_ok):
+                return jsonify({'success': False, 'message': 'Verification required before applying for projects.'}), 403
+
+            cursor.execute(f'SELECT id, title, category, posted_by, status FROM tasks WHERE id = {PH}', (task_id,))
+            t_row = cursor.fetchone()
+            if not t_row:
+                return jsonify({'success': False, 'message': 'Project not found'}), 404
+            task = dict_from_row(t_row)
+            if str(task.get('posted_by')) == str(request.user_id):
+                return jsonify({'success': False, 'message': 'You cannot apply to your own project.'}), 400
+            if str(task.get('status') or '').lower() != 'active':
+                return jsonify({'success': False, 'message': 'This project is no longer accepting applications.'}), 409
+
+            cursor.execute(f'''
+                SELECT id FROM task_applications
+                WHERE task_id = {PH} AND CAST(partner_id AS VARCHAR) = {PH}
+            ''', (task_id, str(request.user_id)))
+            if cursor.fetchone():
+                return jsonify({'success': False, 'message': 'You have already applied for this project.'}), 409
+
+            cursor.execute(f'''
+                SELECT COUNT(*) AS cnt FROM task_applications
+                WHERE task_id = {PH} AND LOWER(COALESCE(status, 'pending')) != 'withdrawn'
+            ''', (task_id,))
+            cnt_row = dict_from_row(cursor.fetchone() or {'cnt': 0})
+            current_count = int(cnt_row.get('cnt') or 0)
+            if current_count >= 20:
+                return jsonify({
+                    'success': False,
+                    'message': 'Application limit (20/20) reached for this project.',
+                    'applicationsFull': True,
+                }), 409
+
+            eff_url = portfolio_url or str(u.get('portfolio_url') or '').strip()
+            if isinstance(portfolio_samples, list):
+                eff_samples = _aj.dumps(portfolio_samples[:6])
+            elif isinstance(u.get('portfolio_samples'), str) and u.get('portfolio_samples').strip():
+                eff_samples = u.get('portfolio_samples')
+            else:
+                eff_samples = '[]'
+
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            cursor.execute(f'''
+                INSERT INTO task_applications
+                    (task_id, partner_id, proposal_note, delivery_timeline, portfolio_url, portfolio_samples, status, created_at)
+                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'pending', {PH})
+            ''', (task_id, str(request.user_id), proposal_note, delivery_timeline, eff_url, eff_samples, now))
+            new_count = current_count + 1
+
+            poster_id = task.get('posted_by')
+            partner_name = u.get('name') or 'A Freelancer'
+            if poster_id:
+                n_title = f'New Applicant ({new_count}/20) 💼'
+                n_body = f'{partner_name} applied for "{task.get("title", "your project")}". Review their profile & portfolio.'
+                try:
+                    cursor.execute(f'''
+                        INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, data, created_at)
+                        VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                    ''', (poster_id, task_id, 'new_applicant', n_title, n_body, 'unread',
+                          _aj.dumps({'type': 'new_applicant', 'taskId': str(task_id)}), now))
+                except Exception:
+                    pass
+                conn.commit()
+                try:
+                    send_fcm_to_user(
+                        poster_id,
+                        n_title,
+                        n_body,
+                        data={'type': 'new_applicant', 'task_id': str(task_id)},
+                        channel='workmate4u_main',
+                        app_type='poster',
+                    )
+                except Exception:
+                    pass
+                try:
+                    socketio.emit('task_updated', {
+                        'task_id': str(task_id),
+                        'applicants_count': new_count,
+                    })
+                except Exception:
+                    pass
+            else:
+                conn.commit()
+
+        return jsonify({
+            'success': True,
+            'message': 'Application submitted!',
+            'applicantsCount': new_count,
+        }), 201
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@app.route('/api/tasks/<int:task_id>/applications', methods=['GET'])
+@require_auth
+def get_task_applications(task_id):
+    """Poster views up to 20 applicants with profile & portfolio details."""
+    import json as _aj
+    try:
+        _ensure_applications_tables()
+        with get_db() as (cursor, _):
+            cursor.execute(f'SELECT id, posted_by, title, status FROM tasks WHERE id = {PH}', (task_id,))
+            t_row = cursor.fetchone()
+            if not t_row:
+                return jsonify({'success': False, 'message': 'Project not found'}), 404
+            task = dict_from_row(t_row)
+            if str(task.get('posted_by')) != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Only the project poster can view applicants.'}), 403
+
+            cursor.execute(f'''
+                SELECT ta.*, u.name AS partner_name, u.avatar AS partner_avatar,
+                       COALESCE(u.rating, 5.0) AS rating,
+                       COALESCE(u.tasks_completed, 0) AS tasks_completed,
+                       u.partner_subcategory, u.physical_verification_status, u.kyc_status,
+                       u.portfolio_bio, u.portfolio_url AS user_portfolio_url,
+                       u.portfolio_samples AS user_portfolio_samples
+                FROM task_applications ta
+                LEFT JOIN users u ON CAST(u.id AS VARCHAR) = CAST(ta.partner_id AS VARCHAR)
+                WHERE ta.task_id = {PH}
+                  AND LOWER(COALESCE(ta.status, 'pending')) != 'withdrawn'
+                ORDER BY ta.created_at ASC
+            ''', (task_id,))
+            apps = []
+            for raw in (cursor.fetchall() or []):
+                r = dict_from_row(raw)
+                raw_samples = r.get('portfolio_samples') or r.get('user_portfolio_samples') or '[]'
+                try:
+                    samples = _aj.loads(raw_samples) if isinstance(raw_samples, str) else (raw_samples or [])
+                except Exception:
+                    samples = []
+                apps.append({
+                    'id': r['id'],
+                    'taskId': r['task_id'],
+                    'partnerId': str(r['partner_id']),
+                    'partnerName': r.get('partner_name') or 'Freelancer',
+                    'partnerAvatar': r.get('partner_avatar') or '',
+                    'rating': float(r.get('rating') or 5.0),
+                    'tasksCompleted': int(r.get('tasks_completed') or 0),
+                    'isVerified': (
+                        str(r.get('physical_verification_status') or '').lower() in ('verified', 'approved')
+                        or str(r.get('kyc_status') or '').lower() in ('verified', 'approved')
+                    ),
+                    'partnerSubcategory': r.get('partner_subcategory') or '',
+                    'proposalNote': r.get('proposal_note') or '',
+                    'deliveryTimeline': r.get('delivery_timeline') or '',
+                    'portfolioUrl': r.get('portfolio_url') or r.get('user_portfolio_url') or '',
+                    'portfolioSamples': samples if isinstance(samples, list) else [],
+                    'bio': r.get('portfolio_bio') or '',
+                    'status': r.get('status') or 'pending',
+                    'createdAt': r['created_at'].isoformat() if hasattr(r.get('created_at'), 'isoformat') else str(r.get('created_at') or ''),
+                })
+        return jsonify({'success': True, 'applications': apps})
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@app.route('/api/tasks/<int:task_id>/applications/<int:app_id>/accept', methods=['POST'])
+@require_auth
+def accept_task_applicant(task_id, app_id):
+    """Poster reviews applicants and accepts/hires one specific Freelancer partner."""
+    import json as _aj
+    try:
+        _ensure_applications_tables()
+        with get_db() as (cursor, conn):
+            cursor.execute(f'SELECT * FROM tasks WHERE id = {PH}', (task_id,))
+            t_row = cursor.fetchone()
+            if not t_row:
+                return jsonify({'success': False, 'message': 'Project not found'}), 404
+            task = dict_from_row(t_row)
+            if str(task.get('posted_by')) != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Only the project poster can hire a partner.'}), 403
+            if str(task.get('status') or '').lower() != 'active':
+                return jsonify({'success': False, 'message': 'A partner has already been hired for this project.'}), 409
+
+            cursor.execute(f'''
+                SELECT * FROM task_applications
+                WHERE id = {PH} AND task_id = {PH}
+            ''', (app_id, task_id))
+            a_row = cursor.fetchone()
+            if not a_row:
+                return jsonify({'success': False, 'message': 'Application not found'}), 404
+            app_rec = dict_from_row(a_row)
+            partner_id = str(app_rec['partner_id'])
+
+            # Check if this partner already has an active accepted task
+            cursor.execute(f"SELECT id FROM tasks WHERE CAST(accepted_by AS VARCHAR) = {PH} AND status = 'accepted'", (partner_id,))
+            if cursor.fetchone():
+                return jsonify({
+                    'success': False,
+                    'message': 'This freelancer is currently busy on another active project.',
+                }), 409
+
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            cursor.execute(f'''
+                UPDATE tasks
+                SET status = 'accepted', accepted_by = {PH}, accepted_at = {PH}
+                WHERE id = {PH} AND status = 'active'
+            ''', (partner_id, now, task_id))
+            cursor.execute(f"UPDATE task_applications SET status = 'accepted' WHERE id = {PH}", (app_id,))
+            cursor.execute(f"UPDATE task_applications SET status = 'rejected' WHERE task_id = {PH} AND id != {PH} AND status = 'pending'", (task_id, app_id))
+
+            # Notify hired freelancer
+            n_title = 'You Were Hired! 🎉'
+            n_body = f'Poster accepted your application for "{task.get("title", "project")}". Open Task In Progress to start.'
+            try:
+                cursor.execute(f'''
+                    INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, data, created_at)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                ''', (partner_id, task_id, 'task_accepted', n_title, n_body, 'unread',
+                      _aj.dumps({'type': 'task_accepted', 'taskId': str(task_id)}), now))
+            except Exception:
+                pass
+            conn.commit()
+
+            try:
+                send_fcm_to_user(
+                    partner_id,
+                    n_title,
+                    n_body,
+                    data={'type': 'task_accepted', 'task_id': str(task_id)},
+                    channel='workmate4u_main',
+                    app_type='partner',
+                )
+            except Exception:
+                pass
+            try:
+                socketio.emit('task_taken', {'task_id': str(task_id), 'accepted_by': partner_id})
+                socketio.emit('task_updated', {'task_id': str(task_id), 'status': 'accepted', 'accepted_by': partner_id})
+            except Exception:
+                pass
+
+        return jsonify({'success': True, 'message': 'Freelancer hired!', 'partnerId': partner_id})
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@app.route('/api/partner/portfolio', methods=['GET', 'POST'])
+@require_auth
+def partner_portfolio():
+    """Get or update the authenticated Freelancer partner's portfolio."""
+    import json as _aj
+    try:
+        _ensure_applications_tables()
+        if request.method == 'GET':
+            with get_db() as (cursor, _):
+                cursor.execute(f'SELECT portfolio_bio, portfolio_url, portfolio_samples FROM users WHERE id = {PH}', (request.user_id,))
+                row = dict_from_row(cursor.fetchone() or {})
+            raw_samples = row.get('portfolio_samples') or '[]'
+            try:
+                samples = _aj.loads(raw_samples) if isinstance(raw_samples, str) else (raw_samples or [])
+            except Exception:
+                samples = []
+            return jsonify({
+                'success': True,
+                'bio': row.get('portfolio_bio') or '',
+                'portfolioUrl': row.get('portfolio_url') or '',
+                'portfolioSamples': samples if isinstance(samples, list) else [],
+            })
+
+        body = request.get_json(silent=True) or {}
+        bio = str(body.get('bio') or body.get('portfolioBio') or '').strip()
+        url = str(body.get('portfolioUrl') or body.get('portfolio_url') or '').strip()
+        samples = body.get('portfolioSamples') or body.get('portfolio_samples') or []
+        samples_json = _aj.dumps(samples[:6] if isinstance(samples, list) else [])
+        with get_db() as (cursor, conn):
+            cursor.execute(f'''
+                UPDATE users
+                SET portfolio_bio = {PH}, portfolio_url = {PH}, portfolio_samples = {PH}
+                WHERE id = {PH}
+            ''', (bio, url, samples_json, request.user_id))
+            conn.commit()
+        return jsonify({'success': True, 'message': 'Portfolio saved!'})
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@app.route('/api/tasks/my-applications', methods=['GET'])
+@require_auth
+def get_my_task_applications():
+    """Partner views projects they have applied to."""
+    try:
+        _ensure_applications_tables()
+        with get_db() as (cursor, _):
+            cursor.execute(f'''
+                SELECT ta.id AS application_id, ta.status AS application_status,
+                       ta.proposal_note, ta.delivery_timeline, ta.created_at AS applied_at,
+                       t.*, u.name AS poster_name
+                FROM task_applications ta
+                JOIN tasks t ON t.id = ta.task_id
+                LEFT JOIN users u ON CAST(u.id AS VARCHAR) = CAST(t.posted_by AS VARCHAR)
+                WHERE CAST(ta.partner_id AS VARCHAR) = {PH}
+                  AND LOWER(COALESCE(ta.status, 'pending')) != 'withdrawn'
+                ORDER BY ta.created_at DESC
+            ''', (str(request.user_id),))
+            items = []
+            for raw in (cursor.fetchall() or []):
+                r = dict_from_row(raw)
+                items.append({
+                    'applicationId': r.get('application_id'),
+                    'applicationStatus': r.get('application_status') or 'pending',
+                    'proposalNote': r.get('proposal_note') or '',
+                    'deliveryTimeline': r.get('delivery_timeline') or '',
+                    'appliedAt': r['applied_at'].isoformat() if hasattr(r.get('applied_at'), 'isoformat') else str(r.get('applied_at') or ''),
+                    'id': r.get('id'),
+                    'title': r.get('title') or '',
+                    'description': r.get('description') or '',
+                    'category': r.get('category') or '',
+                    'price': float(r.get('price') or 0),
+                    'status': r.get('status') or 'active',
+                    'posterName': r.get('poster_name') or 'Poster',
+                })
+        return jsonify({'success': True, 'applications': items})
     except Exception as e:
         return jsonify({'success': False, 'message': str(e)}), 500
 
@@ -6613,6 +7080,16 @@ def get_user_tasks():
                         }
         except Exception as _so_e:
             print(f'[/api/user/tasks] store_order attach note: {_so_e}')
+
+        try:
+            _posted_ids_meta = [r['id'] for r in posted if r.get('id') is not None]
+            _user_app_meta = _get_applicants_meta(cursor, _posted_ids_meta, request.user_id)
+            for _pr in posted:
+                _cnt, _ha = _user_app_meta.get(str(_pr.get('id')), (0, False))
+                _pr['applicants_count'] = _cnt
+                _pr['has_applied'] = _ha
+        except Exception:
+            pass
 
         # Accepted tasks — active only for helper; exclude fully finished and cancelled tasks.
         cursor.execute(f'''

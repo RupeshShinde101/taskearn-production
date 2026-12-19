@@ -729,6 +729,125 @@ class TaskProvider extends ChangeNotifier {
     }
   }
 
+  /// Freelancer Apply Flow: Partner submits application (max 20) with pitch + portfolio.
+  Future<bool> applyForTask(
+    String taskId, {
+    required String proposalNote,
+    String? deliveryTimeline,
+    String? portfolioUrl,
+    List<String>? portfolioSamples,
+  }) async {
+    try {
+      await ApiService.post(
+        '/tasks/$taskId/apply',
+        body: {
+          'proposalNote': proposalNote.trim(),
+          if (deliveryTimeline != null && deliveryTimeline.trim().isNotEmpty)
+            'deliveryTimeline': deliveryTimeline.trim(),
+          if (portfolioUrl != null && portfolioUrl.trim().isNotEmpty)
+            'portfolioUrl': portfolioUrl.trim(),
+          if (portfolioSamples != null && portfolioSamples.isNotEmpty)
+            'portfolioSamples': portfolioSamples,
+        },
+      );
+      _detailCache.remove(taskId);
+      await fetchBrowseTasks(refresh: true);
+      return true;
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      _error = 'Network error. Please check your connection and try again.';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Poster views applicants & their portfolios for a Freelancer task.
+  Future<List<TaskApplicant>> fetchTaskApplications(String taskId) async {
+    try {
+      final data = await ApiService.get('/tasks/$taskId/applications');
+      final list = data['applications'] as List? ?? const [];
+      return list
+          .whereType<Map>()
+          .map((e) => TaskApplicant.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return const [];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Poster hires one selected Freelancer applicant.
+  Future<bool> acceptTaskApplicant(String taskId, int applicationId) async {
+    try {
+      await ApiService.post('/tasks/$taskId/applications/$applicationId/accept');
+      _detailCache.remove(taskId);
+      await fetchMyTasks();
+      return true;
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      _error = 'Network error. Please check your connection and try again.';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<Map<String, dynamic>> fetchPartnerPortfolio() async {
+    try {
+      final data = await ApiService.get('/partner/portfolio');
+      return Map<String, dynamic>.from(data as Map);
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<bool> savePartnerPortfolio({
+    required String bio,
+    required String portfolioUrl,
+    required List<String> portfolioSamples,
+  }) async {
+    try {
+      await ApiService.post(
+        '/partner/portfolio',
+        body: {
+          'bio': bio.trim(),
+          'portfolioUrl': portfolioUrl.trim(),
+          'portfolioSamples': portfolioSamples,
+        },
+      );
+      return true;
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      _error = 'Network error. Please check your connection and try again.';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> fetchMyApplications() async {
+    try {
+      final data = await ApiService.get('/tasks/my-applications');
+      final list = data['applications'] as List? ?? const [];
+      return list
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
   /// Helper confirms completion after payment is released (Step 3 of flow).
   Future<bool> finalMarkComplete(String taskId) async {
     try {

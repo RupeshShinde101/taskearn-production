@@ -27,6 +27,7 @@ class FreelancerApplySheet extends StatefulWidget {
   }) {
     return showModalBottomSheet<bool>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
@@ -51,6 +52,7 @@ class _FreelancerApplySheetState extends State<FreelancerApplySheet> {
   List<String> _samples = [];
   bool _loadingPortfolio = true;
   bool _submitting = false;
+  String? _errorText;
 
   static const _timelines = [
     'Same Day',
@@ -103,15 +105,15 @@ class _FreelancerApplySheetState extends State<FreelancerApplySheet> {
   Future<void> _submit() async {
     final note = _noteCtrl.text.trim();
     if (note.length < 10) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please write a short pitch (at least 10 characters).'),
-          backgroundColor: AppColors.warning,
-        ),
-      );
+      setState(() {
+        _errorText = 'Please write a short pitch (at least 10 characters).';
+      });
       return;
     }
-    setState(() => _submitting = true);
+    setState(() {
+      _submitting = true;
+      _errorText = null;
+    });
     final ok = await context.read<TaskProvider>().applyForTask(
           widget.taskId,
           proposalNote: note,
@@ -130,54 +132,31 @@ class _FreelancerApplySheetState extends State<FreelancerApplySheet> {
         ),
       );
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-              context.read<TaskProvider>().error ?? 'Could not submit application'),
-          backgroundColor: AppColors.danger,
-        ),
-      );
+      setState(() {
+        _errorText = context.read<TaskProvider>().error ??
+            'Could not submit application';
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom +
+        MediaQuery.of(context).padding.bottom;
     return Padding(
-      padding: EdgeInsets.fromLTRB(18, 16, 18, bottomInset + 18),
+      padding: EdgeInsets.fromLTRB(18, 16, 18, bottomInset + 20),
       child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'Apply for Project',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF0F172A),
-                    ),
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFEFF6FF),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    '${widget.applicantsCount}/20 Applied',
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF1D4ED8),
-                    ),
-                  ),
-                ),
-              ],
+            const Text(
+              'Apply for Project',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF0F172A),
+              ),
             ),
             const SizedBox(height: 4),
             Text(
@@ -297,6 +276,26 @@ class _FreelancerApplySheetState extends State<FreelancerApplySheet> {
                   ),
                 ),
               ),
+            if (_errorText != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF2F2),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFFECACA)),
+                ),
+                child: Text(
+                  _errorText!,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFFB91C1C),
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             SizedBox(
               width: double.infinity,
@@ -339,6 +338,7 @@ class FreelancerPortfolioSheet extends StatefulWidget {
   static Future<void> show(BuildContext context) {
     return showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
@@ -422,9 +422,10 @@ class _FreelancerPortfolioSheetState extends State<FreelancerPortfolioSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom +
+        MediaQuery.of(context).padding.bottom;
     return Padding(
-      padding: EdgeInsets.fromLTRB(18, 16, 18, bottomInset + 18),
+      padding: EdgeInsets.fromLTRB(18, 16, 18, bottomInset + 20),
       child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,

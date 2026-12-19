@@ -553,10 +553,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                           Task.isProfessionalCategory(
                                               task.category))
                                       ? (task.hasApplied
-                                          ? 'Applied ✓ (${task.applicantsCount}/20)'
+                                          ? 'Applied ✓'
                                           : (task.applicantsCount >= 20
-                                              ? 'Applications Full (20/20)'
-                                              : 'Apply Now (${task.applicantsCount}/20) – ₹${task.partnerNetPayout.toStringAsFixed(0)}'))
+                                              ? 'Applications Full'
+                                              : 'Apply Now – ₹${task.partnerNetPayout.toStringAsFixed(0)}'))
                                       : 'Accept Task – ₹${(AppConfig.isPartnerApp ? task.partnerNetPayout : task.budget).toStringAsFixed(0)}',
                                   style: const TextStyle(
                                     color: Colors.white,

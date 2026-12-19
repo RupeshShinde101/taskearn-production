@@ -13,6 +13,7 @@ import 'onboarding/partner_home_repair_onboarding_screen.dart';
 import 'onboarding/partner_onboarding_helpers.dart';
 import 'onboarding/partner_store_onboarding_screens.dart';
 import 'store_partner_hub_screen.dart';
+import '../../screens/profile/freelancer_portfolio_screen.dart';
 import '../../widgets/freelancer_apply_sheet.dart';
 
 /// Main Home Screen for `Workmate4u Partner`.
@@ -616,10 +617,10 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                                     ? 'Verification Pending'
                                     : isFreelancerTask
                                         ? (hasApplied
-                                            ? 'Applied ✓ ($appCount/20)'
+                                            ? 'Applied ✓'
                                             : (isFull
-                                                ? 'Applications Full (20/20)'
-                                                : 'Apply Now ($appCount/20)'))
+                                                ? 'Applications Full'
+                                                : 'Apply Now'))
                                         : 'Accept Task';
                                 return SizedBox(
                                   width: double.infinity,
@@ -989,7 +990,12 @@ class _CategoryHeroBanner extends StatelessWidget {
                   const SizedBox(width: 10),
                   Expanded(
                     child: OutlinedButton.icon(
-                      onPressed: () => FreelancerPortfolioSheet.show(context),
+                      onPressed: () => Navigator.of(context, rootNavigator: true)
+                          .push(
+                        MaterialPageRoute(
+                          builder: (_) => const FreelancerPortfolioScreen(),
+                        ),
+                      ),
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 10, vertical: 11),

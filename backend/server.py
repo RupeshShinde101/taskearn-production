@@ -5892,7 +5892,8 @@ def apply_for_task(task_id):
         with get_db() as (cursor, conn):
             cursor.execute(f'''
                 SELECT id, name, phone, kyc_status, physical_verification_status,
-                       is_banned, is_suspended, portfolio_url, portfolio_samples
+                       partner_onboarding_status, is_banned, is_suspended,
+                       portfolio_url, portfolio_samples
                 FROM users WHERE id = {PH}
             ''', (request.user_id,))
             u_row = cursor.fetchone()
@@ -5903,7 +5904,8 @@ def apply_for_task(task_id):
                 return jsonify({'success': False, 'message': 'Account is restricted from applying.'}), 403
             kyc_ok = str(u.get('kyc_status') or '').lower() in ('approved', 'verified')
             phy_ok = str(u.get('physical_verification_status') or '').lower() in ('approved', 'verified')
-            if not (kyc_ok or phy_ok):
+            onb_ok = str(u.get('partner_onboarding_status') or '').lower() in ('approved', 'verified')
+            if not (kyc_ok or phy_ok or onb_ok):
                 return jsonify({'success': False, 'message': 'Verification required before applying for projects.'}), 403
 
             cursor.execute(f'SELECT id, title, category, posted_by, status FROM tasks WHERE id = {PH}', (task_id,))

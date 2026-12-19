@@ -15,6 +15,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/wallet_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/image_utils.dart';
+import 'freelancer_portfolio_screen.dart';
 import '../tasks/proof_camera_screen.dart';
 import 'physical_onboarding_screen.dart';
 import 'vehicle_verification_screen.dart';
@@ -1880,6 +1881,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   '/wallet?role=${isStore ? "store" : "partner"}',
                 ),
               ),
+              if (user?.isFreelancerPartner == true) ...[
+                const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+                _MenuItem(
+                  icon: Icons.collections_bookmark_outlined,
+                  title: 'Portfolio',
+                  badge: 'Edit',
+                  badgeColor: const Color(0xFF1D4ED8),
+                  onTap: () => Navigator.of(context, rootNavigator: true).push(
+                    MaterialPageRoute(
+                      builder: (_) => const FreelancerPortfolioScreen(),
+                    ),
+                  ),
+                ),
+              ],
               if (isDelivery) ...[
                 const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
                 _MenuItem(

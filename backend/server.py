@@ -4783,6 +4783,17 @@ def poster_cancel_accepted_task(task_id):
         return jsonify({'success': False, 'message': f'Error cancelling task: {str(e)}'}), 500
 
 
+def _iso(v):
+    """Serialize a date/datetime value to UTC ISO-8601 string safely."""
+    if v is None:
+        return None
+    if hasattr(v, 'isoformat'):
+        if getattr(v, 'tzinfo', None) is None:
+            v = v.replace(tzinfo=datetime.timezone.utc)
+        return v.isoformat()
+    return str(v)
+
+
 def _fetch_store_order_dict(cursor, conn, task_id, task_row, user_id):
     """Fetch serialized store_order dict (including pickup_otp for assigned delivery partner)."""
     import datetime as _dt

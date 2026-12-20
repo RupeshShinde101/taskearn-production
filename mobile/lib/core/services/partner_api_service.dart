@@ -79,10 +79,6 @@ class PartnerApiService {
     } catch (_) {}
   }
 
-  static Future<void> clearLocalOnboardingDraft() async {
-    await StorageService.setString('partner_setup_step', '');
-  }
-
   // ── Partner Onboarding & Category Selection ─────────────────────────────
 
   static Future<Map<String, dynamic>> selectPartnerCategory({
@@ -747,6 +743,11 @@ class PartnerApiService {
         body: {
           if (pickupOtp != null && pickupOtp.isNotEmpty) 'pickupOtp': pickupOtp,
         });
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  static Future<Map<String, dynamic>> markReachedPickupLocation(int taskId) async {
+    final res = await ApiService.post('/partner/delivery/$taskId/reached-pickup');
     return Map<String, dynamic>.from(res as Map);
   }
 

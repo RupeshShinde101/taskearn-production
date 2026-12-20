@@ -50,6 +50,8 @@ class _PartnerCategoryScreenState extends State<PartnerCategoryScreen> {
         return kHomeServiceTypes;
       case 'repair':
         return kRepairServiceTypes;
+      case 'freelancer':
+        return kFreelancerServiceTypes;
       default:
         return const [];
     }
@@ -63,6 +65,8 @@ class _PartnerCategoryScreenState extends State<PartnerCategoryScreen> {
         return 'Select Home Service Type';
       case 'repair':
         return 'Select Repair Service Type';
+      case 'freelancer':
+        return 'Select Freelancer Category';
       default:
         return 'Select Type';
     }
@@ -316,6 +320,19 @@ class _PartnerCategoryScreenState extends State<PartnerCategoryScreen> {
                                   ? 'Select Vehicle Next'
                                   : null,
                               onTap: () => _onTapCategory('delivery'),
+                            ),
+                            _Category2DCard(
+                              title: 'Freelancer',
+                              subtitle:
+                                  'Design, Web/Tech, Video, Photo, Art, Events',
+                              icon: Icons.work_outline_rounded,
+                              selected: _selectedCategory == 'freelancer',
+                              selectedBadge: _selectedCategory == 'freelancer' &&
+                                      _selectedSubcategory != null
+                                  ? formatPartnerSubcategoryLabel(
+                                      _selectedSubcategory)
+                                  : null,
+                              onTap: () => _onTapCategory('freelancer'),
                             ),
                           ],
                         ),

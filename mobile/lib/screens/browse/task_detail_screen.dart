@@ -17,6 +17,7 @@ import '../../widgets/confirm_payment_dialog.dart';
 import '../../widgets/profile_mode_switch_dialog.dart';
 import '../../widgets/hero_map_background.dart';
 import '../../widgets/task_structured_info_card.dart';
+import '../../widgets/freelancer_apply_sheet.dart';
 import '../tasks/edit_task_screen.dart';
 
 class TaskDetailScreen extends StatefulWidget {
@@ -159,8 +160,26 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       return;
     }
 
-    setState(() => _accepting = true);
     final taskProvider = context.read<TaskProvider>();
+    final curTask = await taskProvider.getTaskDetail(widget.taskId);
+    if (!mounted) return;
+    if (AppConfig.isPartnerApp &&
+        curTask != null &&
+        Task.isProfessionalCategory(curTask.category)) {
+      if (curTask.hasApplied || curTask.applicantsCount >= 20) return;
+      final applied = await FreelancerApplySheet.show(
+        context,
+        taskId: widget.taskId,
+        taskTitle: curTask.title,
+        applicantsCount: curTask.applicantsCount,
+      );
+      if (applied == true && mounted) {
+        await taskProvider.getTaskDetail(widget.taskId, forceRefresh: true);
+      }
+      return;
+    }
+
+    setState(() => _accepting = true);
     final ok = await taskProvider.acceptTask(widget.taskId);
     if (!mounted) return;
     setState(() => _accepting = false);
@@ -530,7 +549,15 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                 ),
                                 const SizedBox(width: 8),
                                 Text(
-                                  'Accept Task – ₹${(AppConfig.isPartnerApp ? task.partnerNetPayout : task.budget).toStringAsFixed(0)}',
+                                  (AppConfig.isPartnerApp &&
+                                          Task.isProfessionalCategory(
+                                              task.category))
+                                      ? (task.hasApplied
+                                          ? 'Applied ✓'
+                                          : (task.applicantsCount >= 20
+                                              ? 'Applications Full'
+                                              : 'Apply Now – ₹${task.partnerNetPayout.toStringAsFixed(0)}'))
+                                      : 'Accept Task – ₹${(AppConfig.isPartnerApp ? task.partnerNetPayout : task.budget).toStringAsFixed(0)}',
                                   style: const TextStyle(
                                     color: Colors.white,
                                     fontSize: 16,

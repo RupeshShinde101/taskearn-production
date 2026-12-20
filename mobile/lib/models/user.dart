@@ -101,13 +101,16 @@ class User {
       (partnerCategory ?? '').trim().toLowerCase() == 'home';
   bool get isRepairPartner =>
       (partnerCategory ?? '').trim().toLowerCase() == 'repair';
+  bool get isFreelancerPartner =>
+      (partnerCategory ?? '').trim().toLowerCase() == 'freelancer';
   bool get isPartnerOnboardingVerified {
     final onb = (partnerOnboardingStatus ?? 'none').trim().toLowerCase();
     if (onb == 'verified' || onb == 'approved') return true;
     final veh = (vehicleVerificationStatus ?? 'none').trim().toLowerCase();
     final phy = (physicalVerificationStatus ?? 'none').trim().toLowerCase();
     if (isDeliveryPartner && (veh == 'verified' || veh == 'approved')) return true;
-    if ((isHomePartner || isRepairPartner) && (phy == 'verified' || phy == 'approved')) return true;
+    if ((isHomePartner || isRepairPartner || isFreelancerPartner) &&
+        (phy == 'verified' || phy == 'approved')) return true;
     return false;
   }
   bool get isPartnerOnboardingRejected {
@@ -118,7 +121,8 @@ class User {
     final phy = (physicalVerificationStatus ?? 'none').trim().toLowerCase();
     if (onb == 'rejected' || kyc == 'rejected') return true;
     if (isDeliveryPartner && veh == 'rejected') return true;
-    if ((isHomePartner || isRepairPartner) && phy == 'rejected') return true;
+    if ((isHomePartner || isRepairPartner || isFreelancerPartner) &&
+        phy == 'rejected') return true;
     return false;
   }
   bool get isPartnerOnboardingPending {
@@ -181,7 +185,8 @@ class User {
   DateTime? get effectiveOnboardingRejectedAt {
     final candidates = [
       if (isDeliveryPartner) vehicleVerificationRejectedAt,
-      if (isHomePartner || isRepairPartner) physicalVerificationRejectedAt,
+      if (isHomePartner || isRepairPartner || isFreelancerPartner)
+        physicalVerificationRejectedAt,
       kycRejectedAt,
       vehicleVerificationRejectedAt,
       physicalVerificationRejectedAt,

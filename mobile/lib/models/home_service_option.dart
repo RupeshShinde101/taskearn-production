@@ -8,12 +8,16 @@ class HomeServicePackage {
   final String label;
   final String subtitle;
   final double hourlyRate;
+  final bool isPerSession;
+  final List<String> includedItems;
 
   const HomeServicePackage({
     required this.id,
     required this.label,
     required this.subtitle,
     required this.hourlyRate,
+    this.isPerSession = false,
+    this.includedItems = const [],
   });
 }
 
@@ -41,7 +45,21 @@ class HomeBookingDetails {
   });
 
   bool get isWeightBased => categoryId == 'laundry';
-  double get baseTotal => hourlyRate * hours;
+  bool get isPerSession => const {
+        'kitchen_cleaning',
+        'prep_chopping',
+        'breakfast_snacks',
+        'single_meal_basic',
+        'single_meal_family',
+        'single_meal_1_2',
+        'single_meal_3_4',
+        'single_meal_5_6',
+        'single_meal_7_plus',
+        'two_meal_combo',
+      }.contains(packageId);
+  bool get isHalfHour => packageId == '1rk' && hours == 0;
+  double get baseTotal =>
+      isPerSession ? hourlyRate : (isHalfHour ? 60.0 : hourlyRate * hours);
   double get totalServiceBudget => baseTotal + boostAmount;
 
   String encodeDescription({required String address}) {
@@ -62,8 +80,18 @@ class HomeBookingDetails {
           '• Location: $address\n'
           '[HOME_BOOKING]$payload[/HOME_BOOKING]';
     }
+    if (isPerSession) {
+      return '• Service Option: $packageLabel\n'
+          '• Visit: 1 clean-up visit (incl. dish washing)\n'
+          '• Time Slot: $timeRange\n'
+          '• Location: $address\n'
+          '[HOME_BOOKING]$payload[/HOME_BOOKING]';
+    }
+    final durLabel = isHalfHour
+        ? '30 mins'
+        : '$hours ${hours == 1 ? 'hr' : 'hrs'}';
     return '• Service Option: $packageLabel\n'
-        '• Duration: $hours ${hours == 1 ? 'hr' : 'hrs'}\n'
+        '• Duration: $durLabel\n'
         '• Time Slot: $timeRange\n'
         '• Location: $address\n'
         '[HOME_BOOKING]$payload[/HOME_BOOKING]';
@@ -91,7 +119,10 @@ class HomeBookingDetails {
             HomeServiceCatalog.packagesForCategory(normCat).first;
         final rate = (raw['hourlyRate'] as num?)?.toDouble() ?? pkg.hourlyRate;
         final maxUnits = normCat == 'laundry' ? 20 : 12;
-        final hrs = ((raw['kg'] ?? raw['hours']) as num?)?.toInt().clamp(1, maxUnits) ?? 1;
+        final minUnits = pkg.id == '1rk' ? 0 : 1;
+        final hrs =
+            ((raw['kg'] ?? raw['hours']) as num?)?.toInt().clamp(minUnits, maxUnits) ??
+                1;
         final start = (raw['startTime'] ?? '9:00 AM').toString();
         final range = (raw['timeRange'] ?? '').toString().isNotEmpty
             ? raw['timeRange'].toString()
@@ -162,10 +193,13 @@ class HomeServiceCatalog {
 
   /// Formats a duration-based time slot in crisp `9-12 PM` / `9-11 AM` format.
   static String formatCompactSlot(int startHour24, int hours) {
-    final endHour24 = startHour24 + hours;
     final s12 = startHour24 > 12 ? startHour24 - 12 : startHour24;
-    final e12 = endHour24 > 12 ? endHour24 - 12 : endHour24;
     final sPeriod = startHour24 >= 12 ? 'PM' : 'AM';
+    if (hours <= 0) {
+      return '$s12:00-$s12:30 $sPeriod';
+    }
+    final endHour24 = startHour24 + hours;
+    final e12 = endHour24 > 12 ? endHour24 - 12 : endHour24;
     final ePeriod = endHour24 >= 12 ? 'PM' : 'AM';
     if (sPeriod == ePeriod) {
       return '$s12-$e12 $ePeriod';
@@ -178,7 +212,7 @@ class HomeServiceCatalog {
 
   /// Generates dynamic time slots whose duration matches [hours] cleanly.
   static List<String> slotsForHours(int hours) {
-    final h = hours.clamp(1, 8);
+    final h = hours.clamp(0, 8);
     // Keep non-overlapping or clean daytime start times ending by 9 PM (21:00).
     final List<int> starts;
     if (h <= 1) {
@@ -192,8 +226,9 @@ class HomeServiceCatalog {
     } else {
       starts = _candidateStartHours.where((s) => s + h <= 21).take(5).toList();
     }
+    final span = h <= 0 ? 1 : h;
     return starts
-        .where((s) => s + h <= 21)
+        .where((s) => s + span <= 21)
         .map((s) => formatCompactSlot(s, h))
         .toList();
   }
@@ -227,13 +262,14 @@ class HomeServiceCatalog {
       HomeServicePackage(
         id: 'kitchen_cleaning',
         label: 'Kitchen Cleaning',
-        subtitle: 'Counters, stove, sink & tiles',
+        subtitle: 'Counters, stove, sink, tiles & dish washing',
         hourlyRate: 149,
+        isPerSession: true,
       ),
       HomeServicePackage(
         id: '1rk',
         label: '1RK',
-        subtitle: 'Studio room & bath',
+        subtitle: '30 mins ₹60 • 1 hr ₹99',
         hourlyRate: 99,
       ),
       HomeServicePackage(
@@ -269,34 +305,99 @@ class HomeServiceCatalog {
     ],
     'cooking': [
       HomeServicePackage(
-        id: 'breakfast_tiffin',
-        label: 'Breakfast / Tiffin',
-        subtitle: 'Fresh morning meal prep',
-        hourlyRate: 160,
+        id: 'prep_chopping',
+        label: 'Prep & Chopping Only',
+        subtitle: 'Vegetable cutting, kneading & prep',
+        hourlyRate: 79,
+        isPerSession: true,
+        includedItems: [
+          'Washing, peeling & chopping vegetables',
+          'Dough kneading (atta) & basic masala prep',
+          'Kitchen countertop tidy-up after prep',
+        ],
       ),
       HomeServicePackage(
-        id: 'single_meal',
-        label: 'Lunch / Dinner (1 Meal)',
-        subtitle: 'Home-style 1-time meal',
-        hourlyRate: 200,
+        id: 'breakfast_snacks',
+        label: 'Breakfast / Snacks',
+        subtitle: 'Poha, upma, paratha or evening snacks',
+        hourlyRate: 99,
+        isPerSession: true,
+        includedItems: [
+          'Fresh breakfast (Poha, Upma, Paratha, Sandwich, Chilla)',
+          'Tea / Coffee preparation',
+          'Serving & kitchen slab cleanup',
+        ],
       ),
       HomeServicePackage(
-        id: 'two_meals',
-        label: '2 Meals (Lunch & Dinner)',
-        subtitle: 'Two fresh meals daily',
-        hourlyRate: 250,
+        id: 'single_meal_1_2',
+        label: 'Single Meal (1–2 People)',
+        subtitle: 'Single meal for 1–2 people',
+        hourlyRate: 149,
+        isPerSession: true,
+        includedItems: [
+          '1 Dal or Curry + 1 Dry Sabzi',
+          'Steamed Rice & 4–6 Rotis / Phulkas',
+          'Fresh Salad & kitchen counter cleanup',
+        ],
       ),
       HomeServicePackage(
-        id: 'family_cooking',
-        label: 'Family Meal (4 People)',
-        subtitle: 'Complete 4-member meal',
-        hourlyRate: 300,
+        id: 'single_meal_3_4',
+        label: 'Single Meal (3–4 People)',
+        subtitle: 'Single meal for 3–4 people',
+        hourlyRate: 199,
+        isPerSession: true,
+        includedItems: [
+          '1 Dal or Curry + 1 Dry Sabzi',
+          'Steamed Rice & 10–14 Rotis / Phulkas',
+          'Raita / Salad & kitchen counter cleanup',
+        ],
       ),
       HomeServicePackage(
-        id: 'party_cooking',
-        label: 'Party / Guests Cooking',
-        subtitle: 'Multi-dish gathering prep',
-        hourlyRate: 400,
+        id: 'single_meal_5_6',
+        label: 'Single Meal (5–6 People)',
+        subtitle: 'Single meal for 5–6 people',
+        hourlyRate: 249,
+        isPerSession: true,
+        includedItems: [
+          '1 Dal + 2 Sabzis / Curries',
+          'Steamed Rice & 16–20 Rotis / Phulkas',
+          'Raita / Salad & stove cleanup',
+        ],
+      ),
+      HomeServicePackage(
+        id: 'single_meal_7_plus',
+        label: 'Single Meal (7+ People)',
+        subtitle: 'Single meal for 7+ people',
+        hourlyRate: 329,
+        isPerSession: true,
+        includedItems: [
+          '2 Curries + 1 Dal + 1 Dry Sabzi',
+          'Steamed Rice & 22+ Rotis / Phulkas',
+          'Raita, Salad & post-cooking cleanup',
+        ],
+      ),
+      HomeServicePackage(
+        id: 'two_meal_combo',
+        label: '2-Meal Same-Day Combo',
+        subtitle: 'Lunch + Dinner prepared in one visit',
+        hourlyRate: 279,
+        isPerSession: true,
+        includedItems: [
+          'Complete Lunch + Dinner cooked in a single visit',
+          'Dal, 2 Sabzis, Rice & Rotis for both meals',
+          'Stove & kitchen counter wipe-down',
+        ],
+      ),
+      HomeServicePackage(
+        id: 'special_guest_cooking',
+        label: 'Special Dish / Guest Cooking',
+        subtitle: 'Multi-dish or party prep (hourly)',
+        hourlyRate: 199,
+        includedItems: [
+          'Multi-dish party / guest menu (Biryani, Paneer, Starters)',
+          'Customised spice & oil preferences',
+          'Post-cooking stove & counter cleanup',
+        ],
       ),
     ],
     'laundry': [
@@ -401,6 +502,21 @@ class HomeServiceCatalog {
           .where((p) => bhkCleaningIds.contains(p.id))
           .toList();
 
+  static const Set<String> cookingFamilyMealIds = {
+    'single_meal_1_2',
+    'single_meal_3_4',
+    'single_meal_5_6',
+    'single_meal_7_plus',
+  };
+
+  static bool isCookingFamilyOption(String id) =>
+      cookingFamilyMealIds.contains(id.toLowerCase().trim());
+
+  static List<HomeServicePackage> cookingFamilyPackages() =>
+      _byCategory['cooking']!
+          .where((p) => cookingFamilyMealIds.contains(p.id))
+          .toList();
+
   static List<HomeServicePackage> packagesForCategory(String categoryId) {
     final norm = Task.normalizeCategoryKey(categoryId);
     return _byCategory[norm] ?? _byCategory['cleaning']!;
@@ -411,6 +527,26 @@ class HomeServiceCatalog {
       if (p.id == packageId) return p;
     }
     return null;
+  }
+
+  static int minHoursFor(HomeServicePackage? pkg) =>
+      pkg?.id == '1rk' ? 0 : 1;
+
+  static double computePrice(HomeServicePackage pkg, int hours) {
+    if (pkg.isPerSession) return pkg.hourlyRate;
+    if (pkg.id == '1rk' && hours <= 0) return 60.0;
+    return pkg.hourlyRate * (hours < 1 ? 1 : hours);
+  }
+
+  static String formatDuration(
+    int hours, {
+    HomeServicePackage? package,
+    bool isWeightBased = false,
+  }) {
+    if (package?.isPerSession == true) return '1 visit';
+    if (isWeightBased) return '$hours kg';
+    if (hours <= 0) return '30 mins';
+    return '$hours ${hours == 1 ? 'hr' : 'hrs'}';
   }
 
   static String computeTimeRange(String startTimeOrSlot, int hours) {

@@ -666,17 +666,32 @@ class TaskProvider extends ChangeNotifier {
   }
 
   /// Helper submits proof for verification (Step 1 of completion flow).
-  Future<bool> markCompleted(String taskId, {String? proofPath}) async {
+  Future<bool> markCompleted(
+    String taskId, {
+    String? proofPath,
+    String? deliverableUrl,
+    String? deliverableNote,
+  }) async {
     try {
+      final extraFields = <String, String>{
+        if (deliverableUrl != null && deliverableUrl.trim().isNotEmpty)
+          'deliverableUrl': deliverableUrl.trim(),
+        if (deliverableNote != null && deliverableNote.trim().isNotEmpty)
+          'deliverableNote': deliverableNote.trim(),
+      };
       if (proofPath != null && !proofPath.startsWith('http')) {
         // Send proof image as multipart so backend can store it
         await ApiService.uploadFile(
           '/tasks/$taskId/complete',
           proofPath,
           'proofImage',
+          fields: extraFields.isEmpty ? null : extraFields,
         );
       } else {
-        await ApiService.post('/tasks/$taskId/complete');
+        await ApiService.post(
+          '/tasks/$taskId/complete',
+          body: extraFields.isEmpty ? null : extraFields,
+        );
       }
       // Invalidate detail cache so next load gets fresh status.
       _detailCache.remove(taskId);
@@ -690,6 +705,146 @@ class TaskProvider extends ChangeNotifier {
       _error = 'Network error. Please check your connection and try again.';
       notifyListeners();
       return false;
+    }
+  }
+
+  /// Freelancer Mode A: Poster requests revision on submitted deliverable before payment.
+  Future<bool> requestRevision(String taskId, String note) async {
+    try {
+      await ApiService.post(
+        '/tasks/$taskId/request-revision',
+        body: {'note': note.trim()},
+      );
+      _detailCache.remove(taskId);
+      await fetchMyTasks();
+      return true;
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      _error = 'Network error. Please check your connection and try again.';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Freelancer Apply Flow: Partner submits application (max 20) with pitch + portfolio.
+  Future<bool> applyForTask(
+    String taskId, {
+    required String proposalNote,
+    String? deliveryTimeline,
+    String? portfolioUrl,
+    List<String>? portfolioSamples,
+  }) async {
+    try {
+      await ApiService.post(
+        '/tasks/$taskId/apply',
+        body: {
+          'proposalNote': proposalNote.trim(),
+          if (deliveryTimeline != null && deliveryTimeline.trim().isNotEmpty)
+            'deliveryTimeline': deliveryTimeline.trim(),
+          if (portfolioUrl != null && portfolioUrl.trim().isNotEmpty)
+            'portfolioUrl': portfolioUrl.trim(),
+          if (portfolioSamples != null && portfolioSamples.isNotEmpty)
+            'portfolioSamples': portfolioSamples,
+        },
+      );
+      _detailCache.remove(taskId);
+      await fetchBrowseTasks(refresh: true);
+      return true;
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      _error = 'Network error. Please check your connection and try again.';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Poster views applicants & their portfolios for a Freelancer task.
+  Future<List<TaskApplicant>> fetchTaskApplications(String taskId) async {
+    try {
+      final data = await ApiService.get('/tasks/$taskId/applications');
+      final list = data['applications'] as List? ?? const [];
+      return list
+          .whereType<Map>()
+          .map((e) => TaskApplicant.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return const [];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Poster hires one selected Freelancer applicant.
+  Future<bool> acceptTaskApplicant(String taskId, int applicationId) async {
+    try {
+      await ApiService.post('/tasks/$taskId/applications/$applicationId/accept');
+      _detailCache.remove(taskId);
+      await fetchMyTasks();
+      return true;
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      _error = 'Network error. Please check your connection and try again.';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<Map<String, dynamic>> fetchPartnerPortfolio() async {
+    try {
+      final data = await ApiService.get('/partner/portfolio');
+      return Map<String, dynamic>.from(data as Map);
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<bool> savePartnerPortfolio({
+    required String bio,
+    required String portfolioUrl,
+    required List<String> portfolioSamples,
+  }) async {
+    try {
+      await ApiService.post(
+        '/partner/portfolio',
+        body: {
+          'bio': bio.trim(),
+          'portfolioUrl': portfolioUrl.trim(),
+          'portfolioSamples': portfolioSamples,
+        },
+      );
+      return true;
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      _error = 'Network error. Please check your connection and try again.';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> fetchMyApplications() async {
+    try {
+      final data = await ApiService.get('/tasks/my-applications');
+      final list = data['applications'] as List? ?? const [];
+      return list
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    } catch (_) {
+      return const [];
     }
   }
 
@@ -727,9 +882,86 @@ class TaskProvider extends ChangeNotifier {
     }
   }
 
-  Future<bool> payHelper(String taskId) async {
+  /// Home & Repair: Partner marks job done and receives a unique 4-digit OTP.
+  Future<String?> markJobDone(String taskId) async {
     try {
-      await ApiService.post('/tasks/$taskId/pay-helper');
+      final data = await ApiService.post('/tasks/$taskId/job-done');
+      _detailCache.remove(taskId);
+      fetchMyTasks();
+      return (data?['jobDoneOtp'] ?? data?['job_done_otp'])?.toString();
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return null;
+    } catch (_) {
+      _error = 'Network error. Please check your connection and try again.';
+      notifyListeners();
+      return null;
+    }
+  }
+
+  /// Home & Repair: Poster verifies the 4-digit OTP shown by Partner.
+  Future<bool> verifyJobOtp(String taskId, String otp) async {
+    try {
+      await ApiService.post('/tasks/$taskId/verify-job-otp', body: {'otp': otp});
+      _detailCache.remove(taskId);
+      await fetchMyTasks();
+      return true;
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      _error = 'Network error. Please check your connection and try again.';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Create a Razorpay order for paying the task.
+  Future<Map<String, dynamic>?> createTaskPaymentOrder(
+      String taskId, double amount) async {
+    try {
+      final data = await ApiService.post(
+        '/tasks/$taskId/create-payment-order',
+        body: {'amount': amount},
+      );
+      if (data is Map && data['success'] == true) {
+        return Map<String, dynamic>.from(data);
+      }
+      _error = (data is Map ? data['message']?.toString() : null) ??
+          'Failed to create payment order';
+      notifyListeners();
+      return null;
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return null;
+    } catch (e) {
+      _error = e.toString();
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<bool> payHelper(
+    String taskId, {
+    String? paymentMethod,
+    String? razorpayOrderId,
+    String? razorpayPaymentId,
+    String? razorpaySignature,
+  }) async {
+    try {
+      final body = <String, dynamic>{
+        if (paymentMethod != null) 'paymentMethod': paymentMethod,
+        if (razorpayOrderId != null) 'razorpayOrderId': razorpayOrderId,
+        if (razorpayPaymentId != null) 'razorpayPaymentId': razorpayPaymentId,
+        if (razorpaySignature != null) 'razorpaySignature': razorpaySignature,
+      };
+      await ApiService.post(
+        '/tasks/$taskId/pay-helper',
+        body: body.isEmpty ? null : body,
+      );
       _detailCache.remove(taskId);
       await fetchMyTasks();
       return true;

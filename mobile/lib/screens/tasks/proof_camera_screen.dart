@@ -9,7 +9,13 @@ import 'package:permission_handler/permission_handler.dart';
 /// In-app camera locked to a 4:3 capture frame with normal capture → review
 /// (Retake / Use Photo) flow and low-memory downscaled 4:3 encoding.
 class ProofCameraScreen extends StatefulWidget {
-  const ProofCameraScreen({super.key});
+  final bool initialFrontCamera;
+  final String title;
+  const ProofCameraScreen({
+    super.key,
+    this.initialFrontCamera = false,
+    this.title = 'Proof Photo',
+  });
 
   @override
   State<ProofCameraScreen> createState() => _ProofCameraScreenState();
@@ -91,9 +97,12 @@ class _ProofCameraScreenState extends State<ProofCameraScreen>
         return;
       }
       _cameras = cams;
-      final backIdx =
-          cams.indexWhere((c) => c.lensDirection == CameraLensDirection.back);
-      _cameraIdx = backIdx >= 0 ? backIdx : 0;
+      final targetDir = widget.initialFrontCamera
+          ? CameraLensDirection.front
+          : CameraLensDirection.back;
+      final preferredIdx =
+          cams.indexWhere((c) => c.lensDirection == targetDir);
+      _cameraIdx = preferredIdx >= 0 ? preferredIdx : 0;
       await _startController(_cameras[_cameraIdx]);
     } catch (_) {
       if (!mounted) return;
@@ -324,7 +333,9 @@ class _ProofCameraScreenState extends State<ProofCameraScreen>
                     ),
                     Expanded(
                       child: Text(
-                        reviewing ? 'Review Proof Photo' : 'Capture Proof Photo',
+                        reviewing
+                            ? 'Review ${widget.title}'
+                            : 'Capture ${widget.title}',
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                           color: Colors.white,

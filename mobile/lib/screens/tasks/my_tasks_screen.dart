@@ -15,6 +15,7 @@ import '../../widgets/confirm_payment_dialog.dart';
 import '../../widgets/task_empty_state_illustration.dart';
 import '../../services/notification_service.dart';
 import 'edit_task_screen.dart';
+import 'task_applicants_screen.dart';
 
 class MyTasksScreen extends StatefulWidget {
   const MyTasksScreen({super.key});
@@ -286,6 +287,36 @@ class _PostedTaskList extends StatelessWidget {
                       ],
                     ),
 
+                    // ── Freelancer Applicants CTA (shown before hiring) ───
+                    if (!hasHelper && Task.isProfessionalCategory(t.category)) ...[
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            await Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => TaskApplicantsScreen(task: t),
+                              ),
+                            );
+                            if (context.mounted) {
+                              context.read<TaskProvider>().fetchMyTasks();
+                            }
+                          },
+                          icon: const Icon(Icons.people_outline_rounded, size: 18),
+                          label: Text(
+                              'Review Applicants (${t.applicantsCount}/20)'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFF0F766E),
+                            side: const BorderSide(color: Color(0xFF0F766E)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+
                     // ── Helper info (shown when task is accepted) ───────
                     if (hasHelper) ...[
                       const SizedBox(height: 10),
@@ -464,75 +495,6 @@ class _PostedTaskList extends StatelessWidget {
                             ),
                         ],
                       ),
-                    ],
-
-                    // ── Verify / Pay Now action buttons ────────────────
-                    if (needsVerify) ...[
-                      const SizedBox(height: 10),
-                      if (t.isPrepaid ||
-                          t.orderType == 'store_delivery' ||
-                          Task.isGroceryOrShoppingCategory(t.category))
-                        SizedBox(
-                          width: double.infinity,
-                          child: ElevatedButton.icon(
-                            icon: const Icon(Icons.verified_user_rounded,
-                                size: 17),
-                            label: const Text('Verify Proof'),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFF059669),
-                              foregroundColor: Colors.white,
-                              minimumSize: const Size(double.infinity, 40),
-                              shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10)),
-                            ),
-                            onPressed: () =>
-                                context.push('/poster-task-in-progress/${t.id}'),
-                          ),
-                        )
-                      else
-                        Row(
-                          children: [
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                icon: const Icon(Icons.remove_red_eye_outlined,
-                                    size: 16),
-                                label: const Text('Verify'),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: const Color(0xFFFF6B35),
-                                  side: const BorderSide(
-                                      color: Color(0xFFFF6B35)),
-                                  minimumSize:
-                                      const Size(double.infinity, 38),
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8),
-                                ),
-                                onPressed: () =>
-                                    _showProofDialog(context, t),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: ElevatedButton.icon(
-                                icon: const Icon(Icons.payments_outlined,
-                                    size: 16),
-                                label: const Text('Pay Now'),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFFFF6B35),
-                                  foregroundColor: Colors.white,
-                                  minimumSize:
-                                      const Size(double.infinity, 38),
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8),
-                                  shape: RoundedRectangleBorder(
-                                      borderRadius:
-                                          BorderRadius.circular(8)),
-                                ),
-                                onPressed: () =>
-                                    _showPayNowDialog(context, t),
-                              ),
-                            ),
-                          ],
-                        ),
                     ],
                   ],
                 ),
@@ -868,6 +830,10 @@ class _PostedTaskList extends StatelessWidget {
 
   // ── Wallet check + price breakdown + payment ─────────────────────────────
   void _showPayNowDialog(BuildContext context, Task t) async {
+    if (t.isHomeOrRepair) {
+      context.push('/poster-task-in-progress/${t.id}');
+      return;
+    }
     final wallet = context.read<WalletProvider>();
     await wallet.fetchWallet();
     if (!context.mounted) return;

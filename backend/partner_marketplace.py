@@ -1442,6 +1442,16 @@ def _get_partner_eligible_tasks():
                         except Exception:
                             pass
                 eligible_tasks.append(task)
+            if eligible_tasks:
+                _app_meta = s._get_applicants_meta(
+                    cursor,
+                    [t.get('id') for t in eligible_tasks if t.get('id') is not None],
+                    request.user_id,
+                )
+                for _et in eligible_tasks:
+                    _cnt, _ha = _app_meta.get(str(_et.get('id')), (0, False))
+                    _et['applicants_count'] = _cnt
+                    _et['has_applied'] = _ha
     except Exception as e:
         import traceback
         print(f'[/api/partner/tasks] Error: {e}')
@@ -1569,8 +1579,16 @@ def _create_or_update_store():
             f'''UPDATE users
                 SET partner_category = 'store',
                     partner_subcategory = {PH},
-                    partner_onboarding_status = 'pending',
-                    partner_onboarding_submitted_at = {PH},
+                    partner_onboarding_status = CASE
+                        WHEN LOWER(COALESCE(kyc_status, 'none')) IN ('pending', 'verified', 'approved')
+                        THEN 'pending'
+                        ELSE COALESCE(NULLIF(partner_onboarding_status, ''), 'none')
+                    END,
+                    partner_onboarding_submitted_at = CASE
+                        WHEN LOWER(COALESCE(kyc_status, 'none')) IN ('pending', 'verified', 'approved')
+                        THEN {PH}
+                        ELSE partner_onboarding_submitted_at
+                    END,
                     partner_onboarding_notes = NULL,
                     partner_address = COALESCE(NULLIF({PH}, ''), partner_address),
                     partner_pincode = COALESCE(NULLIF({PH}, ''), partner_pincode),
@@ -2219,6 +2237,7 @@ def ensure_store_order_milestone_cols(cursor, conn):
             'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS reached_delivery_at TIMESTAMP',
             'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS delivery_otp VARCHAR(6)',
             'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS delivery_otp_verified_at TIMESTAMP',
+            'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS reached_store_at TIMESTAMP',
             'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS reached_delivery_at TIMESTAMP',
             'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS delivery_otp VARCHAR(6)',
             'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS delivery_otp_verified_at TIMESTAMP',
@@ -3597,6 +3616,56 @@ def _poster_confirm_received(task_id):
     return jsonify({'success': True, **res})
 
 
+@partner_bp.route('/api/partner/delivery/<int:task_id>/reached-pickup', methods=['POST'])
+def mark_delivery_reached_pickup(task_id):
+    """Delivery Partner marks arrival at pickup location -> unlocks Pickup OTP for Poster & Partner."""
+    s = _srv()
+    return s.require_auth(s.require_app('partner')(_mark_delivery_reached_pickup))(task_id)
+
+
+def _mark_delivery_reached_pickup(task_id):
+    s = _srv()
+    PH = s.PH
+    now = _now_iso()
+    try:
+        with s.get_db() as (cursor, conn):
+            ensure_store_order_milestone_cols(cursor, conn)
+            cursor.execute(f'SELECT id, posted_by, accepted_by, title, delivery_otp FROM tasks WHERE id = {PH}', (task_id,))
+            row = cursor.fetchone()
+            if not row:
+                return jsonify({'success': False, 'message': 'Task not found'}), 404
+            task = s.dict_from_row(row)
+            if str(task.get('accepted_by') or '') != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Only the assigned Delivery Partner can mark pickup arrival.'}), 403
+
+            delivery_otp = str(task.get('delivery_otp') or '').strip()
+            if not delivery_otp:
+                delivery_otp = generate_unique_pickup_otp(cursor)
+            cursor.execute(
+                f'UPDATE tasks SET reached_store_at = COALESCE(reached_store_at, {PH}), delivery_otp = COALESCE(NULLIF(delivery_otp, \'\'), {PH}) WHERE id = {PH}',
+                (now, delivery_otp, task_id),
+            )
+            conn.commit()
+    except Exception as exc:
+        traceback.print_exc()
+        return jsonify({'success': False, 'message': f'Could not mark pickup arrival: {exc}'}), 500
+
+    try:
+        s.socketio.emit('store_order_updated', {'taskId': task_id, 'status': 'reached_pickup'}, room=f'task_{task_id}')
+    except Exception:
+        pass
+    if task.get('posted_by'):
+        s.send_fcm_to_user(
+            task['posted_by'],
+            'Partner Reached Pick Up Location! 📍',
+            f'Your Delivery Partner reached the pickup location for "{task.get("title") or "your task"}". Share your Pickup OTP to unlock drop location.',
+            data={'type': 'delivery_reached_pickup', 'taskId': str(task_id)},
+            channel='workmate4u_main',
+            app_type='poster',
+        )
+    return jsonify({'success': True, 'reachedStoreAt': now, 'deliveryOtpReady': True})
+
+
 @partner_bp.route('/api/partner/delivery/<int:task_id>/reached-delivery', methods=['POST'])
 def mark_delivery_reached_location(task_id):
     """Delivery Partner marks arrival at the customer's delivery location."""
@@ -3743,6 +3812,26 @@ def _verify_delivery_completion_otp(task_id):
 
             cursor.execute(f'SELECT * FROM task_escrow WHERE task_id = {PH} FOR UPDATE', (task_id,))
             escrow_row = cursor.fetchone()
+            _task_cat = str(task.get('category') or '').strip().lower()
+            _is_store_order_task = (task.get('order_type') == 'store_delivery') or bool(escrow_row)
+            if not _is_store_order_task and _task_cat in ('delivery', 'transport', 'moving', 'pickup'):
+                conn.commit()
+                if task.get('posted_by'):
+                    s.send_fcm_to_user(
+                        task['posted_by'],
+                        'Pickup OTP Verified! 📦',
+                        f'Delivery Partner verified your Pickup OTP for Task #{task_id} and is heading to the drop location.',
+                        data={'type': 'pickup_otp_verified', 'taskId': str(task_id)},
+                        channel='workmate4u_main',
+                        app_type='poster',
+                    )
+                return jsonify({
+                    'success': True,
+                    'pickupOtpVerified': True,
+                    'deliveryOtpVerifiedAt': now,
+                    'message': 'Pickup OTP verified! Drop location unlocked.',
+                })
+
             partner_net = 0.0
             commission = 0.0
             store_id = None
@@ -3957,8 +4046,9 @@ def start_marketplace_sweeper():
 # STORE PARTNER SUBSCRIPTION (30d FREE TRIAL + 7d GRACE + 2 PLANS)
 # ==========================================================
 
-STORE_TRIAL_DAYS = 30
+STORE_TRIAL_DAYS = 90
 STORE_GRACE_DAYS = 7
+STORE_REMINDER_DAYS = 7
 STORE_GST_RATE = 18.0
 
 # ONLY TWO PLANS: Monthly (₹99 + 18% GST) & Yearly (₹49/mo + 18% GST = ₹693.84)
@@ -4074,18 +4164,22 @@ def _compute_store_subscription_state(store: dict, cursor=None) -> dict:
     plan = (store.get('subscription_plan') or 'trial').strip().lower()
     db_status = (store.get('subscription_status') or '').strip().lower()
 
+    plan_grace_end_dt = (sub_exp_dt + datetime.timedelta(days=STORE_GRACE_DAYS)) if sub_exp_dt else None
+
     if db_status == 'locked' and not (sub_exp_dt and sub_exp_dt > now_dt):
         # Respect explicit admin lock if no active paid plan covers now
-        is_manual_lock = bool(store.get('subscription_locked_at')) and now_dt <= grace_end_dt
+        is_manual_lock = bool(store.get('subscription_locked_at')) and (
+            now_dt <= grace_end_dt or (plan_grace_end_dt is not None and now_dt <= plan_grace_end_dt)
+        )
     else:
         is_manual_lock = False
 
     if sub_exp_dt and sub_exp_dt > now_dt and plan in ('monthly', 'yearly'):
         status = 'active'
         is_locked = False
-        show_popup = False
         can_dismiss = True
         days_left_plan = max(0, (sub_exp_dt - now_dt).days + (1 if (sub_exp_dt - now_dt).seconds > 0 else 0))
+        show_popup = days_left_plan <= STORE_REMINDER_DAYS
         days_left_trial = 0
         days_left_grace = 0
     elif is_manual_lock:
@@ -4096,12 +4190,20 @@ def _compute_store_subscription_state(store: dict, cursor=None) -> dict:
         days_left_plan = 0
         days_left_trial = 0
         days_left_grace = 0
+    elif plan_grace_end_dt and now_dt <= plan_grace_end_dt and plan in ('monthly', 'yearly'):
+        status = 'grace_period'
+        is_locked = False
+        show_popup = True
+        can_dismiss = True
+        days_left_trial = 0
+        days_left_grace = max(0, (plan_grace_end_dt - now_dt).days + (1 if (plan_grace_end_dt - now_dt).seconds > 0 else 0))
+        days_left_plan = 0
     elif now_dt <= trial_end_dt:
         status = 'trial'
         is_locked = False
-        show_popup = False
         can_dismiss = True
         days_left_trial = max(0, (trial_end_dt - now_dt).days + (1 if (trial_end_dt - now_dt).seconds > 0 else 0))
+        show_popup = days_left_trial <= STORE_REMINDER_DAYS
         days_left_grace = STORE_GRACE_DAYS
         days_left_plan = 0
     elif now_dt <= grace_end_dt:

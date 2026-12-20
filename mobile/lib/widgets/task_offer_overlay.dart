@@ -2,7 +2,9 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import '../core/app_config.dart';
 import '../models/task.dart';
+import '../models/task.dart';
 import '../services/task_offer_queue_service.dart';
+import 'freelancer_apply_sheet.dart';
 
 /// Top drop-down overlay displaying real-time helper task offers with a
 /// 10-second live timer, alarm indicator, swipe-to-older stack navigation
@@ -290,7 +292,7 @@ class _OfferPopupCard extends StatelessWidget {
                     Icon(
                       Icons.circle,
                       size: 7,
-                      color: offer.secondsRemaining <= 3
+                      color: offer.secondsRemaining <= 5
                           ? const Color(0xFFEA580C)
                           : const Color(0xFF2563EB),
                     ),
@@ -358,7 +360,7 @@ class _OfferPopupCard extends StatelessWidget {
               minHeight: 4.5,
               backgroundColor: const Color(0xFFE2E8F0),
               valueColor: AlwaysStoppedAnimation<Color>(
-                offer.secondsRemaining <= 3
+                offer.secondsRemaining <= 5
                     ? const Color(0xFFEA580C)
                     : const Color(0xFF2563EB),
               ),
@@ -469,9 +471,25 @@ class _OfferPopupCard extends StatelessWidget {
             width: double.infinity,
             height: 46,
             child: ElevatedButton(
-              onPressed: offer.isAccepting ? null : onAccept,
+              onPressed: offer.isAccepting
+                  ? null
+                  : () {
+                      if (Task.isProfessionalCategory(offer.category)) {
+                        TaskOfferQueueService.instance
+                            .dismissOfferBySwipe(offer.taskId);
+                        FreelancerApplySheet.show(
+                          context,
+                          taskId: offer.taskId,
+                          taskTitle: offer.title,
+                        );
+                      } else {
+                        onAccept();
+                      }
+                    },
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF16A34A),
+                backgroundColor: Task.isProfessionalCategory(offer.category)
+                    ? const Color(0xFF0F766E)
+                    : const Color(0xFF16A34A),
                 foregroundColor: Colors.white,
                 shape: const StadiumBorder(),
                 elevation: 0,
@@ -485,9 +503,11 @@ class _OfferPopupCard extends StatelessWidget {
                         strokeWidth: 2.2,
                       ),
                     )
-                  : const Text(
-                      'Accept Now',
-                      style: TextStyle(
+                  : Text(
+                      Task.isProfessionalCategory(offer.category)
+                          ? 'Apply Now'
+                          : 'Accept Now',
+                      style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 0.2,

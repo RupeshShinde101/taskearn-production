@@ -69,6 +69,7 @@ class Task {
   final int? storeId;
   final int? storeOrderId;
   final Map<String, dynamic>? storeOrder;
+  final String? reachedStoreAt;
   final String? reachedDeliveryAt;
   final bool hasDeliveryOtp;
   final String? deliveryOtp;
@@ -82,6 +83,20 @@ class Task {
   final double? stage2PartnerNet;
   final String? galleryLink;
   final String? gallerySubmittedAt;
+  final bool hasJobDoneOtp;
+  final String? jobDoneOtp;
+  final String? jobDoneAt;
+  final String? jobOtpVerifiedAt;
+  final String? deliverableUrl;
+  final String? deliverableNote;
+  final String? revisionNote;
+  final int revisionCount;
+  final int maxRevisions;
+  final int applicantsCount;
+  final bool hasApplied;
+
+  bool get isJobOtpVerified =>
+      jobOtpVerifiedAt != null && jobOtpVerifiedAt!.isNotEmpty;
 
   bool get isDeliveryReachedLocation =>
       (reachedDeliveryAt != null && reachedDeliveryAt!.isNotEmpty) ||
@@ -115,7 +130,9 @@ class Task {
       storeOrderStatus == 'packed' ||
       isStoreOrderPickedUp;
   bool get isDeliveryReachedStore =>
-      storeOrder?['reached_store_at'] != null || isStoreOrderPickedUp;
+      (reachedStoreAt != null && reachedStoreAt!.isNotEmpty) ||
+      storeOrder?['reached_store_at'] != null ||
+      isStoreOrderPickedUp;
   bool get isStoreOtpVerified =>
       storeOrder?['otp_verified_at'] != null || isStoreOrderPickedUp;
   bool get isStoreOrderPickedUp =>
@@ -174,6 +191,7 @@ class Task {
     this.storeId,
     this.storeOrderId,
     this.storeOrder,
+    this.reachedStoreAt,
     this.reachedDeliveryAt,
     this.hasDeliveryOtp = false,
     this.deliveryOtp,
@@ -187,6 +205,17 @@ class Task {
     this.stage2PartnerNet,
     this.galleryLink,
     this.gallerySubmittedAt,
+    this.hasJobDoneOtp = false,
+    this.jobDoneOtp,
+    this.jobDoneAt,
+    this.jobOtpVerifiedAt,
+    this.deliverableUrl,
+    this.deliverableNote,
+    this.revisionNote,
+    this.revisionCount = 0,
+    this.maxRevisions = 5,
+    this.applicantsCount = 0,
+    this.hasApplied = false,
   });
 
   // ── Timestamp parsing ────────────────────────────────────────────────────
@@ -451,6 +480,7 @@ class Task {
       storeOrder: json['store_order'] is Map
           ? Map<String, dynamic>.from(json['store_order'] as Map)
           : null,
+      reachedStoreAt: (json['reached_store_at'] ?? json['reachedStoreAt'])?.toString(),
       reachedDeliveryAt: (json['reached_delivery_at'] ?? json['reachedDeliveryAt'])?.toString(),
       hasDeliveryOtp: json['has_delivery_otp'] == true || json['hasDeliveryOtp'] == true,
       deliveryOtp: (json['delivery_otp'] ?? json['deliveryOtp'])?.toString(),
@@ -466,6 +496,17 @@ class Task {
       stage2PartnerNet: double.tryParse((json['stage2_partner_net'] ?? json['stage2PartnerNet'] ?? '').toString()),
       galleryLink: (json['gallery_link'] ?? json['galleryLink'])?.toString(),
       gallerySubmittedAt: (json['gallery_submitted_at'] ?? json['gallerySubmittedAt'])?.toString(),
+      hasJobDoneOtp: json['has_job_done_otp'] == true || json['hasJobDoneOtp'] == true,
+      jobDoneOtp: (json['job_done_otp'] ?? json['jobDoneOtp'])?.toString(),
+      jobDoneAt: (json['job_done_at'] ?? json['jobDoneAt'])?.toString(),
+      jobOtpVerifiedAt: (json['job_otp_verified_at'] ?? json['jobOtpVerifiedAt'])?.toString(),
+      deliverableUrl: (json['deliverable_url'] ?? json['deliverableUrl'])?.toString(),
+      deliverableNote: _unescapeNullable((json['deliverable_note'] ?? json['deliverableNote'])?.toString()),
+      revisionNote: _unescapeNullable((json['revision_note'] ?? json['revisionNote'])?.toString()),
+      revisionCount: int.tryParse((json['revision_count'] ?? json['revisionCount'] ?? 0).toString()) ?? 0,
+      maxRevisions: int.tryParse((json['max_revisions'] ?? json['maxRevisions'] ?? 5).toString()) ?? 5,
+      applicantsCount: int.tryParse((json['applicants_count'] ?? json['applicantsCount'] ?? 0).toString()) ?? 0,
+      hasApplied: json['has_applied'] == true || json['hasApplied'] == true,
       posterHasRatedHelper: json['poster_has_rated_helper'] == true,
       helperHasRatedPoster: json['helper_has_rated_poster'] == true,
       pickupAddress: _unescapeNullable((() {
@@ -531,6 +572,10 @@ class Task {
           : null,
     );
   }
+
+  int get revisionsRemaining =>
+      (maxRevisions - revisionCount).clamp(0, maxRevisions);
+  bool get canRequestRevision => revisionCount < maxRevisions;
 
   /// True for task categories that involve a pickup-to-drop delivery route.
   bool get isDeliveryType =>
@@ -625,9 +670,17 @@ class Task {
 
   /// True for categories under Home (Cleaning, Cooking, Laundry, Gardening, Beauty).
   static bool isHomeServiceCategory(String categoryId) {
-    const homeCats = {'cleaning', 'cooking', 'laundry', 'gardening', 'beauty'};
+    const homeCats = {'cleaning', 'cooking', 'laundry', 'gardening', 'beauty', 'home'};
     return homeCats.contains(_normalizeCategoryKey(categoryId));
   }
+
+  /// True for Home or Repair categories (uses Job Done OTP + Razorpay workflow).
+  static bool isHomeOrRepairCategory(String categoryId) {
+    final key = _normalizeCategoryKey(categoryId);
+    return isHomeServiceCategory(key) || isRepairCategory(key) || key == 'repair';
+  }
+
+  bool get isHomeOrRepair => isHomeOrRepairCategory(category);
 
   /// Standard fixed price for Home parent child categories.
   static double fixedPriceForHomeCategory(String category) {
@@ -635,6 +688,7 @@ class Task {
       case 'laundry':
         return 60.0;
       case 'cooking':
+        return 79.0;
       case 'gardening':
         return 250.0;
       case 'beauty':
@@ -857,6 +911,7 @@ class Task {
       case 'tailoring':
         return 150.0;
       case 'cooking':
+        return 79.0;
       case 'gardening':
       case 'fitness':
         return 250.0;
@@ -1027,6 +1082,19 @@ class Task {
   static bool isFreelancerCategory(String category) {
     final c = _normalizeCategoryKey(category);
     return c == 'freelancer' || TaskCategoryGroup.freelancerChildIds.contains(c);
+  }
+
+  /// Returns true for all Professional & Freelancer subcategories that open the dedicated brief & pricing flow.
+  static bool isProfessionalCategory(String category) {
+    final c = _normalizeCategoryKey(category);
+    return isFreelancerCategory(c) ||
+        const {
+          'data_entry',
+          'photography',
+          'tutoring',
+          'tech_support',
+          'event_help',
+        }.contains(c);
   }
 
   static const Map<String, FreelancerPricingConfig> _freelancerPricingConfigs = {
@@ -2482,6 +2550,69 @@ class TaskCategory {
         .where((w) => w.isNotEmpty)
         .map((w) => w[0].toUpperCase() + w.substring(1).toLowerCase())
         .join(' ');
+  }
+}
+
+class TaskApplicant {
+  final int id;
+  final String taskId;
+  final String partnerId;
+  final String partnerName;
+  final String partnerAvatar;
+  final double rating;
+  final int tasksCompleted;
+  final bool isVerified;
+  final String partnerSubcategory;
+  final String proposalNote;
+  final String deliveryTimeline;
+  final String portfolioUrl;
+  final List<String> portfolioSamples;
+  final String bio;
+  final String status;
+  final String createdAt;
+
+  const TaskApplicant({
+    required this.id,
+    required this.taskId,
+    required this.partnerId,
+    required this.partnerName,
+    this.partnerAvatar = '',
+    this.rating = 5.0,
+    this.tasksCompleted = 0,
+    this.isVerified = false,
+    this.partnerSubcategory = '',
+    this.proposalNote = '',
+    this.deliveryTimeline = '',
+    this.portfolioUrl = '',
+    this.portfolioSamples = const [],
+    this.bio = '',
+    this.status = 'pending',
+    this.createdAt = '',
+  });
+
+  factory TaskApplicant.fromJson(Map<String, dynamic> json) {
+    final rawSamples = json['portfolioSamples'] ?? json['portfolio_samples'];
+    final samples = rawSamples is List
+        ? rawSamples.map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
+        : const <String>[];
+    return TaskApplicant(
+      id: int.tryParse((json['id'] ?? 0).toString()) ?? 0,
+      taskId: (json['taskId'] ?? json['task_id'] ?? '').toString(),
+      partnerId: (json['partnerId'] ?? json['partner_id'] ?? '').toString(),
+      partnerName: (json['partnerName'] ?? json['partner_name'] ?? 'Freelancer').toString(),
+      partnerAvatar: (json['partnerAvatar'] ?? json['partner_avatar'] ?? '').toString(),
+      rating: double.tryParse((json['rating'] ?? 5.0).toString()) ?? 5.0,
+      tasksCompleted: int.tryParse((json['tasksCompleted'] ?? json['tasks_completed'] ?? 0).toString()) ?? 0,
+      isVerified: json['isVerified'] == true,
+      partnerSubcategory: (json['partnerSubcategory'] ?? json['partner_subcategory'] ?? '').toString(),
+      proposalNote: (json['proposalNote'] ?? json['proposal_note'] ?? '').toString(),
+      deliveryTimeline: (json['deliveryTimeline'] ?? json['delivery_timeline'] ?? '').toString(),
+      portfolioUrl: (json['portfolioUrl'] ?? json['portfolio_url'] ?? '').toString(),
+      portfolioSamples: samples,
+      bio: (json['bio'] ?? '').toString(),
+      status: (json['status'] ?? 'pending').toString(),
+      createdAt: (json['createdAt'] ?? json['created_at'] ?? '').toString(),
+    );
   }
 }
 

@@ -8,11 +8,15 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/app_config.dart';
 import '../../core/services/partner_api_service.dart';
+import '../../apps/partner/store_subscription_dialog.dart';
+import '../../apps/partner/partner_account_settings_screen.dart';
 import '../../models/user.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/wallet_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/image_utils.dart';
+import 'freelancer_portfolio_screen.dart';
+import '../tasks/proof_camera_screen.dart';
 import 'physical_onboarding_screen.dart';
 import 'vehicle_verification_screen.dart';
 import '../../widgets/task_screen_watermark.dart';
@@ -35,17 +39,17 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   bool _showSkills = false;
-  bool _showAccountSettings = false;
   Map<String, dynamic>? _storeProfile;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       final auth = context.read<AuthProvider>();
-      auth.refreshUser();
-      _loadStoreProfile();
-      if (AppConfig.isPartnerApp) {
+      await auth.refreshUser();
+      if (!mounted) return;
+      await _loadStoreProfile();
+      if (AppConfig.isPartnerApp && mounted) {
         final role = auth.user?.isStorePartner == true ? 'store' : 'partner';
         context.read<WalletProvider>().fetchWallet(role: role);
       }
@@ -54,8 +58,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _loadStoreProfile() async {
     if (!AppConfig.isPartnerApp) return;
-    final user = context.read<AuthProvider>().user;
-    if (user?.isStorePartner != true) return;
     try {
       final stores = await PartnerApiService.getMyStores();
       if (mounted && stores.isNotEmpty) {
@@ -72,6 +74,176 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final role = auth.user?.isStorePartner == true ? 'store' : 'partner';
       await context.read<WalletProvider>().fetchWallet(role: role);
     }
+  }
+
+  Widget _buildStoreActivePlanCard(BuildContext context) {
+    final storeMap = _storeProfile ?? const <String, dynamic>{};
+    final sub = storeMap['subscription'] is Map
+        ? Map<String, dynamic>.from(storeMap['subscription'] as Map)
+        : <String, dynamic>{
+            'status': (storeMap['subscription_status'] ?? 'trial').toString(),
+            'plan': (storeMap['subscription_plan'] ?? 'trial').toString(),
+            'daysLeftInTrial': 90,
+            'daysLeftInGrace': 0,
+            'daysLeftInPlan': 0,
+          };
+    final status = (sub['status'] ?? 'trial').toString().toLowerCase();
+    final plan = (sub['plan'] ?? 'trial').toString().toLowerCase();
+    final isLocked = sub['isLocked'] == true || status == 'locked';
+    final isGrace = status == 'grace_period';
+    final isActive = status == 'active';
+
+    final String planTitle = isLocked
+        ? 'Plan Expired (Locked)'
+        : isGrace
+            ? '7-Day Grace Period'
+            : isActive
+                ? (plan == 'yearly'
+                    ? 'Yearly Plan (₹49/mo + GST)'
+                    : 'Monthly Plan (₹99 + GST)')
+                : '90-Day Free Trial';
+
+    final int remainingDays = isLocked
+        ? 0
+        : isGrace
+            ? (int.tryParse('${sub['daysLeftInGrace'] ?? 0}') ?? 0)
+            : isActive
+                ? (int.tryParse('${sub['daysLeftInPlan'] ?? 0}') ?? 0)
+                : (int.tryParse('${sub['daysLeftInTrial'] ?? 0}') ?? 0);
+
+    final String remainingText = isLocked
+        ? '0 days left • Subscribe to unlock store'
+        : '$remainingDays ${remainingDays == 1 ? 'day' : 'days'} remaining';
+
+    final Color badgeBg = isLocked
+        ? const Color(0xFFFEE2E2)
+        : isGrace
+            ? const Color(0xFFFEF3C7)
+            : isActive
+                ? const Color(0xFFDCFCE7)
+                : const Color(0xFFDBEAFE);
+    final Color badgeFg = isLocked
+        ? const Color(0xFFDC2626)
+        : isGrace
+            ? const Color(0xFFB45309)
+            : isActive
+                ? const Color(0xFF15803D)
+                : const Color(0xFF1D4ED8);
+    final String badgeLabel = isLocked
+        ? 'LOCKED'
+        : isGrace
+            ? 'GRACE'
+            : isActive
+                ? 'ACTIVE'
+                : 'FREE TRIAL';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isLocked ? const Color(0xFFFCA5A5) : const Color(0xFFE2E8F0),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isLocked ? Icons.lock_rounded : Icons.workspace_premium_rounded,
+                color: badgeFg,
+                size: 21,
+              ),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Active Plan',
+                  style: TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                decoration: BoxDecoration(
+                  color: badgeBg,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  badgeLabel,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    color: badgeFg,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          _StoreProfileRow(label: 'Current Plan', value: planTitle),
+          _StoreProfileRow(label: 'Remaining Days', value: remainingText),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: ElevatedButton.icon(
+              icon: const Icon(Icons.upgrade_rounded, size: 19),
+              label: Text(
+                isActive ? 'Upgrade / Renew Plan' : 'Upgrade Plan',
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0F172A),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              onPressed: () async {
+                if (_storeProfile == null) {
+                  await _loadStoreProfile();
+                }
+                if (!context.mounted) return;
+                final curStore = _storeProfile;
+                final storeId = int.tryParse('${curStore?['id'] ?? 0}') ?? 0;
+                if (storeId <= 0) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Store profile is still loading or not found.'),
+                    ),
+                  );
+                  return;
+                }
+                final storeName =
+                    (curStore?['store_name'] ?? 'Your Store').toString();
+                final paid = await StoreSubscriptionDialog.show(
+                  context,
+                  storeId: storeId,
+                  storeName: storeName,
+                  subscription: sub,
+                );
+                if (paid == true && mounted) {
+                  await _loadStoreProfile();
+                }
+              },
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -103,35 +275,36 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
           actions: [
-            Padding(
-              padding: const EdgeInsets.only(right: 16),
-              child: InkWell(
-                onTap: () => _showEditDialog(context, auth),
-                borderRadius: BorderRadius.circular(12),
-                child: Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.04),
-                        blurRadius: 6,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
-                  ),
-                  alignment: Alignment.center,
-                  child: const Icon(
-                    Icons.edit_outlined,
-                    color: Color(0xFF2563EB),
-                    size: 20,
+            if (!AppConfig.isPartnerApp)
+              Padding(
+                padding: const EdgeInsets.only(right: 16),
+                child: InkWell(
+                  onTap: () => _showEditDialog(context, auth),
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.04),
+                          blurRadius: 6,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    alignment: Alignment.center,
+                    child: const Icon(
+                      Icons.edit_outlined,
+                      color: Color(0xFF2563EB),
+                      size: 20,
+                    ),
                   ),
                 ),
               ),
-            ),
           ],
         ),
         body: RefreshIndicator(
@@ -418,94 +591,267 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ],
 
             if (AppConfig.isPartnerApp &&
-                user?.isStorePartner == true &&
-                _storeProfile != null) ...[
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(Icons.storefront_rounded,
-                            color: Color(0xFF6395EE), size: 22),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            _storeProfile!['store_name']?.toString() ?? 'My Store',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF0F172A),
+                (user?.isStorePartner == true || _storeProfile != null)) ...[
+              if (_storeProfile != null) ...[
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.storefront_rounded,
+                              color: Color(0xFF6395EE), size: 22),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _storeProfile!['store_name']?.toString() ?? 'My Store',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF0F172A),
+                              ),
                             ),
                           ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: _storeProfile!['is_open'] == true
-                                ? const Color(0xFFDCFCE7)
-                                : const Color(0xFFFEE2E2),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            _storeProfile!['is_open'] == true ? 'OPEN' : 'CLOSED',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w800,
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
                               color: _storeProfile!['is_open'] == true
-                                  ? const Color(0xFF166534)
-                                  : const Color(0xFF991B1B),
+                                  ? const Color(0xFFDCFCE7)
+                                  : const Color(0xFFFEE2E2),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              _storeProfile!['is_open'] == true ? 'OPEN' : 'CLOSED',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: _storeProfile!['is_open'] == true
+                                    ? const Color(0xFF166534)
+                                    : const Color(0xFF991B1B),
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const Divider(height: 18),
-                    if ((_storeProfile!['owner_name'] ?? '').toString().isNotEmpty)
-                      _StoreProfileRow(
-                        label: 'Business Owner',
-                        value: _storeProfile!['owner_name'].toString(),
+                        ],
                       ),
-                    _StoreProfileRow(
-                      label: 'Category',
-                      value: (_storeProfile!['category'] ?? '')
-                          .toString()
-                          .replaceAll('_', ' ')
-                          .toUpperCase(),
-                    ),
-                    _StoreProfileRow(
-                      label: 'Address',
-                      value: (_storeProfile!['address'] ?? '').toString(),
-                    ),
-                    _StoreProfileRow(
-                      label: 'Store Hours',
-                      value:
-                          '${_storeProfile!['open_time'] ?? '08:00'} - ${_storeProfile!['close_time'] ?? '22:00'}',
-                    ),
-                    _StoreProfileRow(
-                      label: 'GST Status',
-                      value: _storeProfile!['gst_enabled'] == true
-                          ? 'Enabled • ${_storeProfile!['gst_number'] ?? ''} (${_storeProfile!['gst_rate'] ?? 5}%)'
-                          : 'Not Registered',
-                    ),
-                    _StoreProfileRow(
-                      label: 'Order Performance',
-                      value:
-                          'Accepted: ${_storeProfile!['accepted_count'] ?? 0} • Rejected: ${_storeProfile!['rejected_count'] ?? 0} • Timed Out: ${_storeProfile!['timeout_count'] ?? 0}',
-                    ),
-                  ],
+                      const Divider(height: 18),
+                      if ((_storeProfile!['owner_name'] ?? '').toString().isNotEmpty)
+                        _StoreProfileRow(
+                          label: 'Business Owner',
+                          value: _storeProfile!['owner_name'].toString(),
+                        ),
+                      _StoreProfileRow(
+                        label: 'Category',
+                        value: (_storeProfile!['category'] ?? '')
+                            .toString()
+                            .replaceAll('_', ' ')
+                            .toUpperCase(),
+                      ),
+                      _StoreProfileRow(
+                        label: 'Address',
+                        value: (_storeProfile!['address'] ?? '').toString(),
+                      ),
+                      _StoreProfileRow(
+                        label: 'Store Hours',
+                        value:
+                            '${_storeProfile!['open_time'] ?? '08:00'} - ${_storeProfile!['close_time'] ?? '22:00'}',
+                      ),
+                      _StoreProfileRow(
+                        label: 'GST Status',
+                        value: _storeProfile!['gst_enabled'] == true
+                            ? 'Enabled • ${_storeProfile!['gst_number'] ?? ''} (${_storeProfile!['gst_rate'] ?? 5}%)'
+                            : 'Not Registered',
+                      ),
+                      _StoreProfileRow(
+                        label: 'Order Performance',
+                        value:
+                            'Accepted: ${_storeProfile!['accepted_count'] ?? 0} • Rejected: ${_storeProfile!['rejected_count'] ?? 0} • Timed Out: ${_storeProfile!['timeout_count'] ?? 0}',
+                      ),
+                    ],
+                  ),
                 ),
-              ),
+                const SizedBox(height: 12),
+              ],
+
+              // ── Store Partner Active Plan Tab / Card ──────────────────────────
+              Builder(builder: (_) {
+                final storeMap = _storeProfile ?? const <String, dynamic>{};
+                final sub = storeMap['subscription'] is Map
+                    ? Map<String, dynamic>.from(storeMap['subscription'] as Map)
+                    : <String, dynamic>{
+                        'status': (storeMap['subscription_status'] ?? 'trial').toString(),
+                        'plan': (storeMap['subscription_plan'] ?? 'trial').toString(),
+                        'daysLeftInTrial': 90,
+                        'daysLeftInGrace': 0,
+                        'daysLeftInPlan': 0,
+                      };
+                final status = (sub['status'] ?? 'trial').toString().toLowerCase();
+                final plan = (sub['plan'] ?? 'trial').toString().toLowerCase();
+                final isLocked = sub['isLocked'] == true || status == 'locked';
+                final isGrace = status == 'grace_period';
+                final isActive = status == 'active';
+
+                final String planTitle = isLocked
+                    ? 'Plan Expired (Locked)'
+                    : isGrace
+                        ? '7-Day Grace Period'
+                        : isActive
+                            ? (plan == 'yearly'
+                                ? 'Yearly Plan (₹49/mo + GST)'
+                                : 'Monthly Plan (₹99 + GST)')
+                            : '90-Day Free Trial';
+
+                final int remainingDays = isLocked
+                    ? 0
+                    : isGrace
+                        ? (int.tryParse('${sub['daysLeftInGrace'] ?? 0}') ?? 0)
+                        : isActive
+                            ? (int.tryParse('${sub['daysLeftInPlan'] ?? 0}') ?? 0)
+                            : (int.tryParse('${sub['daysLeftInTrial'] ?? 0}') ?? 0);
+
+                final String remainingText = isLocked
+                    ? '0 days left • Subscribe to unlock store'
+                    : '$remainingDays ${remainingDays == 1 ? 'day' : 'days'} remaining';
+
+                final Color badgeBg = isLocked
+                    ? const Color(0xFFFEE2E2)
+                    : isGrace
+                        ? const Color(0xFFFEF3C7)
+                        : isActive
+                            ? const Color(0xFFDCFCE7)
+                            : const Color(0xFFDBEAFE);
+                final Color badgeFg = isLocked
+                    ? const Color(0xFFDC2626)
+                    : isGrace
+                        ? const Color(0xFFB45309)
+                        : isActive
+                            ? const Color(0xFF15803D)
+                            : const Color(0xFF1D4ED8);
+                final String badgeLabel = isLocked
+                    ? 'LOCKED'
+                    : isGrace
+                        ? 'GRACE'
+                        : isActive
+                            ? 'ACTIVE'
+                            : 'FREE TRIAL';
+
+                return Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: isLocked
+                          ? const Color(0xFFFCA5A5)
+                          : const Color(0xFFE2E8F0),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            isLocked
+                                ? Icons.lock_rounded
+                                : Icons.workspace_premium_rounded,
+                            color: badgeFg,
+                            size: 22,
+                          ),
+                          const SizedBox(width: 8),
+                          const Expanded(
+                            child: Text(
+                              'Active Plan',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 9, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: badgeBg,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              badgeLabel,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: badgeFg,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      _StoreProfileRow(label: 'Current Plan', value: planTitle),
+                      _StoreProfileRow(label: 'Remaining Days', value: remainingText),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 46,
+                        child: ElevatedButton.icon(
+                          icon: const Icon(Icons.upgrade_rounded, size: 19),
+                          label: Text(
+                            isActive ? 'Upgrade / Renew Plan' : 'Upgrade Plan',
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF0F172A),
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          onPressed: () async {
+                            if (_storeProfile == null) {
+                              await _loadStoreProfile();
+                            }
+                            if (!context.mounted) return;
+                            final curStore = _storeProfile;
+                            final storeId =
+                                int.tryParse('${curStore?['id'] ?? 0}') ?? 0;
+                            if (storeId <= 0) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Store profile is still loading or not found.'),
+                                ),
+                              );
+                              return;
+                            }
+                            final storeName =
+                                (curStore?['store_name'] ?? 'Your Store')
+                                    .toString();
+                            final paid = await StoreSubscriptionDialog.show(
+                              context,
+                              storeId: storeId,
+                              storeName: storeName,
+                              subscription: sub,
+                            );
+                            if (paid == true && mounted) {
+                              await _loadStoreProfile();
+                            }
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
               const SizedBox(height: 16),
             ],
 
@@ -513,7 +859,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
             if ((!AppConfig.isPartnerApp && auth.isHelperMode) ||
                 (AppConfig.isPartnerApp &&
                     (user?.isHomePartner == true ||
-                        user?.isRepairPartner == true))) ...[
+                        user?.isRepairPartner == true ||
+                        user?.isFreelancerPartner == true))) ...[
               Row(
                 children: [
                   Expanded(
@@ -1234,8 +1581,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final wallet = context.watch<WalletProvider>();
     final isStore = user?.isStorePartner == true;
     final isDelivery = user?.isDeliveryPartner == true;
-    final isHomeOrRepair =
-        user?.isHomePartner == true || user?.isRepairPartner == true;
+    final isHomeOrRepair = user?.isHomePartner == true ||
+        user?.isRepairPartner == true ||
+        user?.isFreelancerPartner == true;
     final earnings = isStore
         ? (wallet.storeBalance.totalEarned > 0
             ? wallet.storeBalance.totalEarned
@@ -1425,139 +1773,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
         const SizedBox(height: 14),
 
-        // 2. Store Profile Card (exclusively on Profile for Store Partners)
-        if (isStore && _storeProfile != null) ...[
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.03),
-                  blurRadius: 10,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Row(
-                  children: [
-                    Icon(Icons.storefront_rounded,
-                        color: Color(0xFF2563EB), size: 21),
-                    SizedBox(width: 8),
-                    Text(
-                      'Store Profile',
-                      style: TextStyle(
-                        fontSize: 16.5,
-                        fontWeight: FontWeight.w800,
-                        color: Color(0xFF0F172A),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Row(
-                    children: [
-                      const SizedBox(
-                        width: 120,
-                        child: Text(
-                          'Store Name',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            color: Color(0xFF64748B),
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                      Expanded(
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            Flexible(
-                              child: Text(
-                                _storeProfile!['store_name']?.toString() ?? 'My Store',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.right,
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  color: Color(0xFF0F172A),
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: _storeProfile!['is_open'] == true
-                                    ? const Color(0xFFDCFCE7)
-                                    : const Color(0xFFFEE2E2),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                _storeProfile!['is_open'] == true ? 'OPEN' : 'CLOSED',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
-                                  color: _storeProfile!['is_open'] == true
-                                      ? const Color(0xFF166534)
-                                      : const Color(0xFF991B1B),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if ((_storeProfile!['owner_name'] ?? '').toString().isNotEmpty)
-                  _StoreProfileRow(
-                    label: 'Business Owner',
-                    value: _storeProfile!['owner_name'].toString(),
-                  ),
-                _StoreProfileRow(
-                  label: 'Category',
-                  value: (_storeProfile!['category'] ?? '')
-                      .toString()
-                      .replaceAll('_', ' ')
-                      .toUpperCase(),
-                ),
-                _StoreProfileRow(
-                  label: 'Address',
-                  value: (_storeProfile!['address'] ?? '').toString(),
-                ),
-                _StoreProfileRow(
-                  label: 'Store Hours',
-                  value:
-                      '${_storeProfile!['open_time'] ?? '08:00'} - ${_storeProfile!['close_time'] ?? '22:00'}',
-                ),
-                _StoreProfileRow(
-                  label: 'GST Status',
-                  value: _storeProfile!['gst_enabled'] == true
-                      ? 'Enabled • ${_storeProfile!['gst_number'] ?? ''} (${_storeProfile!['gst_rate'] ?? 5}%)'
-                      : 'Not Registered',
-                ),
-                _StoreProfileRow(
-                  label: 'Order Performance',
-                  value:
-                      'Accepted: ${_storeProfile!['accepted_count'] ?? 0} • Rejected: ${_storeProfile!['rejected_count'] ?? 0}',
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-        ],
-
-        // 3. 2-Column Stats Card (Tasks Completed | Earnings)
+        // 2. 2-Column Stats Card (Tasks Completed | Earnings)
         Container(
           width: double.infinity,
           padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
@@ -1665,6 +1881,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   '/wallet?role=${isStore ? "store" : "partner"}',
                 ),
               ),
+              if (user?.isFreelancerPartner == true) ...[
+                const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+                _MenuItem(
+                  icon: Icons.collections_bookmark_outlined,
+                  title: 'Portfolio',
+                  badge: 'Edit',
+                  badgeColor: const Color(0xFF1D4ED8),
+                  onTap: () => Navigator.of(context, rootNavigator: true).push(
+                    MaterialPageRoute(
+                      builder: (_) => const FreelancerPortfolioScreen(),
+                    ),
+                  ),
+                ),
+              ],
               if (isDelivery) ...[
                 const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
                 _MenuItem(
@@ -1689,43 +1919,43 @@ class _ProfileScreenState extends State<ProfileScreen> {
               _MenuItem(
                 icon: Icons.settings_outlined,
                 title: 'Account Settings',
-                onTap: () =>
-                    setState(() => _showAccountSettings = !_showAccountSettings),
+                onTap: () async {
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => PartnerAccountSettingsScreen(
+                        initialStoreProfile: _storeProfile,
+                        onChangePassword: () =>
+                            _showChangePasswordDialog(context, auth),
+                      ),
+                    ),
+                  );
+                  if (mounted) await _refresh();
+                },
               ),
-              if (_showAccountSettings) ...[
-                if (auth.user?.isGoogleUser != true) ...[
-                  const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
-                  _MenuItem(
-                    icon: Icons.sync_lock_rounded,
-                    title: 'Change Password',
-                    onTap: () => _showChangePasswordDialog(context, auth),
-                  ),
-                ],
-                const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
-                _MenuItem(
-                  icon: Icons.help_outline_rounded,
-                  title: 'Help & Support',
-                  onTap: () => context.push('/help-support'),
-                ),
-                const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
-                _MenuItem(
-                  icon: Icons.play_circle_outline_rounded,
-                  title: 'How to Use (Tutorial)',
-                  onTap: () => context.push('/tutorial'),
-                ),
-                const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
-                _MenuItem(
-                  icon: Icons.policy_outlined,
-                  title: 'Privacy Policy',
-                  onTap: () => context.push('/privacy'),
-                ),
-                const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
-                _MenuItem(
-                  icon: Icons.description_outlined,
-                  title: 'Terms of Service',
-                  onTap: () => context.push('/terms'),
-                ),
-              ],
+              const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+              _MenuItem(
+                icon: Icons.help_outline_rounded,
+                title: 'Help & Support',
+                onTap: () => context.push('/help-support'),
+              ),
+              const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+              _MenuItem(
+                icon: Icons.play_circle_outline_rounded,
+                title: 'How to Use (Tutorial)',
+                onTap: () => context.push('/tutorial'),
+              ),
+              const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+              _MenuItem(
+                icon: Icons.policy_outlined,
+                title: 'Privacy Policy',
+                onTap: () => context.push('/privacy'),
+              ),
+              const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+              _MenuItem(
+                icon: Icons.description_outlined,
+                title: 'Terms of Service',
+                onTap: () => context.push('/terms'),
+              ),
             ],
           ),
         ),
@@ -2030,23 +2260,40 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                        const Text('What happens when you delete your account:',
-                            style: TextStyle(
-                                fontSize: 13.5, fontWeight: FontWeight.w700,
-                                color: Color(0xFF0F172A))),
-                        const SizedBox(height: 12),
-                        const _DeleteAccountInfoRow(
-                          icon: Icons.person_off_outlined,
-                          text: 'Your profile, KYC documents, saved addresses, and ratings are permanently erased.',
-                        ),
-                        const _DeleteAccountInfoRow(
-                          icon: Icons.account_balance_wallet_outlined,
-                          text: 'Any remaining wallet balance and transaction history are closed permanently.',
-                        ),
-                        const _DeleteAccountInfoRow(
-                          icon: Icons.assignment_turned_in_outlined,
-                          text: 'Complete or cancel active tasks and clear pending withdrawals first.',
-                        ),
+                        const Text('What happens when you delete your account:',
+
+                            style: TextStyle(
+
+                                fontSize: 13.5, fontWeight: FontWeight.w700,
+
+                                color: Color(0xFF0F172A))),
+
+                        const SizedBox(height: 12),
+
+                        const _DeleteAccountInfoRow(
+
+                          icon: Icons.person_off_outlined,
+
+                          text: 'Your profile, KYC documents, saved addresses, and ratings are permanently erased.',
+
+                        ),
+
+                        const _DeleteAccountInfoRow(
+
+                          icon: Icons.account_balance_wallet_outlined,
+
+                          text: 'Any remaining wallet balance and transaction history are closed permanently.',
+
+                        ),
+
+                        const _DeleteAccountInfoRow(
+
+                          icon: Icons.assignment_turned_in_outlined,
+
+                          text: 'Complete or cancel active tasks and clear pending withdrawals first.',
+
+                        ),
+
                         if (isGoogleUser || useGoogleFallback) ...[
                           const SizedBox(height: 8),
                           Container(
@@ -2537,6 +2784,19 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
         }
         return;
       }
+      if (!mounted) return;
+      final capturedPath = await Navigator.of(context).push<String>(
+        MaterialPageRoute(
+          builder: (_) => const ProofCameraScreen(
+            initialFrontCamera: true,
+            title: 'Profile Photo',
+          ),
+        ),
+      );
+      if (capturedPath != null && capturedPath.isNotEmpty && mounted) {
+        setState(() => _pickedImage = File(capturedPath));
+      }
+      return;
     }
 
     final picker = ImagePicker();
@@ -2644,6 +2904,7 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
       ),
     );
   }
+
 
   @override
   Widget build(BuildContext context) {
@@ -2784,6 +3045,7 @@ class _GenderOption extends StatelessWidget {
     required this.selected,
     required this.onTap,
   });
+
 
   @override
   Widget build(BuildContext context) {
@@ -3495,6 +3757,7 @@ class _EditSkillsSheetState extends State<_EditSkillsSheet> {
     );
   }
 
+
   @override
   Widget build(BuildContext context) {
     final user = widget.auth.user;
@@ -3751,6 +4014,7 @@ class _KycCard extends StatelessWidget {
   final VoidCallback onStart;
   const _KycCard({required this.user, required this.onStart});
 
+
   @override
   Widget build(BuildContext context) {
     final isVerified = user?.isKycVerified ?? false;
@@ -3888,6 +4152,7 @@ class _SectionHeader extends StatelessWidget {
 class _EmptySkillsHint extends StatelessWidget {
   final VoidCallback onAdd;
   const _EmptySkillsHint({required this.onAdd});
+
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
@@ -3920,6 +4185,7 @@ class _StatCell extends StatelessWidget {
   final String label;
   final String value;
   const _StatCell({required this.label, required this.value});
+
 
   @override
   Widget build(BuildContext context) {
@@ -3966,6 +4232,7 @@ class _MenuItem extends StatelessWidget {
     this.badge,
     this.badgeColor,
   });
+
 
   @override
   Widget build(BuildContext context) {
@@ -4054,6 +4321,7 @@ class _DeleteAccountInfoRow extends StatelessWidget {
   final String text;
   const _DeleteAccountInfoRow({required this.icon, required this.text});
 
+
   @override
   Widget build(BuildContext context) {
     return Padding(
@@ -4094,6 +4362,7 @@ class _StoreProfileRow extends StatelessWidget {
   final String label;
   final String value;
   const _StoreProfileRow({required this.label, required this.value});
+
 
   @override
   Widget build(BuildContext context) {

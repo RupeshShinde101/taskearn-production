@@ -95,10 +95,14 @@ class BrowseCategoryConfig {
       subtitle: 'IT, design, writing, events',
       categoryIds: [
         'freelancer',
+        'graphic_design',
+        'web_app_tech',
+        'video_audio_editing',
         'photography',
         'tutoring',
         'drawing',
         'event_help',
+        'painting',
       ],
       imageAsset: 'assets/images/cat_3d_professional.png',
       // Subtle, soft ice cyan
@@ -336,8 +340,23 @@ class _BrowseScreenState extends State<BrowseScreen> {
     return BrowseCategoryConfig.all.firstWhere((c) => c.isOther);
   }
 
+  static bool _matchesFreelancerSubcategory(String taskCat, String pSub) {
+    final sub = pSub.trim().toLowerCase();
+    if (sub.isEmpty) return Task.isFreelancerCategory(taskCat);
+    final taskNorm = Task.normalizeCategoryKey(taskCat);
+    final subNorm = Task.normalizeCategoryKey(sub);
+    return taskNorm == subNorm ||
+        taskCat.trim().toLowerCase() == sub ||
+        taskNorm.contains(subNorm) ||
+        subNorm.contains(taskNorm);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final authUser = context.watch<AuthProvider>().user;
+    final pCat = (authUser?.partnerCategory ?? '').trim().toLowerCase();
+    final pSub = (authUser?.partnerSubcategory ?? '').trim().toLowerCase();
+
     return PopScope(
       canPop: _selectedCategoryConfig == null,
       onPopInvokedWithResult: (didPop, _) {
@@ -362,6 +381,11 @@ class _BrowseScreenState extends State<BrowseScreen> {
                   categoryTasksMap[config] = [];
                 }
                 for (final task in tasks.browseTasks) {
+                  if (AppConfig.isPartnerApp &&
+                      pCat == 'freelancer' &&
+                      !_matchesFreelancerSubcategory(task.category, pSub)) {
+                    continue;
+                  }
                   final config = _findCategoryForTask(task);
                   categoryTasksMap[config]!.add(task);
                 }
@@ -411,6 +435,10 @@ class _BrowseScreenState extends State<BrowseScreen> {
           }
         } else if (pCat == 'repair') {
           if (config.label != 'Repair') {
+            continue;
+          }
+        } else if (pCat == 'freelancer') {
+          if (config.label != 'Professional') {
             continue;
           }
         }

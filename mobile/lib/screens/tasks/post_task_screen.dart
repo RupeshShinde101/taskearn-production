@@ -26,9 +26,9 @@ import '../../widgets/profile_mode_switch_dialog.dart';
 import '../../widgets/task_price_breakdown_card.dart';
 import '../../widgets/task_posted_success_dialog.dart';
 import '../../widgets/vehicle_task_posting_dialog.dart';
-import '../../widgets/wallet_balance_guard.dart';
 import '../../utils/task_validation.dart';
 import 'delivery_location_sheet.dart';
+import 'freelancer_booking_screen.dart';
 import 'category_location_sheet.dart';
 import 'category_price_breakdown_screen.dart';
 import 'grocery_shopping_location_screen.dart';
@@ -1367,6 +1367,12 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
           await _openGroceryShoppingFlow(selectedCat);
         }
         return;
+      } else if (Task.isProfessionalCategory(selectedCat.id)) {
+        await Future.delayed(const Duration(milliseconds: 280));
+        if (mounted) {
+          await _openFreelancerFlow(selectedCat);
+        }
+        return;
       }
 
       await Future.delayed(const Duration(milliseconds: 250));
@@ -1467,6 +1473,18 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
           initialPickupLocation: _pickupLocation,
           initialDistanceKm: _calculatedDistanceKm,
           initialItems: _selectedGroceryItems,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openFreelancerFlow(TaskCategory category) async {
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => FreelancerBookingScreen(
+          category: category,
+          initialTitle: null,
         ),
       ),
     );
@@ -1699,6 +1717,21 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
             ),
           );
           await _openRepairFlow(cat);
+        }
+      } else if (widget.initialCategory != null &&
+          Task.isProfessionalCategory(widget.initialCategory!) &&
+          mounted) {
+        await Future.delayed(const Duration(milliseconds: 280));
+        if (mounted) {
+          final cat = TaskCategory.all.firstWhere(
+            (c) => c.id == widget.initialCategory!,
+            orElse: () => TaskCategory(
+              id: widget.initialCategory!,
+              label: widget.initialCategory!,
+              icon: '💼',
+            ),
+          );
+          await _openFreelancerFlow(cat);
         }
       } else if (widget.initialCategory != null &&
           Task.isGroceryOrShoppingCategory(widget.initialCategory!) &&
@@ -3668,15 +3701,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       ),
     );
     if (confirm != true || !mounted) return;
-
-    final taskBudgetForWalletCheck = double.tryParse(_budgetCtrl.text) ?? 0.0;
-    if (!await ensureSufficientWalletBalance(
-      context,
-      taskValue: taskBudgetForWalletCheck,
-    )) {
-      return;
-    }
-    if (!mounted) return;
 
     setState(() => _loading = true);
 
@@ -8887,6 +8911,16 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                       ),
                     );
                     _openRepairFlow(cat);
+                  } else if (Task.isProfessionalCategory(_selectedCategory)) {
+                    final cat = TaskCategory.all.firstWhere(
+                      (c) => c.id == _selectedCategory,
+                      orElse: () => TaskCategory(
+                        id: _selectedCategory,
+                        label: _selectedCategory,
+                        icon: '💼',
+                      ),
+                    );
+                    _openFreelancerFlow(cat);
                   } else if (_selectedCategory == 'delivery' ||
                       _selectedCategory == 'moving') {
                     DeliveryLocationSheet.show(

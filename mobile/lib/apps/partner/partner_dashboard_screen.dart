@@ -13,6 +13,8 @@ import 'onboarding/partner_home_repair_onboarding_screen.dart';
 import 'onboarding/partner_onboarding_helpers.dart';
 import 'onboarding/partner_store_onboarding_screens.dart';
 import 'store_partner_hub_screen.dart';
+import '../../screens/profile/freelancer_portfolio_screen.dart';
+import '../../widgets/freelancer_apply_sheet.dart';
 
 /// Main Home Screen for `Workmate4u Partner`.
 /// Displays role-specific UI tailored strictly to the Partner's selected category:
@@ -169,10 +171,13 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
           rawLower.contains('driv') ||
           rawLower.contains('errand');
     }
-    if (user.isHomePartner || user.isRepairPartner) {
+    if (user.isHomePartner ||
+        user.isRepairPartner ||
+        user.isFreelancerPartner) {
       final sub = (user.partnerSubcategory ?? '').trim().toLowerCase();
       if (sub.isEmpty) return true;
-      return norm.contains(sub) ||
+      return norm == sub ||
+          norm.contains(sub) ||
           user.skills.any((s) => s.toLowerCase().contains(norm));
     }
     return true;
@@ -195,7 +200,10 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
     if (user.isDeliveryPartner && !vehVerified) {
       return false;
     }
-    if ((user.isHomePartner || user.isRepairPartner) && !phyVerified) {
+    if ((user.isHomePartner ||
+            user.isRepairPartner ||
+            user.isFreelancerPartner) &&
+        !phyVerified) {
       return false;
     }
     return true;
@@ -287,10 +295,14 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
       );
       return;
     }
-    if ((cat == 'home' || cat == 'repair') &&
+    if ((cat == 'home' || cat == 'repair' || cat == 'freelancer') &&
         step == 'home_repair_info' &&
         sub.isNotEmpty) {
-      final list = cat == 'repair' ? kRepairServiceTypes : kHomeServiceTypes;
+      final list = cat == 'repair'
+          ? kRepairServiceTypes
+          : (cat == 'freelancer'
+              ? kFreelancerServiceTypes
+              : kHomeServiceTypes);
       final opt = list.firstWhere((o) => o.id == sub, orElse: () => list.first);
       Navigator.of(context).push(
         MaterialPageRoute(
@@ -414,7 +426,9 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                                 ? 'Live Delivery & Grocery Tasks'
                                 : user?.isHomePartner == true
                                     ? 'Live ${subTitle.isNotEmpty ? subTitle : "Home Service"} Tasks'
-                                    : 'Live ${subTitle.isNotEmpty ? subTitle : "Repair"} Requests',
+                                    : user?.isFreelancerPartner == true
+                                        ? 'Live ${subTitle.isNotEmpty ? subTitle : "Freelancer"} Tasks'
+                                        : 'Live ${subTitle.isNotEmpty ? subTitle : "Repair"} Requests',
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -585,26 +599,73 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                                   ),
                                 ),
                               const SizedBox(height: 10),
-                              SizedBox(
-                                width: double.infinity,
-                                child: ElevatedButton(
-                                  onPressed: () => _acceptEligibleTask(tid),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: _canPartnerAccept(user)
-                                        ? OnboardingPalette.black
-                                        : const Color(0xFFB5B0AC),
-                                    foregroundColor: Colors.white,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12),
+                              Builder(builder: (context) {
+                                final isFreelancerTask =
+                                    Task.isProfessionalCategory(
+                                        t['category']?.toString() ?? '');
+                                final appCount = int.tryParse(
+                                        (t['applicants_count'] ?? 0)
+                                            .toString()) ??
+                                    0;
+                                final hasApplied = t['has_applied'] == true;
+                                final isFull =
+                                    isFreelancerTask && appCount >= 20;
+                                final canAct = _canPartnerAccept(user) &&
+                                    !hasApplied &&
+                                    !isFull;
+                                final btnLabel = !_canPartnerAccept(user)
+                                    ? 'Verification Pending'
+                                    : isFreelancerTask
+                                        ? (hasApplied
+                                            ? 'Applied ✓'
+                                            : (isFull
+                                                ? 'Applications Full'
+                                                : 'Apply Now'))
+                                        : 'Accept Task';
+                                return SizedBox(
+                                  width: double.infinity,
+                                  child: ElevatedButton(
+                                    onPressed: canAct
+                                        ? () async {
+                                            if (isFreelancerTask) {
+                                              final applied =
+                                                  await FreelancerApplySheet.show(
+                                                context,
+                                                taskId: tid.toString(),
+                                                taskTitle:
+                                                    t['title']?.toString() ??
+                                                        'Project',
+                                                applicantsCount: appCount,
+                                              );
+                                              if (applied == true && mounted) {
+                                                setState(() {
+                                                  t['has_applied'] = true;
+                                                  t['applicants_count'] =
+                                                      appCount + 1;
+                                                });
+                                                _loadEligibleTasks();
+                                              }
+                                            } else {
+                                              _acceptEligibleTask(tid);
+                                            }
+                                          }
+                                        : null,
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: canAct
+                                          ? (isFreelancerTask
+                                              ? const Color(0xFF0F766E)
+                                              : OnboardingPalette.black)
+                                          : const Color(0xFFB5B0AC),
+                                      foregroundColor: Colors.white,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius:
+                                            BorderRadius.circular(12),
+                                      ),
                                     ),
+                                    child: Text(btnLabel),
                                   ),
-                                  child: Text(
-                                    _canPartnerAccept(user)
-                                        ? 'Accept Task'
-                                        : 'Verification Pending',
-                                  ),
-                                ),
-                              ),
+                                );
+                              }),
                             ],
                           ),
                         );
@@ -822,7 +883,8 @@ class _CategoryHeroBanner extends StatelessWidget {
       );
     }
 
-    if (user.isHomePartner) {
+    if (user.isHomePartner || user.isFreelancerPartner) {
+      final isFreelancer = user.isFreelancerPartner;
       final subLabel = formatPartnerSubcategoryLabel(user.partnerSubcategory);
       final verifiedSkills = user.skills
           .where((s) => s.trim().isNotEmpty)
@@ -847,8 +909,12 @@ class _CategoryHeroBanner extends StatelessWidget {
                     color: OnboardingPalette.black,
                     borderRadius: BorderRadius.circular(14),
                   ),
-                  child: const Icon(Icons.home_work_outlined,
-                      color: Colors.white, size: 26),
+                  child: Icon(
+                      isFreelancer
+                          ? Icons.work_outline_rounded
+                          : Icons.home_work_outlined,
+                      color: Colors.white,
+                      size: 26),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -856,7 +922,7 @@ class _CategoryHeroBanner extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Hi $firstName • Home Services',
+                        'Hi $firstName • ${isFreelancer ? "Freelancer" : "Home Services"}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -867,7 +933,7 @@ class _CategoryHeroBanner extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Primary Service: ${subLabel.isNotEmpty ? subLabel : "Home Service"}',
+                        'Primary ${isFreelancer ? "Category" : "Service"}: ${subLabel.isNotEmpty ? subLabel : (isFreelancer ? "Freelancer" : "Home Service")}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -920,21 +986,44 @@ class _CategoryHeroBanner extends StatelessWidget {
                           horizontal: 10, vertical: 11),
                     ),
                     icon: const Icon(Icons.work_outline_rounded, size: 17),
-                    label: _heroLabel('Home Tasks', weight: FontWeight.w800),
+                    label: _heroLabel(
+                        isFreelancer ? 'Projects' : 'Home Tasks',
+                        weight: FontWeight.w800),
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: onVerificationTap,
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 11),
+                if (isFreelancer) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => Navigator.of(context, rootNavigator: true)
+                          .push(
+                        MaterialPageRoute(
+                          builder: (_) => const FreelancerPortfolioScreen(),
+                        ),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 11),
+                      ),
+                      icon: const Icon(Icons.collections_bookmark_outlined,
+                          size: 17),
+                      label: _heroLabel('My Portfolio', weight: FontWeight.w700),
                     ),
-                    icon: const Icon(Icons.add_task_rounded, size: 17),
-                    label: _heroLabel('Add Skill', weight: FontWeight.w700),
                   ),
-                ),
+                ] else ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: onVerificationTap,
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 11),
+                      ),
+                      icon: const Icon(Icons.add_task_rounded, size: 17),
+                      label: _heroLabel('Add Skill', weight: FontWeight.w700),
+                    ),
+                  ),
+                ],
               ],
             ),
           ],

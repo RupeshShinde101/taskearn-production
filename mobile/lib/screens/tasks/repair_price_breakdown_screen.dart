@@ -60,6 +60,10 @@ class _RepairPriceBreakdownScreenState
         } else {
           _selectedHomePackage = packages.first;
         }
+        if (_selectedHomePackage!.isPerSession) {
+          _homeHours = 1;
+          _homeStartTime = HomeServiceCatalog.slotsForHours(1)[1];
+        }
       }
     }
   }
@@ -70,7 +74,8 @@ class _RepairPriceBreakdownScreenState
   double _servicePrice() {
     if (_isHomeService) {
       if (_selectedHomePackage != null) {
-        return _selectedHomePackage!.hourlyRate * _homeHours;
+        return HomeServiceCatalog.computePrice(
+            _selectedHomePackage!, _homeHours);
       }
       return Task.fixedPriceForHomeCategory(widget.category.id);
     }
@@ -165,9 +170,11 @@ class _RepairPriceBreakdownScreenState
     }
     if (_isHomeService) {
       if (_selectedHomePackage != null) {
-        final unit = _isLaundry
-            ? '$_homeHours kg'
-            : '$_homeHours ${_homeHours == 1 ? 'hr' : 'hrs'}';
+        final unit = HomeServiceCatalog.formatDuration(
+          _homeHours,
+          package: _selectedHomePackage,
+          isWeightBased: _isLaundry,
+        );
         return '${_selectedHomePackage!.label} ${widget.category.label} ($unit)';
       }
       return _serviceVisitTitle();
@@ -274,7 +281,7 @@ class _RepairPriceBreakdownScreenState
                             child: Text(
                               _isLaundry
                                   ? 'Weight: $_homeHours kg'
-                                  : '${HomeServiceCatalog.computeTimeRange(_homeStartTime, _homeHours)} • $_homeHours ${_homeHours == 1 ? 'hr' : 'hrs'}',
+                                  : '${HomeServiceCatalog.computeTimeRange(_homeStartTime, _homeHours)} • ${HomeServiceCatalog.formatDuration(_homeHours, package: _selectedHomePackage)}',
                               style: const TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
@@ -466,10 +473,6 @@ class _RepairPriceBreakdownScreenState
     }
 
     final visitPrice = _servicePrice();
-    if (!await ensureSufficientWalletBalance(context, taskValue: visitPrice)) {
-      return;
-    }
-    if (!mounted) return;
     final taskData = <String, dynamic>{
       'title': title,
       'description': description,
@@ -800,7 +803,7 @@ class _RepairPriceBreakdownScreenState
               Expanded(
                 child: Text(
                   _isHomeService && _selectedHomePackage != null
-                      ? '${_selectedHomePackage!.label} (${_isLaundry ? '$_homeHours kg' : '$_homeHours ${_homeHours == 1 ? 'hr' : 'hrs'}'})'
+                      ? '${_selectedHomePackage!.label} (${HomeServiceCatalog.formatDuration(_homeHours, package: _selectedHomePackage, isWeightBased: _isLaundry)})'
                       : (_isHomeService
                           ? 'Service Charge'
                           : 'Technician Visiting Fee'),
@@ -1111,8 +1114,16 @@ class _RepairPriceBreakdownScreenState
                       selectedPackage: _selectedHomePackage,
                       hours: _homeHours,
                       startTime: _homeStartTime,
-                      onPackageSelected: (pkg) =>
-                          setState(() => _selectedHomePackage = pkg),
+                      onPackageSelected: (pkg) => setState(() {
+                        _selectedHomePackage = pkg;
+                        if (pkg.id == '1rk') {
+                          _homeHours = 0;
+                        } else if (pkg.isPerSession || _homeHours < 1) {
+                          _homeHours = 1;
+                        }
+                        _homeStartTime = HomeServiceCatalog.matchSlotForStart(
+                            _homeStartTime, _homeHours);
+                      }),
                       onHoursChanged: (h) => setState(() => _homeHours = h),
                       onStartTimeChanged: (slot) =>
                           setState(() => _homeStartTime = slot),

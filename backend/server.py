@@ -5226,6 +5226,22 @@ def get_task_details(task_id):
         store_order_dict = _fetch_store_order_dict(cursor, conn, task_id, task, request.user_id)
         _app_meta_single = _get_applicants_meta(cursor, [task_id], request.user_id)
 
+        hired_delivery_timeline = ''
+        try:
+            cursor.execute(f'''
+                SELECT delivery_timeline FROM task_applications
+                WHERE task_id = {PH} AND status = 'accepted'
+                ORDER BY id DESC LIMIT 1
+            ''', (task_id,))
+            app_row = cursor.fetchone()
+            if app_row:
+                hired_delivery_timeline = (
+                    app_row[0] if isinstance(app_row, (list, tuple))
+                    else dict_from_row(app_row).get('delivery_timeline')
+                ) or ''
+        except Exception:
+            hired_delivery_timeline = ''
+
         # Check who has already rated for this task
         poster_has_rated_helper = False
         helper_has_rated_poster = False
@@ -5272,6 +5288,7 @@ def get_task_details(task_id):
                 'max_revisions': int(task.get('max_revisions') or 5),
                 'applicants_count': _app_meta_single.get(str(task['id']), (0, False))[0],
                 'has_applied': _app_meta_single.get(str(task['id']), (0, False))[1],
+                'delivery_timeline': hired_delivery_timeline,
                 'reached_store_at': _iso(task.get('reached_store_at')) or (store_order_dict.get('reached_store_at') if store_order_dict else None),
                 'order_type': task.get('order_type') or ('store_delivery' if store_order_dict else None),
                 'is_prepaid': bool(task.get('is_prepaid')),
@@ -5287,9 +5304,9 @@ def get_task_details(task_id):
                 'job_done_at': str(task.get('job_done_at')) if task.get('job_done_at') else None,
                 'job_otp_verified_at': str(task.get('job_otp_verified_at')) if task.get('job_otp_verified_at') else None,
                 'poster_phone': task.get('provider_phone') or '',
-                'postedAt': task['posted_at'],
-                'accepted_at': task.get('accepted_at'),
-                'completed_at': task.get('completed_at'),
+                'postedAt': _iso(task.get('posted_at')),
+                'accepted_at': _iso(task.get('accepted_at')),
+                'completed_at': _iso(task.get('completed_at')),
                 'accepted_by': task.get('accepted_by'),
                 'helper_id': task.get('accepted_by'),
                 'helper_name': task.get('helper_name'),

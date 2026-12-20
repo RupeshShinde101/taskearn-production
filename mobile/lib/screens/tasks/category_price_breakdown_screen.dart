@@ -4,17 +4,19 @@ import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import '../../apps/poster/partner_store_order_screen.dart';
+import '../../models/photography_pricing_option.dart';
 import '../../models/task.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
+import '../../utils/task_validation.dart';
 import '../../widgets/category_task_posting_dialog.dart';
+import '../../widgets/photography_configurator.dart';
 import '../../widgets/profile_mode_switch_dialog.dart';
+import '../../widgets/wallet_balance_guard.dart';
 
-/// Price Breakdown screen matching the design reference for all parent categories:
-/// - Repair
-/// - Home
+/// Price Breakdown & Pricing screen for parent categories:
 /// - Care Services
-/// - Professional
+/// - Professional (including direct remote Freelancer subcategories)
 /// - Other (and Shopping)
 class CategoryPriceBreakdownScreen extends StatefulWidget {
   final TaskCategoryGroup parentGroup;
@@ -25,17 +27,19 @@ class CategoryPriceBreakdownScreen extends StatefulWidget {
   final String? flat;
   final String? area;
   final String? initialTitle;
+  final bool isStepTwo;
 
   const CategoryPriceBreakdownScreen({
     super.key,
     required this.parentGroup,
     this.subCategory,
-    required this.address,
+    this.address = '',
     this.location,
     this.landmark,
     this.flat,
     this.area,
     this.initialTitle,
+    this.isStepTwo = false,
   });
 
   @override
@@ -46,17 +50,88 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _titleCtrl;
   final _instructionsCtrl = TextEditingController();
-  late final TextEditingController _budgetCtrl;
 
   bool _submitting = false;
+
+  // Freelancer dual pricing state (for remote Freelancer subcategories)
+  String _freelancerPricingMode = 'package'; // 'package' | 'hourly'
+  String? _freelancerTierId;
+  int _freelancerUnits = 1;
+  int _freelancerHours = 2;
+  double _freelancerHourlyRate = 500.0;
+  bool _separateChargesClientPaid = true;
+  bool _freelancerManualScope = false;
+  String? _freelancerDetailsReason;
+
+  // Photography structured pricing state
+  String _photoPackageId = 'portrait';
+  int _photoUnits = 1;
+  final Set<String> _selectedPhotoAddons = <String>{};
+
+  String get _effectiveCategoryId =>
+      widget.subCategory?.id ?? widget.parentGroup.categoryIds.first;
 
   String get _groupLabel => widget.parentGroup.label.toLowerCase();
 
   bool get _isRepair => _groupLabel.contains('repair');
   bool get _isHome => _groupLabel.contains('home');
-  bool get _isCare => _groupLabel.contains('care');
-  bool get _isProfessional => _groupLabel.contains('professional');
+  bool get _isCare =>
+      _groupLabel.contains('care') || Task.isCareServiceCategory(_effectiveCategoryId);
+  bool get _isFreelancer => Task.isFreelancerCategory(_effectiveCategoryId);
+  bool get _isPhotography => Task.isPhotographyCategory(_effectiveCategoryId);
+  bool get _isProfessional =>
+      _groupLabel.contains('professional') ||
+      _isFreelancer ||
+      Task.isProfessionalOnSiteCategory(_effectiveCategoryId);
   bool get _isShopping => _groupLabel.contains('shopping') || _groupLabel.contains('grocery');
+
+  PhotographyBookingDetails get _photoBookingDetails {
+    final pkg = PhotographyCatalog.packageById(_photoPackageId);
+    final units = _photoUnits.clamp(pkg.minUnits, pkg.maxUnits);
+    final pkgPrice = pkg.computePrice(units);
+    final addonsPrice = PhotographyCatalog.addonsTotal(_selectedPhotoAddons);
+    return PhotographyBookingDetails(
+      packageId: pkg.id,
+      packageName: pkg.name,
+      units: units,
+      unitSummary: pkg.unitSummary(units),
+      packagePrice: pkgPrice,
+      addonIds: _selectedPhotoAddons.toList(),
+      addonsPrice: addonsPrice,
+      deliverables: pkg.deliverables,
+      turnaround: _selectedPhotoAddons.contains('express_24h')
+          ? '24 hours (Express)'
+          : pkg.turnaround,
+      revisions: pkg.revisions,
+      twoStageEscrow: (pkgPrice + addonsPrice) >= 2000,
+    );
+  }
+
+  FreelancerPricingConfig? get _freelancerConfig =>
+      _isFreelancer ? Task.freelancerPricingConfigFor(_effectiveCategoryId) : null;
+
+  FreelancerPriceQuote? get _freelancerQuote => !_isFreelancer
+      ? null
+      : Task.calculateFreelancerQuote(
+          _effectiveCategoryId,
+          mode: _freelancerPricingMode,
+          tierId: _freelancerTierId,
+          units: _freelancerUnits,
+          hourlyRate: _freelancerHourlyRate,
+          hours: _freelancerHours,
+        );
+
+  CategoryBudgetSuggestion get _budgetSuggestion => Task.getBudgetSuggestion(
+        _effectiveCategoryId,
+        areaText: _isFreelancer ? null : (widget.area ?? widget.address),
+        freelancerMode: _isFreelancer ? _freelancerPricingMode : null,
+        tierId: _freelancerTierId,
+        units: _freelancerUnits,
+        hourlyRate: _freelancerHourlyRate,
+        hours: _freelancerHours,
+        title: _titleCtrl.text,
+        description: _instructionsCtrl.text,
+      );
 
   Color get _primaryColor {
     if (_isRepair) return const Color(0xFF0284C7);
@@ -102,7 +177,20 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
     return Icons.assignment_rounded;
   }
 
+  String get _breadcrumbText {
+    if (_isFreelancer) {
+      return 'Workmate4u › Professional › Freelancer';
+    }
+    if (widget.subCategory != null) {
+      return 'Workmate4u › ${widget.parentGroup.label} › ${widget.subCategory!.label}';
+    }
+    return 'Workmate4u › ${widget.parentGroup.label}';
+  }
+
   String get _heroTitle {
+    if (widget.subCategory != null) {
+      return '${widget.subCategory!.label} Task';
+    }
     if (widget.parentGroup.label == 'Other') {
       return 'Other Service Task';
     }
@@ -110,7 +198,9 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
   }
 
   String get _heroSubtitle {
-    if (_isCare) {
+    if (_isFreelancer) {
+      return 'Remote / Online • Choose Per Project or Hourly rate and post your task.';
+    } else if (_isCare) {
       return 'Confirm your task details, set your budget and post it to get a caregiver.';
     } else if (widget.parentGroup.label == 'Other') {
       return 'Post a custom task or a service not listed in other categories.';
@@ -121,21 +211,57 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
   }
 
   String get _titleHint {
+    switch (Task.normalizeCategoryKey(_effectiveCategoryId)) {
+      case 'graphic_design':
+        return 'e.g., Logo design for cafe, Instagram poster pack';
+      case 'web_app_tech':
+        return 'e.g., Build 5 page website, Fix checkout bug';
+      case 'video_audio_editing':
+        return 'e.g., Edit 3 Instagram reels, Podcast audio cleanup';
+      case 'photography':
+        return 'e.g., Birthday event photography, Product shoot';
+      case 'tutoring':
+        return 'e.g., Class 10 Maths home tutor, Spoken English';
+      case 'drawing':
+        return 'e.g., Pencil portrait sketch, Wall doodle artwork';
+      case 'event_help':
+        return 'e.g., Birthday party setup & coordination';
+      case 'child_care':
+        return 'e.g., Evening babysitter for 4-year-old';
+      case 'elder_care':
+        return 'e.g., Daytime elder companion & care support';
+      case 'pet_care':
+        return 'e.g., Dog walking, Pet sitting for weekend';
+    }
     if (_isRepair) {
       return 'e.g., Fix leaking tap, Repair door lock';
     } else if (_isHome) {
       return 'e.g., House cleaning, Home painting, Furniture assembly';
     } else if (_isCare) {
-      return 'e.g., Elder care, Child care, Patient support';
+      return 'e.g., Elder care, Child care, Pet care support';
     } else if (_isProfessional) {
-      return 'e.g., Deliver documents, Move 2 boxes';
+      return 'e.g., Event photography, Home tutoring, Portrait sketch';
     } else if (_isShopping) {
       return 'e.g., Buy groceries, Electronics pickup, Shopping';
     }
-    return 'e.g., Deliver documents, Move 2 boxes';
+    return 'e.g., Custom errand or local assistance';
   }
 
   String get _instructionsHint {
+    if (_isFreelancer) {
+      return 'Project scope, deliverables, style references, tools & deadline...';
+    }
+    switch (Task.normalizeCategoryKey(_effectiveCategoryId)) {
+      case 'photography':
+      case 'tutoring':
+      case 'drawing':
+      case 'event_help':
+        return 'Task requirements, preferred timing, materials & special notes...';
+      case 'child_care':
+      case 'elder_care':
+      case 'pet_care':
+        return 'Care requirements, duration, preferences & special instructions...';
+    }
     if (_isRepair) {
       return 'Items to repair, issue details, preferred time, etc...';
     } else if (_isHome) {
@@ -145,27 +271,41 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
     } else if (_isShopping) {
       return 'Items to buy, preferred store, special instructions...';
     }
-    return 'Items to carry, floor/flat no, receiver contact info...';
-  }
-
-  double get _minBaseBudget {
-    final catId = widget.subCategory?.id ?? widget.parentGroup.categoryIds.first;
-    final minB = Task.minBudgetForCategory(catId);
-    return minB > 0 ? minB : 34.0;
+    return 'Task details, preferred timing, and any special instructions...';
   }
 
   double get _currentOffer {
-    final raw = double.tryParse(_budgetCtrl.text.trim());
-    return (raw != null && raw > 0) ? raw : _minBaseBudget;
+    if (_isPhotography) {
+      return _photoBookingDetails.totalBudget;
+    }
+    if (_isFreelancer && _freelancerQuote != null) {
+      return _freelancerQuote!.suggestedBudget;
+    }
+    return _budgetSuggestion.suggestedBudget;
   }
 
-  double get _platformFee {
-    final catId = widget.subCategory?.id ?? widget.parentGroup.categoryIds.first;
-    return Task.posterPlatformFeeForCategory(catId);
-  }
+  double get _platformFee =>
+      Task.posterPlatformFeeForCategory(_effectiveCategoryId);
 
-  double get _totalToPay {
-    return _currentOffer + _platformFee;
+  double get _totalToPay => _currentOffer + _platformFee;
+
+  void _onFreelancerDetailsChanged() {
+    if (!mounted || !_isFreelancer) return;
+    final det = Task.suggestFreelancerFromDetails(
+      _effectiveCategoryId,
+      title: _titleCtrl.text,
+      description: _instructionsCtrl.text,
+    );
+    setState(() {
+      _freelancerDetailsReason = det.reason;
+      if (!_freelancerManualScope && det.hasDetailsMatch) {
+        _freelancerPricingMode = det.mode;
+        _freelancerTierId = det.tierId;
+        if (det.units != null) _freelancerUnits = det.units!;
+        _freelancerHours = det.hours;
+        _freelancerHourlyRate = det.hourlyRate;
+      }
+    });
   }
 
   @override
@@ -178,24 +318,80 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
           : '',
     );
 
-    _budgetCtrl = TextEditingController(
-      text: _minBaseBudget.toInt().toString(),
-    );
-    _budgetCtrl.addListener(() {
-      if (mounted) setState(() {});
-    });
+    if (_isFreelancer) {
+      final det = Task.suggestFreelancerFromDetails(
+        _effectiveCategoryId,
+        title: _titleCtrl.text,
+        description: _instructionsCtrl.text,
+      );
+      _freelancerPricingMode = det.mode;
+      _freelancerTierId = det.tierId;
+      final cfg = _freelancerConfig;
+      _freelancerUnits = det.units ?? (cfg?.tiers.first.defaultUnits ?? 1);
+      _freelancerHours = det.hours;
+      _freelancerHourlyRate = det.hourlyRate;
+      _freelancerDetailsReason = det.reason;
+      _titleCtrl.addListener(_onFreelancerDetailsChanged);
+      _instructionsCtrl.addListener(_onFreelancerDetailsChanged);
+    }
   }
 
   @override
   void dispose() {
+    if (_isFreelancer) {
+      _titleCtrl.removeListener(_onFreelancerDetailsChanged);
+      _instructionsCtrl.removeListener(_onFreelancerDetailsChanged);
+    }
     _titleCtrl.dispose();
     _instructionsCtrl.dispose();
-    _budgetCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _onPostTask() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    final catId = _effectiveCategoryId;
+    final title = _titleCtrl.text.trim();
+    final instructions = _instructionsCtrl.text.trim();
+    final baseDesc = instructions.isNotEmpty
+        ? instructions
+        : '${widget.subCategory?.label ?? widget.parentGroup.label} task';
+    final quote = _freelancerQuote;
+    final photoDetails = _isPhotography ? _photoBookingDetails : null;
+    final fullDescription = (_isPhotography && photoDetails != null)
+        ? [
+            baseDesc,
+            '• Shoot Package: ${photoDetails.packageName} (${photoDetails.unitSummary})',
+            '• Deliverables: ${photoDetails.deliverables}',
+            '• Turnaround: ${photoDetails.turnaround} · ${photoDetails.revisions}',
+            if (photoDetails.addonNames.isNotEmpty)
+              '• Add-Ons: ${photoDetails.addonNames.join(', ')} (+₹${photoDetails.addonsPrice.toInt()})',
+            if (photoDetails.twoStageEscrow)
+              '• Escrow Protection: 50% released on Shoot OTP · 50% on Gallery Delivery',
+            photoDetails.encodeTag(),
+          ].join('\n')
+        : (_isFreelancer && quote != null)
+            ? [
+                baseDesc,
+                '• Pricing Scope: ${quote.scopeSummary}',
+                if (catId == 'web_app_tech')
+                  '• Domain & Hosting: ${_separateChargesClientPaid ? "Paid directly by client (excluded from platform fee)" : "Already owned by client"}'
+                else
+                  '• Excluded Costs: ${quote.separateCostsTitle} (client-paid direct)',
+              ].join('\n')
+            : baseDesc;
+
+    final banned = TaskValidation.checkBannedContent(title, fullDescription);
+    if (banned != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(banned),
+          backgroundColor: const Color(0xFFEF4444),
+          duration: const Duration(seconds: 4),
+        ),
+      );
+      return;
+    }
 
     final auth = context.read<AuthProvider>();
     if (!auth.isPosterMode) {
@@ -209,7 +405,36 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
       if (!switched || !mounted) return;
     }
 
-    final catId = widget.subCategory?.id ?? widget.parentGroup.categoryIds.first;
+    if (!(auth.user?.isKycVerified ?? false)) {
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('KYC Verification Required'),
+          content: const Text(
+            'You need to complete KYC verification before posting a task.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                if (mounted) context.push('/kyc');
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _primaryColor,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Verify KYC'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
     if (_isShopping || Task.isGroceryOrShoppingCategory(catId)) {
       await Navigator.of(context).push(
         MaterialPageRoute(
@@ -225,32 +450,51 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
       );
       return;
     }
-    final budget = _currentOffer;
-    final fee = _platformFee;
-    final total = _totalToPay;
-    final title = _titleCtrl.text.trim();
-    final instructions = _instructionsCtrl.text.trim();
 
+    final budget = _currentOffer;
+    if (!await ensureSufficientWalletBalance(context, taskValue: budget)) {
+      return;
+    }
+    if (!mounted) return;
+
+    final total = _totalToPay;
     final taskData = <String, dynamic>{
       'title': title,
-      'description': instructions.isNotEmpty
-          ? instructions
-          : '${widget.subCategory?.label ?? widget.parentGroup.label} task',
+      'description': fullDescription,
       'category': catId,
       'price': budget,
       'budget': budget,
-      'service_charge': fee,
-      'serviceCharge': fee,
-      'location': {
-        'lat': widget.location?.latitude,
-        'lng': widget.location?.longitude,
-        'address': widget.address,
+      'service_charge': 0.0,
+      'serviceCharge': 0.0,
+      'location': _isFreelancer
+          ? {
+              'lat': null,
+              'lng': null,
+              'address': 'Remote / Online',
+            }
+          : {
+              'lat': widget.location?.latitude,
+              'lng': widget.location?.longitude,
+              'address': widget.address,
+            },
+      if (_isFreelancer) ...{
+        'is_remote': true,
+        'pricing_model': _freelancerPricingMode,
+        'pricing_scope': quote?.scopeSummary,
+        if (_freelancerPricingMode == 'hourly') ...{
+          'hourly_rate': _freelancerHourlyRate,
+          'estimated_hours': _freelancerHours,
+        } else ...{
+          'pricing_tier': quote?.tier?.id,
+          if (quote?.units != null) 'unit_count': quote!.units,
+        },
+        if (quote != null) 'separate_costs': quote.separateCostsTitle,
       },
-      'pickup_address': widget.address,
-      'pickupAddress': widget.address,
-      'drop_address': widget.address,
-      'dropAddress': widget.address,
-      'delivery_address': widget.address,
+      if (_isPhotography && photoDetails != null) ...{
+        'is_two_stage_escrow': photoDetails.twoStageEscrow,
+        'pricing_tier': photoDetails.packageId,
+        'unit_count': photoDetails.units,
+      },
       if (Task.isRepairCategory(catId)) ...{
         'separate_costs': 'Materials & spare parts required for service (paid separately by poster)',
       },
@@ -264,7 +508,7 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
       subCategory: widget.subCategory,
       category: catId,
       budget: total,
-      address: widget.address,
+      address: _isFreelancer ? null : widget.address,
       customTitle: title,
       onPostTask: () => context.read<TaskProvider>().postTask(taskData),
       onTrackInMyTasks: () {
@@ -295,7 +539,6 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
     final offer = _currentOffer;
     final fee = _platformFee;
     final total = _totalToPay;
-    final minBudget = _minBaseBudget;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -303,19 +546,39 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
         backgroundColor: Colors.white,
         elevation: 0,
         scrolledUnderElevation: 0,
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Container(height: 1, color: const Color(0xFFE2E8F0)),
+        ),
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Color(0xFF0F172A)),
+          icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF0F172A)),
           onPressed: () => Navigator.of(context).pop(),
         ),
-        title: const Text(
-          'Price Breakdown',
-          style: TextStyle(
+        title: Text(
+          (widget.isStepTwo || _isFreelancer) ? 'Pricing' : 'Price Breakdown',
+          style: const TextStyle(
             color: Color(0xFF0F172A),
             fontSize: 18,
             fontWeight: FontWeight.w700,
             letterSpacing: -0.2,
           ),
         ),
+        actions: [
+          if (widget.isStepTwo)
+            Padding(
+              padding: const EdgeInsets.only(right: 14),
+              child: Center(
+                child: Text(
+                  'Step 2 of 2',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.grey.shade600,
+                  ),
+                ),
+              ),
+            ),
+        ],
         systemOverlayStyle: SystemUiOverlayStyle.dark,
       ),
       body: SafeArea(
@@ -331,21 +594,46 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
                     children: [
                       // 1. Hero Card with Gradient, 3D Graphic, Pill, and Title
                       _buildHeroCard(),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 14),
+
+                      if (_isFreelancer) ...[
+                        _buildFreelancerRemoteBadge(),
+                        const SizedBox(height: 14),
+                        _buildFreelancerPricingCard(),
+                        const SizedBox(height: 14),
+                      ],
+
+                      if (_isPhotography) ...[
+                        PhotographyConfigurator(
+                          selectedPackageId: _photoPackageId,
+                          units: _photoUnits,
+                          selectedAddonIds: _selectedPhotoAddons,
+                          onPackageChanged: (pkgId) {
+                            final pkg = PhotographyCatalog.packageById(pkgId);
+                            setState(() {
+                              _photoPackageId = pkgId;
+                              _photoUnits = pkg.defaultUnits;
+                            });
+                          },
+                          onUnitsChanged: (u) => setState(() => _photoUnits = u),
+                          onAddonToggled: (addonId) => setState(() {
+                            if (!_selectedPhotoAddons.remove(addonId)) {
+                              _selectedPhotoAddons.add(addonId);
+                            }
+                          }),
+                        ),
+                        const SizedBox(height: 14),
+                      ],
 
                       // 2. Task Details Card
                       _buildTaskDetailsCard(),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 14),
 
-                      // 3. Task Budget Card
-                      _buildTaskBudgetCard(offer, minBudget),
-                      const SizedBox(height: 16),
-
-                      // 4. Price Breakdown Card
+                      // 3. Price Breakdown Card
                       _buildPriceBreakdownCard(offer, fee, total),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 14),
 
-                      // 5. Trust / Safety Strip
+                      // 4. Trust / Safety Strip
                       _buildTrustStrip(),
                       const SizedBox(height: 8),
                     ],
@@ -358,6 +646,711 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
             _buildBottomBar(total),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildFreelancerRemoteBadge() {
+    return Container(
+      key: const Key('freelancer_remote_badge'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFF6FF),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFBFDBFE)),
+      ),
+      child: const Row(
+        children: [
+          Icon(Icons.public_rounded, size: 18, color: Color(0xFF2563EB)),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Remote Freelancer Service — No location needed. Price is suggested from your task scope & details.',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF1E3A8A),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStepperButton({
+    Key? key,
+    required IconData icon,
+    required bool enabled,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      key: key,
+      onTap: enabled ? onTap : null,
+      child: Container(
+        width: 28,
+        height: 28,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: enabled ? Colors.white : const Color(0xFFF1F5F9),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: enabled ? const Color(0xFFCBD5E1) : const Color(0xFFE2E8F0),
+          ),
+        ),
+        child: Icon(
+          icon,
+          size: 16,
+          color: enabled ? const Color(0xFF102A56) : const Color(0xFFCBD5E1),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFreelancerPricingCard() {
+    final cfg = _freelancerConfig;
+    final quote = _freelancerQuote;
+    if (cfg == null || quote == null) return const SizedBox.shrink();
+
+    final isHourly = _freelancerPricingMode == 'hourly';
+    final tier = cfg.tierById(_freelancerTierId);
+
+    void updateQuoteAndSync(VoidCallback mutate) {
+      setState(() {
+        _freelancerManualScope = true;
+        mutate();
+      });
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE5EDF7), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF102A56).withValues(alpha: 0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEAF2FF),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(
+                  Icons.calculate_rounded,
+                  color: Color(0xFF2563EB),
+                  size: 19,
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Freelancer Pricing Model',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13.5,
+                        color: Color(0xFF102A56),
+                      ),
+                    ),
+                    Text(
+                      'Choose Per Project / Unit or Hourly rate',
+                      style: TextStyle(fontSize: 11, color: Color(0xFF52627A)),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEAF2FF),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  isHourly
+                      ? '₹${_freelancerHourlyRate.toInt()}/hr'
+                      : 'Suggested ₹${quote.suggestedBudget.toInt()}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 11,
+                    color: Color(0xFF2563EB),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF1F5F9),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: GestureDetector(
+                    key: const Key('freelancer_mode_package'),
+                    onTap: () {
+                      if (_freelancerPricingMode != 'package') {
+                        updateQuoteAndSync(() => _freelancerPricingMode = 'package');
+                      }
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+                      decoration: BoxDecoration(
+                        color: !isHourly ? Colors.white : Colors.transparent,
+                        borderRadius: BorderRadius.circular(9),
+                        boxShadow: !isHourly
+                            ? [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.06),
+                                  blurRadius: 4,
+                                  offset: const Offset(0, 1),
+                                ),
+                              ]
+                            : null,
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.layers_outlined,
+                            size: 15,
+                            color: !isHourly ? const Color(0xFF2563EB) : const Color(0xFF64748B),
+                          ),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              'Per Project',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: !isHourly ? FontWeight.w700 : FontWeight.w600,
+                                color: !isHourly ? const Color(0xFF102A56) : const Color(0xFF64748B),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: GestureDetector(
+                    key: const Key('freelancer_mode_hourly'),
+                    onTap: () {
+                      if (_freelancerPricingMode != 'hourly') {
+                        updateQuoteAndSync(() => _freelancerPricingMode = 'hourly');
+                      }
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+                      decoration: BoxDecoration(
+                        color: isHourly ? Colors.white : Colors.transparent,
+                        borderRadius: BorderRadius.circular(9),
+                        boxShadow: isHourly
+                            ? [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.06),
+                                  blurRadius: 4,
+                                  offset: const Offset(0, 1),
+                                ),
+                              ]
+                            : null,
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.schedule_rounded,
+                            size: 15,
+                            color: isHourly ? const Color(0xFF2563EB) : const Color(0xFF64748B),
+                          ),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              'Hourly Rate',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: isHourly ? FontWeight.w700 : FontWeight.w600,
+                                color: isHourly ? const Color(0xFF102A56) : const Color(0xFF64748B),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          if (!isHourly) ...[
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: cfg.tiers.map((t) {
+                final selectedTier = t.id == tier.id;
+                return GestureDetector(
+                  onTap: () {
+                    if (t.id != _freelancerTierId) {
+                      updateQuoteAndSync(() {
+                        _freelancerTierId = t.id;
+                        _freelancerUnits = t.defaultUnits;
+                      });
+                    }
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 150),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: selectedTier ? const Color(0xFFEAF2FF) : const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: selectedTier ? const Color(0xFF2563EB) : const Color(0xFFE2E8F0),
+                        width: selectedTier ? 1.4 : 1.0,
+                      ),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (t.tierLevel.isNotEmpty) ...[
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                                decoration: BoxDecoration(
+                                  color: selectedTier
+                                      ? const Color(0xFF2563EB)
+                                      : const Color(0xFFE2E8F0),
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Text(
+                                  t.tierLevel,
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: selectedTier ? Colors.white : const Color(0xFF475569),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                            ],
+                            Text(
+                              t.label,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: selectedTier ? FontWeight.w700 : FontWeight.w600,
+                                color: selectedTier ? const Color(0xFF1D4ED8) : const Color(0xFF334155),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (t.benchmarkRange.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            t.benchmarkRange,
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                              color: selectedTier
+                                  ? const Color(0xFF2563EB)
+                                  : const Color(0xFF64748B),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 10),
+            if (tier.usesUnits) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Number of ${tier.unitPlural}',
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF102A56),
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                tier.baseMin > 0
+                                    ? 'Base ₹${tier.baseSuggested.toInt()} + ₹${tier.perUnitSuggested.toInt()}/${tier.unitLabel}'
+                                    : '₹${tier.perUnitSuggested.toInt()} / ${tier.unitLabel}',
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  color: Color(0xFF52627A),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _buildStepperButton(
+                              key: const Key('freelancer_unit_dec'),
+                              icon: Icons.remove_rounded,
+                              enabled: _freelancerUnits > tier.minUnits,
+                              onTap: () => updateQuoteAndSync(() => _freelancerUnits--),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              child: Text(
+                                '$_freelancerUnits',
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF102A56),
+                                ),
+                              ),
+                            ),
+                            _buildStepperButton(
+                              key: const Key('freelancer_unit_inc'),
+                              icon: Icons.add_rounded,
+                              enabled: _freelancerUnits < tier.maxUnits,
+                              onTap: () => updateQuoteAndSync(() => _freelancerUnits++),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '${tier.summaryHint} · ${tier.revisionsIncluded} free revisions · Source files on payout',
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        color: Color(0xFF475569),
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ] else ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      tier.summaryHint,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF334155),
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '${tier.revisionsIncluded} free revisions included · Source files delivered before payout',
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFF64748B),
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      'Package price: ₹${quote.suggestedBudget.toInt()}${tier.benchmarkRange.isNotEmpty ? ' (Range ${tier.benchmarkRange})' : ''}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF2563EB),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ] else ...[
+            Row(
+              children: [
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Hourly Rate',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF52627A),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            _buildStepperButton(
+                              key: const Key('freelancer_rate_dec'),
+                              icon: Icons.remove_rounded,
+                              enabled: _freelancerHourlyRate - 50 >= cfg.minHourlyRate,
+                              onTap: () => updateQuoteAndSync(
+                                () => _freelancerHourlyRate = (_freelancerHourlyRate - 50)
+                                    .clamp(cfg.minHourlyRate, cfg.maxHourlyRate),
+                              ),
+                            ),
+                            Flexible(
+                              child: Text(
+                                '₹${_freelancerHourlyRate.toInt()}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF102A56),
+                                ),
+                              ),
+                            ),
+                            _buildStepperButton(
+                              key: const Key('freelancer_rate_inc'),
+                              icon: Icons.add_rounded,
+                              enabled: _freelancerHourlyRate + 50 <= cfg.maxHourlyRate,
+                              onTap: () => updateQuoteAndSync(
+                                () => _freelancerHourlyRate = (_freelancerHourlyRate + 50)
+                                    .clamp(cfg.minHourlyRate, cfg.maxHourlyRate),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Range ₹${cfg.minHourlyRate.toInt()}–₹${cfg.maxHourlyRate.toInt()}/hr',
+                          style: const TextStyle(fontSize: 10, color: Color(0xFF64748B)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Estimated Hours',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF52627A),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            _buildStepperButton(
+                              key: const Key('freelancer_hours_dec'),
+                              icon: Icons.remove_rounded,
+                              enabled: _freelancerHours > cfg.minHours,
+                              onTap: () => updateQuoteAndSync(() => _freelancerHours--),
+                            ),
+                            Flexible(
+                              child: Text(
+                                '$_freelancerHours ${_freelancerHours == 1 ? 'hr' : 'hrs'}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF102A56),
+                                ),
+                              ),
+                            ),
+                            _buildStepperButton(
+                              key: const Key('freelancer_hours_inc'),
+                              icon: Icons.add_rounded,
+                              enabled: _freelancerHours < cfg.maxHours,
+                              onTap: () => updateQuoteAndSync(() => _freelancerHours++),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Calc ₹${quote.suggestedBudget.toInt()}',
+                          style: const TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF2563EB),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (!_freelancerManualScope &&
+              (_freelancerDetailsReason ?? '').isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Auto-matched: $_freelancerDetailsReason',
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF2563EB),
+              ),
+            ),
+          ],
+
+          const SizedBox(height: 10),
+
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFFBEB),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFFDE68A)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.info_outline_rounded, size: 15, color: Color(0xFFB45309)),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        cfg.separateCostsTitle,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF92400E),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  cfg.separateCostsDescription,
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    color: Color(0xFF78350F),
+                    height: 1.3,
+                  ),
+                ),
+                if (_effectiveCategoryId == 'web_app_tech') ...[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      GestureDetector(
+                        onTap: () => setState(() => _separateChargesClientPaid = true),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: _separateChargesClientPaid ? const Color(0xFFD97706) : Colors.white,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFFF59E0B)),
+                          ),
+                          child: Text(
+                            'I pay Domain/Hosting directly',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: _separateChargesClientPaid ? Colors.white : const Color(0xFF92400E),
+                            ),
+                          ),
+                        ),
+                      ),
+                      GestureDetector(
+                        onTap: () => setState(() => _separateChargesClientPaid = false),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: !_separateChargesClientPaid ? const Color(0xFFD97706) : Colors.white,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFFF59E0B)),
+                          ),
+                          child: Text(
+                            'Already own Domain & Hosting',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: !_separateChargesClientPaid ? Colors.white : const Color(0xFF92400E),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -424,7 +1417,7 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
                             const SizedBox(width: 5),
                             Flexible(
                               child: Text(
-                                'Workmate4u › ${widget.parentGroup.label}',
+                                _breadcrumbText,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
@@ -577,10 +1570,12 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
           ),
           const SizedBox(height: 14),
 
-          // Field 2: Package Details / Instructions (Optional)
-          const Text(
-            'Package Details / Instructions (Optional)',
-            style: TextStyle(
+          // Field 2: Task Details / Instructions (Optional)
+          Text(
+            _isShopping
+                ? 'Shopping Details / Instructions (Optional)'
+                : 'Task Details / Instructions (Optional)',
+            style: const TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w700,
               color: Color(0xFF1E293B),
@@ -617,157 +1612,18 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
     );
   }
 
-  // ── 3. Task Budget Card ──────────────────────────────────────
-  Widget _buildTaskBudgetCard(double offer, double minBudget) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFF1F5F9), width: 1.2),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Header Row
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(6.5),
-                decoration: BoxDecoration(
-                  color: _primaryColor.withValues(alpha: 0.10),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Icon(Icons.payments_outlined, size: 20, color: _primaryColor),
-              ),
-              const SizedBox(width: 9),
-              const Expanded(
-                child: Text(
-                  'Task Budget',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFF0F172A),
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: 8),
-              // Badge Fare Est.
-              Flexible(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
-                    decoration: BoxDecoration(
-                      color: _primaryColor.withValues(alpha: 0.09),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      'Fare Est. ₹${minBudget.toInt()}',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        color: _primaryColor,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-
-          // Label: Your Offer to Helper (₹) *
-          const Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(text: 'Your Offer to Helper (₹) '),
-                TextSpan(text: '*', style: TextStyle(color: Color(0xFFEF4444), fontWeight: FontWeight.w800)),
-              ],
-            ),
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: Color(0xFF1E293B),
-            ),
-          ),
-          const SizedBox(height: 8),
-
-          // Offer Input Field
-          TextFormField(
-            controller: _budgetCtrl,
-            keyboardType: TextInputType.number,
-            style: const TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              color: Color(0xFF0F172A),
-            ),
-            decoration: InputDecoration(
-              prefixIcon: Padding(
-                padding: const EdgeInsets.only(left: 14, right: 8),
-                child: Text(
-                  '₹',
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                    color: _primaryColor,
-                  ),
-                ),
-              ),
-              prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
-              filled: true,
-              fillColor: const Color(0xFFF8FAFC),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: _primaryColor, width: 1.5),
-              ),
-            ),
-            validator: (v) {
-              final parsed = double.tryParse(v?.trim() ?? '');
-              if (parsed == null || parsed <= 0) {
-                return 'Please enter a valid budget';
-              }
-              if (parsed < minBudget) {
-                return 'Minimum offer for this category is ₹${minBudget.toInt()}';
-              }
-              return null;
-            },
-          ),
-          const SizedBox(height: 8),
-
-          // Base fare caption
-          Text(
-            'Base fare for this service: ₹${minBudget.toInt()} (₹12/km (Min ₹${minBudget.toInt()}))',
-            style: const TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w500,
-              color: Color(0xFF64748B),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ── 4. Price Breakdown Card ──────────────────────────────────
+  // ── 3. Price Breakdown Card ──────────────────────────────────
   Widget _buildPriceBreakdownCard(double offer, double fee, double total) {
+    final quote = _freelancerQuote;
+    final photoDetails = _isPhotography ? _photoBookingDetails : null;
+    final serviceLabel = (_isPhotography && photoDetails != null)
+        ? '${photoDetails.packageName} (${photoDetails.unitSummary})'
+        : (_isFreelancer && quote != null)
+            ? quote.scopeSummary
+            : 'Service Estimate (${_budgetSuggestion.localityName})';
+    final primaryLineAmount = (_isPhotography && photoDetails != null)
+        ? photoDetails.packagePrice
+        : offer;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -841,48 +1697,80 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
           ),
           const SizedBox(height: 16),
 
-          // Line 1: Task Budget
+          // Line 1: Selected Service / Package Scope
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
-                'Task Budget',
-                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+              Expanded(
+                child: Text(
+                  serviceLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+                ),
               ),
+              const SizedBox(width: 8),
               Text(
-                '₹${offer.toInt()}',
+                '₹${primaryLineAmount.toInt()}',
                 style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
               ),
             ],
           ),
+          if (photoDetails != null && photoDetails.addonsPrice > 0) ...[
+            const SizedBox(height: 9),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Text(
+                    'Add-Ons (${photoDetails.addonNames.join(', ')})',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '+₹${photoDetails.addonsPrice.toInt()}',
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFF059669)),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 9),
 
           // Line 2: Platform Fee & GST (Flat ₹8 for Grocery & Shopping, ₹12 otherwise)
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    'Platform Fee & GST',
-                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
-                  ),
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFEFF6FF),
-                      borderRadius: BorderRadius.circular(5),
-                      border: Border.all(color: const Color(0xFFBFDBFE)),
+              Expanded(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Flexible(
+                      child: Text(
+                        'Platform Fee & GST',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+                      ),
                     ),
-                    child: Text(
-                      'Flat ₹${fee.toInt()}',
-                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF2563EB)),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEFF6FF),
+                        borderRadius: BorderRadius.circular(5),
+                        border: Border.all(color: const Color(0xFFBFDBFE)),
+                      ),
+                      child: Text(
+                        'Flat ₹${fee.toInt()}',
+                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF2563EB)),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               Text(
                 '₹${fee.toInt()}',
                 style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
@@ -902,28 +1790,33 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Total Amount to Pay',
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w800,
-                        color: Color(0xFF0F172A),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Total Amount to Pay',
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF0F172A),
+                        ),
                       ),
-                    ),
-                    SizedBox(height: 2),
-                    Text(
-                      'Pay only after work completion',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFF64748B),
+                      const SizedBox(height: 2),
+                      Text(
+                        (_isPhotography && offer >= 2000)
+                            ? '50% on Shoot OTP · 50% on Gallery'
+                            : 'Pay only after work completion',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                          color: Color(0xFF64748B),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
+                const SizedBox(width: 8),
                 Text(
                   '₹${total.toInt()}',
                   style: TextStyle(
@@ -935,6 +1828,68 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
               ],
             ),
           ),
+          if (_isPhotography && offer >= 2000) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(11),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0FDF4),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFBBF7D0)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.shield_outlined, size: 15, color: Color(0xFF15803D)),
+                      SizedBox(width: 6),
+                      Text(
+                        '2-Stage Escrow Split (Protected)',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF166534),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Stage 1 (50% = ₹${(offer * 0.5).toStringAsFixed(0)}): Released via OTP when shoot finishes.\n'
+                    'Stage 2 (50% = ₹${(offer - (offer * 0.5)).toStringAsFixed(0)} + ₹${fee.toInt()} fee): Released after edited gallery delivery.',
+                    style: const TextStyle(
+                      fontSize: 11.2,
+                      color: Color(0xFF166534),
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          const Text(
+            kPlatformFeeExclusionNote,
+            style: TextStyle(
+              fontSize: 10.5,
+              color: Color(0xFF64748B),
+              fontWeight: FontWeight.w500,
+              height: 1.35,
+            ),
+          ),
+          if (_isFreelancer && _freelancerQuote != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Excluded from platform fee: ${_freelancerQuote!.separateCostsTitle} (client-paid direct).',
+              style: const TextStyle(
+                fontSize: 11,
+                color: Color(0xFF64748B),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
 
           // Security Notice Box
@@ -983,7 +1938,9 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
           const SizedBox(width: 9),
           Expanded(
             child: Text(
-              'Verified service partners • Transparent distance rates • No advance payment',
+              _isFreelancer
+                  ? 'Verified freelance pros • Remote delivery • Pay only after work completion'
+                  : 'Verified service partners • Transparent market rates • No advance payment',
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w600,

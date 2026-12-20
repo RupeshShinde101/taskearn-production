@@ -73,6 +73,15 @@ class Task {
   final bool hasDeliveryOtp;
   final String? deliveryOtp;
   final String? deliveryOtpVerifiedAt;
+  final bool isTwoStageEscrow;
+  final String? escrowStage;
+  final String? stage1Otp;
+  final String? stage1ReleasedAt;
+  final double? stage1ReleasedAmount;
+  final double? stage1PartnerNet;
+  final double? stage2PartnerNet;
+  final String? galleryLink;
+  final String? gallerySubmittedAt;
 
   bool get isDeliveryReachedLocation =>
       (reachedDeliveryAt != null && reachedDeliveryAt!.isNotEmpty) ||
@@ -82,9 +91,21 @@ class Task {
       (deliveryOtpVerifiedAt != null && deliveryOtpVerifiedAt!.isNotEmpty) ||
       (storeOrder?['delivery_otp_verified_at'] != null);
 
+  bool get isPhotographyTwoStageEscrow =>
+      isPhotographyCategory(category) && (isTwoStageEscrow || budget >= 2000.0);
+
+  bool get isStage1Released =>
+      escrowStage == 'stage1_released' ||
+      escrowStage == 'stage2_released' ||
+      (stage1ReleasedAt != null && stage1ReleasedAt!.trim().isNotEmpty);
+
+  bool get isStage2Released => escrowStage == 'stage2_released';
+
   static const double kPlatformFeeRate = 0.12;
-  double get partnerNetPayout =>
-      double.parse((budget * (1.0 - kPlatformFeeRate)).toStringAsFixed(2));
+  double get partnerNetPayout {
+    final comm = commissionAmountFor(category, budget);
+    return double.parse((budget - comm).toStringAsFixed(2));
+  }
 
   bool get isStoreDeliveryOrder =>
       orderType == 'store_delivery' || storeOrderId != null || storeOrder != null;
@@ -157,6 +178,15 @@ class Task {
     this.hasDeliveryOtp = false,
     this.deliveryOtp,
     this.deliveryOtpVerifiedAt,
+    this.isTwoStageEscrow = false,
+    this.escrowStage,
+    this.stage1Otp,
+    this.stage1ReleasedAt,
+    this.stage1ReleasedAmount,
+    this.stage1PartnerNet,
+    this.stage2PartnerNet,
+    this.galleryLink,
+    this.gallerySubmittedAt,
   });
 
   // ── Timestamp parsing ────────────────────────────────────────────────────
@@ -425,6 +455,17 @@ class Task {
       hasDeliveryOtp: json['has_delivery_otp'] == true || json['hasDeliveryOtp'] == true,
       deliveryOtp: (json['delivery_otp'] ?? json['deliveryOtp'])?.toString(),
       deliveryOtpVerifiedAt: (json['delivery_otp_verified_at'] ?? json['deliveryOtpVerifiedAt'])?.toString(),
+      isTwoStageEscrow: json['is_two_stage_escrow'] == true ||
+          json['is_two_stage_escrow'] == 1 ||
+          json['isTwoStageEscrow'] == true,
+      escrowStage: (json['escrow_stage'] ?? json['escrowStage'])?.toString(),
+      stage1Otp: (json['stage1_otp'] ?? json['stage1Otp'])?.toString(),
+      stage1ReleasedAt: (json['stage1_released_at'] ?? json['stage1ReleasedAt'])?.toString(),
+      stage1ReleasedAmount: double.tryParse((json['stage1_released_amount'] ?? json['stage1ReleasedAmount'] ?? '').toString()),
+      stage1PartnerNet: double.tryParse((json['stage1_partner_net'] ?? json['stage1PartnerNet'] ?? '').toString()),
+      stage2PartnerNet: double.tryParse((json['stage2_partner_net'] ?? json['stage2PartnerNet'] ?? '').toString()),
+      galleryLink: (json['gallery_link'] ?? json['galleryLink'])?.toString(),
+      gallerySubmittedAt: (json['gallery_submitted_at'] ?? json['gallerySubmittedAt'])?.toString(),
       posterHasRatedHelper: json['poster_has_rated_helper'] == true,
       helperHasRatedPoster: json['helper_has_rated_poster'] == true,
       pickupAddress: _unescapeNullable((() {
@@ -562,6 +603,26 @@ class Task {
   /// Whether this task is in the repair category hierarchy.
   bool get isRepairCategoryType => isRepairCategory(category);
 
+  /// True for categories under Care Services (Child Care, Elder Care, Pet Care).
+  static bool isCareServiceCategory(String categoryId) {
+    const careCats = {'child_care', 'elder_care', 'pet_care'};
+    return careCats.contains(_normalizeCategoryKey(categoryId));
+  }
+
+  /// True for on-site/location-based categories under Professional.
+  static bool isProfessionalOnSiteCategory(String categoryId) {
+    const proOnSiteCats = {'photography', 'tutoring', 'drawing', 'event_help'};
+    return proOnSiteCats.contains(_normalizeCategoryKey(categoryId));
+  }
+
+  /// True for categories that use the Home-style Step 1 Location -> Step 2 Pricing flow.
+  static bool usesLocationScreenFlow(String categoryId) {
+    return isRepairCategory(categoryId) ||
+        isHomeServiceCategory(categoryId) ||
+        isProfessionalOnSiteCategory(categoryId) ||
+        isCareServiceCategory(categoryId);
+  }
+
   /// True for categories under Home (Cleaning, Cooking, Laundry, Gardening, Beauty).
   static bool isHomeServiceCategory(String categoryId) {
     const homeCats = {'cleaning', 'cooking', 'laundry', 'gardening', 'beauty'};
@@ -605,6 +666,11 @@ class Task {
   static bool isGroceryCategory(String categoryId) {
     final c = _normalizeCategoryKey(categoryId);
     return c == 'groceries' || c == 'grocery';
+  }
+
+  static bool isPhotographyCategory(String categoryId) {
+    final c = _normalizeCategoryKey(categoryId);
+    return c == 'photography' || c == 'photo';
   }
 
   static bool isGroceryOrShoppingCategory(String categoryId) {
@@ -656,6 +722,50 @@ class Task {
   /// Reduced flat poster platform fee for Grocery & Shopping (₹8 inclusive of GST).
   static const double groceryPosterPlatformFeeFlat = 8.0;
 
+  /// Sliding & capped helper commission amount (inclusive of GST) for Photography:
+  /// - <= ₹3,000: 12%
+  /// - ₹3,001 – ₹10,000: 9%
+  /// - > ₹10,000: 7% capped at ₹1,200 max
+  static double photographyCommissionAmount(double totalTaskValue) {
+    if (totalTaskValue <= 0) return 0.0;
+    final double raw;
+    if (totalTaskValue <= 3000.0) {
+      raw = totalTaskValue * 0.12;
+    } else if (totalTaskValue <= 10000.0) {
+      raw = totalTaskValue * 0.09;
+    } else {
+      raw = (totalTaskValue * 0.07).clamp(0.0, 1200.0);
+    }
+    return double.parse(raw.toStringAsFixed(2));
+  }
+
+  /// Category + value aware helper commission amount (in ₹).
+  static double commissionAmountFor(String categoryId, double totalTaskValue) {
+    if (totalTaskValue <= 0) return 0.0;
+    if (isGroceryOrShoppingCategory(categoryId)) {
+      return double.parse((totalTaskValue * groceryPlatformCommission).toStringAsFixed(2));
+    }
+    if (isPhotographyCategory(categoryId)) {
+      return photographyCommissionAmount(totalTaskValue);
+    }
+    return double.parse((totalTaskValue * platformCommission).toStringAsFixed(2));
+  }
+
+  /// Effective commission rate for a specific category and task value.
+  static double commissionRateForAmount(String categoryId, double totalTaskValue) {
+    if (totalTaskValue <= 0) return commissionRateForCategory(categoryId);
+    return commissionAmountFor(categoryId, totalTaskValue) / totalTaskValue;
+  }
+
+  /// Human-readable commission tier label for display.
+  static String commissionTierLabel(String categoryId, double totalTaskValue) {
+    if (isGroceryOrShoppingCategory(categoryId)) return '10%';
+    if (!isPhotographyCategory(categoryId)) return '12%';
+    if (totalTaskValue <= 3000.0) return '12%';
+    if (totalTaskValue <= 10000.0) return '9%';
+    return (totalTaskValue * 0.07) > 1200.0 ? '7% (max ₹1,200)' : '7%';
+  }
+
   /// Category-aware helper commission rate (10% for Grocery & Shopping, 12% otherwise).
   static double commissionRateForCategory(String categoryId) =>
       isGroceryOrShoppingCategory(categoryId) ? groceryPlatformCommission : platformCommission;
@@ -664,8 +774,11 @@ class Task {
   static double posterPlatformFeeForCategory(String categoryId) =>
       isGroceryOrShoppingCategory(categoryId) ? groceryPosterPlatformFeeFlat : posterPlatformFeeFlat;
 
-  /// Per-task helper platform fee rate (10% for Grocery & Shopping, 12% for other categories, inclusive of GST).
-  double get commissionRate => commissionRateForCategory(category);
+  /// Per-task helper platform fee rate (sliding/capped for Photography, 10% for Grocery & Shopping, 12% otherwise).
+  double get commissionRate => commissionRateForAmount(category, totalTaskValue);
+
+  /// Exact helper commission amount in ₹ for this task.
+  double get commissionAmount => commissionAmountFor(category, totalTaskValue);
 
   /// Poster percentage commission rate (0% — replaced by flat platform fee).
   double get posterCommissionRate => 0.0;
@@ -771,9 +884,9 @@ class Task {
       case 'drawing':
         return 300.0;
       case 'graphic_design':
-        return 350.0;
-      case 'video_audio_editing':
         return 400.0;
+      case 'video_audio_editing':
+        return 500.0;
       case 'digital_marketing':
         return 500.0;
       case 'web_app_tech':
@@ -913,61 +1026,73 @@ class Task {
   /// Returns true for remote-friendly freelancer categories where physical location is optional/not needed.
   static bool isFreelancerCategory(String category) {
     final c = _normalizeCategoryKey(category);
-    return c == 'freelancer' || c == 'drawing' || TaskCategoryGroup.freelancerChildIds.contains(c);
+    return c == 'freelancer' || TaskCategoryGroup.freelancerChildIds.contains(c);
   }
 
   static const Map<String, FreelancerPricingConfig> _freelancerPricingConfigs = {
     'web_app_tech': FreelancerPricingConfig(
       categoryId: 'web_app_tech',
-      minHourlyRate: 400.0,
-      defaultHourlyRate: 600.0,
+      minHourlyRate: 450.0,
+      defaultHourlyRate: 650.0,
       maxHourlyRate: 1200.0,
       minHours: 2,
       defaultHours: 3,
       maxHours: 40,
-      shortUnitHint: 'From ₹800 · /page or /hr',
+      shortUnitHint: 'From ₹800 · /pkg, /page or /hr',
       separateCostsTitle: 'Domain & Hosting Separate',
       separateCostsDescription:
           'Domain registration (~₹900/yr), Hosting/VPS & paid APIs are paid directly by you (excluded from budget & platform fee).',
       tiers: [
         FreelancerPackageTier(
-          id: 'website_pages',
-          label: 'Website (/page)',
-          unitLabel: 'page',
-          unitPlural: 'pages',
-          baseMin: 0.0,
-          baseSuggested: 0.0,
-          baseMax: 0.0,
-          perUnitMin: 800.0,
-          perUnitSuggested: 1500.0,
-          perUnitMax: 3000.0,
-          minUnits: 1,
-          defaultUnits: 1,
-          maxUnits: 30,
-          summaryHint: 'Responsive web pages, forms & basic SEO setup',
-        ),
-        FreelancerPackageTier(
           id: 'bug_fix',
           label: 'Bug Fix / Script',
+          tierLevel: 'Quick',
+          benchmarkRange: '₹800–₹1,500',
           baseMin: 800.0,
-          baseSuggested: 1200.0,
-          baseMax: 2000.0,
+          baseSuggested: 1100.0,
+          baseMax: 1500.0,
+          revisionsIncluded: 2,
           summaryHint: 'Targeted bug fix, plugin tweak or automation script',
         ),
         FreelancerPackageTier(
           id: 'landing_page',
           label: 'Landing Page',
-          baseMin: 2000.0,
-          baseSuggested: 3000.0,
-          baseMax: 4500.0,
+          tierLevel: 'Standard',
+          benchmarkRange: '₹2,500–₹4,000',
+          baseMin: 2500.0,
+          baseSuggested: 3200.0,
+          baseMax: 4000.0,
+          revisionsIncluded: 2,
           summaryHint: 'Custom single-page conversion layout & lead form',
+        ),
+        FreelancerPackageTier(
+          id: 'website_pages',
+          label: 'Website (/page)',
+          tierLevel: 'Standard',
+          benchmarkRange: '₹1,200–₹1,500/pg',
+          unitLabel: 'page',
+          unitPlural: 'pages',
+          baseMin: 0.0,
+          baseSuggested: 0.0,
+          baseMax: 0.0,
+          perUnitMin: 1200.0,
+          perUnitSuggested: 1400.0,
+          perUnitMax: 1500.0,
+          minUnits: 1,
+          defaultUnits: 1,
+          maxUnits: 30,
+          revisionsIncluded: 2,
+          summaryHint: 'Responsive web pages, forms & basic SEO (8+ pages = ₹10k+ Pro site)',
         ),
         FreelancerPackageTier(
           id: 'app_mvp',
           label: 'App / E-comm',
-          baseMin: 12000.0,
-          baseSuggested: 18000.0,
-          baseMax: 35000.0,
+          tierLevel: 'Pro',
+          benchmarkRange: '₹10,000–₹25,000+',
+          baseMin: 10000.0,
+          baseSuggested: 16000.0,
+          baseMax: 25000.0,
+          revisionsIncluded: 3,
           summaryHint: 'Multi-screen mobile app or store with checkout',
         ),
       ],
@@ -976,11 +1101,11 @@ class Task {
       categoryId: 'graphic_design',
       minHourlyRate: 350.0,
       defaultHourlyRate: 500.0,
-      maxHourlyRate: 900.0,
+      maxHourlyRate: 800.0,
       minHours: 1,
       defaultHours: 2,
       maxHours: 40,
-      shortUnitHint: 'From ₹350 · /design or /hr',
+      shortUnitHint: 'From ₹400 · /design or /hr',
       separateCostsTitle: 'Print & Stock Licenses Separate',
       separateCostsDescription:
           'Printing costs, paid stock photography & commercial font licenses are paid separately by client.',
@@ -988,44 +1113,56 @@ class Task {
         FreelancerPackageTier(
           id: 'per_design',
           label: 'Post / Flyer',
+          tierLevel: 'Quick',
+          benchmarkRange: '₹400–₹700',
           unitLabel: 'design',
           unitPlural: 'designs',
-          perUnitMin: 350.0,
-          perUnitSuggested: 600.0,
-          perUnitMax: 1200.0,
+          perUnitMin: 400.0,
+          perUnitSuggested: 550.0,
+          perUnitMax: 700.0,
           minUnits: 1,
           defaultUnits: 1,
           maxUnits: 30,
-          summaryHint: 'Social media creatives, posters, thumbnails or banners',
+          revisionsIncluded: 2,
+          summaryHint: 'Social post, flyer, thumbnail or banner design',
         ),
         FreelancerPackageTier(
           id: 'logo_pack',
           label: 'Logo Package',
-          baseMin: 1200.0,
+          tierLevel: 'Standard',
+          benchmarkRange: '₹1,500–₹2,500',
+          baseMin: 1500.0,
           baseSuggested: 2000.0,
-          baseMax: 3500.0,
-          summaryHint: '2 concepts, source SVG/PNG files & revisions',
+          baseMax: 2500.0,
+          revisionsIncluded: 2,
+          summaryHint: '2 concepts, vector SVG/PNG files & revisions',
         ),
         FreelancerPackageTier(
           id: 'brand_kit',
           label: 'Full Brand Kit',
-          baseMin: 3500.0,
-          baseSuggested: 5500.0,
-          baseMax: 9000.0,
+          tierLevel: 'Pro',
+          benchmarkRange: '₹4,500–₹8,000',
+          baseMin: 4500.0,
+          baseSuggested: 6000.0,
+          baseMax: 8000.0,
+          revisionsIncluded: 3,
           summaryHint: 'Logo, palette, typography guide & business cards',
         ),
         FreelancerPackageTier(
           id: 'brochure_pages',
           label: 'Brochure / Menu',
+          tierLevel: 'Pro',
+          benchmarkRange: '₹4,500–₹8,000',
           unitLabel: 'page',
           unitPlural: 'pages',
-          perUnitMin: 400.0,
-          perUnitSuggested: 650.0,
-          perUnitMax: 1200.0,
+          perUnitMin: 550.0,
+          perUnitSuggested: 750.0,
+          perUnitMax: 1000.0,
           minUnits: 1,
-          defaultUnits: 2,
+          defaultUnits: 6,
           maxUnits: 24,
-          summaryHint: 'Print-ready multi-page menu, catalogue or flyer',
+          revisionsIncluded: 2,
+          summaryHint: 'Print-ready multi-page menu, catalogue or brochure',
         ),
       ],
     ),
@@ -1099,7 +1236,7 @@ class Task {
       minHours: 1,
       defaultHours: 2,
       maxHours: 40,
-      shortUnitHint: 'From ₹400 · /reel or /hr',
+      shortUnitHint: 'From ₹500 · /reel or /hr',
       separateCostsTitle: 'Licensed Music & B-Roll Separate',
       separateCostsDescription:
           'Paid music/SFX licenses, stock footage & AI voiceover credits are paid separately if requested.',
@@ -1107,168 +1244,64 @@ class Task {
         FreelancerPackageTier(
           id: 'short_reel',
           label: 'Reel / Short',
+          tierLevel: 'Quick',
+          benchmarkRange: '₹500–₹800',
           unitLabel: 'reel',
           unitPlural: 'reels',
-          perUnitMin: 400.0,
-          perUnitSuggested: 750.0,
-          perUnitMax: 1500.0,
+          perUnitMin: 500.0,
+          perUnitSuggested: 650.0,
+          perUnitMax: 800.0,
           minUnits: 1,
           defaultUnits: 1,
           maxUnits: 30,
-          summaryHint: 'Vertical edit up to 60s with captions, cuts & BGM',
+          revisionsIncluded: 2,
+          summaryHint: '1 Short / Reel with captions, cuts & BGM',
         ),
         FreelancerPackageTier(
-          id: 'long_video_mins',
-          label: 'Long Video (/min)',
-          unitLabel: 'min',
-          unitPlural: 'mins',
-          baseMin: 600.0,
-          baseSuggested: 1000.0,
-          baseMax: 1500.0,
-          perUnitMin: 400.0,
-          perUnitSuggested: 600.0,
-          perUnitMax: 1000.0,
-          minUnits: 1,
-          defaultUnits: 5,
-          maxUnits: 45,
-          summaryHint: 'Base ₹600 + ₹600/min edited for YouTube or promo videos',
+          id: 'three_reel_pack',
+          label: '3-Reel Pack',
+          tierLevel: 'Standard',
+          benchmarkRange: '₹1,800',
+          baseMin: 1500.0,
+          baseSuggested: 1800.0,
+          baseMax: 2200.0,
+          revisionsIncluded: 2,
+          summaryHint: '3 vertical reels with captions, cuts & BGM',
         ),
         FreelancerPackageTier(
           id: 'audio_episode',
           label: 'Audio / Podcast',
+          tierLevel: 'Standard',
+          benchmarkRange: '₹600–₹1,000',
           unitLabel: 'episode',
           unitPlural: 'episodes',
-          perUnitMin: 400.0,
-          perUnitSuggested: 700.0,
-          perUnitMax: 1200.0,
+          perUnitMin: 600.0,
+          perUnitSuggested: 800.0,
+          perUnitMax: 1000.0,
           minUnits: 1,
           defaultUnits: 1,
           maxUnits: 20,
-          summaryHint: 'Noise removal, levelling, intro/outro & mastering',
-        ),
-      ],
-    ),
-    'digital_marketing': FreelancerPricingConfig(
-      categoryId: 'digital_marketing',
-      minHourlyRate: 500.0,
-      defaultHourlyRate: 800.0,
-      maxHourlyRate: 1500.0,
-      minHours: 1,
-      defaultHours: 2,
-      maxHours: 40,
-      shortUnitHint: 'From ₹500 · /pkg or /hr',
-      separateCostsTitle: 'Ad Wallet Spend Separate',
-      separateCostsDescription:
-          'Meta / Google Ad spend & SMS/CRM credits go straight to your ad account — budget is service fee only.',
-      tiers: [
-        FreelancerPackageTier(
-          id: 'setup_audit',
-          label: 'Audit / Setup',
-          baseMin: 500.0,
-          baseSuggested: 1000.0,
-          baseMax: 2500.0,
-          summaryHint: 'Google Business Profile, Pixel or quick SEO audit',
+          revisionsIncluded: 2,
+          summaryHint: 'Podcast / audio cleanup, levelling, intro/outro & mastering',
         ),
         FreelancerPackageTier(
-          id: 'seo_pages',
-          label: 'On-Page SEO',
-          unitLabel: 'page',
-          unitPlural: 'pages',
+          id: 'long_video_mins',
+          label: 'YouTube / Promo',
+          tierLevel: 'Pro',
+          benchmarkRange: '₹600 + ₹500–₹600/min',
+          unitLabel: 'min',
+          unitPlural: 'mins',
+          baseMin: 600.0,
+          baseSuggested: 600.0,
+          baseMax: 600.0,
           perUnitMin: 500.0,
-          perUnitSuggested: 800.0,
-          perUnitMax: 1500.0,
+          perUnitSuggested: 550.0,
+          perUnitMax: 600.0,
           minUnits: 1,
-          defaultUnits: 3,
-          maxUnits: 30,
-          summaryHint: 'Keywords, meta tags, speed & schema optimization',
-        ),
-        FreelancerPackageTier(
-          id: 'ads_mgmt',
-          label: 'Ads Campaign',
-          unitLabel: 'campaign',
-          unitPlural: 'campaigns',
-          perUnitMin: 2500.0,
-          perUnitSuggested: 4000.0,
-          perUnitMax: 7500.0,
-          minUnits: 1,
-          defaultUnits: 1,
-          maxUnits: 6,
-          summaryHint: 'Meta / Google ad setup, targeting & optimization fee',
-        ),
-        FreelancerPackageTier(
-          id: 'monthly_smm',
-          label: 'Social Retainer',
-          unitLabel: 'month',
-          unitPlural: 'months',
-          perUnitMin: 5000.0,
-          perUnitSuggested: 8000.0,
-          perUnitMax: 15000.0,
-          minUnits: 1,
-          defaultUnits: 1,
-          maxUnits: 6,
-          summaryHint: '12–15 posts/reels/month calendar, posting & growth',
-        ),
-      ],
-    ),
-    'business_admin': FreelancerPricingConfig(
-      categoryId: 'business_admin',
-      minHourlyRate: 300.0,
-      defaultHourlyRate: 400.0,
-      maxHourlyRate: 800.0,
-      minHours: 1,
-      defaultHours: 2,
-      maxHours: 40,
-      shortUnitHint: 'From ₹300 · /pkg or /hr',
-      separateCostsTitle: 'Software & Portal Fees Separate',
-      separateCostsDescription:
-          'Paid software seats (MS 365, Tally, Zapier), government portal fees & courier charges are separate.',
-      tiers: [
-        FreelancerPackageTier(
-          id: 'resume_doc',
-          label: 'Resume / Doc',
-          baseMin: 300.0,
-          baseSuggested: 500.0,
-          baseMax: 1000.0,
-          summaryHint: 'ATS resume makeover, formatting or business letter',
-        ),
-        FreelancerPackageTier(
-          id: 'slides',
-          label: 'Pitch Deck (/slide)',
-          unitLabel: 'slide',
-          unitPlural: 'slides',
-          perUnitMin: 150.0,
-          perUnitSuggested: 250.0,
-          perUnitMax: 450.0,
-          minUnits: 2,
-          defaultUnits: 10,
-          maxUnits: 60,
-          summaryHint: 'Designed PowerPoint / Google Slides presentation',
-        ),
-        FreelancerPackageTier(
-          id: 'excel_workbook',
-          label: 'Excel / Sheet',
-          unitLabel: 'sheet',
-          unitPlural: 'sheets',
-          perUnitMin: 500.0,
-          perUnitSuggested: 1000.0,
-          perUnitMax: 2500.0,
-          minUnits: 1,
-          defaultUnits: 1,
-          maxUnits: 15,
-          summaryHint: 'Formulas, pivot dashboard or data cleanup workbook',
-        ),
-        FreelancerPackageTier(
-          id: 'translation_pages',
-          label: 'Translation / Typing',
-          unitLabel: 'page',
-          unitPlural: 'pages',
-          perUnitMin: 150.0,
-          perUnitSuggested: 250.0,
-          perUnitMax: 400.0,
-          minUnits: 2,
-          defaultUnits: 3,
-          maxUnits: 50,
-          summaryHint: 'Document translation, proofreading or formatting',
+          defaultUnits: 5,
+          maxUnits: 45,
+          revisionsIncluded: 2,
+          summaryHint: 'Base ₹600 + ₹500–₹600/min edited for YouTube or promo videos',
         ),
       ],
     ),
@@ -1545,74 +1578,22 @@ class Task {
           units = (mins != null && mins > 0) ? mins : 5;
           matched = true;
           reason = '$units min video edit detected in task details';
+        } else if (hasAny(['3 reel', '3-reel', 'reel pack'])) {
+          tierId = 'three_reel_pack';
+          matched = true;
+          reason = '3-Reel Pack detected in task details';
         } else if (hasAny(['reel', 'reels', 'short', 'shorts', 'vertical', 'instagram', 'tiktok'])) {
-          tierId = 'short_reel';
           final reels = _extractUnitCount(combined, ['reel', 'short', 'video', 'clip']);
-          units = (reels != null && reels > 0) ? reels : 1;
-          matched = true;
-          reason = '$units ${units == 1 ? 'reel' : 'reels'} detected in task details';
-        } else if (detectedHours != null && detectedHours > 0) {
-          mode = 'hourly';
-          hours = detectedHours;
-          matched = true;
-          reason = '$hours ${hours == 1 ? 'hr' : 'hrs'} estimated in task details';
-        }
-        break;
-
-      case 'digital_marketing':
-        if (hasAny(['monthly', 'retainer', 'month', 'smm', 'social media management', 'manage instagram'])) {
-          tierId = 'monthly_smm';
-          final mos = _extractUnitCount(combined, ['month']);
-          units = (mos != null && mos > 0) ? mos : 1;
-          matched = true;
-          reason = '$units month social retainer in task details';
-        } else if (hasAny(['ads', 'meta', 'facebook', 'google ads', 'ppc', 'campaign', 'lead gen'])) {
-          tierId = 'ads_mgmt';
-          final camps = _extractUnitCount(combined, ['campaign', 'ad']);
-          units = (camps != null && camps > 0) ? camps : 1;
-          matched = true;
-          reason = 'Ads campaign setup/mgmt in task details';
-        } else if (hasAny(['seo', 'on-page', 'keyword', 'ranking', 'schema', 'backlink'])) {
-          tierId = 'seo_pages';
-          final pages = _extractUnitCount(combined, ['page', 'url', 'blog', 'article']);
-          units = (pages != null && pages > 0) ? pages : 3;
-          matched = true;
-          reason = 'SEO ($units pages) detected in task details';
-        } else if (hasAny(['audit', 'pixel', 'analytics', 'google business', 'gbp'])) {
-          tierId = 'setup_audit';
-          matched = true;
-          reason = 'Audit / setup scope in task details';
-        } else if (detectedHours != null && detectedHours > 0) {
-          mode = 'hourly';
-          hours = detectedHours;
-          matched = true;
-          reason = '$hours ${hours == 1 ? 'hr' : 'hrs'} estimated in task details';
-        }
-        break;
-
-      case 'business_admin':
-        if (hasAny(['pitch deck', 'deck', 'ppt', 'powerpoint', 'slides', 'slide', 'presentation'])) {
-          tierId = 'slides';
-          final sl = _extractUnitCount(combined, ['slide']);
-          units = (sl != null && sl >= 2) ? sl : 10;
-          matched = true;
-          reason = '$units slides presentation in task details';
-        } else if (hasAny(['excel', 'spreadsheet', 'sheet', 'pivot', 'macro', 'vba', 'dashboard', 'formula'])) {
-          tierId = 'excel_workbook';
-          final sh = _extractUnitCount(combined, ['sheet', 'workbook', 'tab', 'dashboard']);
-          units = (sh != null && sh > 0) ? sh : 1;
-          matched = true;
-          reason = 'Excel / workbook ($units) in task details';
-        } else if (hasAny(['translate', 'translation', 'proofread', 'typing', 'transcription', 'type'])) {
-          tierId = 'translation_pages';
-          final pg = _extractUnitCount(combined, ['page', 'doc', 'document']);
-          units = (pg != null && pg >= 2) ? pg : 3;
-          matched = true;
-          reason = 'Translation/typing ($units pages) in task details';
-        } else if (hasAny(['resume', 'cv', 'cover letter', 'linkedin', 'letter'])) {
-          tierId = 'resume_doc';
-          matched = true;
-          reason = 'Resume / document makeover in task details';
+          if (reels == 3) {
+            tierId = 'three_reel_pack';
+            matched = true;
+            reason = '3-Reel Pack detected in task details';
+          } else {
+            tierId = 'short_reel';
+            units = (reels != null && reels > 0) ? reels : 1;
+            matched = true;
+            reason = '$units ${units == 1 ? 'reel' : 'reels'} detected in task details';
+          }
         } else if (detectedHours != null && detectedHours > 0) {
           mode = 'hourly';
           hours = detectedHours;
@@ -2258,7 +2239,7 @@ class Task {
 
   /// Net amount the helper earns after helper commission is deducted
   /// from the total task value (budget + service charge).
-  double get netEarning => totalTaskValue * (1 - commissionRate);
+  double get netEarning => totalTaskValue - commissionAmount;
 
   /// Max daily releases allowed before 48h suspension.
   static const int maxDailyReleases = 3;
@@ -2313,6 +2294,15 @@ class Task {
       releasePenalty: releasePenalty,
       dailyReleasesUsed: dailyReleasesUsed,
       groceryItems: groceryItems ?? this.groceryItems,
+      isTwoStageEscrow: isTwoStageEscrow,
+      escrowStage: escrowStage,
+      stage1Otp: stage1Otp,
+      stage1ReleasedAt: stage1ReleasedAt,
+      stage1ReleasedAmount: stage1ReleasedAmount,
+      stage1PartnerNet: stage1PartnerNet,
+      stage2PartnerNet: stage2PartnerNet,
+      galleryLink: galleryLink,
+      gallerySubmittedAt: gallerySubmittedAt,
     );
   }
 
@@ -2355,6 +2345,15 @@ class Task {
     'daily_releases_used': dailyReleasesUsed,
     if (groceryItems != null && groceryItems!.isNotEmpty)
       'grocery_items': groceryItems!.map((e) => e.toJson()).toList(),
+    if (isTwoStageEscrow) 'is_two_stage_escrow': true,
+    if (escrowStage != null) 'escrow_stage': escrowStage,
+    if (stage1Otp != null) 'stage1_otp': stage1Otp,
+    if (stage1ReleasedAt != null) 'stage1_released_at': stage1ReleasedAt,
+    if (stage1ReleasedAmount != null) 'stage1_released_amount': stage1ReleasedAmount,
+    if (stage1PartnerNet != null) 'stage1_partner_net': stage1PartnerNet,
+    if (stage2PartnerNet != null) 'stage2_partner_net': stage2PartnerNet,
+    if (galleryLink != null) 'gallery_link': galleryLink,
+    if (gallerySubmittedAt != null) 'gallery_submitted_at': gallerySubmittedAt,
   };
 
   String get statusLabel {
@@ -2412,9 +2411,6 @@ class TaskCategory {
     TaskCategory(id: 'graphic_design', label: 'Graphic Design & Branding', icon: '🎨'),
     TaskCategory(id: 'web_app_tech', label: 'Web, App & Tech Projects', icon: '🌐'),
     TaskCategory(id: 'video_audio_editing', label: 'Video & Audio Editing', icon: '🎬'),
-    TaskCategory(id: 'digital_marketing', label: 'Digital Marketing', icon: '📣'),
-    TaskCategory(id: 'business_admin', label: 'Business, Office & Admin', icon: '📊'),
-    TaskCategory(id: 'data_entry', label: 'Data Entry', icon: '💻'),
     TaskCategory(id: 'photography', label: 'Photography', icon: '📷'),
     TaskCategory(id: 'gardening', label: 'Gardening', icon: '🌱'),
     TaskCategory(id: 'beauty', label: 'Beauty', icon: '💅'),
@@ -2422,20 +2418,16 @@ class TaskCategory {
     TaskCategory(id: 'child_care', label: 'Child Care', icon: '👶'),
     TaskCategory(id: 'elder_care', label: 'Elder Care', icon: '👴'),
     TaskCategory(id: 'event_help', label: 'Event Help', icon: '🎉'),
-    TaskCategory(id: 'tech_support', label: 'Tech Support', icon: '💡'),
     TaskCategory(id: 'other', label: 'Other', icon: '📋'),
   ];
 
   static const Set<String> subcatAssetIds = {
     'beauty',
-    'business_admin',
     'carpentry',
     'child_care',
     'cleaning',
     'cooking',
-    'data_entry',
     'delivery',
-    'digital_marketing',
     'drawing',
     'elder_care',
     'electrician',
@@ -2452,7 +2444,6 @@ class TaskCategory {
     'photography',
     'plumbing',
     'shopping',
-    'tech_support',
     'tutoring',
     'vehicle',
     'video_audio_editing',
@@ -2497,6 +2488,8 @@ class TaskCategory {
 class FreelancerPackageTier {
   final String id;
   final String label;
+  final String tierLevel;
+  final String benchmarkRange;
   final String unitLabel;
   final String unitPlural;
   final double baseMin;
@@ -2508,11 +2501,14 @@ class FreelancerPackageTier {
   final int minUnits;
   final int defaultUnits;
   final int maxUnits;
+  final int revisionsIncluded;
   final String summaryHint;
 
   const FreelancerPackageTier({
     required this.id,
     required this.label,
+    this.tierLevel = '',
+    this.benchmarkRange = '',
     this.unitLabel = '',
     this.unitPlural = '',
     this.baseMin = 0.0,
@@ -2524,6 +2520,7 @@ class FreelancerPackageTier {
     this.minUnits = 1,
     this.defaultUnits = 1,
     this.maxUnits = 1,
+    this.revisionsIncluded = 2,
     this.summaryHint = '',
   });
 
@@ -2633,8 +2630,6 @@ class TaskCategoryGroup {
     'graphic_design',
     'web_app_tech',
     'video_audio_editing',
-    'digital_marketing',
-    'business_admin',
   ];
 
   static const TaskCategoryGroup freelancerGroup = TaskCategoryGroup(
@@ -2682,7 +2677,7 @@ class TaskCategoryGroup {
     TaskCategoryGroup(
       label: 'Professional',
       icon: '💼',
-      categoryIds: ['freelancer', 'data_entry', 'photography', 'tutoring', 'drawing', 'tech_support', 'event_help'],
+      categoryIds: ['freelancer', 'photography', 'tutoring', 'drawing', 'event_help'],
     ),
     TaskCategoryGroup(
       label: 'Care Services',

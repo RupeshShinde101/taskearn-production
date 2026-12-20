@@ -51,7 +51,6 @@ class BrowseCategoryConfig {
         'carpentry',
         'painting',
         'vehicle',
-        'tech_support',
       ],
       imageAsset: 'assets/images/cat_3d_repair.png',
       // Subtle, delicate warm peach/amber
@@ -96,10 +95,9 @@ class BrowseCategoryConfig {
       subtitle: 'IT, design, writing, events',
       categoryIds: [
         'freelancer',
-        'data_entry',
         'photography',
         'tutoring',
-        'painting',
+        'drawing',
         'event_help',
       ],
       imageAsset: 'assets/images/cat_3d_professional.png',

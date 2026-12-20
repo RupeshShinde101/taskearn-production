@@ -83,6 +83,9 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
   bool _localReachedDelivery = false;
   bool _verifyingDeliveryOtp = false;
   final TextEditingController _deliveryOtpCtrl = TextEditingController();
+  bool _verifyingStage1Otp = false;
+  final TextEditingController _stage1OtpCtrl = TextEditingController();
+  final TextEditingController _galleryLinkCtrl = TextEditingController();
 
   bool _isStoreOrder(Task t) => t.isStoreDeliveryOrder && t.storeOrderId != null;
   bool _isDeliveryFlow(Task t) => _isStoreOrder(t) || t.isDeliveryCategory;
@@ -225,10 +228,9 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
         task.orderType == 'store_delivery' ||
         Task.isGroceryOrShoppingCategory(task.category);
     final taskTotal = isGroceryOrEscrow ? task.budget : task.totalTaskValue;
-    final commissionRate = task.commissionRate; // 10% for Grocery & Shopping, 12% otherwise
-    final commissionAmt = taskTotal * commissionRate;
+    final commissionAmt = Task.commissionAmountFor(task.category, taskTotal);
     final helperEarning = taskTotal - commissionAmt;
-    final commissionPct = (commissionRate * 100).round();
+    final commissionLabel = Task.commissionTierLabel(task.category, taskTotal);
 
     await showDialog<void>(
       context: context,
@@ -291,7 +293,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                       child: Divider(height: 1),
                     ),
                     _BreakdownRow(
-                      label: 'Platform Fee ($commissionPct%)',
+                      label: 'Platform Fee ($commissionLabel)',
                       value: '− ₹${commissionAmt.toStringAsFixed(0)}',
                       valueColor: AppColors.danger,
                     ),
@@ -311,8 +313,10 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
               const SizedBox(height: 12),
               Text(
                 isGroceryOrEscrow
-                    ? '₹${helperEarning.toStringAsFixed(0)} has been credited after deducting the $commissionPct% platform fee. Tap "Mark as Completed" to finish.'
-                    : '₹${helperEarning.toStringAsFixed(0)} will be credited to your wallet after you mark the task as completed.',
+                    ? '₹${helperEarning.toStringAsFixed(0)} has been credited after deducting the $commissionLabel platform fee. Tap "Mark as Completed" to finish.'
+                    : (task.isPhotographyTwoStageEscrow
+                        ? 'Both stages settled! Total net earned: ₹${helperEarning.toStringAsFixed(0)} ($commissionLabel platform fee). Tap "Mark as Completed" to finish.'
+                        : '₹${helperEarning.toStringAsFixed(0)} will be credited to your wallet after you mark the task as completed.'),
                 style: const TextStyle(
                     color: AppColors.gray, fontSize: 11, height: 1.4),
               ),
@@ -405,6 +409,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     _cancelSub?.cancel();
     _pollTimer?.cancel();
     _deliveryOtpCtrl.dispose();
+    _stage1OtpCtrl.dispose();
+    _galleryLinkCtrl.dispose();
     _gpsHeartbeatTimer?.cancel();
     _orderSocket?.dispose();
     _locationSub?.cancel();
@@ -661,6 +667,103 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
         SnackBar(
           content: Text(
               context.read<TaskProvider>().error ?? 'Failed to complete task'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
+  Future<void> _verifyPhotographyStage1Otp(Task task) async {
+    final otp = _stage1OtpCtrl.text.trim();
+    if (otp.length != 4) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter the 4-digit Stage-1 Shoot OTP from Poster.'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
+    setState(() => _verifyingStage1Otp = true);
+    final res = await context
+        .read<TaskProvider>()
+        .verifyPhotographyStage1Otp(task.id, otp);
+    if (!mounted) return;
+    setState(() => _verifyingStage1Otp = false);
+    if (res != null && res['success'] == true) {
+      final net = res['stage1PartnerNet'];
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            net != null
+                ? 'Stage-1 Shoot OTP verified! ₹$net (50% net) credited to your wallet.'
+                : 'Stage-1 Shoot OTP verified! 50% payout credited.',
+          ),
+          backgroundColor: AppColors.success,
+          duration: const Duration(seconds: 4),
+        ),
+      );
+      await _load();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            context.read<TaskProvider>().error ?? 'Invalid Stage-1 OTP',
+          ),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
+  Future<void> _submitPhotographyGallery(Task task) async {
+    if (!task.isStage1Released) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Verify Stage-1 Shoot OTP with the Poster first before submitting the gallery.'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
+    final link = _galleryLinkCtrl.text.trim();
+    if (link.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please paste the edited cloud gallery link (Google Drive / Dropbox / Photos).'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
+    setState(() => _submitting = true);
+    final ok = await context.read<TaskProvider>().submitPhotographyGallery(
+          task.id,
+          galleryLink: link,
+          proofPath: _proofPath,
+        );
+    if (!mounted) return;
+    setState(() => _submitting = false);
+    if (ok) {
+      setState(() {
+        _proofSubmitted = true;
+        _submittedProofPath = _proofPath;
+        _proofPath = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Edited gallery submitted! Waiting for Poster to release final 50%.'),
+          backgroundColor: AppColors.success,
+          duration: Duration(seconds: 4),
+        ),
+      );
+      await _load();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            context.read<TaskProvider>().error ?? 'Failed to submit gallery link',
+          ),
           backgroundColor: AppColors.danger,
         ),
       );
@@ -1159,7 +1262,15 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                               width: double.infinity,
                               height: 48,
                               child: ElevatedButton.icon(
-                                onPressed: busy ? null : _submitForVerification,
+                                onPressed: busy
+                                    ? null
+                                    : () {
+                                        if (task.isPhotographyTwoStageEscrow) {
+                                          _submitPhotographyGallery(task);
+                                        } else {
+                                          _submitForVerification();
+                                        }
+                                      },
                                 icon: _submitting
                                     ? const SizedBox(
                                         width: 18,
@@ -1171,9 +1282,11 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                       )
                                     : const Icon(Icons.verified_outlined,
                                         size: 19),
-                                label: const Text(
-                                  'Submit for Verification',
-                                  style: TextStyle(
+                                label: Text(
+                                  task.isPhotographyTwoStageEscrow
+                                      ? 'Submit Gallery for Stage-2 Release'
+                                      : 'Submit for Verification',
+                                  style: const TextStyle(
                                     fontSize: 15,
                                     fontWeight: FontWeight.w700,
                                     letterSpacing: 0.1,
@@ -1916,6 +2029,13 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                           const Divider(height: 14),
                           _DetailRow(
                               'Earning', '₹${task.partnerNetPayout.toStringAsFixed(0)}'),
+                          if (Task.isPhotographyCategory(task.category)) ...[
+                            const Divider(height: 14),
+                            _DetailRow(
+                              'Platform Commission',
+                              Task.commissionTierLabel(task.category, task.totalTaskValue),
+                            ),
+                          ],
                           const Divider(height: 14),
                           _DetailRow('Status', task.statusLabel),
                         ],
@@ -1942,10 +2062,14 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                 _buildWaitingBanner(task),
               ]
 
-              // ── Phase 1: Actively working → Dashed 4:3 Proof Dropzone ─
+              // ── Phase 1: Actively working → Photography 2-Stage or Proof Dropzone ─
               else if (!_isDone &&
                   !_proofSubmitted &&
                   !(_isDeliveryFlow(task) && !_hasReachedDelivery(task))) ...[
+                if (task.isPhotographyTwoStageEscrow) ...[
+                  _buildPhotographyTwoStageMilestonesCard(task, busy),
+                  const SizedBox(height: 10),
+                ],
                 if (_proofPath != null) ...[
                   _buildProofFrame(
                     child: _proofPath!.startsWith('http')
@@ -2724,6 +2848,278 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
               ),
             ],
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPhotographyTwoStageMilestonesCard(Task task, bool busy) {
+    final totalNet = task.partnerNetPayout;
+    final stage1Net = task.stage1PartnerNet ?? (totalNet * 0.5);
+    final stage2Net = (totalNet - stage1Net).clamp(0.0, totalNet);
+    final s1Done = task.isStage1Released;
+    final commTier = Task.commissionTierLabel(task.category, task.totalTaskValue);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: s1Done ? const Color(0xFF86EFAC) : const Color(0xFFC7D2FE),
+          width: 1.3,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEEF2FF),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: const Icon(Icons.camera_alt_rounded,
+                    size: 17, color: Color(0xFF4F46E5)),
+              ),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  '2-Stage Photography Escrow',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  'Fee: $commTier',
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF334155),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          // Milestone 1: On-Site Shoot OTP (50%)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: s1Done
+                  ? const Color(0xFFF0FDF4)
+                  : const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: s1Done
+                    ? const Color(0xFF4ADE80)
+                    : const Color(0xFFE2E8F0),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      s1Done
+                          ? Icons.check_circle_rounded
+                          : Icons.looks_one_rounded,
+                      size: 17,
+                      color: s1Done
+                          ? const Color(0xFF16A34A)
+                          : const Color(0xFF4F46E5),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Stage 1: On-Site Shoot (₹${stage1Net.toStringAsFixed(0)} net)',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                    ),
+                    if (s1Done)
+                      const Text(
+                        'PAID ✓',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF16A34A),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 5),
+                if (s1Done)
+                  Text(
+                    '₹${stage1Net.toStringAsFixed(0)} credited to your wallet. Now edit and deliver the cloud gallery link below for Stage 2.',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: Color(0xFF166534),
+                      height: 1.35,
+                    ),
+                  )
+                else ...[
+                  const Text(
+                    'After wrapping the on-site shoot, ask Poster for the 4-digit Shoot OTP to unlock your first 50% payout.',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: Color(0xFF475569),
+                      height: 1.35,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _stage1OtpCtrl,
+                          keyboardType: TextInputType.number,
+                          maxLength: 4,
+                          decoration: InputDecoration(
+                            counterText: '',
+                            hintText: '4-digit Shoot OTP',
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 10),
+                            filled: true,
+                            fillColor: Colors.white,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      ElevatedButton(
+                        onPressed: (_verifyingStage1Otp || busy)
+                            ? null
+                            : () => _verifyPhotographyStage1Otp(task),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF4F46E5),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 11),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        child: _verifyingStage1Otp
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Text(
+                                'Claim 50%',
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w700, fontSize: 13),
+                              ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 10),
+
+          // Milestone 2: Edited Gallery Delivery (Remaining 50%)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: s1Done
+                  ? const Color(0xFFF0F9FF)
+                  : const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: s1Done
+                    ? const Color(0xFFBAE6FD)
+                    : const Color(0xFFE2E8F0),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.looks_two_rounded,
+                      size: 17,
+                      color: s1Done
+                          ? const Color(0xFF0284C7)
+                          : const Color(0xFF94A3B8),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Stage 2: Edited Gallery Link (₹${stage2Net.toStringAsFixed(0)} net)',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: s1Done
+                              ? const Color(0xFF0C4A6E)
+                              : const Color(0xFF64748B),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  s1Done
+                      ? 'Paste your Google Drive / Dropbox / Cloud Gallery link below (+ optional preview photo) to claim remaining 50%.'
+                      : 'Complete Stage 1 OTP above to unlock gallery delivery & Stage 2 payout.',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: s1Done
+                        ? const Color(0xFF075985)
+                        : const Color(0xFF94A3B8),
+                    height: 1.35,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _galleryLinkCtrl,
+                  enabled: s1Done && !busy,
+                  keyboardType: TextInputType.url,
+                  decoration: InputDecoration(
+                    hintText: 'https://drive.google.com/... (Edited Photos Link)',
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    filled: true,
+                    fillColor: Colors.white,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );

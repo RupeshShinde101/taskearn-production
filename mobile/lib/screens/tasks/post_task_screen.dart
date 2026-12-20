@@ -369,8 +369,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     'graphic_design':      ['Type of design needed?', 'Number of designs / pages?', 'Brand style / colours?', 'Dimensions / format?', 'Deadline?'],
     'web_app_tech':        ['Project type (website/app/bug fix)?', 'Number of pages / features?', 'Tech stack / platform?', 'Timeline / deadline?'],
     'video_audio_editing': ['Type of video/audio edit?', 'How many reels / mins?', 'Raw footage length?', 'Subtitles / music / effects?', 'Deadline?'],
-    'digital_marketing':   ['Service (SEO/Ads/Social Media)?', 'Target audience / niche?', 'Campaign duration?', 'Platforms involved?', 'Goal / KPI?'],
-    'business_admin':      ['Type of work (deck/Excel/admin)?', 'Volume / slides or pages?', 'Software / format needed?', 'Confidentiality / NDA?', 'Deadline?'],
     'carpentry':   ['What carpentry work?', 'Materials needed?', 'Approximate dimensions?'],
     'painting':    ['What to paint?', 'Colour preference?', 'Area size?'],
     'drawing':     ['What type of drawing/sketch?', 'Medium (pencil/charcoal/digital/canvas)?', 'Reference photo available?', 'Dimensions/size?'],
@@ -379,10 +377,8 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     'child_care':  ['Age of child?', 'Duration?', 'Special needs?'],
     'elder_care':  ['Type of care?', 'Duration?', 'Medical needs?'],
     'photography': ['Type of shoot?', 'Duration?', 'Location?', 'Deliverables?'],
-    'data_entry':  ['Type of data?', 'Volume/pages?', 'Format needed?', 'Deadline?'],
     'gardening':   ['Type of work?', 'Garden size?', 'Tools needed?'],
     'event_help':  ['Event type?', 'No. of guests?', 'Duration?', 'What help needed?'],
-    'tech_support':['Device type?', 'What issue?', 'OS/software?'],
     'other':       ['Describe the task clearly?', 'Skills needed?', 'Expected duration?'],
   };
 
@@ -758,7 +754,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         badgeAsset: 'assets/images/cat_3d_professional.png',
         c1: const Color(0xFF1D4ED8),
         c2: const Color(0xFF2563EB),
-        footerNote: 'Remote / Online • Price suggested from task details',
+        footerNote: 'Remote / Online • Configure scope & pricing on next screen',
       );
     }
     switch (group.label) {
@@ -831,19 +827,15 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       case 'beauty':
         return const [Color(0xFFA855F7), Color(0xFFEC4899)];
       case 'web_app_tech':
-      case 'tech_support':
       case 'electrician':
         return const [Color(0xFF2563EB), Color(0xFF06B6D4)];
       case 'video_audio_editing':
       case 'cooking':
       case 'photography':
         return const [Color(0xFFF97316), Color(0xFFEF4444)];
-      case 'digital_marketing':
       case 'event_help':
       case 'shopping':
         return const [Color(0xFF6366F1), Color(0xFF8B5CF6)];
-      case 'business_admin':
-      case 'data_entry':
       case 'cleaning':
       case 'gardening':
         return const [Color(0xFF10B981), Color(0xFF06B6D4)];
@@ -1354,13 +1346,19 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       if (_budgetCtrl.text.trim().isNotEmpty) {
         _budgetFieldKey.currentState?.validate();
       }
-      if (Task.isRepairCategory(selectedCat.id) ||
-          Task.isHomeServiceCategory(selectedCat.id)) {
-        // Wait for showGeneralDialog exit transition (230ms) to completely finish
-        // before pushing the dedicated Service Location page.
+      if (Task.isFreelancerCategory(selectedCat.id)) {
+        // Remote Freelancer categories: skip location popup card and go directly to Pricing screen
         await Future.delayed(const Duration(milliseconds: 280));
         if (mounted) {
-          await _openRepairFlow(selectedCat);
+          await _openFreelancerPricingFlow(selectedCat);
+        }
+        return;
+      } else if (Task.usesLocationScreenFlow(selectedCat.id)) {
+        // Wait for showGeneralDialog exit transition (230ms) to completely finish
+        // before pushing the dedicated Home-style Location page.
+        await Future.delayed(const Duration(milliseconds: 280));
+        if (mounted) {
+          await _openRepairFlow(selectedCat, parentGroup: group);
         }
         return;
       } else if (Task.isGroceryOrShoppingCategory(selectedCat.id)) {
@@ -1474,12 +1472,16 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     );
   }
 
-  Future<void> _openRepairFlow(TaskCategory category) async {
+  Future<void> _openRepairFlow(
+    TaskCategory category, {
+    TaskCategoryGroup? parentGroup,
+  }) async {
     if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => RepairLocationScreen(
           category: category,
+          parentGroup: parentGroup,
           initialTitle: null,
           initialAddress: _addressCtrl.text.trim().isNotEmpty
               ? _addressCtrl.text.trim()
@@ -1491,6 +1493,25 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
               _areaCtrl.text.trim().isNotEmpty ? _areaCtrl.text.trim() : null,
           initialLocation: _location,
           initialLocationLabel: _locationLabel,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openFreelancerPricingFlow(TaskCategory category) async {
+    if (!mounted) return;
+    final proGroup = TaskCategoryGroup.all.firstWhere(
+      (g) => g.label == 'Professional',
+      orElse: () => TaskCategoryGroup.freelancerGroup,
+    );
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => CategoryPriceBreakdownScreen(
+          parentGroup: proGroup,
+          subCategory: category,
+          address: 'Remote / Online',
+          initialTitle: null,
+          isStepTwo: false,
         ),
       ),
     );
@@ -1650,8 +1671,22 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
           }
         }
       } else if (widget.initialCategory != null &&
-          (Task.isRepairCategory(widget.initialCategory!) ||
-              Task.isHomeServiceCategory(widget.initialCategory!)) &&
+          Task.isFreelancerCategory(widget.initialCategory!) &&
+          mounted) {
+        await Future.delayed(const Duration(milliseconds: 280));
+        if (mounted) {
+          final cat = TaskCategory.all.firstWhere(
+            (c) => c.id == widget.initialCategory!,
+            orElse: () => TaskCategory(
+              id: widget.initialCategory!,
+              label: TaskCategory.labelFor(widget.initialCategory!),
+              icon: '💼',
+            ),
+          );
+          await _openFreelancerPricingFlow(cat);
+        }
+      } else if (widget.initialCategory != null &&
+          Task.usesLocationScreenFlow(widget.initialCategory!) &&
           mounted) {
         await Future.delayed(const Duration(milliseconds: 280));
         if (mounted) {
@@ -8832,8 +8867,17 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
             onPressed: _loading
                 ? null
                 : () {
-                  if (Task.isRepairCategory(_selectedCategory) ||
-                      Task.isHomeServiceCategory(_selectedCategory)) {
+                  if (Task.isFreelancerCategory(_selectedCategory)) {
+                    final cat = TaskCategory.all.firstWhere(
+                      (c) => c.id == _selectedCategory,
+                      orElse: () => TaskCategory(
+                        id: _selectedCategory,
+                        label: TaskCategory.labelFor(_selectedCategory),
+                        icon: '💼',
+                      ),
+                    );
+                    _openFreelancerPricingFlow(cat);
+                  } else if (Task.usesLocationScreenFlow(_selectedCategory)) {
                     final cat = TaskCategory.all.firstWhere(
                       (c) => c.id == _selectedCategory,
                       orElse: () => TaskCategory(
@@ -8927,20 +8971,17 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                           _selectedCategory == 'moving') ...[
                         // Handled via dedicated Delivery Location -> Vehicle -> Price Breakdown flow
                       ] else if (Task.isGroceryOrShoppingCategory(_selectedCategory) ||
-                          Task.isRepairCategory(_selectedCategory) ||
-                          Task.isHomeServiceCategory(_selectedCategory)) ...[
-                        // Handled via dedicated multi-step screens
+                          Task.usesLocationScreenFlow(_selectedCategory) ||
+                          _isFreelancer) ...[
+                        // Handled via dedicated multi-step / pricing screens (not shown inline on PostTaskScreen)
                       ] else if (_isDelivery) ...[
                         const SizedBox(height: 16),
                         _buildDistanceCategoryRateBanner(),
-                      ] else if (_isFreelancer) ...[
-                        const SizedBox(height: 16),
-                        _buildFreelancerPricingCard(),
                       ],
                       const SizedBox(height: 16),
                       _buildDescriptionFormSection(),
-                      if (Task.isRepairCategory(_selectedCategory) ||
-                          Task.isHomeServiceCategory(_selectedCategory) ||
+                      if (Task.usesLocationScreenFlow(_selectedCategory) ||
+                          _isFreelancer ||
                           _selectedCategory == 'delivery' ||
                           _selectedCategory == 'moving' ||
                           Task.isGroceryOrShoppingCategory(_selectedCategory)) ...[
@@ -8955,8 +8996,11 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                           ),
                           child: Row(
                             children: [
-                              const Icon(Icons.route_rounded,
-                                  size: 20, color: Color(0xFF2563EB)),
+                              Icon(
+                                _isFreelancer ? Icons.public_rounded : Icons.route_rounded,
+                                size: 20,
+                                color: const Color(0xFF2563EB),
+                              ),
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
@@ -8964,8 +9008,10 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                                           _selectedCategory == 'moving')
                                       ? 'Tap Continue to set pickup & drop locations, choose a vehicle & review pricing.'
                                       : Task.isGroceryOrShoppingCategory(_selectedCategory)
-                                          ? 'Tap Continue to set your ${TaskCategory.all.firstWhere((c) => c.id == _selectedCategory, orElse: () => TaskCategory(id: _selectedCategory, label: _selectedCategory, icon: '🛒')).label} location, select items & review pricing.'
-                                          : 'Tap Continue to set your ${TaskCategory.all.firstWhere((c) => c.id == _selectedCategory, orElse: () => TaskCategory(id: _selectedCategory, label: _selectedCategory, icon: '🔧')).label} service location & review pricing.',
+                                          ? 'Tap Continue to set your ${TaskCategory.labelFor(_selectedCategory)} location, select items & review pricing.'
+                                          : _isFreelancer
+                                              ? 'Tap Continue to configure your ${TaskCategory.labelFor(_selectedCategory)} scope & review pricing.'
+                                              : 'Tap Continue to set your ${TaskCategory.labelFor(_selectedCategory)} service location & review pricing.',
                                   style: const TextStyle(
                                     fontSize: 12.5,
                                     fontWeight: FontWeight.w600,
@@ -8977,38 +9023,8 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                           ),
                         ),
                       ] else ...[
-                        if (!_isFreelancer) ...[
-                          const SizedBox(height: 16),
-                          _buildLocationFieldsSection(),
-                        ] else ...[
-                          const SizedBox(height: 12),
-                          Container(
-                            key: const Key('freelancer_remote_badge'),
-                            width: double.infinity,
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFEFF6FF),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: const Color(0xFFBFDBFE)),
-                            ),
-                            child: const Row(
-                              children: [
-                                Icon(Icons.public_rounded, size: 18, color: Color(0xFF2563EB)),
-                                SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    'Remote Freelancer Service — No location needed. Price is suggested from your task details & scope.',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: Color(0xFF1E3A8A),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
+                        const SizedBox(height: 16),
+                        _buildLocationFieldsSection(),
                         if (!Task.isGroceryCategory(_selectedCategory)) ...[
                           const SizedBox(height: 16),
                           _buildSuggestedBudgetCard(),

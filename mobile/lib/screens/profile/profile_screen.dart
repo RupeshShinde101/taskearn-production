@@ -22,7 +22,7 @@ const _kAllSkills = [
   'Cleaning', 'Delivery', 'Driving', 'Cooking', 'Plumbing', 'Electrical',
   'Carpentry', 'Painting', 'Gardening', 'Moving & Packing', 'Shopping',
   'Pet Care', 'Babysitting', 'Elder Care', 'Tutoring', 'Photography',
-  'Video Editing', 'Graphic Design', 'Web Development', 'Data Entry',
+  'Video Editing', 'Graphic Design', 'Web Development',
   'Translation', 'Errands', 'Assembly', 'Event Help', 'Security',
 ];
 
@@ -2857,7 +2857,6 @@ const List<String> _kGeneralSkills = [
   'Video Editing',
   'Graphic Design',
   'Web Development',
-  'Data Entry',
   'Translation',
   'Errands',
   'Assembly',

@@ -770,6 +770,37 @@ class PartnerApiService {
     return Map<String, dynamic>.from(res as Map);
   }
 
+  static Future<Map<String, dynamic>> verifyPhotographyStage1Otp(
+      int taskId, String otp) async {
+    final res = await ApiService.post(
+      '/tasks/$taskId/photography/stage1-verify',
+      body: {'otp': otp},
+    );
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  static Future<Map<String, dynamic>> submitPhotographyGallery(
+    int taskId, {
+    required String galleryLink,
+    String? proofPath,
+  }) async {
+    final dynamic res;
+    if (proofPath != null && proofPath.trim().isNotEmpty && !proofPath.startsWith('http')) {
+      res = await ApiService.uploadFile(
+        '/tasks/$taskId/photography/submit-gallery',
+        proofPath,
+        'proofImage',
+        fields: {'galleryLink': galleryLink},
+      );
+    } else {
+      res = await ApiService.post(
+        '/tasks/$taskId/photography/submit-gallery',
+        body: {'galleryLink': galleryLink},
+      );
+    }
+    return Map<String, dynamic>.from(res as Map);
+  }
+
   // ── Poster: Strict <= 5 km Partner Store Discovery & Prepaid Checkout ───
 
   static Future<List<Map<String, dynamic>>> getNearbyPartnerStores({

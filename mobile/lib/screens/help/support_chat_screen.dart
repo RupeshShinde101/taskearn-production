@@ -45,8 +45,18 @@ class SupportChatMessage {
     DateTime dt = DateTime.now();
     final rawTime = json['created_at'] ?? json['time'];
     if (rawTime != null) {
-      final parsed = DateTime.tryParse(rawTime.toString());
-      if (parsed != null) dt = parsed.toLocal();
+      final rawStr = rawTime.toString().trim();
+      final hasTz = rawStr.endsWith('Z') ||
+          RegExp(r'[+-]\d{2}:?\d{2}$').hasMatch(rawStr);
+      final normalized = (!hasTz && rawStr.contains('T'))
+          ? '${rawStr}Z'
+          : (!hasTz && RegExp(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}').hasMatch(rawStr)
+              ? '${rawStr.replaceFirst(' ', 'T')}Z'
+              : rawStr);
+      final parsed = DateTime.tryParse(normalized);
+      if (parsed != null) {
+        dt = parsed.toLocal();
+      }
     }
 
     return SupportChatMessage(
@@ -66,86 +76,46 @@ class SupportChatMessage {
       'text': text,
       'sender': sender,
       'sender_type': senderType.name,
-      'time': time.toIso8601String(),
+      'time': time.toUtc().toIso8601String(),
       'avatar': avatar,
       'is_solution': isSolution,
     };
   }
 }
 
-/// Instant FAQ Knowledge Base for the AI Assistant
-class _FaqAiTopic {
-  final String chipLabel;
+/// Pre-defined top 3 Help & Support questions (distilled from all FAQs)
+class _SupportFaqPrompt {
+  final String shortLabel;
   final String question;
   final String category;
-  final String answer;
   final IconData icon;
 
-  const _FaqAiTopic({
-    required this.chipLabel,
+  const _SupportFaqPrompt({
+    required this.shortLabel,
     required this.question,
     required this.category,
-    required this.answer,
     required this.icon,
   });
 }
 
-const List<_FaqAiTopic> _faqAiLibrary = [
-  _FaqAiTopic(
-    chipLabel: 'Payment & Service Fee',
-    question: 'What is Workmate4U\'s Service Charge and how do payments work?',
+const List<_SupportFaqPrompt> _topSupportPrompts = [
+  _SupportFaqPrompt(
+    shortLabel: 'Payments, Fees & Refunds',
+    question: 'I need help with a task payment, service charge, payout, or refund.',
     category: 'Payments & Service Charges',
     icon: Icons.account_balance_wallet_rounded,
-    answer:
-        'Workmate4U charges a small transparent service fee on each transaction to cover platform maintenance, secure payment gateway costs, customer support, and user verification.\n\n• For Posters: You can pay securely via UPI, Net Banking, or Debit/Credit Cards. Payments are held safely in escrow and only released after you verify the completed task.\n• For Helpers: Once the task is completed and approved, payout is processed directly to your registered bank account or UPI ID within 24–48 business hours.\n• Taxes: All charges are inclusive of GST in accordance with Indian regulations. No hidden charges!',
   ),
-  _FaqAiTopic(
-    chipLabel: 'How to Post a Task',
-    question: 'How do I post a new task on Workmate4U?',
-    category: 'Posting Tasks',
+  _SupportFaqPrompt(
+    shortLabel: 'Task Posting & Cancellation',
+    question: 'I have an issue with posting, accepting, editing, or cancelling a task.',
+    category: 'Posting & Completing Tasks',
     icon: Icons.assignment_rounded,
-    answer:
-        'Posting a task is quick and simple:\n\n1. Tap "Post a Task" from the Home or Tasks tab.\n2. Select your category (e.g., Delivery, Repair, Home, Care, Shopping, or Other).\n3. Enter your task location, details, and requirements.\n4. Set your budget and review the price breakdown.\n5. Confirm and post! Verified helpers near your area will be instantly notified and can accept or offer.',
   ),
-  _FaqAiTopic(
-    chipLabel: 'Finding & Accepting Tasks',
-    question: 'How do Helpers find and complete tasks?',
-    category: 'Finding & Completing Tasks',
-    icon: Icons.search_rounded,
-    answer:
-        'As a verified Helper:\n\n1. Go to "Browse Tasks" on your bottom navigation bar.\n2. Filter available tasks by category, distance, or offer budget.\n3. Tap on any task to view requirements and location.\n4. Tap "Accept Task" or make your offer to the Poster.\n5. Once assigned, navigate to the location, complete the task, and request Poster confirmation to receive payout.',
-  ),
-  _FaqAiTopic(
-    chipLabel: 'Safety & In-App Calling',
-    question: 'Why must all chat and calls stay inside the Workmate4U app?',
-    category: 'In-App Chat, Voice Calls & Safety Regulations',
-    icon: Icons.security_rounded,
-    answer:
-        'For your safety, security, and mutual protection:\n\n• Off-Platform Contact: Sharing private personal phone numbers, external social handles, or off-platform payment info is strictly prohibited.\n• In-App Records: In-app chat and internet calls maintain a secure, encrypted log that protects you in case of any disagreement or dispute.\n• Privacy First: Your actual phone number is never exposed to the other party.\n• Free Internet Calls: All in-app calls route over internet data and do not use your cellular talktime balance.',
-  ),
-  _FaqAiTopic(
-    chipLabel: 'Cancellations & Refunds',
-    question: 'What is the refund and cancellation policy?',
-    category: 'Payments & Service Charges',
-    icon: Icons.replay_rounded,
-    answer:
-        'Our transparent refund policy:\n\n• Before Helper Assignment: You can cancel at any time for a 100% full refund.\n• After Helper Assignment: If cancelled after a helper is en route, a small compensation fee may be given to the helper for their travel time.\n• Refund Timeline: Refunds are automatically initiated. UPI refunds reflect within 24–48 hours, while bank card refunds take 5–7 business days.',
-  ),
-  _FaqAiTopic(
-    chipLabel: 'KYC & Profile Update',
-    question: 'How do I update my profile or complete KYC verification?',
-    category: 'Account & Security',
-    icon: Icons.badge_rounded,
-    answer:
-        'To manage your profile & documents:\n\n• Basic Profile: Go to Profile > Edit Profile to update name, bio, and skills.\n• Helper KYC: Full verification (Aadhaar/PAN, address proof, vehicle DL/RC) is required to accept tasks and receive bank payouts.\n• Document Review: Government ID submissions are securely verified within 24 hours by our verification team.',
-  ),
-  _FaqAiTopic(
-    chipLabel: 'Connect to Live Agent',
-    question: 'I want to talk directly to a human support agent.',
-    category: 'General Support',
-    icon: Icons.support_agent_rounded,
-    answer:
-        'Connecting you to our Live Support Team Desk!\n\nYour support ticket is active and dispatched to our admin panel support queue. A representative will review your query and reply in this chat shortly.',
+  _SupportFaqPrompt(
+    shortLabel: 'Account, KYC & Safety',
+    question: 'I need assistance with KYC verification, account settings, or safety rules.',
+    category: 'Account, KYC & Safety',
+    icon: Icons.verified_user_rounded,
   ),
 ];
 
@@ -166,9 +136,11 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
   List<SupportChatMessage> _messages = [];
   bool _loading = true;
   bool _sending = false;
+  bool _raisingTicket = false;
   String? _ticketId;
   bool _isLocalFallbackTicket = false;
   String _ticketStatus = 'open';
+  _SupportFaqPrompt? _selectedPrompt;
   Timer? _pollTimer;
   io.Socket? _socket;
   String? _joinedSocketTicket;
@@ -179,7 +151,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
   void initState() {
     super.initState();
     _initChat();
-    _pollTimer = Timer.periodic(const Duration(seconds: 12), (_) => _pollServerMessages());
+    _pollTimer = Timer.periodic(const Duration(seconds: 10), (_) => _pollServerMessages());
   }
 
   @override
@@ -197,57 +169,84 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
     return '$_storageKeyPrefix$uid';
   }
 
+  bool get _hasTicket => _ticketId != null && _ticketId!.isNotEmpty && !_isLocalFallbackTicket;
+  bool get _isTicketExpired => _ticketStatus == 'expired';
+  bool get _isTicketSolvedClosed => _ticketStatus == 'resolved' || _ticketStatus == 'closed';
+  bool get _isTicketEnded => _isTicketExpired || _isTicketSolvedClosed;
+  bool get _hasAgentReply => _messages.any((m) => m.senderType == SupportSenderType.agent);
+  bool get _canChatWithMember =>
+      _hasTicket &&
+      !_isTicketEnded &&
+      (_ticketStatus == 'in_progress' ||
+          _ticketStatus == 'awaiting_confirmation' ||
+          _ticketStatus == 'escalated' ||
+          _hasAgentReply);
+
   Future<void> _initChat() async {
-    final user = context.read<AuthProvider>().user;
-    final userName = user?.name ?? 'User';
+    // 1. Check backend first while keeping spinner visible so pre-ticket FAQs never flash & vanish
+    await _checkExistingActiveTicket();
 
-    // 1. Load cached history
-    final cachedJson = StorageService.getString(_userStorageKey);
-    final cachedTicket = StorageService.getString('${_userStorageKey}_ticket_id');
-    _isLocalFallbackTicket = StorageService.getString('${_userStorageKey}_ticket_is_local') == '1';
-    if (cachedTicket != null && cachedTicket.isNotEmpty) {
-      _ticketId = cachedTicket;
-    }
-
-    if (cachedJson != null && cachedJson.isNotEmpty) {
-      try {
-        final list = (jsonDecode(cachedJson) as List)
-            .map((e) => SupportChatMessage.fromJson(e as Map<String, dynamic>))
-            .toList();
-        if (list.isNotEmpty) {
-          setState(() {
-            _messages = list;
-            _loading = false;
-          });
-          _scrollToBottom();
+    // 2. If backend didn't return an active ticket, check cached real ticket (only if still active/ended locally)
+    if (!_hasTicket && mounted) {
+      final cachedJson = StorageService.getString(_userStorageKey);
+      final cachedTicket = StorageService.getString('${_userStorageKey}_ticket_id');
+      _isLocalFallbackTicket = StorageService.getString('${_userStorageKey}_ticket_is_local') == '1';
+      if (cachedTicket != null && cachedTicket.isNotEmpty && !_isLocalFallbackTicket) {
+        _ticketId = cachedTicket;
+        if (cachedJson != null && cachedJson.isNotEmpty) {
+          try {
+            final list = (jsonDecode(cachedJson) as List)
+                .map((e) => SupportChatMessage.fromJson(e as Map<String, dynamic>))
+                .toList();
+            if (list.isNotEmpty) {
+              _messages = list;
+            }
+          } catch (_) {}
         }
-      } catch (_) {}
+        await _pollServerMessages();
+      }
     }
 
-    // 2. If no messages yet, insert welcome greeting
-    if (_messages.isEmpty) {
-      final welcome = SupportChatMessage(
-        id: 'welcome_1',
-        text: 'Hello $userName! 👋 Welcome to Workmate4U 24/7 Live Support.\n\n'
-            'I\'m your AI Support Assistant. Tap any common question below for an instant answer, '
-            'or type your message to connect directly with our support team.',
-        sender: 'Workmate AI Assistant',
-        senderType: SupportSenderType.ai,
-        time: DateTime.now(),
-        avatar: '🤖',
-      );
-      _messages = [welcome];
-      _saveMessages();
+    if (mounted) {
+      setState(() => _loading = false);
     }
-
-    setState(() => _loading = false);
-
-    // 3. Connect to server ticket if available
-    await _connectOrCreateServerTicket();
   }
 
-  bool get _isTicketClosed =>
-      _ticketStatus == 'resolved' || _ticketStatus == 'closed';
+  Future<void> _checkExistingActiveTicket() async {
+    final uid = context.read<AuthProvider>().user?.id ?? '';
+    if (uid.isEmpty) return;
+
+    try {
+      final activeRes = await ApiService.get('/support/user/$uid/active-ticket');
+      if (!mounted) return;
+      if (activeRes is Map && activeRes['has_active_ticket'] == true && activeRes['ticket'] != null) {
+        final t = Map<String, dynamic>.from(activeRes['ticket'] as Map);
+        setState(() {
+          _ticketId = t['id']?.toString();
+          _isLocalFallbackTicket = false;
+          _ticketStatus = t['status']?.toString() ?? 'open';
+          _messages = [];
+        });
+        StorageService.setString('${_userStorageKey}_ticket_id', _ticketId!);
+        StorageService.setString('${_userStorageKey}_ticket_is_local', '0');
+        _syncServerMessages(t['messages'] as List? ?? []);
+        _ensureSocketJoined();
+      } else {
+        // No active ticket on backend — clear any stale local cache so the 3 FAQ questions stay visible
+        StorageService.setString('${_userStorageKey}_ticket_id', '');
+        StorageService.setString('${_userStorageKey}_ticket_is_local', '0');
+        StorageService.setString(_userStorageKey, '');
+        if (mounted) {
+          setState(() {
+            _ticketId = null;
+            _isLocalFallbackTicket = false;
+            _ticketStatus = 'open';
+            _messages = [];
+          });
+        }
+      }
+    } catch (_) {}
+  }
 
   void _ensureSocketJoined() {
     final tid = _ticketId;
@@ -314,47 +313,53 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
     }
   }
 
-  Future<void> _startNewConversation() async {
+  void _resetForNewTicket() {
+    _disconnectSocket();
     StorageService.setString('${_userStorageKey}_ticket_id', '');
     StorageService.setString('${_userStorageKey}_ticket_is_local', '0');
+    StorageService.setString(_userStorageKey, '');
     setState(() {
       _ticketId = null;
       _isLocalFallbackTicket = false;
       _ticketStatus = 'open';
+      _selectedPrompt = null;
+      _messages = [];
     });
-    await _connectOrCreateServerTicket();
   }
 
-  Future<void> _connectOrCreateServerTicket([String? initialMessage]) async {
+  void _onTapPredefinedQuestion(_SupportFaqPrompt prompt) {
+    if (_hasTicket && !_isTicketEnded) return;
+    final user = context.read<AuthProvider>().user;
+    final userName = user?.name ?? 'You';
+
+    final qMsg = SupportChatMessage(
+      id: 'usr_pre_${DateTime.now().millisecondsSinceEpoch}',
+      text: prompt.question,
+      sender: userName,
+      senderType: SupportSenderType.user,
+      time: DateTime.now(),
+      avatar: '👤',
+    );
+
+    setState(() {
+      _selectedPrompt = prompt;
+      _messages = [qMsg];
+    });
+    _scrollToBottom();
+  }
+
+  Future<void> _raiseTicket() async {
+    final prompt = _selectedPrompt;
+    if (prompt == null || _raisingTicket) return;
+
+    setState(() => _raisingTicket = true);
+
     final user = context.read<AuthProvider>().user;
     final uid = user?.id ?? '';
     final name = user?.name ?? 'App User';
     final email = user?.email ?? 'user@workmate4u.com';
     final phone = user?.phone ?? '';
 
-    // Check active ticket on server
-    try {
-      if (uid.isNotEmpty) {
-        final activeRes = await ApiService.get('/support/user/$uid/active-ticket');
-        if (activeRes is Map && activeRes['has_active_ticket'] == true && activeRes['ticket'] != null) {
-          final t = Map<String, dynamic>.from(activeRes['ticket'] as Map);
-          if (mounted) {
-            setState(() {
-              _ticketId = t['id']?.toString();
-              _isLocalFallbackTicket = false;
-              _ticketStatus = t['status']?.toString() ?? 'open';
-            });
-            StorageService.setString('${_userStorageKey}_ticket_id', _ticketId!);
-            StorageService.setString('${_userStorageKey}_ticket_is_local', '0');
-            _syncServerMessages(t['messages'] as List? ?? []);
-            _ensureSocketJoined();
-            return;
-          }
-        }
-      }
-    } catch (_) {}
-
-    // If no active ticket, create one in shared backend DB
     try {
       final createRes = await ApiService.post('/support/ticket/create', body: {
         'user_id': uid,
@@ -362,40 +367,53 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
         'customer_email': email,
         'customer_phone': phone,
         'app_flavor': AppConfig.currentFlavor.name,
-        'category': widget.initialTopic ?? 'General Support',
-        'subject': 'Help & Support Chat Request',
-        'message': initialMessage ?? 'User opened Help & Support live chat.',
+        'category': prompt.category,
+        'subject': prompt.shortLabel,
+        'message': prompt.question,
       });
 
       if (createRes is Map && createRes['ticket_id'] != null && mounted) {
         final tMap = createRes['ticket'] is Map
             ? Map<String, dynamic>.from(createRes['ticket'] as Map)
             : null;
+        final newTid = createRes['ticket_id'].toString();
         setState(() {
-          _ticketId = createRes['ticket_id'].toString();
+          _ticketId = newTid;
           _isLocalFallbackTicket = false;
-          if (tMap != null) {
-            _ticketStatus = tMap['status']?.toString() ?? 'open';
-          }
+          _ticketStatus = tMap?['status']?.toString() ?? 'open';
         });
-        StorageService.setString('${_userStorageKey}_ticket_id', _ticketId!);
+        StorageService.setString('${_userStorageKey}_ticket_id', newTid);
         StorageService.setString('${_userStorageKey}_ticket_is_local', '0');
-        if (tMap != null) {
-          _syncServerMessages(tMap['messages'] as List? ?? []);
+
+        final serverMsgs = tMap?['messages'] as List? ?? [];
+        if (serverMsgs.isNotEmpty) {
+          _syncServerMessages(serverMsgs);
+        } else {
+          final ack = SupportChatMessage(
+            id: 'sys_ack_${DateTime.now().millisecondsSinceEpoch}',
+            text: 'Thank you for contacting Workmate4U Support. Your query has been submitted under Ticket #$newTid. '
+                'Our Support Leader is assigning a dedicated support member, and we will reach out to you shortly.',
+            sender: 'Workmate4U Support',
+            senderType: SupportSenderType.system,
+            time: DateTime.now(),
+            avatar: '🎧',
+          );
+          setState(() => _messages.add(ack));
+          _saveMessages();
+          _scrollToBottom();
         }
         _ensureSocketJoined();
       }
     } catch (_) {
-      // Local fallback ID if backend is offline — automatically binds on next send/poll
-      if (_ticketId == null) {
-        final localId = 'LOCAL-${DateTime.now().millisecondsSinceEpoch % 10000}';
-        setState(() {
-          _ticketId = localId;
-          _isLocalFallbackTicket = true;
-        });
-        StorageService.setString('${_userStorageKey}_ticket_id', localId);
-        StorageService.setString('${_userStorageKey}_ticket_is_local', '1');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Unable to submit support ticket right now. Please check your connection and try again.'),
+          ),
+        );
       }
+    } finally {
+      if (mounted) setState(() => _raisingTicket = false);
     }
   }
 
@@ -438,10 +456,11 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
           }
         }
         if (!currentIds.contains(msg.id)) {
-          // Reconcile any unconfirmed optimistic local message matching text + user sender
           final localIdx = msg.senderType == SupportSenderType.user
               ? _messages.indexWhere(
-                  (m) => m.id.startsWith('usr_') && m.text.trim() == msg.text.trim(),
+                  (m) =>
+                      (m.id.startsWith('usr_') || m.id.startsWith('usr_pre_')) &&
+                      m.text.trim() == msg.text.trim(),
                 )
               : -1;
           if (localIdx != -1) {
@@ -463,11 +482,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
   }
 
   Future<void> _pollServerMessages() async {
-    if (!mounted) return;
-    if (_ticketId == null || _isLocalFallbackTicket) {
-      await _connectOrCreateServerTicket();
-      return;
-    }
+    if (!mounted || !_hasTicket) return;
     try {
       final res = await ApiService.get('/support/ticket/$_ticketId/messages');
       if (res is Map && mounted) {
@@ -482,54 +497,14 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
       }
     } on ApiException catch (e) {
       if (e.statusCode == 404 && mounted) {
-        _ticketId = null;
-        _isLocalFallbackTicket = false;
-        StorageService.setString('${_userStorageKey}_ticket_id', '');
-        await _connectOrCreateServerTicket();
+        _resetForNewTicket();
       }
     } catch (_) {}
   }
 
-  void _handleFaqTopicSelected(_FaqAiTopic topic) {
-    final user = context.read<AuthProvider>().user;
-    final userName = user?.name ?? 'You';
-
-    // 1. Add user query bubble
-    final userMsg = SupportChatMessage(
-      id: 'usr_${DateTime.now().millisecondsSinceEpoch}',
-      text: topic.question,
-      sender: userName,
-      senderType: SupportSenderType.user,
-      time: DateTime.now(),
-      avatar: '👤',
-    );
-
-    // 2. Add AI Assistant answer bubble
-    final aiReply = SupportChatMessage(
-      id: 'ai_${DateTime.now().millisecondsSinceEpoch + 1}',
-      text: topic.answer,
-      sender: 'Workmate AI Assistant',
-      senderType: SupportSenderType.ai,
-      time: DateTime.now(),
-      avatar: '🤖',
-    );
-
-    setState(() {
-      _messages.add(userMsg);
-      _messages.add(aiReply);
-    });
-    _saveMessages();
-    _scrollToBottom();
-
-    // If user tapped "Connect to Live Agent", create/push ticket to Admin Desk
-    if (topic.chipLabel == 'Connect to Live Agent') {
-      _connectOrCreateServerTicket('Customer requested connection to live agent: "${topic.question}"');
-    }
-  }
-
   Future<void> _sendCustomMessage() async {
     final text = _msgCtrl.text.trim();
-    if (text.isEmpty || _sending) return;
+    if (text.isEmpty || _sending || !_canChatWithMember) return;
 
     _msgCtrl.clear();
     setState(() => _sending = true);
@@ -554,58 +529,32 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
     _saveMessages();
     _scrollToBottom();
 
-    // 2. Ensure real server ticket exists (re-bind if currently local fallback or closed)
-    final wasMissingOrLocal = _ticketId == null || _isLocalFallbackTicket || _isTicketClosed;
-    if (wasMissingOrLocal) {
-      if (_isTicketClosed) {
-        StorageService.setString('${_userStorageKey}_ticket_id', '');
-        _ticketId = null;
-      }
-      await _connectOrCreateServerTicket(text);
-    }
-
-    // 3. Send to server (skip duplicate send if ticket creation already persisted this initial text)
+    // 2. Send to server
     try {
-      if (_ticketId != null && !_isLocalFallbackTicket && !wasMissingOrLocal) {
-        final sendRes = await ApiService.post('/support/ticket/$_ticketId/send', body: {
-          'message': text,
-          'text': text,
-          'sender_name': userName,
-          'sender_type': 'customer',
-        });
-        if (sendRes is Map && sendRes['message'] is Map) {
-          _syncServerMessages(
-            [Map<String, dynamic>.from(sendRes['message'] as Map)],
-            reconcileLocalId: localMsgId,
-          );
-        }
+      final sendRes = await ApiService.post('/support/ticket/$_ticketId/send', body: {
+        'message': text,
+        'text': text,
+        'sender_name': userName,
+        'sender_type': 'customer',
+      });
+      if (sendRes is Map && sendRes['message'] is Map) {
+        _syncServerMessages(
+          [Map<String, dynamic>.from(sendRes['message'] as Map)],
+          reconcileLocalId: localMsgId,
+        );
       }
     } on ApiException catch (e) {
-      if (e.statusCode == 404) {
-        _ticketId = null;
-        _isLocalFallbackTicket = false;
-        StorageService.setString('${_userStorageKey}_ticket_id', '');
-        await _connectOrCreateServerTicket(text);
+      if (e.statusCode == 404 && mounted) {
+        _resetForNewTicket();
+      } else if (e.statusCode == 400 && mounted) {
+        await _pollServerMessages();
       }
     } catch (_) {
-      // Offline fallback: provide helpful immediate AI acknowledgement
-      Future.delayed(const Duration(milliseconds: 700), () {
-        if (!mounted) return;
-        final ack = SupportChatMessage(
-          id: 'sys_${DateTime.now().millisecondsSinceEpoch}',
-          text: 'Your message has been logged for Ticket #${_ticketId ?? "TK-Active"}. '
-              'Our support team member is reviewing your inquiry and will reply shortly.',
-          sender: 'Support Desk Bot',
-          senderType: SupportSenderType.system,
-          time: DateTime.now(),
-          avatar: '🎧',
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Failed to send message. Please check your connection.')),
         );
-        setState(() {
-          _messages.add(ack);
-        });
-        _saveMessages();
-        _scrollToBottom();
-      });
+      }
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -613,7 +562,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final ticketDisplay = _ticketId != null ? '#$_ticketId' : 'Support Desk';
+    final showConfirmedTicketId = _hasTicket && (_canChatWithMember || _isTicketEnded);
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -694,35 +643,45 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
                   const SizedBox(height: 1.5),
                   Row(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFEFF6FF),
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(color: const Color(0xFFDBEAFE)),
-                        ),
-                        child: Text(
-                          ticketDisplay,
-                          style: const TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF2563EB),
+                      if (showConfirmedTicketId) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEFF6FF),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(color: const Color(0xFFDBEAFE)),
+                          ),
+                          child: Text(
+                            '#$_ticketId',
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF2563EB),
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 6),
+                        const SizedBox(width: 6),
+                      ],
                       Text(
-                        _ticketStatus == 'awaiting_confirmation'
-                            ? '• Solved (Pending Confirm)'
-                            : (_ticketStatus == 'resolved' || _ticketStatus == 'closed'
-                                ? '• Closed'
-                                : '• Live Support Online'),
+                        !_hasTicket
+                            ? 'Select a question to raise a ticket'
+                            : (_isTicketExpired
+                                ? '• Session Expired (24h)'
+                                : (_isTicketSolvedClosed
+                                    ? '• Ticket Closed'
+                                    : (_canChatWithMember
+                                        ? '• Live Support Connected'
+                                        : 'Awaiting Support Member'))),
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w500,
-                          color: _ticketStatus == 'awaiting_confirmation'
-                              ? const Color(0xFFD97706)
-                              : (_ticketStatus == 'resolved' ? const Color(0xFF15803D) : const Color(0xFF10B981)),
+                          color: _isTicketExpired
+                              ? const Color(0xFFB91C1C)
+                              : (_isTicketSolvedClosed
+                                  ? const Color(0xFF15803D)
+                                  : (_canChatWithMember
+                                      ? const Color(0xFF10B981)
+                                      : const Color(0xFFD97706))),
                         ),
                       ),
                     ],
@@ -742,132 +701,267 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
       ),
       body: Column(
         children: [
-          // ── Quick FAQ Topic Suggestions Bar ───────────────────────
-          _buildQuickSuggestionsBar(),
-
-          // ── Main Chat Stream ──────────────────────────────────────
+          // ── Main Chat / Pre-defined Questions Area ────────────────
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
-                : ListView.builder(
-                    controller: _scrollCtrl,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    itemCount: _messages.length,
-                    itemBuilder: (ctx, i) {
-                      final msg = _messages[i];
-                      return _SupportMessageBubble(
-                        message: msg,
-                        onAskAgent: () {
-                          _handleFaqTopicSelected(_faqAiLibrary.last);
+                : (!_hasTicket
+                    ? _buildPreTicketView()
+                    : ListView.builder(
+                        controller: _scrollCtrl,
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        itemCount: _messages.length,
+                        itemBuilder: (ctx, i) {
+                          final msg = _messages[i];
+                          return _SupportMessageBubble(
+                            message: msg,
+                            onAskAgent: () {},
+                          );
                         },
-                      );
-                    },
-                  ),
+                      )),
           ),
 
-          // ── Status Banner when Ticket is Resolved / Closed ────────
-          if (_isTicketClosed)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              color: const Color(0xFFF0FDF4),
-              child: Row(
-                children: [
-                  const Icon(Icons.check_circle_rounded, size: 18, color: Color(0xFF15803D)),
-                  const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text(
-                      'This ticket has been resolved. Need more help?',
-                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF166534)),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: _startNewConversation,
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    child: const Text(
-                      'New Ticket',
-                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFF2563EB)),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-          // ── Message Input Bar ─────────────────────────────────────
-          _buildInputBar(),
+          // ── Bottom Action / Chat Input Bar ────────────────────────
+          if (!_hasTicket && _selectedPrompt != null)
+            _buildRaiseTicketBar()
+          else if (_hasTicket && _isTicketEnded)
+            _buildClosedOrExpiredBar()
+          else if (_hasTicket && !_canChatWithMember)
+            _buildWaitingForAgentBar()
+          else if (_canChatWithMember)
+            _buildInputBar(),
         ],
       ),
     );
   }
 
-  // ── Quick FAQ Suggestions Bar ───────────────────────────────────
-  Widget _buildQuickSuggestionsBar() {
+  /// Pre-ticket top section modeled after Poster/Helper chat quick questions
+  Widget _buildPreTicketView() {
+    return ListView(
+      controller: _scrollCtrl,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      children: [
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.03),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Column(
+            children: [
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF2563EB).withValues(alpha: 0.08),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.support_agent_rounded,
+                  color: Color(0xFF2563EB),
+                  size: 28,
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'How can we help you today?',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Tap any question below to send it and raise a support ticket. A support member will connect with you shortly (24h session).',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: Color(0xFF64748B),
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: _topSupportPrompts.map((prompt) {
+                  final isSelected = _selectedPrompt == prompt;
+                  return ActionChip(
+                    avatar: Icon(
+                      prompt.icon,
+                      size: 15,
+                      color: isSelected ? Colors.white : const Color(0xFF2563EB),
+                    ),
+                    label: Text(prompt.question),
+                    backgroundColor: isSelected ? const Color(0xFF2563EB) : Colors.white,
+                    side: BorderSide(
+                      color: isSelected ? const Color(0xFF2563EB) : const Color(0xFFE2E8F0),
+                    ),
+                    labelStyle: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: isSelected ? Colors.white : const Color(0xFF1E40AF),
+                    ),
+                    onPressed: () => _onTapPredefinedQuestion(prompt),
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+        ),
+        if (_messages.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          ..._messages.map(
+            (m) => _SupportMessageBubble(message: m, onAskAgent: () {}),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildRaiseTicketBar() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
       decoration: const BoxDecoration(
         color: Colors.white,
-        border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
+        border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-            child: Row(
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          width: double.infinity,
+          height: 46,
+          child: ElevatedButton.icon(
+            onPressed: _raisingTicket ? null : _raiseTicket,
+            icon: _raisingTicket
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                  )
+                : const Icon(Icons.confirmation_number_rounded, size: 19),
+            label: Text(
+              _raisingTicket ? 'Submitting Ticket...' : 'Raise Ticket',
+              style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF2563EB),
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWaitingForAgentBar() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+      decoration: const BoxDecoration(
+        color: Color(0xFFFFFBEB),
+        border: Border(top: BorderSide(color: Color(0xFFFDE68A))),
+      ),
+      child: const SafeArea(
+        top: false,
+        child: Row(
+          children: [
+            Icon(Icons.hourglass_top_rounded, size: 18, color: Color(0xFFD97706)),
+            SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Chat will unlock as soon as a Support Member accepts and replies.',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF92400E),
+                  height: 1.35,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildClosedOrExpiredBar() {
+    final expired = _isTicketExpired;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+      decoration: BoxDecoration(
+        color: expired ? const Color(0xFFFEF2F2) : const Color(0xFFF0FDF4),
+        border: Border(
+          top: BorderSide(
+            color: expired ? const Color(0xFFFECACA) : const Color(0xFFBBF7D0),
+          ),
+        ),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                Icon(Icons.auto_awesome_rounded, size: 13, color: Color(0xFF2563EB)),
-                SizedBox(width: 4),
-                Text(
-                  'FAQ Quick Answers (Tap for instant response):',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF64748B),
+                Icon(
+                  expired ? Icons.timer_off_rounded : Icons.check_circle_rounded,
+                  size: 18,
+                  color: expired ? const Color(0xFFB91C1C) : const Color(0xFF15803D),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    expired
+                        ? 'Your 24-hour support session has expired. Please raise a new ticket.'
+                        : 'This support ticket is closed. If you have any other query, raise another ticket.',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: expired ? const Color(0xFF991B1B) : const Color(0xFF166534),
+                      height: 1.35,
+                    ),
                   ),
                 ),
               ],
             ),
-          ),
-          const SizedBox(height: 4),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Row(
-              children: _faqAiLibrary.map((topic) {
-                final isLiveAgent = topic.chipLabel == 'Connect to Live Agent';
-                return Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: ActionChip(
-                    avatar: Icon(
-                      topic.icon,
-                      size: 14,
-                      color: isLiveAgent ? Colors.white : const Color(0xFF2563EB),
-                    ),
-                    label: Text(topic.chipLabel),
-                    backgroundColor: isLiveAgent ? const Color(0xFF2563EB) : const Color(0xFFEFF6FF),
-                    side: BorderSide(
-                      color: isLiveAgent ? const Color(0xFF2563EB) : const Color(0xFFBFDBFE),
-                    ),
-                    labelStyle: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: isLiveAgent ? Colors.white : const Color(0xFF1E40AF),
-                    ),
-                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    onPressed: () => _handleFaqTopicSelected(topic),
-                  ),
-                );
-              }).toList(),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              height: 42,
+              child: ElevatedButton.icon(
+                onPressed: _resetForNewTicket,
+                icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                label: const Text(
+                  'Raise New Ticket',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF2563EB),
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -968,7 +1062,12 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
             ),
             const SizedBox(height: 14),
-            _infoRow('Ticket ID', '#${_ticketId ?? "Pending"}'),
+            _infoRow(
+              'Ticket ID',
+              (_hasTicket && (_canChatWithMember || _isTicketEnded))
+                  ? '#$_ticketId'
+                  : (_hasTicket ? 'Pending Acceptance' : 'Not Raised Yet'),
+            ),
             _infoRow('Channel', 'In-App Live Chat'),
             const SizedBox(height: 16),
             SizedBox(

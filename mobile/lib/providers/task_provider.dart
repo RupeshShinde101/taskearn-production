@@ -975,6 +975,70 @@ class TaskProvider extends ChangeNotifier {
     }
   }
 
+  Future<Map<String, dynamic>?> verifyPhotographyStage1Otp(
+      String taskId, String otp) async {
+    try {
+      final tid = int.tryParse(taskId);
+      if (tid == null) {
+        _error = 'Invalid task ID';
+        notifyListeners();
+        return null;
+      }
+      final res = await ApiService.post(
+        '/tasks/$tid/photography/stage1-verify',
+        body: {'otp': otp},
+      );
+      _detailCache.remove(taskId);
+      await fetchMyTasks();
+      return res is Map<String, dynamic>
+          ? res
+          : Map<String, dynamic>.from(res as Map);
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return null;
+    } catch (e) {
+      _error = 'Network error. Please check your connection and try again.';
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<bool> submitPhotographyGallery(
+    String taskId, {
+    required String galleryLink,
+    String? proofPath,
+  }) async {
+    try {
+      if (proofPath != null &&
+          proofPath.trim().isNotEmpty &&
+          !proofPath.startsWith('http')) {
+        await ApiService.uploadFile(
+          '/tasks/$taskId/photography/submit-gallery',
+          proofPath,
+          'proofImage',
+          fields: {'galleryLink': galleryLink},
+        );
+      } else {
+        await ApiService.post(
+          '/tasks/$taskId/photography/submit-gallery',
+          body: {'galleryLink': galleryLink},
+        );
+      }
+      _detailCache.remove(taskId);
+      fetchMyTasks();
+      return true;
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      _error = 'Network error. Please check your connection and try again.';
+      notifyListeners();
+      return false;
+    }
+  }
+
   Future<List<String>> fetchTaskProofs(String taskId) async {
     try {
       final data = await ApiService.get('/tasks/$taskId/proofs');

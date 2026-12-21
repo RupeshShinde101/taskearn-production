@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/home_service_option.dart';
+import '../models/photography_pricing_option.dart';
 import '../models/task.dart';
 
 /// Clean structured summary card replacing raw "Description" boxes on
@@ -17,19 +18,27 @@ class TaskStructuredInfoCard extends StatelessWidget {
     final homeDetails = isHome
         ? HomeBookingDetails.tryParse(task.description, normCat)
         : null;
+    final photoDetails = Task.isPhotographyCategory(normCat)
+        ? PhotographyBookingDetails.tryParse(task.description)
+        : null;
     final isRepair = Task.isRepairCategory(normCat);
 
     if (homeDetails != null) {
       return _buildHomeSummaryCard(homeDetails, normCat);
     }
+    if (photoDetails != null) {
+      return _buildPhotographySummaryCard(photoDetails);
+    }
     if (isRepair) {
       return _buildRepairSummaryCard(normCat);
     }
 
-    final cleanText = HomeBookingDetails.stripTag(
-      Task.unescapeHtml(task.description).replaceAll(
-        RegExp(r'\[GROCERY_ITEMS\].*?\[/GROCERY_ITEMS\]', dotAll: true),
-        '',
+    final cleanText = PhotographyBookingDetails.stripTag(
+      HomeBookingDetails.stripTag(
+        Task.unescapeHtml(task.description).replaceAll(
+          RegExp(r'\[GROCERY_ITEMS\].*?\[/GROCERY_ITEMS\]', dotAll: true),
+          '',
+        ),
       ),
     ).trim();
 
@@ -145,6 +154,75 @@ class TaskStructuredInfoCard extends StatelessWidget {
               icon: Icons.trending_up_rounded,
               label: 'Value Boost',
               value: '+₹${boost.toInt()}',
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPhotographySummaryCard(PhotographyBookingDetails details) {
+    final addons = details.addonNames;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _HeaderBar(
+            icon: Icons.camera_alt_outlined,
+            iconBg: const Color(0xFFEEF2FF),
+            iconColor: const Color(0xFF4F46E5),
+            title: details.packageName,
+            badge: details.twoStageEscrow ? '50/50 Escrow' : 'Photography',
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: Divider(height: 1, color: Color(0xFFE2E8F0)),
+          ),
+          _InfoTileRow(
+            icon: Icons.timer_outlined,
+            label: 'Scope',
+            value: details.unitSummary,
+          ),
+          const SizedBox(height: 10),
+          _InfoTileRow(
+            icon: Icons.collections_outlined,
+            label: 'Deliverables',
+            value: details.deliverables,
+          ),
+          const SizedBox(height: 10),
+          _InfoTileRow(
+            icon: Icons.schedule_rounded,
+            label: 'Turnaround',
+            value: details.turnaround,
+            highlightValue: true,
+          ),
+          const SizedBox(height: 10),
+          _InfoTileRow(
+            icon: Icons.tune_rounded,
+            label: 'Revisions',
+            value: details.revisions,
+          ),
+          if (addons.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            _InfoTileRow(
+              icon: Icons.add_circle_outline_rounded,
+              label: 'Add-Ons',
+              value: '${addons.join(', ')} (+₹${details.addonsPrice.toInt()})',
+            ),
+          ],
+          if (details.passThroughDirect) ...[
+            const SizedBox(height: 10),
+            const _InfoTileRow(
+              icon: Icons.receipt_long_outlined,
+              label: 'Extras',
+              value: 'Venue/tickets/prints paid direct by Poster (0% fee)',
             ),
           ],
         ],

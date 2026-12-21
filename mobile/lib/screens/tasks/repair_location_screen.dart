@@ -15,12 +15,13 @@ import '../../widgets/saved_locations_sheet.dart';
 import 'category_price_breakdown_screen.dart';
 import 'repair_price_breakdown_screen.dart';
 
-/// Step 1 of 2 for all Repair child categories (Concept B):
+/// Step 1 of 2 for Repair, Home, on-site Professional, and Care Services categories:
 /// Live Map Preview with Adjust on Map / Use GPS pills + compact Address Form Card
 /// featuring quick-pick saved chips, Address/Landmark autocomplete, and side-by-side
 /// Flat / House No. and Area / Locality inputs.
 class RepairLocationScreen extends StatefulWidget {
   final TaskCategory category;
+  final TaskCategoryGroup? parentGroup;
   final String? initialTitle;
   final String? initialAddress;
   final String? initialFlat;
@@ -31,6 +32,7 @@ class RepairLocationScreen extends StatefulWidget {
   const RepairLocationScreen({
     super.key,
     required this.category,
+    this.parentGroup,
     this.initialTitle,
     this.initialAddress,
     this.initialFlat,
@@ -765,19 +767,47 @@ class _RepairLocationScreenState extends State<RepairLocationScreen> {
         return;
       }
 
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => RepairPriceBreakdownScreen(
-            category: widget.category,
-            fullAddress: fullAddress,
-            rawAddress: typed,
-            flat: flat,
-            area: area,
-            location: _location!,
-            initialTitle: widget.initialTitle,
+      final isRepairOrHome = Task.isRepairCategory(widget.category.id) ||
+          Task.isHomeServiceCategory(widget.category.id);
+
+      if (isRepairOrHome) {
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => RepairPriceBreakdownScreen(
+              category: widget.category,
+              fullAddress: fullAddress,
+              rawAddress: typed,
+              flat: flat,
+              area: area,
+              location: _location!,
+              initialTitle: widget.initialTitle,
+            ),
           ),
-        ),
-      );
+        );
+      } else {
+        final resolvedGroup = widget.parentGroup ??
+            TaskCategoryGroup.all.firstWhere(
+              (g) => g.containsCategory(widget.category.id),
+              orElse: () => TaskCategoryGroup.all.firstWhere(
+                (g) => g.label == 'Professional',
+                orElse: () => TaskCategoryGroup.all.first,
+              ),
+            );
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => CategoryPriceBreakdownScreen(
+              parentGroup: resolvedGroup,
+              subCategory: widget.category,
+              address: fullAddress,
+              location: _location!,
+              flat: flat,
+              area: area,
+              initialTitle: widget.initialTitle,
+              isStepTwo: true,
+            ),
+          ),
+        );
+      }
     } catch (_) {
       if (mounted) {
         setState(() => _continuing = false);

@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
@@ -13,6 +13,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/services/app_socket_helper.dart';
 import '../../core/services/partner_api_service.dart';
 import '../../models/grocery_item.dart';
+import '../../models/photography_pricing_option.dart';
 import '../../models/task.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
@@ -353,6 +354,10 @@ class _PosterTaskInProgressScreenState
         _task?.reachedDeliveryAt != fresh.reachedDeliveryAt ||
         _task?.deliveryOtp != fresh.deliveryOtp ||
         _task?.deliveryOtpVerifiedAt != fresh.deliveryOtpVerifiedAt ||
+        _task?.escrowStage != fresh.escrowStage ||
+        _task?.stage1Otp != fresh.stage1Otp ||
+        _task?.stage1ReleasedAt != fresh.stage1ReleasedAt ||
+        _task?.galleryLink != fresh.galleryLink ||
         _task?.helperId != fresh.helperId;
     final jobOtpChanged =
         _task?.hasJobDoneOtp != fresh.hasJobDoneOtp ||
@@ -826,9 +831,22 @@ class _PosterTaskInProgressScreenState
     }
 
     setState(() => _paying = true);
-    final total = Task.isFreelancerCategory(t.category)
-        ? t.effectivePosterTotal(timelineOverride: _hiredDeliveryTimeline)
-        : t.totalPosterCost;
+    final isTwoStageStage2 =
+        t.isPhotographyTwoStageEscrow && t.isStage1Released;
+    final double total;
+    if (isTwoStageStage2) {
+      final stage1Paid = t.stage1ReleasedAmount ?? (t.totalTaskValue * 0.5);
+      final budgetNow = double.parse(
+        (t.totalTaskValue - stage1Paid)
+            .clamp(0.0, t.totalTaskValue)
+            .toStringAsFixed(2),
+      );
+      total = budgetNow + t.posterFee;
+    } else {
+      total = Task.isFreelancerCategory(t.category)
+          ? t.effectivePosterTotal(timelineOverride: _hiredDeliveryTimeline)
+          : t.totalPosterCost;
+    }
     final taskProvider = context.read<TaskProvider>();
     final orderRes = await taskProvider.createTaskPaymentOrder(t.id, total);
     if (!mounted) return;
@@ -1637,17 +1655,31 @@ class _PosterTaskInProgressScreenState
     }
 
     if (_needsVerify) {
+      final hasGalleryLink =
+          (task.galleryLink != null && task.galleryLink!.trim().isNotEmpty);
       final isFreelancer = Task.isFreelancerCategory(task.category);
       final isPrepaidOrStore = task.isPrepaid ||
           task.orderType == 'store_delivery' ||
           Task.isGroceryOrShoppingCategory(task.category);
-      final fare = task.budget;
-      final charge = task.serviceCharge ?? 0;
+      final isTwoStageStage2 =
+          task.isPhotographyTwoStageEscrow && task.isStage1Released;
+      final stage1Paid =
+          task.stage1ReleasedAmount ?? (task.totalTaskValue * 0.5);
+      final fare = isTwoStageStage2
+          ? double.parse(
+              (task.totalTaskValue - stage1Paid)
+                  .clamp(0.0, task.totalTaskValue)
+                  .toStringAsFixed(2),
+            )
+          : task.budget;
+      final charge = isTwoStageStage2 ? 0.0 : (task.serviceCharge ?? 0);
       final posterFee = Task.posterPlatformFeeForCategory(task.category);
-      final totalPayable = task.totalPosterCost;
+      final totalPayable = fare + charge + posterFee;
       final fareLabel = task.isDeliveryCategory
           ? 'Task / Delivery Fare'
-          : (isFreelancer ? 'Project Amount' : 'Service / Task Amount');
+          : (isTwoStageStage2
+              ? 'Stage 2 Remaining (50%)'
+              : (isFreelancer ? 'Project Amount' : 'Service / Task Amount'));
       final delivUrl = (task.deliverableUrl ?? '').trim();
       final delivNote = (task.deliverableNote ?? '').trim();
 
@@ -1662,6 +1694,14 @@ class _PosterTaskInProgressScreenState
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (task.isPhotographyTwoStageEscrow) ...[
+              _buildPhotographyEscrowCard(task),
+              const SizedBox(height: 12),
+            ],
+            if (hasGalleryLink) ...[
+              _buildPhotographyGalleryCard(task.galleryLink!.trim()),
+              const SizedBox(height: 12),
+            ],
             Row(
               children: [
                 Expanded(
@@ -1712,10 +1752,13 @@ class _PosterTaskInProgressScreenState
                   color: const Color(0xFFF1F5F9),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: const Center(
+                child: Center(
                   child: Text(
-                    'Loading proof photo...',
-                    style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                    hasGalleryLink
+                        ? 'Preview photo optional — review edited gallery link above'
+                        : 'Loading proof photo...',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
                   ),
                 ),
               ),
@@ -1895,7 +1938,9 @@ class _PosterTaskInProgressScreenState
                   label: Text(
                     isPrepaidOrStore
                         ? 'Verified'
-                        : '${isFreelancer ? "Approve & Pay" : "Pay"} ₹${totalPayable.toStringAsFixed(totalPayable % 1 == 0 ? 0 : 2)}',
+                        : isTwoStageStage2
+                            ? 'Verify & Pay Final ₹${totalPayable.toStringAsFixed(totalPayable % 1 == 0 ? 0 : 2)}'
+                            : '${isFreelancer ? "Approve & Pay" : "Pay"} ₹${totalPayable.toStringAsFixed(totalPayable % 1 == 0 ? 0 : 2)}',
                     style: const TextStyle(
                       fontWeight: FontWeight.w800,
                       fontSize: 15,
@@ -2247,6 +2292,201 @@ class _PosterTaskInProgressScreenState
         .join(' ');
   }
 
+  Widget _buildPhotographyEscrowCard(Task task) {
+    final stage1Amount = task.stage1ReleasedAmount ?? (task.totalTaskValue * 0.5);
+    final stage2Amount =
+        (task.totalTaskValue - stage1Amount).clamp(0.0, task.totalTaskValue);
+    final s1Done = task.isStage1Released;
+    final s2Done = task.isStage2Released || _isPaidOrDone;
+    final photoDetails = PhotographyBookingDetails.tryParse(task.description);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: s1Done ? const Color(0xFFF0FDF4) : const Color(0xFFEEF2FF),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: s1Done ? const Color(0xFF86EFAC) : const Color(0xFFC7D2FE),
+          width: 1.3,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.camera_enhance_rounded,
+                size: 18,
+                color: s1Done ? const Color(0xFF15803D) : const Color(0xFF4338CA),
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  photoDetails != null
+                      ? '${photoDetails.packageName} • 2-Stage Escrow'
+                      : 'Photography 2-Stage Escrow',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: s1Done ? const Color(0xFF166534) : const Color(0xFF1E1B4B),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _EscrowStageChip(
+                  title: 'Stage 1 (50%)',
+                  amount: '₹${stage1Amount.toStringAsFixed(0)}',
+                  status: s1Done ? 'Shoot Paid ✓' : 'Shoot OTP Pending',
+                  done: s1Done,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _EscrowStageChip(
+                  title: 'Stage 2 (50%)',
+                  amount: '₹${stage2Amount.toStringAsFixed(0)} + ₹${task.posterFee.toInt()} fee',
+                  status: s2Done
+                      ? 'Released ✓'
+                      : (s1Done ? 'On Gallery Delivery' : 'Locked until Stage 1'),
+                  done: s2Done,
+                ),
+              ),
+            ],
+          ),
+          if (!s1Done && (task.stage1Otp ?? '').isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFF4F46E5), width: 1.2),
+              ),
+              child: Column(
+                children: [
+                  const Text(
+                    'Stage-1 On-Site Shoot Completion OTP',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF3730A3),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    task.stage1Otp!.split('').join(' '),
+                    style: const TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 3,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Share this OTP ONLY after the on-site shoot finishes to release ₹${stage1Amount.toStringAsFixed(0)} (50%). Keep the remaining 50% protected until edited photos arrive.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 11.2,
+                      color: Color(0xFF475569),
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPhotographyGalleryCard(String galleryLink) {
+    final cleanLink = Task.unescapeHtml(galleryLink).trim();
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF0F9FF),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFBAE6FD)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.collections_bookmark_rounded,
+                  size: 16, color: Color(0xFF0369A1)),
+              SizedBox(width: 6),
+              Text(
+                'Edited Photo Gallery Link',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF0C4A6E),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          SelectableText(
+            cleanLink,
+            style: const TextStyle(
+              fontSize: 12.5,
+              color: Color(0xFF1D4ED8),
+              fontWeight: FontWeight.w600,
+              decoration: TextDecoration.underline,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              OutlinedButton.icon(
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: cleanLink));
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Gallery link copied!')),
+                  );
+                },
+                icon: const Icon(Icons.copy_rounded, size: 15),
+                label: const Text('Copy Link'),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton.icon(
+                onPressed: () async {
+                  final normalized = cleanLink.startsWith('http://') ||
+                          cleanLink.startsWith('https://')
+                      ? cleanLink
+                      : 'https://$cleanLink';
+                  final uri = Uri.tryParse(normalized);
+                  if (uri != null) {
+                    await launchUrl(uri, mode: LaunchMode.externalApplication);
+                  }
+                },
+                icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                label: const Text('Open Gallery'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF0284C7),
+                  foregroundColor: Colors.white,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildStepperNode({required bool done, required bool active}) {
     if (done) {
       return Container(
@@ -2510,6 +2750,10 @@ class _PosterTaskInProgressScreenState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (task.isPhotographyTwoStageEscrow) ...[
+            _buildPhotographyEscrowCard(task),
+            const SizedBox(height: 12),
+          ],
           if (isGrocery && groceryItems.isNotEmpty) ...[
             Text(
               'Grocery Items (${groceryItems.length})',
@@ -3884,6 +4128,77 @@ class _StoreOrderTimelineCardState extends State<_StoreOrderTimelineCard>
                   );
                 }).toList(),
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EscrowStageChip extends StatelessWidget {
+  final String title;
+  final String amount;
+  final String status;
+  final bool done;
+
+  const _EscrowStageChip({
+    required this.title,
+    required this.amount,
+    required this.status,
+    required this.done,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: done ? const Color(0xFF4ADE80) : const Color(0xFFE2E8F0),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                done ? Icons.check_circle_rounded : Icons.schedule_rounded,
+                size: 13.5,
+                color: done ? const Color(0xFF16A34A) : const Color(0xFF6366F1),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Text(
+            amount,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w900,
+              color: done ? const Color(0xFF15803D) : const Color(0xFF4338CA),
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            status,
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              color: done ? const Color(0xFF16A34A) : const Color(0xFF64748B),
             ),
           ),
         ],

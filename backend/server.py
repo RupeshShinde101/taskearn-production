@@ -698,6 +698,70 @@ def _ensure_verify_columns():
         print(f"⚠️ _ensure_verify_columns error: {e}")
 
 
+_photography_escrow_columns_ensured = False
+
+
+def _ensure_photography_escrow_columns():
+    """Ensure 2-stage escrow & gallery delivery columns exist on tasks table."""
+    global _photography_escrow_columns_ensured
+    if _photography_escrow_columns_ensured:
+        return
+    try:
+        with get_db() as (cursor, conn):
+            _ensure_table_columns(cursor, conn, 'tasks', [
+                ('is_two_stage_escrow', 'BOOLEAN DEFAULT FALSE' if PH == '%s' else 'INTEGER DEFAULT 0'),
+                ('escrow_stage', 'VARCHAR(32)' if PH == '%s' else 'TEXT'),
+                ('stage1_otp', 'VARCHAR(8)' if PH == '%s' else 'TEXT'),
+                ('stage1_released_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
+                ('stage1_released_amount', 'DOUBLE PRECISION DEFAULT 0' if PH == '%s' else 'REAL DEFAULT 0'),
+                ('stage1_partner_net', 'DOUBLE PRECISION DEFAULT 0' if PH == '%s' else 'REAL DEFAULT 0'),
+                ('stage2_partner_net', 'DOUBLE PRECISION DEFAULT 0' if PH == '%s' else 'REAL DEFAULT 0'),
+                ('gallery_link', 'TEXT'),
+                ('gallery_submitted_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
+            ])
+        _photography_escrow_columns_ensured = True
+    except Exception as e:
+        print(f"⚠️ _ensure_photography_escrow_columns error: {e}")
+
+
+def _is_photography_category(category):
+    c = str(category or '').strip().lower().replace('-', '_').replace(' ', '_')
+    return c in ('photography', 'photo')
+
+
+def calculate_helper_commission(category, total_task_value):
+    """Return (effective_rate, commission_amount, tier_label) inclusive of GST.
+
+    - Grocery & Shopping: 10%
+    - Photography:
+        * <= ₹3,000: 12%
+        * ₹3,001 – ₹10,000: 9%
+        * > ₹10,000: 7% capped at ₹1,200 max
+    - All other categories: 12%
+    """
+    val = float(total_task_value or 0)
+    if val <= 0:
+        return 0.0, 0.0, '0%'
+    cat_norm = str(category or '').strip().lower()
+    if cat_norm in ('grocery', 'groceries', 'shopping'):
+        amt = round(val * 0.10, 2)
+        return 0.10, amt, '10%'
+    if _is_photography_category(cat_norm):
+        if val <= 3000.0:
+            amt = round(val * 0.12, 2)
+            return 0.12, amt, '12%'
+        if val <= 10000.0:
+            amt = round(val * 0.09, 2)
+            return 0.09, amt, '9%'
+        raw = val * 0.07
+        amt = round(min(raw, 1200.0), 2)
+        eff_rate = amt / val
+        label = '7% (capped ₹1,200)' if raw > 1200.0 else '7%'
+        return eff_rate, amt, label
+    amt = round(val * 0.12, 2)
+    return 0.12, amt, '12%'
+
+
 def _ensure_helper_ratings_review():
     """Ensure all optional columns exist in helper_ratings table"""
     EXTRA_COLS = [
@@ -3753,6 +3817,8 @@ def get_tasks():
                 task_list = []
                 for row in rows:
                     task = dict_from_row(row)
+                    _norm_p = normalize_repair_visit_price(task.get('category'), task['price'])
+                    _is_2s = _is_photography_category(task.get('category')) and float(_norm_p or 0) >= 2000.0
                     _tid_s = str(task['id'])
                     task_list.append({
                         'id': task['id'],
@@ -3773,8 +3839,9 @@ def get_tasks():
                         } if (task.get('drop_location_lat') or task.get('drop_location_address')) else None,
                         'drop_address': task.get('drop_location_address') or '',
                         'drop_location_address': task.get('drop_location_address') or '',
-                        'price': normalize_repair_visit_price(task.get('category'), task['price']),
+                        'price': _norm_p,
                         'service_charge': float(task.get('service_charge') or 0),
+                        'is_two_stage_escrow': _is_2s,
                         'postedBy': {
                             'id': task.get('posted_by'),
                             'name': task['poster_name'],
@@ -4070,6 +4137,25 @@ def create_task():
             if not task_id:
                 print("❌ Failed to get task ID after insertion")
                 return jsonify({'success': False, 'message': 'Failed to create task'}), 500
+
+            # Initialize 2-stage photography escrow metadata when photography booking >= ₹2,000
+            try:
+                _is_photo_2s = (
+                    _is_photography_category(data.get('category'))
+                    and float(data.get('price') or 0) >= 2000.0
+                )
+                if _is_photo_2s or bool(data.get('is_two_stage_escrow')):
+                    _ensure_photography_escrow_columns()
+                    cursor.execute(
+                        f'''
+                        UPDATE tasks
+                        SET is_two_stage_escrow = {PH}, escrow_stage = {PH}
+                        WHERE id = {PH}
+                        ''',
+                        (True if PH == '%s' else 1, 'pending', task_id),
+                    )
+            except Exception as _pe_e:
+                print(f'⚠️ photography 2-stage init skipped: {_pe_e}')
             
             # Update user's tasks_posted count
             print('   Updating user tasks_posted count...')
@@ -4147,6 +4233,7 @@ def accept_task(task_id):
     try:
         # _ensure_suspension_columns is guarded by a flag; noop after first call
         _ensure_suspension_columns()
+        _ensure_photography_escrow_columns()
 
         poster_id = None
         helper_name = 'Someone'
@@ -4315,6 +4402,23 @@ def accept_task(task_id):
                 cursor.execute(
                     f'UPDATE task_escrow SET partner_id = {PH}, updated_at = {PH} WHERE task_id = {PH}',
                     (str(request.user_id), accepted_at, task_id),
+                )
+
+            # Generate Stage-1 Shoot Completion OTP when 2-stage Photography task (>= ₹2,000) is accepted
+            if _is_photography_category(task.get('category')) and (
+                bool(task.get('is_two_stage_escrow')) or float(task.get('price') or 0) >= 2000.0
+            ):
+                import secrets as _sec_photo
+                _s1_otp = f"{_sec_photo.randbelow(9000) + 1000}"
+                cursor.execute(
+                    f'''
+                    UPDATE tasks
+                    SET is_two_stage_escrow = {PH},
+                        escrow_stage = COALESCE(escrow_stage, {PH}),
+                        stage1_otp = COALESCE(stage1_otp, {PH})
+                    WHERE id = {PH}
+                    ''',
+                    (True if PH == '%s' else 1, 'pending', _s1_otp, task_id),
                 )
 
             # Remove broadcast/posted task notifications so they disappear from helpers' screens upon acceptance
@@ -4886,6 +4990,7 @@ def get_task(task_id):
     """Get a single task by ID — used when tapping a task_matched FCM notification."""
     import datetime as _dt
     _ensure_verify_columns()
+    _ensure_photography_escrow_columns()
 
     def _iso(v):
         if v is None:
@@ -4982,6 +5087,15 @@ def get_task(task_id):
                 'has_delivery_otp': bool(str(task.get('delivery_otp') or '').strip()),
                 'delivery_otp': str(task.get('delivery_otp') or '').strip() if show_helper_phone else None,
                 'delivery_otp_verified_at': _iso(task.get('delivery_otp_verified_at')) or (store_order_dict.get('delivery_otp_verified_at') if store_order_dict else None),
+                'is_two_stage_escrow': bool(task.get('is_two_stage_escrow')) or (_is_photography_category(task.get('category')) and float(task.get('price') or 0) >= 2000.0),
+                'escrow_stage': task.get('escrow_stage') or ('pending' if (_is_photography_category(task.get('category')) and float(task.get('price') or 0) >= 2000.0) else None),
+                'stage1_otp': str(task.get('stage1_otp') or '').strip() if (show_helper_phone and task.get('stage1_otp')) else None,
+                'stage1_released_at': _iso(task.get('stage1_released_at')),
+                'stage1_released_amount': float(task.get('stage1_released_amount')) if task.get('stage1_released_amount') is not None else None,
+                'stage1_partner_net': float(task.get('stage1_partner_net')) if task.get('stage1_partner_net') is not None else None,
+                'stage2_partner_net': float(task.get('stage2_partner_net')) if task.get('stage2_partner_net') is not None else None,
+                'gallery_link': task.get('gallery_link'),
+                'gallery_submitted_at': _iso(task.get('gallery_submitted_at')),
                 'has_job_done_otp': bool(str(task.get('job_done_otp') or '').strip()),
                 'job_done_otp': str(task.get('job_done_otp') or '').strip() if show_poster_phone else None,
                 'job_done_at': _iso(task.get('job_done_at')),
@@ -5375,15 +5489,17 @@ def complete_task(task_id):
     - Creates a 'Pay Now' notification for the poster
     """
     _ensure_completion_proof_column()
+    _ensure_photography_escrow_columns()
     try:
         print(f"\n{'='*60}")
         print(f"📋 Marking Task {task_id} as Completed")
         print(f"Helper: {request.user_id}")
         print('='*60)
 
-        # Accept proof image + optional freelancer deliverable URL/note via multipart or JSON
+        # Accept proof image + optional photography gallery link / freelancer deliverable URL & note
         import base64 as _b64
         proof_data_uri = None
+        gallery_link = None
         deliverable_url = ''
         deliverable_note = ''
         content_type = request.content_type or ''
@@ -5393,11 +5509,13 @@ def complete_task(task_id):
                 raw = f.read()
                 mime = (f.content_type or 'image/jpeg').split(';')[0].strip()
                 proof_data_uri = f'data:{mime};base64,{_b64.b64encode(raw).decode()}'
+            gallery_link = (request.form.get('galleryLink') or request.form.get('gallery_link') or '').strip() or None
             deliverable_url = (request.form.get('deliverableUrl') or request.form.get('deliverable_url') or '').strip()
             deliverable_note = (request.form.get('deliverableNote') or request.form.get('deliverable_note') or '').strip()
         else:
             body = request.get_json(silent=True) or {}
             proof_data_uri = body.get('proofImage') or body.get('proof_image')
+            gallery_link = (body.get('galleryLink') or body.get('gallery_link') or '').strip() or None
             deliverable_url = str(body.get('deliverableUrl') or body.get('deliverable_url') or '').strip()
             deliverable_note = str(body.get('deliverableNote') or body.get('deliverable_note') or '').strip()
 
@@ -5418,32 +5536,57 @@ def complete_task(task_id):
             poster_id = task['posted_by']
             helper_id = request.user_id
             now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+            # Enforce Stage-1 On-Site Shoot OTP release before Stage-2 completion on 2-stage photography bookings
+            _is_photo_2s = _is_photography_category(task.get('category')) and (
+                bool(task.get('is_two_stage_escrow')) or float(task.get('price') or 0) >= 2000.0
+            )
+            if _is_photo_2s and task.get('escrow_stage') not in ('stage1_released', 'stage2_released'):
+                return jsonify({
+                    'success': False,
+                    'message': 'Complete Stage 1 On-Site Shoot OTP verification before submitting final gallery delivery.',
+                }), 400
             
             # Calculate amounts for notification display
             _is_grocery_cat = str(task.get('category') or '').strip().lower() in ('grocery', 'groceries', 'shopping')
-            _commission_rate = 0.10 if _is_grocery_cat else 0.12
+            _commission_rate, helper_total_deduction, _comm_label = calculate_helper_commission(
+                task.get('category'), total_task_value
+            )
             poster_fee = 8.0 if _is_grocery_cat else 12.0
             total_poster_cost = total_task_value + poster_fee
-            helper_total_deduction = total_task_value * _commission_rate
-            helper_net_receives = total_task_value - helper_total_deduction
+            helper_net_receives = round(total_task_value - helper_total_deduction, 2)
             
             print(f"\n💵 AMOUNTS (for notification):")
             print(f"   Total Task Value: ₹{total_task_value:.2f}")
             print(f"   Poster will pay: ₹{total_poster_cost:.2f} (incl. ₹{poster_fee:.0f} platform fee & GST)")
-            print(f"   Helper commission rate: {_commission_rate*100:.0f}%")
+            print(f"   Helper commission tier: {_comm_label}")
             print(f"   Helper will receive: ₹{helper_net_receives:.2f}")
             
             # ===== UPDATE TASK STATUS TO 'completed' =====
-            cursor.execute(f'''
-                UPDATE tasks
-                SET status = 'completed',
-                    completed_at = {PH},
-                    completion_proof = COALESCE({PH}, completion_proof),
-                    deliverable_url = NULLIF({PH}, ''),
-                    deliverable_note = NULLIF({PH}, ''),
-                    revision_note = NULL
-                WHERE id = {PH}
-            ''', (now, proof_data_uri, deliverable_url, deliverable_note, task_id))
+            if gallery_link:
+                cursor.execute(f'''
+                    UPDATE tasks
+                    SET status = 'completed',
+                        completed_at = {PH},
+                        completion_proof = COALESCE({PH}, completion_proof),
+                        gallery_link = {PH},
+                        gallery_submitted_at = {PH},
+                        deliverable_url = NULLIF({PH}, ''),
+                        deliverable_note = NULLIF({PH}, ''),
+                        revision_note = NULL
+                    WHERE id = {PH}
+                ''', (now, proof_data_uri, html_escape(gallery_link), now, deliverable_url, deliverable_note, task_id))
+            else:
+                cursor.execute(f'''
+                    UPDATE tasks
+                    SET status = 'completed',
+                        completed_at = {PH},
+                        completion_proof = COALESCE({PH}, completion_proof),
+                        deliverable_url = NULLIF({PH}, ''),
+                        deliverable_note = NULLIF({PH}, ''),
+                        revision_note = NULL
+                    WHERE id = {PH}
+                ''', (now, proof_data_uri, deliverable_url, deliverable_note, task_id))
 
             _cat_norm = str(task.get('category') or '').strip().lower()
             is_prepaid_store = (
@@ -5590,6 +5733,7 @@ def verify_task(task_id):
     """
     try:
         _ensure_verify_columns()
+        _ensure_photography_escrow_columns()
         with get_db() as (cursor, conn):
             cursor.execute(f'''
                 SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH} AND status = {PH}
@@ -5614,11 +5758,12 @@ def verify_task(task_id):
 
             # Calculate amounts for notification
             _is_grocery_cat = str(task.get('category') or '').strip().lower() in ('grocery', 'groceries', 'shopping')
-            _commission_rate = 0.10 if _is_grocery_cat else 0.12
+            _commission_rate, helper_total_deduction, _comm_label = calculate_helper_commission(
+                task.get('category'), total_task_value
+            )
             poster_fee = 8.0 if _is_grocery_cat else 12.0
             total_poster_cost = total_task_value + poster_fee
-            helper_total_deduction = total_task_value * _commission_rate
-            helper_net_receives = total_task_value - helper_total_deduction
+            helper_net_receives = round(total_task_value - helper_total_deduction, 2)
 
             # Update task status to verify_pending
             cursor.execute(f'''
@@ -6291,6 +6436,7 @@ def mark_task_completed(task_id):
     """
     try:
         _ensure_verify_columns()
+        _ensure_photography_escrow_columns()
         with get_db() as (cursor, conn):
             cursor.execute(f'''
                 SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH} AND status IN ({PH}, {PH})
@@ -6307,10 +6453,10 @@ def mark_task_completed(task_id):
             _raw_sc = float(task.get('service_charge', 0))
             service_charge = _raw_sc if _category in _DELIVERY_CATS else 0.0
             total_task_value = task_amount + service_charge
-            _is_grocery_cat = str(_category or '').strip().lower() in ('grocery', 'groceries', 'shopping')
-            _commission_rate = 0.10 if _is_grocery_cat else 0.12
-            helper_total_deduction = total_task_value * _commission_rate
-            helper_earnings = total_task_value - helper_total_deduction
+            _commission_rate, helper_total_deduction, _comm_label = calculate_helper_commission(
+                _category, total_task_value
+            )
+            helper_earnings = round(total_task_value - helper_total_deduction, 2)
             helper_id = request.user_id
             now = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
@@ -6507,8 +6653,18 @@ def create_payment_order(task_id):
             _category = str(task.get('category', 'other')).lower()
             _raw_sc = float(task.get('service_charge', 0) or 0)
             service_charge = _raw_sc if _category in _DELIVERY_CATS else 0.0
-            poster_fee = 12.0
-            computed_total = round(task_amount + service_charge + poster_fee, 2)
+            poster_fee = 8.0 if _category in ('grocery', 'groceries', 'shopping') else 12.0
+            _total_val = task_amount + service_charge
+            _is_two_stage_stage2 = (
+                _is_photography_category(_category)
+                and (bool(task.get('is_two_stage_escrow')) or _total_val >= 2000.0)
+                and task.get('escrow_stage') == 'stage1_released'
+            )
+            if _is_two_stage_stage2:
+                _s1_gross = float(task.get('stage1_released_amount') or round(_total_val * 0.5, 2))
+                computed_total = round(max(0.0, _total_val - _s1_gross) + poster_fee, 2)
+            else:
+                computed_total = round(_total_val + poster_fee, 2)
             amount = float(data.get('amount') or computed_total)
             if amount <= 0:
                 return jsonify({'success': False, 'message': 'Invalid amount'}), 400
@@ -6580,6 +6736,7 @@ def pay_helper(task_id):
 
     try:
         _ensure_verify_columns()
+        _ensure_photography_escrow_columns()
         with get_db() as (cursor, _read_conn):
             cursor.execute(f'SELECT is_prepaid, order_type, status, posted_by FROM tasks WHERE id = {PH}', (task_id,))
             pre_row = cursor.fetchone()
@@ -6637,23 +6794,39 @@ def pay_helper(task_id):
             total_task_value = task_amount + service_charge
             now = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
-            # Commission rates: Grocery & Shopping use 10% helper fee & ₹8 flat poster fee (incl. GST);
+            # Commission rates: Grocery & Shopping use 10% helper fee & ₹8 flat poster fee;
+            # Photography uses sliding/capped commission (12% <= ₹3k, 9% ₹3k-₹10k, 7% cap ₹1.2k > ₹10k);
             # all other categories stay at 12% helper fee & flat ₹12 poster fee (incl. GST).
             _is_grocery_cat = str(_category or '').strip().lower() in ('grocery', 'groceries', 'shopping')
-            _commission_rate = 0.10 if _is_grocery_cat else 0.12
-
-            helper_total_deduction = total_task_value * _commission_rate
+            _commission_rate, helper_total_deduction, _comm_label = calculate_helper_commission(
+                _category, total_task_value
+            )
             poster_deduction = 8.0 if _is_grocery_cat else 12.0
-            total_poster_cost = total_task_value + poster_deduction
+
+            _is_two_stage_stage2 = (
+                _is_photography_category(_category)
+                and (bool(task.get('is_two_stage_escrow')) or total_task_value >= 2000.0)
+                and task.get('escrow_stage') == 'stage1_released'
+            )
+            if _is_two_stage_stage2:
+                _s1_gross = float(task.get('stage1_released_amount') or round(total_task_value * 0.5, 2))
+                _s1_p_net = float(task.get('stage1_partner_net') or 0.0)
+                _s1_comm = round(max(0.0, _s1_gross - _s1_p_net), 2)
+                _charge_task_now = round(max(0.0, total_task_value - _s1_gross), 2)
+                _commission_now = round(max(0.0, helper_total_deduction - _s1_comm), 2)
+            else:
+                _charge_task_now = total_task_value
+                _commission_now = helper_total_deduction
+
+            total_poster_cost = _charge_task_now + poster_deduction
             
             print(f"\n💵 PAYMENT BREAKDOWN:")
             print(f"   Base Task Price: ₹{task_amount:.2f}")
             print(f"   Service Charge ({task.get('category', 'other')}): ₹{service_charge:.2f}")
             print(f"   ✨ TOTAL TASK VALUE: ₹{total_task_value:.2f}")
-            print(f"   Helper Platform Fee ({task.get('category','other')}): {_commission_rate*100:.0f}%")
-            print(f"   Helper Total Deduction: ₹{helper_total_deduction:.2f}")
+            print(f"   Helper Platform Fee ({_comm_label}): ₹{helper_total_deduction:.2f} (now: ₹{_commission_now:.2f})")
             print(f"   Poster Platform Fee (Flat ₹{poster_deduction:.0f}): ₹{poster_deduction:.2f}")
-            print(f"   Total Poster Cost: ₹{total_poster_cost:.2f}")
+            print(f"   Total Poster Cost Now: ₹{total_poster_cost:.2f} (2-Stage Final: {_is_two_stage_stage2})")
             
             body = request.get_json(silent=True) or {}
             payment_method = str(body.get('paymentMethod') or body.get('payment_method') or '').strip().lower()
@@ -6685,7 +6858,7 @@ def pay_helper(task_id):
                     UPDATE wallets
                     SET total_spent = total_spent + {PH}, updated_at = {PH}
                     WHERE id = {PH}
-                ''', (total_task_value, now, poster_wallet.get('id')))
+                ''', (_charge_task_now, now, poster_wallet.get('id')))
                 cursor.execute(f'''
                     INSERT INTO wallet_transactions (
                         wallet_id, user_id, type, amount, balance_after,
@@ -6694,7 +6867,7 @@ def pay_helper(task_id):
                 ''', (
                     poster_wallet.get('id'), request.user_id, 'razorpay_payment',
                     total_poster_cost, poster_balance,
-                    f'Razorpay payment (incl. ₹{poster_deduction:.0f} platform fee & GST) for task #{task_id}: ₹{total_poster_cost:.2f}',
+                    f'Razorpay {"Stage 2 gallery payment" if _is_two_stage_stage2 else "payment"} (incl. ₹{poster_deduction:.0f} platform fee & GST) for task #{task_id}: ₹{total_poster_cost:.2f}',
                     f'rzp-{rzp_payment_id}', task_id, now
                 ))
             else:
@@ -6719,9 +6892,9 @@ def pay_helper(task_id):
                 poster_new_balance = poster_balance - total_poster_cost
                 
                 print(f"\n👤 Poster Wallet Operations:")
-                print(f"   Deducting task value: -₹{total_task_value:.2f}")
+                print(f"   Deducting task value: -₹{_charge_task_now:.2f}")
                 if poster_deduction > 0:
-                    print(f"   Deducting poster platform fee (Flat ₹12): -₹{poster_deduction:.2f}")
+                    print(f"   Deducting poster platform fee (Flat ₹{poster_deduction:.0f}): -₹{poster_deduction:.2f}")
                 print(f"   Total deduction: -₹{total_poster_cost:.2f}")
                 print(f"   Final balance: ₹{poster_new_balance:.2f}")
                 
@@ -6729,7 +6902,7 @@ def pay_helper(task_id):
                     UPDATE wallets
                     SET balance = {PH}, total_spent = total_spent + {PH}, updated_at = {PH}
                     WHERE id = {PH}
-                ''', (poster_new_balance, total_task_value, now, poster_wallet.get('id')))
+                ''', (poster_new_balance, _charge_task_now, now, poster_wallet.get('id')))
                 
                 # Record poster payment transaction (for the task value)
                 cursor.execute(f'''
@@ -6739,9 +6912,9 @@ def pay_helper(task_id):
                     ) VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
                 ''', (
                     poster_wallet.get('id'), request.user_id, 'debit',
-                    total_task_value, poster_new_balance + poster_deduction,
-                    f'Task payment to helper: ₹{total_task_value:.2f}',
-                    f'task-payment-{task_id}', task_id, now
+                    _charge_task_now, poster_new_balance + poster_deduction,
+                    f'{"Stage 2 gallery payment (remaining 50%)" if _is_two_stage_stage2 else "Task payment to helper"}: ₹{_charge_task_now:.2f}',
+                    f'task-payment-{"stage2-" if _is_two_stage_stage2 else ""}{task_id}', task_id, now
                 ))
 
                 # Record poster platform fee transaction (Flat ₹12)
@@ -6762,21 +6935,22 @@ def pay_helper(task_id):
             helper_wallet = get_or_create_wallet(helper_id, wallet_role='partner')
             helper_balance = float(helper_wallet.get('balance', 0))
             
-            helper_balance_after_credit = helper_balance + total_task_value
-            helper_new_balance = helper_balance_after_credit - helper_total_deduction
+            helper_balance_after_credit = helper_balance + _charge_task_now
+            helper_new_balance = helper_balance_after_credit - _commission_now
+            _helper_net_now = round(_charge_task_now - _commission_now, 2)
             
             print(f"\n👥 Helper Wallet Operations:")
             print(f"   Current balance: ₹{helper_balance:.2f}")
-            print(f"   Adding task earning: +₹{total_task_value:.2f}")
-            print(f"   Deducting commission ({_commission_rate*100:.0f}%): -₹{helper_total_deduction:.2f}")
+            print(f"   Adding task earning: +₹{_charge_task_now:.2f}")
+            print(f"   Deducting commission ({_comm_label}): -₹{_commission_now:.2f}")
             print(f"   Final balance: ₹{helper_new_balance:.2f}")
-            print(f"   ✨ Helper Net Earning: ₹{(total_task_value - helper_total_deduction):.2f}")
+            print(f"   ✨ Helper Net Earning Now: ₹{_helper_net_now:.2f}")
             
             cursor.execute(f'''
                 UPDATE wallets
                 SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH}
                 WHERE id = {PH}
-            ''', (helper_new_balance, total_task_value, now, helper_wallet.get('id')))
+            ''', (helper_new_balance, _charge_task_now, now, helper_wallet.get('id')))
             
             # Record helper earning transaction
             cursor.execute(f'''
@@ -6786,9 +6960,9 @@ def pay_helper(task_id):
                 ) VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
             ''', (
                 helper_wallet.get('id'), helper_id, 'credit',
-                total_task_value, helper_balance_after_credit,
-                f'Task payment received (INCLUDING service charge): ₹{total_task_value:.2f}',
-                f'task-earning-{task_id}', task_id, now
+                _charge_task_now, helper_balance_after_credit,
+                f'{"Stage 2 photography payout (final 50%)" if _is_two_stage_stage2 else "Task payment received (INCLUDING service charge)"}: ₹{_charge_task_now:.2f}',
+                f'task-earning-{"stage2-" if _is_two_stage_stage2 else ""}{task_id}', task_id, now
             ))
             
             # Record helper commission deduction
@@ -6799,22 +6973,22 @@ def pay_helper(task_id):
                 ) VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
             ''', (
                 helper_wallet.get('id'), helper_id, 'deduction',
-                -helper_total_deduction, helper_new_balance,
-                f'Platform commission ({_commission_rate*100:.0f}%): ₹{helper_total_deduction:.2f}',
-                f'task-commission-{task_id}', task_id, now
+                -_commission_now, helper_new_balance,
+                f'Platform commission ({_comm_label}): ₹{_commission_now:.2f}',
+                f'task-commission-{"stage2-" if _is_two_stage_stage2 else ""}{task_id}', task_id, now
             ))
             
             # ===== COMPANY WALLET OPERATIONS =====
             # Company receives: Helper commission + Poster platform fee
-            total_platform_income = helper_total_deduction + poster_deduction
+            total_platform_income = _commission_now + poster_deduction
             
             company_wallet = get_or_create_wallet('1')
             company_balance = float(company_wallet.get('balance', 0))
             company_new_balance = company_balance + total_platform_income
             
             print(f"\n🏢 Company/Platform Income:")
-            print(f"   Helper Commission ({_commission_rate*100:.0f}%): ₹{helper_total_deduction:.2f}")
-            print(f"   Poster Platform Fee (Flat ₹12): ₹{poster_deduction:.2f}")
+            print(f"   Helper Commission ({_comm_label}): ₹{_commission_now:.2f}")
+            print(f"   Poster Platform Fee (Flat ₹{poster_deduction:.0f}): ₹{poster_deduction:.2f}")
             print(f"   Total Platform Income: ₹{total_platform_income:.2f}")
             print(f"   Company balance: ₹{company_balance:.2f} → ₹{company_new_balance:.2f}")
             
@@ -6833,9 +7007,9 @@ def pay_helper(task_id):
                 ) VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
             ''', (
                 company_wallet.get('id'), '1', 'commission',
-                helper_total_deduction, company_balance + helper_total_deduction,
-                f'Helper commission ({_commission_rate*100:.0f}%) from task #{task_id}: ₹{helper_total_deduction:.2f}',
-                f'task-commission-{task_id}', task_id, now
+                _commission_now, company_balance + _commission_now,
+                f'Helper commission ({_comm_label}) from task #{task_id}: ₹{_commission_now:.2f}',
+                f'task-commission-{"stage2-" if _is_two_stage_stage2 else ""}{task_id}', task_id, now
             ))
 
             # Record poster platform fee transaction
@@ -6868,14 +7042,22 @@ def pay_helper(task_id):
             print(f"   Amount: ₹{total_platform_income:.2f}")
             print(f"   Status: {upi_transfer_result.get('transfer_status', 'initiated')}")
 
-            helper_earnings = total_task_value - helper_total_deduction
+            helper_earnings = round(total_task_value - helper_total_deduction, 2)
 
             if is_new_flow:
                 # NEW FLOW: payment_released — helper still needs to click "Mark as Completed"
-                cursor.execute(f'''
-                    UPDATE tasks SET status = 'payment_released', payment_released_at = {PH}
-                    WHERE id = {PH}
-                ''', (now, task_id))
+                if _is_two_stage_stage2:
+                    cursor.execute(f'''
+                        UPDATE tasks
+                        SET status = 'payment_released', payment_released_at = {PH},
+                            escrow_stage = 'stage2_released', stage2_partner_net = {PH}
+                        WHERE id = {PH}
+                    ''', (now, _helper_net_now, task_id))
+                else:
+                    cursor.execute(f'''
+                        UPDATE tasks SET status = 'payment_released', payment_released_at = {PH}
+                        WHERE id = {PH}
+                    ''', (now, task_id))
                 # tasks_completed / total_earnings updated in /mark-completed instead
             else:
                 # LEGACY FLOW: mark as paid immediately (old complete → pay path)
@@ -7022,8 +7204,13 @@ def pay_helper(task_id):
                 'amount': task_amount,
                 'serviceCharge': service_charge,
                 'totalTaskValue': total_task_value,
-                'helperEarnings': round(helper_earnings, 2),
-                'helperCommission': helper_total_deduction,
+                'helperEarnings': round(_helper_net_now if _is_two_stage_stage2 else helper_earnings, 2),
+                'totalHelperEarnings': round(helper_earnings, 2),
+                'helperCommission': round(_commission_now, 2),
+                'totalHelperCommission': round(helper_total_deduction, 2),
+                'isTwoStageEscrow': _is_two_stage_stage2,
+                'escrowStage': 'stage2_released' if _is_two_stage_stage2 else task.get('escrow_stage'),
+                'stage2PartnerNet': round(_helper_net_now, 2) if _is_two_stage_stage2 else None,
                 'posterFee': poster_deduction,
                 'platformIncome': total_platform_income,
                 'helperNewBalance': helper_new_balance,
@@ -7041,10 +7228,297 @@ def pay_helper(task_id):
         return jsonify({'success': False, 'message': f'Payment failed: {str(e)}'}), 500
 
 
+@app.route('/api/tasks/<int:task_id>/photography/stage1-verify', methods=['POST'])
+@require_auth
+def photography_stage1_verify(task_id):
+    """Partner verifies Poster's 4-digit Stage-1 Shoot Completion OTP to release 50% on-site payout."""
+    _ensure_photography_escrow_columns()
+    try:
+        body = request.get_json(silent=True) or {}
+        submitted_otp = str(body.get('otp') or body.get('stage1Otp') or '').strip()
+        if len(submitted_otp) != 4 or not submitted_otp.isdigit():
+            return jsonify({'success': False, 'message': 'Please enter the 4-digit Stage-1 Shoot OTP.'}), 400
+
+        with get_db() as (cursor, conn):
+            cursor.execute(
+                f'SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH}',
+                (task_id, request.user_id),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return jsonify({'success': False, 'message': 'Task not found or not assigned to you.'}), 404
+            task = dict_from_row(row)
+
+            if task.get('status') not in ('accepted', 'in_progress'):
+                return jsonify({'success': False, 'message': 'Stage-1 OTP can only be verified while shoot is in progress.'}), 400
+
+            task_amount = float(task.get('price') or 0)
+            service_charge = float(task.get('service_charge') or 0)
+            total_task_value = task_amount + service_charge
+            if not (_is_photography_category(task.get('category')) and (bool(task.get('is_two_stage_escrow')) or total_task_value >= 2000.0)):
+                return jsonify({'success': False, 'message': '2-stage escrow applies to Photography bookings of ₹2,000 or more.'}), 400
+
+            if task.get('escrow_stage') in ('stage1_released', 'stage2_released'):
+                return jsonify({'success': False, 'message': 'Stage-1 payout has already been released.'}), 400
+
+            expected_otp = str(task.get('stage1_otp') or '').strip()
+            if not expected_otp or submitted_otp != expected_otp:
+                return jsonify({'success': False, 'message': 'Invalid Stage-1 Shoot OTP. Please confirm with Poster.'}), 400
+
+            _eff_rate, total_commission, comm_label = calculate_helper_commission(task.get('category'), total_task_value)
+            stage1_gross = round(total_task_value * 0.5, 2)
+            stage1_commission = round(total_commission * 0.5, 2)
+            stage1_partner_net = round(stage1_gross - stage1_commission, 2)
+
+            poster_id = task['posted_by']
+            helper_id = request.user_id
+            poster_wallet = get_or_create_wallet(poster_id)
+            poster_balance = float(poster_wallet.get('balance', 0))
+            if poster_balance < stage1_gross:
+                return jsonify({
+                    'success': False,
+                    'message': f'Poster wallet balance is low (need ₹{stage1_gross:.0f} for Stage-1 release). Ask Poster to top up ₹{(stage1_gross - poster_balance):.0f}.',
+                }), 400
+
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            poster_new_balance = round(poster_balance - stage1_gross, 2)
+            cursor.execute(
+                f'UPDATE wallets SET balance = {PH}, total_spent = total_spent + {PH}, updated_at = {PH} WHERE id = {PH}',
+                (poster_new_balance, stage1_gross, now, poster_wallet.get('id')),
+            )
+            cursor.execute(
+                f'''INSERT INTO wallet_transactions (wallet_id, user_id, type, amount, balance_after, description, reference_id, task_id, created_at)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})''',
+                (
+                    poster_wallet.get('id'), poster_id, 'debit', stage1_gross, poster_new_balance,
+                    f'Stage 1 photography payout (50% on-site shoot): ₹{stage1_gross:.2f}',
+                    f'task-payment-stage1-{task_id}', task_id, now,
+                ),
+            )
+
+            helper_wallet = get_or_create_wallet(helper_id, wallet_role='partner')
+            helper_balance = float(helper_wallet.get('balance', 0))
+            helper_after_credit = round(helper_balance + stage1_gross, 2)
+            helper_new_balance = round(helper_after_credit - stage1_commission, 2)
+            cursor.execute(
+                f'UPDATE wallets SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH} WHERE id = {PH}',
+                (helper_new_balance, stage1_gross, now, helper_wallet.get('id')),
+            )
+            cursor.execute(
+                f'''INSERT INTO wallet_transactions (wallet_id, user_id, type, amount, balance_after, description, reference_id, task_id, created_at)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})''',
+                (
+                    helper_wallet.get('id'), helper_id, 'credit', stage1_gross, helper_after_credit,
+                    f'Stage 1 photography payout (50% on-site): ₹{stage1_gross:.2f}',
+                    f'task-earning-stage1-{task_id}', task_id, now,
+                ),
+            )
+            cursor.execute(
+                f'''INSERT INTO wallet_transactions (wallet_id, user_id, type, amount, balance_after, description, reference_id, task_id, created_at)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})''',
+                (
+                    helper_wallet.get('id'), helper_id, 'deduction', -stage1_commission, helper_new_balance,
+                    f'Stage 1 platform commission ({comm_label}): ₹{stage1_commission:.2f}',
+                    f'task-commission-stage1-{task_id}', task_id, now,
+                ),
+            )
+
+            company_wallet = get_or_create_wallet('1')
+            company_balance = float(company_wallet.get('balance', 0))
+            company_new_balance = round(company_balance + stage1_commission, 2)
+            cursor.execute(
+                f'UPDATE wallets SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH} WHERE id = {PH}',
+                (company_new_balance, stage1_commission, now, company_wallet.get('id')),
+            )
+            cursor.execute(
+                f'''INSERT INTO wallet_transactions (wallet_id, user_id, type, amount, balance_after, description, reference_id, task_id, created_at)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})''',
+                (
+                    company_wallet.get('id'), '1', 'commission', stage1_commission, company_new_balance,
+                    f'Stage 1 helper commission ({comm_label}) from task #{task_id}: ₹{stage1_commission:.2f}',
+                    f'task-commission-stage1-{task_id}', task_id, now,
+                ),
+            )
+
+            cursor.execute(
+                f'''
+                UPDATE tasks
+                SET is_two_stage_escrow = {PH},
+                    escrow_stage = 'stage1_released',
+                    stage1_released_at = {PH},
+                    stage1_released_amount = {PH},
+                    stage1_partner_net = {PH}
+                WHERE id = {PH}
+                ''',
+                (True if PH == '%s' else 1, now, stage1_gross, stage1_partner_net, task_id),
+            )
+
+            import json as _json_s1
+            cursor.execute(
+                f'''INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, data, created_at)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})''',
+                (
+                    poster_id, task_id, 'photography_stage1_released',
+                    'Stage 1 Shoot Paid (50%) 📸',
+                    f'Shoot OTP verified for "{task["title"]}". ₹{stage1_gross:.0f} (50%) released to photographer; remaining 50% unlocks after edited gallery delivery.',
+                    'unread', _json_s1.dumps({'type': 'task', 'taskId': task_id}), now,
+                ),
+            )
+            cursor.execute(
+                f'''INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, data, created_at)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})''',
+                (
+                    helper_id, task_id, 'photography_stage1_released',
+                    'Stage 1 Payout Credited! 💰',
+                    f'₹{stage1_partner_net:.2f} (50% net) credited for on-site shoot "{task["title"]}". Submit edited gallery link to unlock the remaining 50%.',
+                    'unread', _json_s1.dumps({'type': 'task', 'taskId': task_id}), now,
+                ),
+            )
+            conn.commit()
+
+        try:
+            send_fcm_to_user(
+                poster_id,
+                'Stage 1 Paid (50%) 📸',
+                f'On-site shoot OTP verified for "{task["title"]}". Remaining 50% stays protected until gallery delivery.',
+                data={'type': 'photography_stage1_released', 'task_id': str(task_id)},
+                channel='workmate4u_payment',
+                app_type='poster',
+            )
+            send_fcm_to_user(
+                helper_id,
+                'Stage 1 Payout Credited! 💰',
+                f'₹{stage1_partner_net:.2f} (50% net) credited! Submit your edited gallery link to unlock the remaining 50%.',
+                data={'type': 'photography_stage1_released', 'task_id': str(task_id)},
+                channel='workmate4u_payment',
+            )
+            socketio.emit('task_updated', {'taskId': task_id, 'escrowStage': 'stage1_released'}, room=f'task_{task_id}')
+        except Exception:
+            pass
+
+        return jsonify({
+            'success': True,
+            'message': f'Stage-1 OTP verified! ₹{stage1_partner_net:.2f} (50% net) credited to your wallet.',
+            'taskId': task_id,
+            'escrowStage': 'stage1_released',
+            'stage1Gross': stage1_gross,
+            'stage1Commission': stage1_commission,
+            'stage1PartnerNet': stage1_partner_net,
+            'commissionTier': comm_label,
+        }), 200
+    except Exception as e:
+        print(f"❌ photography_stage1_verify error: {e}")
+        import traceback; traceback.print_exc()
+        return jsonify({'success': False, 'message': f'Stage-1 verification failed: {str(e)}'}), 500
+
+
+@app.route('/api/tasks/<int:task_id>/photography/submit-gallery', methods=['POST'])
+@require_auth
+def photography_submit_gallery(task_id):
+    """Partner submits final edited gallery link + optional preview photo to unlock Stage-2 release."""
+    _ensure_completion_proof_column()
+    _ensure_photography_escrow_columns()
+    try:
+        import base64 as _b64
+        proof_data_uri = None
+        content_type = request.content_type or ''
+        if 'multipart/form-data' in content_type:
+            f = request.files.get('proofImage')
+            if f:
+                raw = f.read()
+                mime = (f.content_type or 'image/jpeg').split(';')[0].strip()
+                proof_data_uri = f'data:{mime};base64,{_b64.b64encode(raw).decode()}'
+            gallery_link = (request.form.get('galleryLink') or request.form.get('gallery_link') or '').strip()
+        else:
+            body = request.get_json(silent=True) or {}
+            proof_data_uri = body.get('proofImage') or body.get('proof_image')
+            gallery_link = str(body.get('galleryLink') or body.get('gallery_link') or '').strip()
+
+        if not gallery_link:
+            return jsonify({'success': False, 'message': 'Please provide the cloud gallery link (Google Drive / Dropbox / Photos).'}), 400
+
+        with get_db() as (cursor, conn):
+            cursor.execute(
+                f'SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH} AND status IN ({PH}, {PH})',
+                (task_id, request.user_id, 'accepted', 'in_progress'),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return jsonify({'success': False, 'message': 'Task not found or not accepted by you.'}), 404
+            task = dict_from_row(row)
+
+            if _is_photography_category(task.get('category')) and (
+                bool(task.get('is_two_stage_escrow')) or float(task.get('price') or 0) >= 2000.0
+            ):
+                if task.get('escrow_stage') not in ('stage1_released', 'stage2_released'):
+                    return jsonify({
+                        'success': False,
+                        'message': 'Verify Stage-1 On-Site Shoot OTP with the Poster first before submitting final gallery.',
+                    }), 400
+
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            cursor.execute(
+                f'''
+                UPDATE tasks
+                SET status = 'completed',
+                    completed_at = {PH},
+                    completion_proof = COALESCE({PH}, completion_proof),
+                    gallery_link = {PH},
+                    gallery_submitted_at = {PH}
+                WHERE id = {PH}
+                ''',
+                (now, proof_data_uri, html_escape(gallery_link), now, task_id),
+            )
+
+            poster_id = task['posted_by']
+            total_task_value = float(task.get('price') or 0) + float(task.get('service_charge') or 0)
+            s1_gross = float(task.get('stage1_released_amount') or round(total_task_value * 0.5, 2))
+            remaining_now = round(max(0.0, total_task_value - s1_gross) + 12.0, 2)
+
+            import json as _json_g
+            cursor.execute(
+                f'''INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, data, created_at)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})''',
+                (
+                    poster_id, task_id, 'task_completed',
+                    'Edited Gallery Ready! 📸 Verify & Pay Stage 2',
+                    f'Photographer delivered edited gallery for "{task["title"]}". Review and pay final ₹{remaining_now:.0f} (incl. ₹12 fee).',
+                    'unread', _json_g.dumps({'type': 'pay_now', 'label': '💳 Review & Pay Final 50%', 'taskId': task_id, 'amount': remaining_now}), now,
+                ),
+            )
+            conn.commit()
+
+        try:
+            send_fcm_to_user(
+                poster_id,
+                'Edited Gallery Ready! 📸',
+                f'Review your edited photos for "{task["title"]}" and release final ₹{remaining_now:.0f}.',
+                data={'type': 'task_completed', 'task_id': str(task_id)},
+                channel='workmate4u_main',
+                app_type='poster',
+            )
+            socketio.emit('task_updated', {'taskId': task_id, 'status': 'completed', 'gallerySubmitted': True}, room=f'task_{task_id}')
+        except Exception:
+            pass
+
+        return jsonify({
+            'success': True,
+            'message': 'Edited gallery submitted! Waiting for Poster to verify & release Stage-2 payment.',
+            'taskId': task_id,
+            'status': 'completed',
+            'galleryLink': gallery_link,
+        }), 200
+    except Exception as e:
+        print(f"❌ photography_submit_gallery error: {e}")
+        import traceback; traceback.print_exc()
+        return jsonify({'success': False, 'message': f'Gallery submission failed: {str(e)}'}), 500
+
+
 @app.route('/api/user/tasks', methods=['GET'])
 @require_auth
 def get_user_tasks():
     """Get current user's tasks"""
+    _ensure_photography_escrow_columns()
     # Throttle the 48h cleanup: run at most once every 5 minutes per process
     global _last_user_tasks_cleanup
     _run_48h_cleanup = False
@@ -7211,6 +7685,13 @@ def get_user_tasks():
         cursor.execute(f'SELECT task_id FROM helper_ratings WHERE rater_id = {PH}', (request.user_id,))
         rated_task_ids = [str(row['task_id'] if isinstance(row, dict) else row[0])
                           for row in cursor.fetchall()]
+
+    # Never expose Poster's Stage-1 Shoot OTP to accepted partners or non-posters
+    for row in accepted:
+        row.pop('stage1_otp', None)
+    for row in completed:
+        if str(row.get('posted_by') or '') != str(request.user_id):
+            row.pop('stage1_otp', None)
 
     return jsonify({
         'success': True,
@@ -11259,7 +11740,7 @@ _SUPPORT_ACTIVE_STATUSES = (
     'open', 'unassigned', 'assigned', 'in_progress', 'awaiting_confirmation', 'escalated'
 )
 _SUPPORT_VALID_STATUSES = (
-    'open', 'unassigned', 'assigned', 'in_progress', 'awaiting_confirmation', 'escalated', 'resolved', 'closed'
+    'open', 'unassigned', 'assigned', 'in_progress', 'awaiting_confirmation', 'escalated', 'resolved', 'closed', 'expired'
 )
 
 
@@ -11284,14 +11765,16 @@ def _ensure_support_tables(cursor):
             status VARCHAR(50) DEFAULT 'open',
             assigned_admin_id VARCHAR(100),
             assigned_to VARCHAR(150),
-            sla_expires_in VARCHAR(64) DEFAULT '2 hrs',
+            sla_expires_in VARCHAR(64) DEFAULT '24 hrs',
+            expires_at TIMESTAMP DEFAULT (CURRENT_TIMESTAMP + INTERVAL '24 hours'),
+            closure_reason VARCHAR(50),
             is_escalated BOOLEAN DEFAULT FALSE,
             is_dev_escalation BOOLEAN DEFAULT FALSE,
             is_vip BOOLEAN DEFAULT FALSE,
             resolution_notes TEXT,
             last_message_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             resolved_at TIMESTAMP,
-            closed_at TIMESTAMP,
+            closed_at VARCHAR(100),
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""",
@@ -11308,12 +11791,104 @@ def _ensure_support_tables(cursor):
         )""",
         "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS app_flavor VARCHAR(32) DEFAULT 'poster'",
         "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS assigned_admin_id VARCHAR(100)",
+        "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP",
+        "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS closure_reason VARCHAR(50)",
         "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS last_message_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP",
         "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMP",
         "ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS closed_at TIMESTAMP",
     ):
         cursor.execute(stmt)
     _SUPPORT_TABLES_ENSURED = True
+
+
+def _generate_monthly_chat_ticket_number(cursor):
+    """Generate TKTC-YYMM-NNN (e.g. TKTC-2612-001) resetting serial to 001 each month (IST)."""
+    now_ist = datetime.datetime.now(_IST_TZ)
+    yymm = now_ist.strftime('%y%m')
+    prefix = f"TKTC-{yymm}-"
+    cursor.execute(
+        f"""SELECT ticket_number FROM support_tickets
+            WHERE ticket_number LIKE {PH}
+            ORDER BY id DESC""",
+        (f"{prefix}%",),
+    )
+    rows = cursor.fetchall() or []
+    max_seq = 0
+    for r in rows:
+        d = dict_from_row(r) or {}
+        num_str = str(d.get('ticket_number') or '')
+        if num_str.startswith(prefix):
+            tail = num_str[len(prefix):]
+            if tail.isdigit():
+                max_seq = max(max_seq, int(tail))
+    return f"{prefix}{max_seq + 1:03d}"
+
+
+def _as_utc_dt(val):
+    if not isinstance(val, datetime.datetime):
+        return None
+    if val.tzinfo is None:
+        return val.replace(tzinfo=datetime.timezone.utc)
+    return val.astimezone(datetime.timezone.utc)
+
+
+def _check_and_expire_ticket(cursor, ticket_row):
+    """If an active ticket has passed its 24h window, mark expired, append notice, and return updated row."""
+    if not ticket_row:
+        return ticket_row
+    st = str(ticket_row.get('status') or '').lower()
+    if st in ('resolved', 'closed', 'expired'):
+        return ticket_row
+
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    exp_dt = _as_utc_dt(ticket_row.get('expires_at'))
+    if exp_dt is None:
+        created_dt = _as_utc_dt(ticket_row.get('created_at'))
+        if created_dt is not None:
+            exp_dt = created_dt + datetime.timedelta(hours=24)
+
+    if exp_dt is None or now_utc < exp_dt:
+        return ticket_row
+
+    t_num = ticket_row.get('ticket_number') or f"TKTC-{ticket_row.get('id')}"
+    exp_text = (
+        f"Your 24-hour support session for Ticket #{t_num} has expired. "
+        "Please raise a new ticket if you still need assistance."
+    )
+    cursor.execute(
+        f"""UPDATE support_tickets
+            SET status = 'expired', closure_reason = 'session_expired_24h',
+                closed_at = {PH}, updated_at = CURRENT_TIMESTAMP
+            WHERE id = {PH}
+            RETURNING *""",
+        (now_utc.isoformat(), ticket_row['id']),
+    )
+    updated_row = dict_from_row(cursor.fetchone()) or {**ticket_row, 'status': 'expired'}
+    cursor.execute(
+        f"""INSERT INTO support_messages (ticket_id, ticket_number, sender_id, sender_name, sender_type, message)
+            VALUES ({PH}, {PH}, 'system', 'Workmate4U Support', 'system', {PH})
+            RETURNING id, ticket_id, ticket_number, sender_id, sender_name, sender_type, message, is_solution, created_at""",
+        (ticket_row['id'], t_num, exp_text),
+    )
+    exp_msg = _format_support_message(cursor.fetchone(), t_num)
+    _emit_support_socket('support:new_message', t_num, {'ticket_id': t_num, 'message': exp_msg})
+    _emit_support_socket('support:status_changed', t_num, {
+        'ticket_id': t_num,
+        'status': 'expired',
+        'closure_reason': 'session_expired_24h',
+    })
+    uid = ticket_row.get('user_id')
+    if uid:
+        try:
+            send_fcm_to_user(
+                str(uid),
+                f'Support Session Expired (#{t_num})',
+                'Your 24-hour support session has expired. Raise a new ticket if you need more help.',
+                data={'type': 'support_chat', 'ticket_id': t_num, 'status': 'expired'},
+            )
+        except Exception:
+            pass
+    return updated_row
 
 
 def _to_iso_utc(val):
@@ -11367,8 +11942,10 @@ def _format_support_ticket(row, messages=None):
         'channel': r.get('channel') or 'In-App Live Chat',
         'status': r.get('status') or 'open',
         'assigned_admin_id': r.get('assigned_admin_id'),
-        'assigned_to': r.get('assigned_to') or 'Support Member',
-        'sla_expires_in': r.get('sla_expires_in') or '2 hrs',
+        'assigned_to': r.get('assigned_to'),
+        'sla_expires_in': r.get('sla_expires_in') or '24 hrs',
+        'expires_at': _to_iso_utc(r.get('expires_at')) if r.get('expires_at') else _to_iso_utc((_as_utc_dt(r.get('created_at')) or datetime.datetime.now(datetime.timezone.utc)) + datetime.timedelta(hours=24)),
+        'closure_reason': r.get('closure_reason'),
         'created_at': _to_iso_utc(r.get('created_at')),
         'updated_at': _to_iso_utc(r.get('updated_at')),
         'last_message_at': _to_iso_utc(r.get('last_message_at') or r.get('created_at')),
@@ -11447,15 +12024,20 @@ def backend_support_ticket_create():
     with get_db() as (cursor, conn):
         _ensure_support_tables(cursor)
 
-        # Return existing active (non-resolved/non-closed) ticket for this user
+        # Return existing active (non-resolved/non-closed/non-expired) Chat ticket for this user
         cursor.execute(
             f"""SELECT * FROM support_tickets
-                WHERE user_id = {PH} AND status IN ('open', 'unassigned', 'assigned', 'in_progress', 'awaiting_confirmation', 'escalated')
+                WHERE user_id = {PH} AND channel = 'Chat'
+                  AND status IN ('open', 'unassigned', 'assigned', 'in_progress', 'awaiting_confirmation', 'escalated')
                 ORDER BY COALESCE(last_message_at, created_at) DESC, id DESC
                 LIMIT 1""",
             (req_uid,),
         )
         existing = dict_from_row(cursor.fetchone())
+        if existing:
+            existing = _check_and_expire_ticket(cursor, existing)
+            if existing.get('status') in ('resolved', 'closed', 'expired'):
+                existing = None
         if existing:
             t_num = existing['ticket_number']
             if message and message not in ('Initiated support chat.', 'User opened Help & Support live chat.'):
@@ -11481,23 +12063,17 @@ def backend_support_ticket_create():
                 'ticket': ticket_obj,
             }), 200
 
-        import random
-        temp_num = f"TK-{random.randint(1000, 9999)}-{int(datetime.datetime.now().timestamp()) % 1000}"
+        t_num = _generate_monthly_chat_ticket_number(cursor)
+        expires_at = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=24)
         cursor.execute(
             f"""INSERT INTO support_tickets (
                     ticket_number, channel, user_id, customer_name, customer_email, customer_phone,
-                    app_flavor, subject, category, priority, status, last_message_at
-                ) VALUES ({PH}, 'Chat', {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'Medium', 'open', CURRENT_TIMESTAMP)
+                    app_flavor, subject, category, priority, status, sla_expires_in, expires_at, last_message_at
+                ) VALUES ({PH}, 'Chat', {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'Medium', 'open', '24 hrs', {PH}, CURRENT_TIMESTAMP)
                 RETURNING *""",
-            (temp_num, req_uid, customer_name, customer_email, customer_phone, app_flavor, subject, category),
+            (t_num, req_uid, customer_name, customer_email, customer_phone, app_flavor, subject, category, expires_at),
         )
         created = dict_from_row(cursor.fetchone())
-        t_num = f"TK-{1000 + int(created['id'])}"
-        cursor.execute(
-            f"UPDATE support_tickets SET ticket_number = {PH} WHERE id = {PH}",
-            (t_num, created['id']),
-        )
-        created['ticket_number'] = t_num
 
         cursor.execute(
             f"""INSERT INTO support_messages (ticket_id, ticket_number, sender_id, sender_name, sender_type, message)
@@ -11506,7 +12082,19 @@ def backend_support_ticket_create():
             (created['id'], t_num, req_uid, customer_name, message),
         )
         first_msg = _format_support_message(cursor.fetchone(), t_num)
-        ticket_obj = _format_support_ticket(created, [first_msg])
+
+        ack_text = (
+            f"Thank you for contacting Workmate4U Support. Your query has been submitted under Ticket #{t_num}. "
+            "Our Support Leader is assigning a dedicated support member, and we will reach out to you shortly."
+        )
+        cursor.execute(
+            f"""INSERT INTO support_messages (ticket_id, ticket_number, sender_id, sender_name, sender_type, message)
+                VALUES ({PH}, {PH}, 'system', 'Workmate4U Support', 'system', {PH})
+                RETURNING id, ticket_id, ticket_number, sender_id, sender_name, sender_type, message, is_solution, created_at""",
+            (created['id'], t_num, ack_text),
+        )
+        ack_msg = _format_support_message(cursor.fetchone(), t_num)
+        ticket_obj = _format_support_ticket(created, [first_msg, ack_msg])
 
     _emit_support_socket('support:ticket_created', t_num, {'ticket_id': t_num, 'ticket': ticket_obj})
     _emit_support_socket('support:new_message', t_num, {'ticket_id': t_num, 'message': first_msg})
@@ -11530,13 +12118,16 @@ def backend_support_ticket_messages(ticket_id):
         if not _verify_support_ticket_access(cursor, ticket_row, request.user_id):
             return jsonify({'success': False, 'message': 'Forbidden'}), 403
 
+        ticket_row = _check_and_expire_ticket(cursor, ticket_row)
         t_num = ticket_row['ticket_number']
         msgs = _fetch_support_ticket_messages(cursor, ticket_row['id'], t_num)
         return jsonify({
             'success': True,
             'ticket_id': t_num,
             'status': ticket_row.get('status') or 'open',
-            'assigned_to': ticket_row.get('assigned_to') or 'Support Member',
+            'assigned_to': ticket_row.get('assigned_to'),
+            'expires_at': _to_iso_utc(ticket_row.get('expires_at')) if ticket_row.get('expires_at') else None,
+            'closure_reason': ticket_row.get('closure_reason'),
             'category': ticket_row.get('category') or 'General Support',
             'subject': ticket_row.get('subject') or '',
             'messages': msgs,
@@ -11560,7 +12151,17 @@ def backend_support_ticket_send(ticket_id):
         if not _verify_support_ticket_access(cursor, ticket_row, request.user_id):
             return jsonify({'success': False, 'message': 'Forbidden'}), 403
 
+        ticket_row = _check_and_expire_ticket(cursor, ticket_row)
         t_num = ticket_row['ticket_number']
+        curr_st = str(ticket_row.get('status') or '').lower()
+        if curr_st in ('resolved', 'closed', 'expired'):
+            return jsonify({
+                'success': False,
+                'status': curr_st,
+                'expired': curr_st == 'expired',
+                'error': 'Ticket session has ended. Please raise a new ticket.',
+            }), 400
+
         sender_name = str(data.get('sender_name') or ticket_row.get('customer_name') or 'Customer').strip()
         cursor.execute(
             f"""INSERT INTO support_messages (ticket_id, ticket_number, sender_id, sender_name, sender_type, message)
@@ -11598,7 +12199,7 @@ def backend_support_user_active_ticket(user_id):
 
         cursor.execute(
             f"""SELECT * FROM support_tickets
-                WHERE user_id = {PH} AND status NOT IN ('resolved', 'closed')
+                WHERE user_id = {PH} AND channel = 'Chat' AND status NOT IN ('resolved', 'closed', 'expired')
                 ORDER BY COALESCE(last_message_at, created_at) DESC, id DESC
                 LIMIT 1""",
             (str(user_id),),
@@ -11607,11 +12208,13 @@ def backend_support_user_active_ticket(user_id):
         if not ticket_row:
             return jsonify({'success': True, 'has_active_ticket': False, 'ticket': None}), 200
 
+        ticket_row = _check_and_expire_ticket(cursor, ticket_row)
         t_num = ticket_row['ticket_number']
         msgs = _fetch_support_ticket_messages(cursor, ticket_row['id'], t_num)
+        is_active = str(ticket_row.get('status') or '').lower() not in ('resolved', 'closed', 'expired')
         return jsonify({
             'success': True,
-            'has_active_ticket': True,
+            'has_active_ticket': is_active,
             'ticket': _format_support_ticket(ticket_row, msgs),
         }), 200
 
@@ -11748,25 +12351,92 @@ def admin_support_ticket_status(ticket_id):
 
         t_num = ticket_row['ticket_number']
         resolved_sql = "CURRENT_TIMESTAMP" if new_status == 'resolved' else ("NULL" if new_status in ('open', 'in_progress') else "resolved_at")
-        closed_sql = "CURRENT_TIMESTAMP" if new_status == 'closed' else ("NULL" if new_status in ('open', 'in_progress') else "closed_at")
-        cursor.execute(
-            f"""UPDATE support_tickets
-                SET status = {PH},
-                    assigned_to = COALESCE({PH}, assigned_to),
-                    resolved_at = {resolved_sql},
-                    closed_at = {closed_sql},
-                    updated_at = CURRENT_TIMESTAMP
-                WHERE id = {PH}
-                RETURNING *""",
-            (new_status, assigned_to, ticket_row['id']),
-        )
+        closed_val = datetime.datetime.now(datetime.timezone.utc).isoformat() if new_status in ('closed', 'expired') else None
+        closure_reason = 'solved' if new_status in ('resolved', 'closed') else ('session_expired_24h' if new_status == 'expired' else None)
+        if new_status in ('closed', 'expired'):
+            cursor.execute(
+                f"""UPDATE support_tickets
+                    SET status = {PH},
+                        assigned_to = COALESCE({PH}, assigned_to),
+                        closure_reason = COALESCE({PH}, closure_reason),
+                        resolved_at = {resolved_sql},
+                        closed_at = {PH},
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = {PH}
+                    RETURNING *""",
+                (new_status, assigned_to, closure_reason, closed_val, ticket_row['id']),
+            )
+        elif new_status in ('open', 'in_progress'):
+            cursor.execute(
+                f"""UPDATE support_tickets
+                    SET status = {PH},
+                        assigned_to = COALESCE({PH}, assigned_to),
+                        closure_reason = NULL,
+                        resolved_at = NULL,
+                        closed_at = NULL,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = {PH}
+                    RETURNING *""",
+                (new_status, assigned_to, ticket_row['id']),
+            )
+        else:
+            cursor.execute(
+                f"""UPDATE support_tickets
+                    SET status = {PH},
+                        assigned_to = COALESCE({PH}, assigned_to),
+                        closure_reason = COALESCE({PH}, closure_reason),
+                        resolved_at = {resolved_sql},
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = {PH}
+                    RETURNING *""",
+                (new_status, assigned_to, closure_reason, ticket_row['id']),
+            )
         updated = _format_support_ticket(cursor.fetchone())
 
+        closing_msg = None
+        if new_status in ('resolved', 'closed', 'expired'):
+            msg_text = (
+                f"Your 24-hour support session for Ticket #{t_num} has expired. Please raise a new ticket if you still need assistance."
+                if new_status == 'expired'
+                else f"Your issue for Ticket #{t_num} has been resolved and this support ticket is now closed. If you have any other query, please raise another ticket."
+            )
+            cursor.execute(
+                f"""INSERT INTO support_messages (ticket_id, ticket_number, sender_id, sender_name, sender_type, message, is_solution)
+                    VALUES ({PH}, {PH}, {PH}, 'Workmate4U Support', 'system', {PH}, {PH})
+                    RETURNING id, ticket_id, ticket_number, sender_id, sender_name, sender_type, message, is_solution, created_at""",
+                (ticket_row['id'], t_num, str(request.user_id), msg_text, new_status in ('resolved', 'closed')),
+            )
+            closing_msg = _format_support_message(cursor.fetchone(), t_num)
+        elif new_status == 'in_progress' and (ticket_row.get('status') or '').lower() in ('open', 'unassigned', 'assigned'):
+            agent_label = updated.get('assigned_to') or 'Support Member'
+            msg_text = f"Hello {updated.get('customer_name')}, {agent_label} has accepted Ticket #{t_num} and is ready to help you."
+            cursor.execute(
+                f"""INSERT INTO support_messages (ticket_id, ticket_number, sender_id, sender_name, sender_type, message)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, 'agent', {PH})
+                    RETURNING id, ticket_id, ticket_number, sender_id, sender_name, sender_type, message, is_solution, created_at""",
+                (ticket_row['id'], t_num, str(request.user_id), agent_label, msg_text),
+            )
+            closing_msg = _format_support_message(cursor.fetchone(), t_num)
+
+    if closing_msg:
+        _emit_support_socket('support:new_message', t_num, {'ticket_id': t_num, 'message': closing_msg})
     _emit_support_socket('support:status_changed', t_num, {
         'ticket_id': t_num,
         'status': new_status,
         'assigned_to': updated.get('assigned_to'),
     })
+    uid = ticket_row.get('user_id')
+    if uid and new_status in ('resolved', 'closed', 'expired', 'in_progress'):
+        try:
+            if new_status in ('resolved', 'closed'):
+                f_title, f_body = f'Ticket #{t_num} Resolved & Closed', 'Your query is resolved and this ticket is closed. Raise another ticket if you have any other query.'
+            elif new_status == 'expired':
+                f_title, f_body = f'Session Expired (#{t_num})', 'Your 24-hour support session has expired. Please raise a new ticket.'
+            else:
+                f_title, f_body = f'Support Connected (#{t_num})', f"{updated.get('assigned_to') or 'A support member'} accepted your ticket. You can now chat live."
+            send_fcm_to_user(str(uid), f_title, f_body, data={'type': 'support_chat', 'ticket_id': t_num, 'status': new_status})
+        except Exception:
+            pass
     return jsonify({'success': True, 'ticket': updated}), 200
 
 

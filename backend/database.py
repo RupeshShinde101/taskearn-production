@@ -1429,16 +1429,27 @@ def _harden_postgres_security():
             except Exception as ex:
                 print(f"[Security] ℹ️  idle_in_transaction_session_timeout not set: {ex}")
 
-            # Revoke file-system access from public
-            for fn in [
-                "pg_read_server_files(text)",
-                "pg_ls_dir(text)",
-            ]:
+            # Revoke file-system access from public (only for functions that exist in pg_proc)
+            for fn_name in ("pg_read_file", "pg_read_server_files", "pg_ls_dir"):
                 try:
-                    cur.execute(f"REVOKE EXECUTE ON FUNCTION {fn} FROM PUBLIC")
-                    print(f"[Security] ✅ Revoked PUBLIC execute on {fn}")
+                    cur.execute(
+                        "SELECT oid::regprocedure::text FROM pg_proc WHERE proname = %s",
+                        (fn_name,),
+                    )
+                    for row in (cur.fetchall() or []):
+                        sig = row[0] if isinstance(row, (list, tuple)) else row.get('oid')
+                        if not sig:
+                            continue
+                        cur.execute("SAVEPOINT sp_revoke_fn")
+                        try:
+                            cur.execute(f"REVOKE EXECUTE ON FUNCTION {sig} FROM PUBLIC")
+                            cur.execute("RELEASE SAVEPOINT sp_revoke_fn")
+                            print(f"[Security] ✅ Revoked PUBLIC execute on {sig}")
+                        except Exception:
+                            cur.execute("ROLLBACK TO SAVEPOINT sp_revoke_fn")
+                            cur.execute("RELEASE SAVEPOINT sp_revoke_fn")
                 except Exception:
-                    pass  # Function may not exist in this PG version
+                    pass
 
         conn.commit()
         conn.close()

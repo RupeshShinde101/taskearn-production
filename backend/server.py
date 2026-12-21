@@ -490,7 +490,7 @@ def send_fcm_to_user(user_id, title, body, data=None, channel='workmate4u_main',
                 if not token:
                     try:
                         cursor.execute(
-                            f'SELECT fcm_token FROM push_subscriptions WHERE user_id = {PH} AND fcm_token IS NOT NULL AND fcm_token != \'\' ORDER BY updated_at DESC LIMIT 1',
+                            f'SELECT fcm_token FROM push_subscriptions WHERE user_id = {PH} AND fcm_token IS NOT NULL AND fcm_token != \'\' ORDER BY created_at DESC LIMIT 1',
                             (str(user_id),),
                         )
                         sub_fallback = cursor.fetchone()
@@ -3539,13 +3539,31 @@ def update_user_location():
                     (lat, lng, now_ts, request.user_id)
                 )
             except Exception as col_err:
-                # Fallback for deployments where the column doesn't exist yet
+                # Self-heal missing column on deployments where it wasn't migrated yet
                 if 'last_location_updated_at' in str(col_err):
                     conn.rollback()
-                    cursor.execute(
-                        f'UPDATE users SET last_lat = {PH}, last_lng = {PH} WHERE id = {PH}',
-                        (lat, lng, request.user_id)
-                    )
+                    try:
+                        if USE_POSTGRES:
+                            cursor.execute(
+                                'ALTER TABLE users ADD COLUMN IF NOT EXISTS last_location_updated_at TEXT'
+                            )
+                            conn.commit()
+                            cursor.execute(
+                                f'UPDATE users SET last_lat = {PH}, last_lng = {PH}, '
+                                f'last_location_updated_at = {PH} WHERE id = {PH}',
+                                (lat, lng, now_ts, request.user_id)
+                            )
+                        else:
+                            cursor.execute(
+                                f'UPDATE users SET last_lat = {PH}, last_lng = {PH} WHERE id = {PH}',
+                                (lat, lng, request.user_id)
+                            )
+                    except Exception:
+                        conn.rollback()
+                        cursor.execute(
+                            f'UPDATE users SET last_lat = {PH}, last_lng = {PH} WHERE id = {PH}',
+                            (lat, lng, request.user_id)
+                        )
                 else:
                     raise
             conn.commit()

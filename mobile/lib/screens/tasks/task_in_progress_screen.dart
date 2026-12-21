@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
@@ -545,51 +546,54 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
           ),
           const SizedBox(height: 12),
           if (_proofPath != null) ...[
-            Stack(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
-                  child: Image.file(
-                    File(_proofPath!),
-                    width: double.infinity,
-                    height: 145,
-                    fit: BoxFit.cover,
+            if (_isImageFilePath(_proofPath!))
+              Stack(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: Image.file(
+                      File(_proofPath!),
+                      width: double.infinity,
+                      height: 145,
+                      fit: BoxFit.cover,
+                    ),
                   ),
-                ),
-                Positioned(
-                  right: 10,
-                  bottom: 10,
-                  child: InkWell(
-                    onTap: _pickProof,
-                    borderRadius: BorderRadius.circular(20),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.65),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.refresh_rounded,
-                              size: 13, color: Colors.white),
-                          SizedBox(width: 4),
-                          Text(
-                            'Change',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
+                  Positioned(
+                    right: 10,
+                    bottom: 10,
+                    child: InkWell(
+                      onTap: _pickProof,
+                      borderRadius: BorderRadius.circular(20),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.65),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.refresh_rounded,
+                                size: 13, color: Colors.white),
+                            SizedBox(width: 4),
+                            Text(
+                              'Change',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
-            ),
+                ],
+              )
+            else
+              _buildAttachedDocumentCard(_proofPath!),
           ] else ...[
             InkWell(
               onTap: _pickProof,
@@ -613,7 +617,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                           size: 28, color: Color(0xFF334155)),
                       SizedBox(height: 6),
                       Text(
-                        'Tap to Attach Preview Photo',
+                        'Tap to Attach Deliverable',
                         style: TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w700,
@@ -622,7 +626,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                       ),
                       SizedBox(height: 2),
                       Text(
-                        'JPG, PNG • Optional',
+                        'JPG, PNG, PDF, SVG, ZIP, Source • Optional',
                         style: TextStyle(
                           fontSize: 11.5,
                           color: Color(0xFF64748B),
@@ -883,7 +887,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                   ),
                 ),
                 const Text(
-                  'Attach Preview Image',
+                  'Attach Deliverable',
                   style: TextStyle(
                     fontSize: 15.5,
                     fontWeight: FontWeight.w800,
@@ -929,6 +933,26 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                       style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
                   onTap: () => Navigator.pop(ctx, 'camera'),
                 ),
+                ListTile(
+                  leading: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEEF2FF),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(Icons.insert_drive_file_outlined,
+                        color: Color(0xFF4F46E5)),
+                  ),
+                  title: const Text(
+                    'Attach Document / Source File',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+                  ),
+                  subtitle: const Text(
+                      'PDF, SVG, ZIP, AI, PSD, FIG, MP4 (max 15 MB)',
+                      style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                  onTap: () => Navigator.pop(ctx, 'file'),
+                ),
               ],
             ),
           ),
@@ -937,6 +961,62 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
       if (!mounted || source == null) return;
     } else {
       source = 'camera';
+    }
+
+    if (source == 'file') {
+      try {
+        final result = await FilePicker.pickFiles(
+          type: FileType.custom,
+          allowedExtensions: const [
+            'pdf',
+            'svg',
+            'zip',
+            'rar',
+            'ai',
+            'psd',
+            'eps',
+            'fig',
+            'sketch',
+            'xd',
+            'mp4',
+            'mov',
+            'mp3',
+            'wav',
+            'doc',
+            'docx',
+            'jpg',
+            'jpeg',
+            'png',
+            'webp',
+          ],
+        );
+        final picked = result?.files.firstOrNull;
+        final path = picked?.path;
+        if (mounted && path != null && path.isNotEmpty) {
+          final bytesLen = await File(path).length();
+          if (bytesLen > 15 * 1024 * 1024) {
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                    'File exceeds 15 MB limit. Please paste a Google Drive / cloud link instead.'),
+                backgroundColor: AppColors.warning,
+              ),
+            );
+            return;
+          }
+          setState(() => _proofPath = path);
+        }
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not pick file: $e'),
+            backgroundColor: AppColors.danger,
+          ),
+        );
+      }
+      return;
     }
 
     if (source == 'gallery') {
@@ -968,6 +1048,93 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     if (mounted && capturedPath != null && capturedPath.isNotEmpty) {
       setState(() => _proofPath = capturedPath);
     }
+  }
+
+  bool _isImageFilePath(String path) {
+    final lower = path.toLowerCase();
+    return lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.png') ||
+        lower.endsWith('.webp') ||
+        lower.endsWith('.gif');
+  }
+
+  Widget _buildAttachedDocumentCard(String path) {
+    final name = path.split(Platform.pathSeparator).last;
+    final dot = name.lastIndexOf('.');
+    final ext = (dot != -1 && dot < name.length - 1)
+        ? name.substring(dot + 1).toUpperCase()
+        : 'FILE';
+    int? sizeKb;
+    try {
+      sizeKb = (File(path).lengthSync() / 1024).ceil();
+    } catch (_) {}
+    final sizeLabel = sizeKb == null
+        ? 'Attached'
+        : (sizeKb >= 1024
+            ? '${(sizeKb / 1024).toStringAsFixed(1)} MB'
+            : '$sizeKb KB');
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFCBD5E1)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: const Color(0xFFEEF2FF),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              ext.length > 4 ? ext.substring(0, 4) : ext,
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF4F46E5),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '$ext File • $sizeLabel',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: Color(0xFF64748B),
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: _pickProof,
+            child: const Text('Change'),
+          ),
+        ],
+      ),
+    );
   }
 
   // ── Step 1: Helper submits proof / deliverable for verification ────────────

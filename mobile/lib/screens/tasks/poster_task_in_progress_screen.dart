@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/services/app_socket_helper.dart';
@@ -19,6 +20,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
 import '../../providers/wallet_provider.dart';
 import '../../services/api_service.dart';
+import '../../services/storage_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/freelancer_clock_bento_tile.dart';
 import '../../widgets/payment_completed_dialog.dart';
@@ -1726,9 +1728,12 @@ class _PosterTaskInProgressScreenState
                       color: const Color(0xFFECFDF5),
                       borderRadius: BorderRadius.circular(20),
                     ),
-                    child: const Text(
-                      'Image Attached',
-                      style: TextStyle(
+                    child: Text(
+                      _isRasterImageDeliverable(
+                              _proofUrl!, task.deliverableFileName)
+                          ? 'Image Attached'
+                          : 'File Attached',
+                      style: const TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
                         color: Color(0xFF059669),
@@ -1739,10 +1744,14 @@ class _PosterTaskInProgressScreenState
             ),
             const SizedBox(height: 12),
             if (_proofUrl != null) ...[
-              _buildProofPhotoFrame(
-                aspectRatio: isFreelancer ? 16 / 9 : 4 / 3,
-                enableExpand: isFreelancer,
-              ),
+              if (_isRasterImageDeliverable(
+                  _proofUrl!, task.deliverableFileName))
+                _buildProofPhotoFrame(
+                  aspectRatio: isFreelancer ? 16 / 9 : 4 / 3,
+                  enableExpand: isFreelancer,
+                )
+              else
+                _buildDeliverableFileCard(task),
               const SizedBox(height: 12),
             ] else if (!isFreelancer) ...[
               Container(
@@ -2140,6 +2149,165 @@ class _PosterTaskInProgressScreenState
         ),
       );
       await _loadAll();
+    }
+  }
+
+  bool _isRasterImageDeliverable(String url, String? fileName) {
+    final lowerUrl = url.toLowerCase();
+    if (lowerUrl.startsWith('data:')) {
+      return lowerUrl.startsWith('data:image/jpeg') ||
+          lowerUrl.startsWith('data:image/jpg') ||
+          lowerUrl.startsWith('data:image/png') ||
+          lowerUrl.startsWith('data:image/webp') ||
+          lowerUrl.startsWith('data:image/gif');
+    }
+    final name = (fileName ?? url).toLowerCase();
+    const nonRaster = [
+      '.pdf',
+      '.svg',
+      '.zip',
+      '.rar',
+      '.ai',
+      '.psd',
+      '.eps',
+      '.fig',
+      '.sketch',
+      '.xd',
+      '.mp4',
+      '.mov',
+      '.mp3',
+      '.wav',
+      '.doc',
+      '.docx',
+    ];
+    return !nonRaster.any((ext) => name.contains(ext));
+  }
+
+  Widget _buildDeliverableFileCard(Task task) {
+    final rawName = (task.deliverableFileName ?? '').trim();
+    final url = _proofUrl ?? '';
+    var ext = 'FILE';
+    if (rawName.contains('.')) {
+      ext = rawName.split('.').last.toUpperCase();
+    } else if (url.startsWith('data:application/pdf')) {
+      ext = 'PDF';
+    } else if (url.startsWith('data:image/svg')) {
+      ext = 'SVG';
+    } else if (url.startsWith('data:application/zip')) {
+      ext = 'ZIP';
+    } else if (url.startsWith('data:video/')) {
+      ext = 'VIDEO';
+    }
+    final displayName = rawName.isNotEmpty
+        ? rawName
+        : 'Deliverable_${task.id}.${ext.toLowerCase()}';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFCBD5E1)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: const Color(0xFFEEF2FF),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              ext.length > 4 ? ext.substring(0, 4) : ext,
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF4F46E5),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  displayName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '$ext Deliverable File',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: Color(0xFF64748B),
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          ElevatedButton.icon(
+            onPressed: () => _openOrDownloadDeliverableFile(task, displayName),
+            icon: const Icon(Icons.download_rounded, size: 16),
+            label: const Text('Open'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF2563EB),
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              minimumSize: Size.zero,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openOrDownloadDeliverableFile(
+      Task task, String fileName) async {
+    try {
+      final token = StorageService.getToken();
+      if (token != null && token.isNotEmpty) {
+        final uri = Uri.parse(
+          '${ApiService.baseUrl}/tasks/${task.id}/deliverable-file?token=${Uri.encodeQueryComponent(token)}',
+        );
+        final launched =
+            await launchUrl(uri, mode: LaunchMode.externalApplication);
+        if (launched) return;
+      }
+      if (_cachedProofBytes != null) {
+        await SharePlus.instance.share(
+          ShareParams(
+            files: [XFile.fromData(_cachedProofBytes!, name: fileName)],
+            text: fileName,
+          ),
+        );
+        return;
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open deliverable file')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to open file: $e')),
+        );
+      }
     }
   }
 

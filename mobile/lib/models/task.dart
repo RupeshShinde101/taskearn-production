@@ -88,6 +88,7 @@ class Task {
   final String? jobDoneAt;
   final String? jobOtpVerifiedAt;
   final String? deliverableUrl;
+  final String? deliverableFileName;
   final String? deliverableNote;
   final String? revisionNote;
   final int revisionCount;
@@ -211,6 +212,7 @@ class Task {
     this.jobDoneAt,
     this.jobOtpVerifiedAt,
     this.deliverableUrl,
+    this.deliverableFileName,
     this.deliverableNote,
     this.revisionNote,
     this.revisionCount = 0,
@@ -503,6 +505,7 @@ class Task {
       jobDoneAt: (json['job_done_at'] ?? json['jobDoneAt'])?.toString(),
       jobOtpVerifiedAt: (json['job_otp_verified_at'] ?? json['jobOtpVerifiedAt'])?.toString(),
       deliverableUrl: (json['deliverable_url'] ?? json['deliverableUrl'])?.toString(),
+      deliverableFileName: (json['deliverable_file_name'] ?? json['deliverableFileName'])?.toString(),
       deliverableNote: _unescapeNullable((json['deliverable_note'] ?? json['deliverableNote'])?.toString()),
       revisionNote: _unescapeNullable((json['revision_note'] ?? json['revisionNote'])?.toString()),
       revisionCount: int.tryParse((json['revision_count'] ?? json['revisionCount'] ?? 0).toString()) ?? 0,

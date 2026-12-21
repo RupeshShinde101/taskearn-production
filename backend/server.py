@@ -810,6 +810,7 @@ def _ensure_completion_proof_column():
         with get_db() as (cursor, conn):
             _ensure_table_columns(cursor, conn, 'tasks', [
                 ('completion_proof', 'TEXT'),
+                ('deliverable_file_name', 'TEXT'),
                 ('deliverable_url', 'TEXT'),
                 ('deliverable_note', 'TEXT'),
                 ('revision_note', 'TEXT'),
@@ -5070,6 +5071,7 @@ def get_task(task_id):
                 'is_paid': task.get('is_paid', False),
                 'status': task.get('status', 'active'),
                 'completion_proof': task.get('completion_proof'),
+                'deliverable_file_name': task.get('deliverable_file_name'),
                 'deliverable_url': task.get('deliverable_url'),
                 'deliverable_note': task.get('deliverable_note'),
                 'revision_note': task.get('revision_note'),
@@ -5413,6 +5415,7 @@ def get_task_details(task_id):
                 'pickup_address': task.get('location_address') or '',
                 'status': task['status'],
                 'completion_proof': task.get('completion_proof'),
+                'deliverable_file_name': task.get('deliverable_file_name'),
                 'deliverable_url': task.get('deliverable_url'),
                 'deliverable_note': task.get('deliverable_note'),
                 'revision_note': task.get('revision_note'),
@@ -5479,6 +5482,51 @@ def get_task_completion_proofs(task_id):
         return jsonify({'success': True, 'proofs': []})
 
 
+@app.route('/api/tasks/<int:task_id>/deliverable-file', methods=['GET'])
+def download_task_deliverable_file(task_id):
+    """Serve attached deliverable file (PDF, SVG, ZIP, image, etc.) for poster/partner."""
+    import base64 as _b64
+    from flask import Response
+    _ensure_completion_proof_column()
+    auth_header = request.headers.get('Authorization', '')
+    token = auth_header.split(' ', 1)[1].strip() if auth_header.startswith('Bearer ') else (request.args.get('token') or '').strip()
+    if not token:
+        return jsonify({'success': False, 'message': 'Authentication required'}), 401
+    try:
+        payload = verify_token(token)
+        uid = str(payload.get('user_id') or payload.get('sub') or '')
+    except Exception:
+        return jsonify({'success': False, 'message': 'Invalid token'}), 401
+
+    with get_db() as (cursor, _):
+        cursor.execute(
+            f'SELECT posted_by, accepted_by, completion_proof, deliverable_file_name FROM tasks WHERE id = {PH}',
+            (task_id,)
+        )
+        row = cursor.fetchone()
+    if not row:
+        return jsonify({'success': False, 'message': 'Task not found'}), 404
+    t = dict_from_row(row)
+    if uid not in (str(t.get('posted_by') or ''), str(t.get('accepted_by') or '')):
+        return jsonify({'success': False, 'message': 'Access denied'}), 403
+    proof = (t.get('completion_proof') or '').strip()
+    if not proof.startswith('data:') or ',' not in proof:
+        return jsonify({'success': False, 'message': 'No attached file found'}), 404
+    header, b64_data = proof.split(',', 1)
+    mime = header[5:].split(';')[0].strip() or 'application/octet-stream'
+    try:
+        raw_bytes = _b64.b64decode(b64_data)
+    except Exception:
+        return jsonify({'success': False, 'message': 'Corrupted file data'}), 500
+    fname = (t.get('deliverable_file_name') or f'deliverable_{task_id}').replace('"', '')
+    disp = 'inline' if mime in ('application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/svg+xml') else 'attachment'
+    return Response(
+        raw_bytes,
+        mimetype=mime,
+        headers={'Content-Disposition': f'{disp}; filename="{fname}"'},
+    )
+
+
 @app.route('/api/tasks/<int:task_id>/complete', methods=['POST'])
 @require_auth
 def complete_task(task_id):
@@ -5499,15 +5547,46 @@ def complete_task(task_id):
         # Accept proof image + optional photography gallery link / freelancer deliverable URL & note
         import base64 as _b64
         proof_data_uri = None
+        deliverable_file_name = None
         gallery_link = None
         deliverable_url = ''
         deliverable_note = ''
         content_type = request.content_type or ''
         if 'multipart/form-data' in content_type:
-            f = request.files.get('proofImage')
+            f = request.files.get('proofImage') or request.files.get('deliverableFile')
             if f:
                 raw = f.read()
-                mime = (f.content_type or 'image/jpeg').split(';')[0].strip()
+                if len(raw) > 15 * 1024 * 1024:
+                    return jsonify({'success': False, 'message': 'File too large (max 15 MB). Please share a Drive/cloud link for larger files.'}), 413
+                fname = (f.filename or '').strip()
+                deliverable_file_name = fname or None
+                ext = os.path.splitext(fname)[1].lower() if fname else ''
+                ext_mime_map = {
+                    '.jpg': 'image/jpeg',
+                    '.jpeg': 'image/jpeg',
+                    '.png': 'image/png',
+                    '.webp': 'image/webp',
+                    '.gif': 'image/gif',
+                    '.svg': 'image/svg+xml',
+                    '.pdf': 'application/pdf',
+                    '.zip': 'application/zip',
+                    '.rar': 'application/vnd.rar',
+                    '.ai': 'application/postscript',
+                    '.eps': 'application/postscript',
+                    '.psd': 'image/vnd.adobe.photoshop',
+                    '.fig': 'application/octet-stream',
+                    '.mp4': 'video/mp4',
+                    '.mov': 'video/quicktime',
+                    '.mp3': 'audio/mpeg',
+                    '.wav': 'audio/wav',
+                    '.doc': 'application/msword',
+                    '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                }
+                raw_mime = (f.content_type or '').split(';')[0].strip().lower()
+                if raw_mime and raw_mime != 'application/octet-stream':
+                    mime = raw_mime
+                else:
+                    mime = ext_mime_map.get(ext, 'application/octet-stream')
                 proof_data_uri = f'data:{mime};base64,{_b64.b64encode(raw).decode()}'
             gallery_link = (request.form.get('galleryLink') or request.form.get('gallery_link') or '').strip() or None
             deliverable_url = (request.form.get('deliverableUrl') or request.form.get('deliverable_url') or '').strip()
@@ -5515,6 +5594,7 @@ def complete_task(task_id):
         else:
             body = request.get_json(silent=True) or {}
             proof_data_uri = body.get('proofImage') or body.get('proof_image')
+            deliverable_file_name = (body.get('deliverableFileName') or body.get('deliverable_file_name') or '').strip() or None
             gallery_link = (body.get('galleryLink') or body.get('gallery_link') or '').strip() or None
             deliverable_url = str(body.get('deliverableUrl') or body.get('deliverable_url') or '').strip()
             deliverable_note = str(body.get('deliverableNote') or body.get('deliverable_note') or '').strip()
@@ -5569,24 +5649,26 @@ def complete_task(task_id):
                     SET status = 'completed',
                         completed_at = {PH},
                         completion_proof = COALESCE({PH}, completion_proof),
+                        deliverable_file_name = COALESCE({PH}, deliverable_file_name),
                         gallery_link = {PH},
                         gallery_submitted_at = {PH},
                         deliverable_url = NULLIF({PH}, ''),
                         deliverable_note = NULLIF({PH}, ''),
                         revision_note = NULL
                     WHERE id = {PH}
-                ''', (now, proof_data_uri, html_escape(gallery_link), now, deliverable_url, deliverable_note, task_id))
+                ''', (now, proof_data_uri, deliverable_file_name, html_escape(gallery_link), now, deliverable_url, deliverable_note, task_id))
             else:
                 cursor.execute(f'''
                     UPDATE tasks
                     SET status = 'completed',
                         completed_at = {PH},
                         completion_proof = COALESCE({PH}, completion_proof),
+                        deliverable_file_name = COALESCE({PH}, deliverable_file_name),
                         deliverable_url = NULLIF({PH}, ''),
                         deliverable_note = NULLIF({PH}, ''),
                         revision_note = NULL
                     WHERE id = {PH}
-                ''', (now, proof_data_uri, deliverable_url, deliverable_note, task_id))
+                ''', (now, proof_data_uri, deliverable_file_name, deliverable_url, deliverable_note, task_id))
 
             _cat_norm = str(task.get('category') or '').strip().lower()
             is_prepaid_store = (

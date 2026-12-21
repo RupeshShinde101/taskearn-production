@@ -83,7 +83,10 @@ class _CategoryTaskPostingDialogState extends State<CategoryTaskPostingDialog>
   bool get _isRepair => _groupLabel.contains('repair');
   bool get _isHome => _groupLabel.contains('home');
   bool get _isCare => _groupLabel.contains('care');
-  bool get _isProfessional => _groupLabel.contains('professional');
+  bool get _isProfessional =>
+      _groupLabel.contains('professional') ||
+      _groupLabel.contains('freelancer') ||
+      Task.isFreelancerCategory(widget.category);
   bool get _isShopping => _groupLabel.contains('shopping') || _groupLabel.contains('grocery');
 
   Color get _themePrimaryColor {

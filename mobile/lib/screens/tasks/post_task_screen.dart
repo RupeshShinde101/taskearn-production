@@ -24,6 +24,7 @@ import '../../widgets/location_suggestions_dropdown.dart';
 import '../../widgets/map_location_picker.dart';
 import '../../widgets/profile_mode_switch_dialog.dart';
 import '../../widgets/task_price_breakdown_card.dart';
+import '../../widgets/category_task_posting_dialog.dart';
 import '../../widgets/task_posted_success_dialog.dart';
 import '../../widgets/vehicle_task_posting_dialog.dart';
 import '../../utils/task_validation.dart';
@@ -1355,7 +1356,8 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         _budgetFieldKey.currentState?.validate();
       }
       if (Task.isRepairCategory(selectedCat.id) ||
-          Task.isHomeServiceCategory(selectedCat.id)) {
+          Task.isHomeServiceCategory(selectedCat.id) ||
+          Task.isCareCategory(selectedCat.id)) {
         // Wait for showGeneralDialog exit transition (230ms) to completely finish
         // before pushing the dedicated Service Location page.
         await Future.delayed(const Duration(milliseconds: 280));
@@ -1669,7 +1671,8 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         }
       } else if (widget.initialCategory != null &&
           (Task.isRepairCategory(widget.initialCategory!) ||
-              Task.isHomeServiceCategory(widget.initialCategory!)) &&
+              Task.isHomeServiceCategory(widget.initialCategory!) ||
+              Task.isCareCategory(widget.initialCategory!)) &&
           mounted) {
         await Future.delayed(const Duration(milliseconds: 280));
         if (mounted) {
@@ -3821,6 +3824,59 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
             content: Text(
               context.read<TaskProvider>().error ?? 'Failed to post task',
             ),
+          ),
+        );
+      }
+      return;
+    }
+
+    if (Task.isFreelancerCategory(_selectedCategory)) {
+      final postedBudget = double.tryParse(_budgetCtrl.text) ?? 0.0;
+      final taskProvider = context.read<TaskProvider>();
+      final parentGroup = TaskCategoryGroup.all.firstWhere(
+        (g) => g.containsCategory(_selectedCategory),
+        orElse: () => const TaskCategoryGroup(
+          label: 'Professional',
+          icon: '💼',
+          categoryIds: ['freelancer'],
+        ),
+      );
+      final subCat = TaskCategory.all.firstWhere(
+        (c) => c.id == _selectedCategory,
+        orElse: () => TaskCategory(
+          id: _selectedCategory,
+          label: _selectedCategory,
+          icon: '💼',
+        ),
+      );
+      final postedOk = await CategoryTaskPostingDialog.show(
+        context: context,
+        parentGroup: parentGroup,
+        subCategory: subCat,
+        category: _selectedCategory,
+        budget: postedBudget,
+        address: _addressCtrl.text.trim().isNotEmpty
+            ? _addressCtrl.text.trim()
+            : 'Remote / Online Deliverable',
+        customTitle: autoTitle,
+        onPostTask: () => taskProvider.postTask(taskData),
+        onTrackInMyTasks: () {
+          if (mounted) context.go('/my-tasks');
+        },
+        onBackToHome: () {
+          if (mounted) context.go('/home');
+        },
+      );
+
+      if (!mounted) return;
+      setState(() => _loading = false);
+
+      if (postedOk == true) {
+        if (mounted) context.go('/my-tasks');
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(taskProvider.error ?? 'Failed to post task'),
           ),
         );
       }
@@ -8857,7 +8913,8 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                 ? null
                 : () {
                   if (Task.isRepairCategory(_selectedCategory) ||
-                      Task.isHomeServiceCategory(_selectedCategory)) {
+                      Task.isHomeServiceCategory(_selectedCategory) ||
+                      Task.isCareCategory(_selectedCategory)) {
                     final cat = TaskCategory.all.firstWhere(
                       (c) => c.id == _selectedCategory,
                       orElse: () => TaskCategory(

@@ -596,7 +596,7 @@ class _GoogleAgeConsentScreenState extends State<GoogleAgeConsentScreen> {
                             : (v) => setState(
                                 () => _agreeLocationConsent = v ?? false),
                         child: const Text(
-                          'I consent to GPS location tracking (10 km general / 30 km delivery radius matching & active-task tracking while using the app).',
+                          'I consent to GPS location tracking for physical & delivery tasks (10 km general / 30 km delivery radius matching & active-task tracking; remote Professional/Freelancer tasks are exempt).',
                           style: TextStyle(
                             fontSize: 12.5,
                             color: Colors.black87,

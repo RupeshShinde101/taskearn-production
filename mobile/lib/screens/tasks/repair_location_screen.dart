@@ -12,6 +12,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/location_suggestions_dropdown.dart';
 import '../../widgets/map_location_picker.dart';
 import '../../widgets/saved_locations_sheet.dart';
+import 'category_price_breakdown_screen.dart';
 import 'repair_price_breakdown_screen.dart';
 
 /// Step 1 of 2 for all Repair child categories (Concept B):
@@ -738,6 +739,31 @@ class _RepairLocationScreenState extends State<RepairLocationScreen> {
           : (_locationLabel ?? 'Pinned GPS Location');
 
       setState(() => _continuing = false);
+
+      if (Task.isCareCategory(widget.category.id)) {
+        final careGroup = TaskCategoryGroup.all.firstWhere(
+          (g) => g.label.toLowerCase().contains('care'),
+          orElse: () => const TaskCategoryGroup(
+            label: 'Care Services',
+            icon: '❤️',
+            categoryIds: ['child_care', 'elder_care', 'pet_care'],
+          ),
+        );
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => CategoryPriceBreakdownScreen(
+              parentGroup: careGroup,
+              subCategory: widget.category,
+              address: fullAddress,
+              location: _location!,
+              flat: flat,
+              area: area,
+              initialTitle: widget.initialTitle,
+            ),
+          ),
+        );
+        return;
+      }
 
       Navigator.of(context).push(
         MaterialPageRoute(

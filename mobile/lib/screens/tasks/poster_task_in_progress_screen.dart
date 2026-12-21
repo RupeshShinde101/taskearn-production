@@ -19,6 +19,7 @@ import '../../providers/task_provider.dart';
 import '../../providers/wallet_provider.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/freelancer_clock_bento_tile.dart';
 import '../../widgets/payment_completed_dialog.dart';
 
 /// Task Poster's Live Tracking / Task In Progress screen (Design 4).
@@ -55,6 +56,8 @@ class _PosterTaskInProgressScreenState
   bool _paying = false;
   bool _mapReady = false;
   bool _hasCenteredOnHelper = false;
+  String? _hiredDeliveryTimeline;
+  bool _deadlineOverdue = false;
   late final Razorpay _razorpay;
   final TextEditingController _jobOtpCtrl = TextEditingController();
   bool _verifyingJobOtp = false;
@@ -281,6 +284,7 @@ class _PosterTaskInProgressScreenState
         _initialLoad = false;
       });
       _syncProof(task);
+      unawaited(_resolveHiredTimeline(task, provider));
       unawaited(_ensureDeliveryOtpForPoster(task));
       await _fetchTrackingInfo();
       await _fetchLiveLocation();
@@ -290,6 +294,39 @@ class _PosterTaskInProgressScreenState
         _initialLoad = false;
       });
     }
+  }
+
+  Future<void> _resolveHiredTimeline(Task task, TaskProvider provider) async {
+    if (!Task.isFreelancerCategory(task.category)) return;
+    if (task.deliveryTimeline != null &&
+        task.deliveryTimeline!.trim().isNotEmpty) {
+      if (mounted && _hiredDeliveryTimeline != task.deliveryTimeline) {
+        setState(() {
+          _hiredDeliveryTimeline = task.deliveryTimeline;
+          _deadlineOverdue =
+              task.isDeadlinePassed(timelineOverride: _hiredDeliveryTimeline);
+        });
+      }
+      return;
+    }
+    if (_hiredDeliveryTimeline != null) return;
+    try {
+      final apps = await provider.fetchTaskApplications(task.id);
+      if (!mounted || apps.isEmpty) return;
+      final hired = apps.firstWhere(
+        (a) =>
+            a.status.toLowerCase() == 'accepted' ||
+            (task.helperId != null && a.partnerId == task.helperId),
+        orElse: () => apps.first,
+      );
+      if (hired.deliveryTimeline.trim().isNotEmpty) {
+        setState(() {
+          _hiredDeliveryTimeline = hired.deliveryTimeline.trim();
+          _deadlineOverdue =
+              task.isDeadlinePassed(timelineOverride: _hiredDeliveryTimeline);
+        });
+      }
+    } catch (_) {}
   }
 
   /// Lightweight task-status poll (only calls setState if status or helper details changed).
@@ -789,7 +826,9 @@ class _PosterTaskInProgressScreenState
     }
 
     setState(() => _paying = true);
-    final total = t.totalPosterCost;
+    final total = Task.isFreelancerCategory(t.category)
+        ? t.effectivePosterTotal(timelineOverride: _hiredDeliveryTimeline)
+        : t.totalPosterCost;
     final taskProvider = context.read<TaskProvider>();
     final orderRes = await taskProvider.createTaskPaymentOrder(t.id, total);
     if (!mounted) return;
@@ -1153,6 +1192,169 @@ class _PosterTaskInProgressScreenState
     );
   }
 
+  Widget _buildFreelancerCheckoutDock(Task task) {
+    final isLate = _deadlineOverdue ||
+        task.isDeadlinePassed(timelineOverride: _hiredDeliveryTimeline);
+    final fare =
+        task.effectiveFreelancerBudget(timelineOverride: _hiredDeliveryTimeline);
+    final posterFee = Task.posterPlatformFeeForCategory(task.category);
+    final totalPayable =
+        task.effectivePosterTotal(timelineOverride: _hiredDeliveryTimeline);
+    final fareStr = fare.toStringAsFixed(fare % 1 == 0 ? 0 : 2);
+    final feeStr = posterFee.toStringAsFixed(posterFee % 1 == 0 ? 0 : 2);
+    final totalStr =
+        totalPayable.toStringAsFixed(totalPayable % 1 == 0 ? 0 : 2);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.06),
+            blurRadius: 16,
+            offset: const Offset(0, -4),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 6,
+                      children: [
+                        Text(
+                          '₹$fareStr + ₹$feeStr platform fee',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: Color(0xFF475569),
+                          ),
+                        ),
+                        if (isLate)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEF2F2),
+                              borderRadius: BorderRadius.circular(10),
+                              border:
+                                  Border.all(color: const Color(0xFFFCA5A5)),
+                            ),
+                            child: const Text(
+                              '-5% Late',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFFDC2626),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  Text(
+                    'Total ₹$totalStr',
+                    style: const TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 44,
+                    child: SizedBox(
+                      height: 46,
+                      child: OutlinedButton(
+                        onPressed: (_paying || !task.canRequestRevision)
+                            ? null
+                            : () => _showRevisionDialog(task),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: Size.zero,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          foregroundColor: const Color(0xFF0F172A),
+                          side: const BorderSide(color: Color(0xFFCBD5E1)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(24),
+                          ),
+                        ),
+                        child: Text(
+                          task.canRequestRevision
+                              ? 'Revision (${task.revisionsRemaining}/${task.maxRevisions})'
+                              : 'Max (${task.maxRevisions}/${task.maxRevisions})',
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 56,
+                    child: SizedBox(
+                      height: 46,
+                      child: ElevatedButton(
+                        onPressed: _paying ? null : _verifyAndPay,
+                        style: ElevatedButton.styleFrom(
+                          minimumSize: Size.zero,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          backgroundColor: const Color(0xFF065F46),
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(24),
+                          ),
+                        ),
+                        child: _paying
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : Text(
+                                'Approve & Pay ₹$totalStr',
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildProofContent(Task task) {
     if (_isPaidOrDone) {
       final isWaitingPartnerFinish = (task.isHomeOrRepair ||
@@ -1460,22 +1662,48 @@ class _PosterTaskInProgressScreenState
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              isFreelancer
-                  ? 'Submitted Deliverable'
-                  : (task.isDeliveryCategory && !_isStoreOrder)
-                      ? 'Submitted Drop Proof Photo'
-                      : 'Completion Proof Photo',
-              style: const TextStyle(
-                fontWeight: FontWeight.w800,
-                fontSize: 15.5,
-                color: Color(0xFF0F172A),
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    isFreelancer
+                        ? 'Submitted Deliverable'
+                        : (task.isDeliveryCategory && !_isStoreOrder)
+                            ? 'Submitted Drop Proof Photo'
+                            : 'Completion Proof Photo',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 15.5,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+                ),
+                if (isFreelancer && _proofUrl != null)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFECFDF5),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: const Text(
+                      'Image Attached',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF059669),
+                      ),
+                    ),
+                  ),
+              ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
             if (_proofUrl != null) ...[
-              _buildProofPhotoFrame(),
-              const SizedBox(height: 10),
+              _buildProofPhotoFrame(
+                aspectRatio: isFreelancer ? 16 / 9 : 4 / 3,
+                enableExpand: isFreelancer,
+              ),
+              const SizedBox(height: 12),
             ] else if (!isFreelancer) ...[
               Container(
                 width: double.infinity,
@@ -1506,33 +1734,54 @@ class _PosterTaskInProgressScreenState
                 borderRadius: BorderRadius.circular(12),
                 child: Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.all(12),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFEFF6FF),
+                    color: const Color(0xFFF8FAFC),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFFBFDBFE)),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.link_rounded,
-                          color: Color(0xFF1D4ED8), size: 20),
-                      const SizedBox(width: 8),
+                      Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEFF6FF),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Icon(Icons.link_rounded,
+                            color: Color(0xFF2563EB), size: 17),
+                      ),
+                      const SizedBox(width: 10),
                       Expanded(
-                        child: Text(
-                          delivUrl,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF1D4ED8),
-                            decoration: TextDecoration.underline,
-                          ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'View Deliverable Link',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              delivUrl,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: Color(0xFF64748B),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                       const SizedBox(width: 6),
-                      const Icon(Icons.open_in_new_rounded,
-                          color: Color(0xFF1D4ED8), size: 17),
+                      const Icon(Icons.chevron_right_rounded,
+                          color: Color(0xFF64748B), size: 20),
                     ],
                   ),
                 ),
@@ -1542,19 +1791,31 @@ class _PosterTaskInProgressScreenState
             if (isFreelancer && delivNote.isNotEmpty) ...[
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(12),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 decoration: BoxDecoration(
                   color: const Color(0xFFF8FAFC),
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: const Color(0xFFE2E8F0)),
                 ),
-                child: Text(
-                  delivNote,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: Color(0xFF334155),
-                    height: 1.4,
-                  ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(Icons.format_quote_rounded,
+                        size: 16, color: Color(0xFF94A3B8)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        delivNote,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: Color(0xFF334155),
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 10),
@@ -1562,7 +1823,7 @@ class _PosterTaskInProgressScreenState
             const SizedBox(height: 4),
             if (isPrepaidOrStore && _effectiveDeliveryOtp(task).isNotEmpty) ...[
               _buildDeliveryOtpBanner(task),
-            ] else ...[
+            ] else if (!isFreelancer) ...[
               if (!isPrepaidOrStore) ...[
                 _payRow(fareLabel,
                     '₹${fare.toStringAsFixed(fare % 1 == 0 ? 0 : 2)}'),
@@ -1586,41 +1847,10 @@ class _PosterTaskInProgressScreenState
                 ),
                 const SizedBox(height: 12),
               ],
-              if (isFreelancer) ...[
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(10),
-                  margin: const EdgeInsets.only(bottom: 10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFFFBEB),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFFFDE68A)),
-                  ),
-                  child: const Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(Icons.info_outline_rounded,
-                          color: Color(0xFFD97706), size: 17),
-                      SizedBox(width: 7),
-                      Expanded(
-                        child: Text(
-                          'Note: Please do not use other payment methods. Only use recommended methods in Razorpay.',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF92400E),
-                            height: 1.3,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
               SizedBox(
-                width: double.infinity,
-                height: 48,
-                child: ElevatedButton.icon(
+                  width: double.infinity,
+                  height: 48,
+                  child: ElevatedButton.icon(
                   onPressed: _paying
                       ? null
                       : () async {
@@ -1681,35 +1911,6 @@ class _PosterTaskInProgressScreenState
                   ),
                 ),
               ),
-              if (isFreelancer) ...[
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  height: 44,
-                  child: OutlinedButton.icon(
-                    onPressed: (_paying || !task.canRequestRevision)
-                        ? null
-                        : () => _showRevisionDialog(task),
-                    icon: const Icon(Icons.rate_review_outlined, size: 18),
-                    label: Text(
-                      task.canRequestRevision
-                          ? 'Request Revision (${task.revisionsRemaining}/${task.maxRevisions} left)'
-                          : 'Max Revisions Used (${task.maxRevisions}/${task.maxRevisions})',
-                    ),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFFB45309),
-                      side: BorderSide(
-                        color: task.canRequestRevision
-                            ? const Color(0xFFF59E0B)
-                            : const Color(0xFFCBD5E1),
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
             ],
             if (task.isPrepaid || task.orderType == 'store_delivery') ...[
               const SizedBox(height: 8),
@@ -1897,7 +2098,10 @@ class _PosterTaskInProgressScreenState
     }
   }
 
-  Widget _buildProofPhotoFrame() {
+  Widget _buildProofPhotoFrame({
+    double aspectRatio = 4 / 3,
+    bool enableExpand = false,
+  }) {
     final url = _proofUrl!;
     Widget img;
     if (url.startsWith('data:') && _cachedProofBytes != null) {
@@ -1905,7 +2109,7 @@ class _PosterTaskInProgressScreenState
         _cachedProofBytes!,
         width: double.infinity,
         height: double.infinity,
-        fit: BoxFit.contain,
+        fit: enableExpand ? BoxFit.cover : BoxFit.contain,
         gaplessPlayback: true,
       );
     } else {
@@ -1913,7 +2117,7 @@ class _PosterTaskInProgressScreenState
         url,
         width: double.infinity,
         height: double.infinity,
-        fit: BoxFit.contain,
+        fit: enableExpand ? BoxFit.cover : BoxFit.contain,
         gaplessPlayback: true,
         errorBuilder: (_, __, ___) => const Center(
           child: Icon(Icons.broken_image_outlined,
@@ -1921,46 +2125,167 @@ class _PosterTaskInProgressScreenState
         ),
       );
     }
-    return Container(
+
+    final frame = Container(
       width: double.infinity,
       decoration: BoxDecoration(
         color: const Color(0xFFF1F5F9),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: const Color(0xFFE2E8F0)),
       ),
       clipBehavior: Clip.antiAlias,
       child: AspectRatio(
-        aspectRatio: 4 / 3,
-        child: img,
+        aspectRatio: aspectRatio,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            img,
+            if (enableExpand)
+              Positioned(
+                right: 10,
+                bottom: 10,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.65),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'Expand',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                      SizedBox(width: 4),
+                      Icon(Icons.open_in_full_rounded,
+                          size: 12, color: Colors.white),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+
+    if (!enableExpand) return frame;
+
+    return GestureDetector(
+      onTap: () => _showExpandedProofDialog(url),
+      child: frame,
+    );
+  }
+
+  void _showExpandedProofDialog(String url) {
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black87,
+      builder: (ctx) => Dialog.fullscreen(
+        backgroundColor: Colors.black,
+        child: Stack(
+          children: [
+            Center(
+              child: InteractiveViewer(
+                minScale: 0.8,
+                maxScale: 4.0,
+                child: url.startsWith('data:') && _cachedProofBytes != null
+                    ? Image.memory(_cachedProofBytes!, fit: BoxFit.contain)
+                    : Image.network(url, fit: BoxFit.contain),
+              ),
+            ),
+            SafeArea(
+              child: Align(
+                alignment: Alignment.topRight,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: IconButton.filled(
+                    style: IconButton.styleFrom(
+                      backgroundColor: Colors.white24,
+                      foregroundColor: Colors.white,
+                    ),
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _freelancerStepChip(String label, {required bool done, bool active = false}) {
-    final bg = done
-        ? const Color(0xFFCCFBF1)
-        : (active ? const Color(0xFF0F766E) : const Color(0xFFF1F5F9));
-    final fg = done
-        ? const Color(0xFF0F766E)
-        : (active ? Colors.white : const Color(0xFF64748B));
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(10),
+  IconData _freelancerCategoryIcon(String cat) {
+    final c = cat.toLowerCase();
+    if (c.contains('graphic') || c.contains('draw')) {
+      return Icons.palette_outlined;
+    }
+    if (c.contains('web') || c.contains('tech')) {
+      return Icons.code_rounded;
+    }
+    if (c.contains('video') || c.contains('audio')) {
+      return Icons.videocam_outlined;
+    }
+    if (c.contains('photo')) {
+      return Icons.camera_alt_outlined;
+    }
+    return Icons.work_outline_rounded;
+  }
+
+  String _titleCaseCategory(String raw) {
+    return raw
+        .replaceAll('_', ' ')
+        .split(' ')
+        .where((w) => w.isNotEmpty)
+        .map((w) => w[0].toUpperCase() + w.substring(1).toLowerCase())
+        .join(' ');
+  }
+
+  Widget _buildStepperNode({required bool done, required bool active}) {
+    if (done) {
+      return Container(
+        width: 24,
+        height: 24,
+        decoration: const BoxDecoration(
+          color: Color(0xFF10B981),
+          shape: BoxShape.circle,
+        ),
+        child: const Icon(Icons.check_rounded, size: 14, color: Colors.white),
+      );
+    }
+    if (active) {
+      return Container(
+        width: 26,
+        height: 26,
+        decoration: const BoxDecoration(
+          color: Color(0xFFDBEAFE),
+          shape: BoxShape.circle,
         ),
         alignment: Alignment.center,
-        child: Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            color: fg,
+        child: Container(
+          width: 16,
+          height: 16,
+          decoration: BoxDecoration(
+            color: const Color(0xFF2563EB),
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white, width: 2),
           ),
         ),
+      );
+    }
+    return Container(
+      width: 22,
+      height: 22,
+      decoration: BoxDecoration(
+        color: const Color(0xFFF1F5F9),
+        shape: BoxShape.circle,
+        border: Border.all(color: const Color(0xFFCBD5E1), width: 1.5),
       ),
     );
   }
@@ -1970,18 +2295,18 @@ class _PosterTaskInProgressScreenState
       final step2Done = _needsVerify || _isPaidOrDone;
       final step3Active = _needsVerify && !_isPaidOrDone;
       final step3Done = _isPaidOrDone;
+      final catLabel = _titleCaseCategory(task.category);
       return Container(
         width: double.infinity,
-        padding: const EdgeInsets.all(15),
+        padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0xFFE2E8F0)),
+          borderRadius: BorderRadius.circular(22),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.03),
-              blurRadius: 10,
-              offset: const Offset(0, 3),
+              color: Colors.black.withValues(alpha: 0.04),
+              blurRadius: 16,
+              offset: const Offset(0, 4),
             ),
           ],
         ),
@@ -1991,89 +2316,158 @@ class _PosterTaskInProgressScreenState
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Text(
-                    task.title,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.25,
-                      color: Color(0xFF0F172A),
-                    ),
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF6FF),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(
+                    _freelancerCategoryIcon(task.category),
+                    color: const Color(0xFF2563EB),
+                    size: 22,
                   ),
                 ),
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFDCFCE7),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    '₹${task.budget.toStringAsFixed(0)}',
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF15803D),
-                    ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        task.title,
+                        style: const TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.25,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 7,
+                        runSpacing: 5,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 9, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEFF6FF),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              catLabel,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF2563EB),
+                              ),
+                            ),
+                          ),
+                          const Text(
+                            '•',
+                            style: TextStyle(
+                                color: Color(0xFFCBD5E1), fontSize: 12),
+                          ),
+                          const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.public_rounded,
+                                  size: 14, color: Color(0xFF64748B)),
+                              SizedBox(width: 4),
+                              Text(
+                                'Remote Deliverable',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFCCFBF1),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    task.category.replaceAll('_', ' '),
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF0F766E),
-                    ),
-                  ),
-                ),
-                const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.public_rounded,
-                        size: 15, color: Color(0xFF0F766E)),
-                    SizedBox(width: 4),
-                    Text(
-                      'Remote / Online Deliverable',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF475569),
+            const SizedBox(height: 18),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Row(
+                children: [
+                  _buildStepperNode(done: true, active: false),
+                  Expanded(
+                    child: Container(
+                      height: 2.2,
+                      margin: const EdgeInsets.symmetric(horizontal: 6),
+                      decoration: BoxDecoration(
+                        color: step2Done
+                            ? const Color(0xFF10B981)
+                            : const Color(0xFF2563EB),
+                        borderRadius: BorderRadius.circular(2),
                       ),
                     ),
-                  ],
-                ),
-              ],
+                  ),
+                  _buildStepperNode(done: step2Done, active: !step2Done),
+                  Expanded(
+                    child: Container(
+                      height: 2.2,
+                      margin: const EdgeInsets.symmetric(horizontal: 6),
+                      decoration: BoxDecoration(
+                        gradient: (step3Active || step3Done)
+                            ? const LinearGradient(
+                                colors: [Color(0xFF10B981), Color(0xFF2563EB)],
+                              )
+                            : null,
+                        color: (step3Active || step3Done)
+                            ? null
+                            : const Color(0xFFE2E8F0),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  _buildStepperNode(done: step3Done, active: step3Active),
+                ],
+              ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 8),
             Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                _freelancerStepChip('1. Hired ✓', done: true),
-                const SizedBox(width: 6),
-                _freelancerStepChip(
-                  step2Done ? '2. Submitted ✓' : '2. In Progress',
-                  done: step2Done,
-                  active: !step2Done,
+                const Text(
+                  'Hired',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF059669),
+                  ),
                 ),
-                const SizedBox(width: 6),
-                _freelancerStepChip(
-                  step3Done ? '3. Paid ✓' : '3. Review & Pay',
-                  done: step3Done,
-                  active: step3Active,
+                Text(
+                  step2Done ? 'Submitted' : 'Working',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: step2Done ? FontWeight.w600 : FontWeight.w700,
+                    color: step2Done
+                        ? const Color(0xFF059669)
+                        : const Color(0xFF2563EB),
+                  ),
+                ),
+                Text(
+                  step3Done ? 'Paid' : 'Review & Pay',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: (step3Active || step3Done)
+                        ? FontWeight.w700
+                        : FontWeight.w600,
+                    color: step3Done
+                        ? const Color(0xFF059669)
+                        : (step3Active
+                            ? const Color(0xFF2563EB)
+                            : const Color(0xFF94A3B8)),
+                  ),
                 ),
               ],
             ),
@@ -2344,7 +2738,12 @@ class _PosterTaskInProgressScreenState
         if (!didPop) context.go('/my-tasks');
       },
       child: Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: const Color(0xFFF6F7FB),
+      bottomNavigationBar: (Task.isFreelancerCategory(task.category) &&
+              _needsVerify &&
+              !_isPaidOrDone)
+          ? _buildFreelancerCheckoutDock(task)
+          : null,
       body: RefreshIndicator(
         onRefresh: _loadAll,
         child: SingleChildScrollView(
@@ -2417,7 +2816,12 @@ class _PosterTaskInProgressScreenState
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Text(
-                            _isPaidOrDone ? 'COMPLETED' : 'IN PROGRESS',
+                            _isPaidOrDone
+                                ? 'COMPLETED'
+                                : (Task.isFreelancerCategory(task.category) &&
+                                        _needsVerify)
+                                    ? 'READY TO PAY'
+                                    : 'IN PROGRESS',
                             style: const TextStyle(
                               color: Color(0xFF047857),
                               fontSize: 10.5,
@@ -2595,7 +2999,212 @@ class _PosterTaskInProgressScreenState
                           ],
                         ),
                       )
-                    : Container(
+                    : Task.isFreelancerCategory(task.category)
+                        ? IntrinsicHeight(
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Expanded(
+                                flex: 65,
+                                child: Container(
+                                  padding: const EdgeInsets.all(13),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(20),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black
+                                            .withValues(alpha: 0.04),
+                                        blurRadius: 14,
+                                        offset: const Offset(0, 4),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          CircleAvatar(
+                                            radius: 19,
+                                            backgroundColor:
+                                                const Color(0xFFCCFBF1),
+                                            child: Text(
+                                              helperName[0].toUpperCase(),
+                                              style: const TextStyle(
+                                                color: Color(0xFF0F766E),
+                                                fontWeight: FontWeight.w800,
+                                                fontSize: 15,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 9),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  helperName,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontWeight: FontWeight.w800,
+                                                    fontSize: 14.5,
+                                                    color: Color(0xFF0F172A),
+                                                  ),
+                                                ),
+                                                Text(
+                                                  (helperRating != null &&
+                                                          helperRating > 0)
+                                                      ? '★ ${helperRating.toStringAsFixed(1)} • Verified'
+                                                      : 'Verified Pro',
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: Color(0xFF64748B),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 10),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: InkWell(
+                                              onTap: _callHelper,
+                                              borderRadius:
+                                                  BorderRadius.circular(10),
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        vertical: 7),
+                                                decoration: BoxDecoration(
+                                                  color: hasPhone
+                                                      ? const Color(0xFFECFDF5)
+                                                      : const Color(0xFFF1F5F9),
+                                                  borderRadius:
+                                                      BorderRadius.circular(10),
+                                                ),
+                                                child: Row(
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment.center,
+                                                  children: [
+                                                    Icon(
+                                                      Icons
+                                                          .phone_in_talk_rounded,
+                                                      size: 15,
+                                                      color: hasPhone
+                                                          ? const Color(
+                                                              0xFF059669)
+                                                          : const Color(
+                                                              0xFF94A3B8),
+                                                    ),
+                                                    const SizedBox(width: 4),
+                                                    Text(
+                                                      'Call',
+                                                      style: TextStyle(
+                                                        fontSize: 12,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color: hasPhone
+                                                            ? const Color(
+                                                                0xFF059669)
+                                                            : const Color(
+                                                                0xFF94A3B8),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: InkWell(
+                                              onTap: _openChat,
+                                              borderRadius:
+                                                  BorderRadius.circular(10),
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        vertical: 7),
+                                                decoration: BoxDecoration(
+                                                  color:
+                                                      const Color(0xFFEEF2FF),
+                                                  borderRadius:
+                                                      BorderRadius.circular(10),
+                                                ),
+                                                child: const Row(
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment.center,
+                                                  children: [
+                                                    Icon(Icons.forum_rounded,
+                                                        size: 15,
+                                                        color:
+                                                            Color(0xFF4338CA)),
+                                                    SizedBox(width: 4),
+                                                    Text(
+                                                      'Chat',
+                                                      style: TextStyle(
+                                                        fontSize: 12,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color:
+                                                            Color(0xFF4338CA),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                flex: 35,
+                                child: FreelancerClockBentoTile(
+                                  startTime: task.acceptedAt ?? task.createdAt,
+                                  endTime: task.completedAt,
+                                  isPaused: const {
+                                    'completed',
+                                    'verify_pending',
+                                    'payment_released',
+                                    'paid',
+                                    'verified',
+                                    'done',
+                                    'finished',
+                                  }.contains(task.status),
+                                  deliveryTimeline: _hiredDeliveryTimeline ??
+                                      task.deliveryTimeline,
+                                  onOverdueChanged: (overdue) {
+                                    if (mounted &&
+                                        _deadlineOverdue != overdue) {
+                                      setState(
+                                          () => _deadlineOverdue = overdue);
+                                    }
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                        : Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
                   decoration: BoxDecoration(

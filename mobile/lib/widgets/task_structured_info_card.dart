@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../models/home_service_option.dart';
 import '../models/photography_pricing_option.dart';
 import '../models/task.dart';
@@ -306,6 +307,9 @@ class TaskStructuredInfoCard extends StatelessWidget {
 
   IconData _iconForKey(String key) {
     final k = key.toLowerCase();
+    if (k.contains('link') || k.contains('url') || k.contains('reference')) {
+      return Icons.link_rounded;
+    }
     if (k.contains('vehicle')) return Icons.local_shipping_outlined;
     if (k.contains('location') || k.contains('address')) {
       return Icons.location_on_outlined;
@@ -407,14 +411,61 @@ class _InfoTileRow extends StatelessWidget {
     this.highlightValue = false,
   });
 
+  bool get _isLink {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return false;
+    final lower = trimmed.toLowerCase();
+    if (lower.startsWith('http://') ||
+        lower.startsWith('https://') ||
+        lower.startsWith('www.')) {
+      return true;
+    }
+    final lbl = label.toLowerCase();
+    return (lbl.contains('link') || lbl.contains('url')) &&
+        trimmed.contains('.') &&
+        !trimmed.contains(' ');
+  }
+
+  Future<void> _openLink(BuildContext context) async {
+    var raw = value.trim();
+    if (!raw.toLowerCase().startsWith('http://') &&
+        !raw.toLowerCase().startsWith('https://')) {
+      raw = 'https://$raw';
+    }
+    final uri = Uri.tryParse(raw);
+    if (uri == null) return;
+    try {
+      var ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!ok) {
+        ok = await launchUrl(uri, mode: LaunchMode.platformDefault);
+      }
+      if (!ok && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open reference link')),
+        );
+      }
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open reference link')),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isLink = _isLink;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
           padding: const EdgeInsets.only(top: 2),
-          child: Icon(icon, size: 16, color: const Color(0xFF64748B)),
+          child: Icon(
+            icon,
+            size: 16,
+            color: isLink ? const Color(0xFF2563EB) : const Color(0xFF64748B),
+          ),
         ),
         const SizedBox(width: 8),
         SizedBox(
@@ -430,17 +481,49 @@ class _InfoTileRow extends StatelessWidget {
         ),
         const SizedBox(width: 8),
         Expanded(
-          child: Text(
-            value,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: highlightValue ? FontWeight.w800 : FontWeight.w700,
-              color: highlightValue
-                  ? const Color(0xFF1D4ED8)
-                  : const Color(0xFF0F172A),
-              height: 1.35,
-            ),
-          ),
+          child: isLink
+              ? InkWell(
+                  onTap: () => _openLink(context),
+                  borderRadius: BorderRadius.circular(6),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          value,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF2563EB),
+                            decoration: TextDecoration.underline,
+                            decorationColor: Color(0xFF2563EB),
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      const Padding(
+                        padding: EdgeInsets.only(top: 2),
+                        child: Icon(
+                          Icons.open_in_new_rounded,
+                          size: 14,
+                          color: Color(0xFF2563EB),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : Text(
+                  value,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: highlightValue ? FontWeight.w800 : FontWeight.w700,
+                    color: highlightValue
+                        ? const Color(0xFF1D4ED8)
+                        : const Color(0xFF0F172A),
+                    height: 1.35,
+                  ),
+                ),
         ),
       ],
     );

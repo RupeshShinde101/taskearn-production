@@ -907,7 +907,7 @@ def _get_applicants_meta(cursor, task_ids, user_id=None):
                    MAX(CASE WHEN CAST(partner_id AS VARCHAR) = {PH} THEN 1 ELSE 0 END) AS applied
             FROM task_applications
             WHERE task_id IN ({placeholders})
-              AND LOWER(COALESCE(status, 'pending')) != 'withdrawn'
+              AND LOWER(COALESCE(status, 'pending')) NOT IN ('withdrawn', 'rejected')
             GROUP BY task_id
         ''', [str(user_id or '')] + clean_ids)
         for r in (cursor.fetchall() or []):
@@ -6119,16 +6119,34 @@ def apply_for_task(task_id):
             if str(task.get('status') or '').lower() != 'active':
                 return jsonify({'success': False, 'message': 'This project is no longer accepting applications.'}), 409
 
+            # Enforce one active/pending/processing task at a time for freelancer partners
             cursor.execute(f'''
-                SELECT id FROM task_applications
+                SELECT id FROM tasks
+                WHERE CAST(accepted_by AS VARCHAR) = {PH}
+                  AND LOWER(COALESCE(status, '')) IN (
+                    'accepted', 'in_progress', 'submitted',
+                    'verify_pending', 'pending_verification',
+                    'revision_requested', 'completed'
+                  )
+                LIMIT 1
+            ''', (str(request.user_id),))
+            if cursor.fetchone():
+                return jsonify({
+                    'success': False,
+                    'message': 'You already have an active task in progress. Complete it before applying for another.',
+                }), 409
+
+            cursor.execute(f'''
+                SELECT id, status FROM task_applications
                 WHERE task_id = {PH} AND CAST(partner_id AS VARCHAR) = {PH}
+                  AND LOWER(COALESCE(status, 'pending')) NOT IN ('withdrawn', 'rejected')
             ''', (task_id, str(request.user_id)))
             if cursor.fetchone():
                 return jsonify({'success': False, 'message': 'You have already applied for this project.'}), 409
 
             cursor.execute(f'''
                 SELECT COUNT(*) AS cnt FROM task_applications
-                WHERE task_id = {PH} AND LOWER(COALESCE(status, 'pending')) != 'withdrawn'
+                WHERE task_id = {PH} AND LOWER(COALESCE(status, 'pending')) NOT IN ('withdrawn', 'rejected')
             ''', (task_id,))
             cnt_row = dict_from_row(cursor.fetchone() or {'cnt': 0})
             current_count = int(cnt_row.get('cnt') or 0)
@@ -6226,7 +6244,7 @@ def get_task_applications(task_id):
                 FROM task_applications ta
                 LEFT JOIN users u ON CAST(u.id AS VARCHAR) = CAST(ta.partner_id AS VARCHAR)
                 WHERE ta.task_id = {PH}
-                  AND LOWER(COALESCE(ta.status, 'pending')) != 'withdrawn'
+                  AND LOWER(COALESCE(ta.status, 'pending')) NOT IN ('withdrawn', 'rejected')
                 ORDER BY ta.created_at ASC
             ''', (task_id,))
             apps = []
@@ -6292,8 +6310,17 @@ def accept_task_applicant(task_id, app_id):
             app_rec = dict_from_row(a_row)
             partner_id = str(app_rec['partner_id'])
 
-            # Check if this partner already has an active accepted task
-            cursor.execute(f"SELECT id FROM tasks WHERE CAST(accepted_by AS VARCHAR) = {PH} AND status = 'accepted'", (partner_id,))
+            # Check if this partner already has an active/pending/processing task
+            cursor.execute(f'''
+                SELECT id FROM tasks
+                WHERE CAST(accepted_by AS VARCHAR) = {PH}
+                  AND LOWER(COALESCE(status, '')) IN (
+                    'accepted', 'in_progress', 'submitted',
+                    'verify_pending', 'pending_verification',
+                    'revision_requested', 'completed'
+                  )
+                LIMIT 1
+            ''', (partner_id,))
             if cursor.fetchone():
                 return jsonify({
                     'success': False,
@@ -6340,6 +6367,72 @@ def accept_task_applicant(task_id, app_id):
                 pass
 
         return jsonify({'success': True, 'message': 'Freelancer hired!', 'partnerId': partner_id})
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@app.route('/api/tasks/<int:task_id>/applications/<int:app_id>/reject', methods=['POST'])
+@require_auth
+def reject_task_applicant(task_id, app_id):
+    """Poster rejects a pending applicant so a slot opens up for new applicants."""
+    import json as _aj
+    try:
+        _ensure_applications_tables()
+        with get_db() as (cursor, conn):
+            cursor.execute(f'SELECT id, title, posted_by, status FROM tasks WHERE id = {PH}', (task_id,))
+            t_row = cursor.fetchone()
+            if not t_row:
+                return jsonify({'success': False, 'message': 'Project not found'}), 404
+            task = dict_from_row(t_row)
+            if str(task.get('posted_by')) != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Only the project poster can reject an applicant.'}), 403
+            if str(task.get('status') or '').lower() != 'active':
+                return jsonify({'success': False, 'message': 'This project is no longer open for applications.'}), 409
+
+            cursor.execute(f'''
+                SELECT id, partner_id, status FROM task_applications
+                WHERE id = {PH} AND task_id = {PH}
+            ''', (app_id, task_id))
+            a_row = cursor.fetchone()
+            if not a_row:
+                return jsonify({'success': False, 'message': 'Application not found'}), 404
+            app_rec = dict_from_row(a_row)
+            partner_id = str(app_rec['partner_id'])
+
+            cursor.execute(f"UPDATE task_applications SET status = 'rejected' WHERE id = {PH}", (app_id,))
+            cursor.execute(f'''
+                SELECT COUNT(*) AS cnt FROM task_applications
+                WHERE task_id = {PH} AND LOWER(COALESCE(status, 'pending')) NOT IN ('withdrawn', 'rejected')
+            ''', (task_id,))
+            cnt_row = dict_from_row(cursor.fetchone() or {'cnt': 0})
+            remaining_count = int(cnt_row.get('cnt') or 0)
+
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            n_title = 'Application Update'
+            n_body = f'Your application for "{task.get("title", "project")}" was not selected by the poster.'
+            try:
+                cursor.execute(f'''
+                    INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, data, created_at)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                ''', (partner_id, task_id, 'application_rejected', n_title, n_body, 'unread',
+                      _aj.dumps({'type': 'application_rejected', 'taskId': str(task_id)}), now))
+            except Exception:
+                pass
+            conn.commit()
+
+            try:
+                socketio.emit('task_updated', {
+                    'task_id': str(task_id),
+                    'applicants_count': remaining_count,
+                })
+            except Exception:
+                pass
+
+        return jsonify({
+            'success': True,
+            'message': 'Applicant rejected. A slot is now open for new applicants.',
+            'applicantsCount': remaining_count,
+        })
     except Exception as e:
         return jsonify({'success': False, 'message': str(e)}), 500
 

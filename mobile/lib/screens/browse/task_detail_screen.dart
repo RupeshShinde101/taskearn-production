@@ -161,6 +161,17 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     }
 
     final taskProvider = context.read<TaskProvider>();
+    if (taskProvider.hasActiveAcceptedTask) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'You already have an active task in progress. Complete it before applying for or accepting another.',
+          ),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
     final curTask = await taskProvider.getTaskDetail(widget.taskId);
     if (!mounted) return;
     if (AppConfig.isPartnerApp &&
@@ -508,7 +519,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                 width: double.infinity,
                 height: 52,
                 child: ElevatedButton(
-                  onPressed: _accepting ? null : _accept,
+                  onPressed: (_accepting ||
+                          (AppConfig.isPartnerApp &&
+                              Task.isProfessionalCategory(task.category) &&
+                              (task.hasApplied || task.applicantsCount >= 20)))
+                      ? null
+                      : _accept,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF0066FF),
                     foregroundColor: Colors.white,
@@ -588,6 +604,25 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF3C7),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFFDE68A)),
+                ),
+                child: const Text(
+                  'You have a pending or in-progress task. Complete it before accepting or applying for another.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF92400E),
+                  ),
+                ),
+              ),
               if (activeTask != null)
                 SizedBox(
                   width: double.infinity,

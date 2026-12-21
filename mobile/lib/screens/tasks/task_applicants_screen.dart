@@ -22,6 +22,7 @@ class _TaskApplicantsScreenState extends State<TaskApplicantsScreen> {
   List<TaskApplicant> _applicants = [];
   bool _loading = true;
   int? _hiringAppId;
+  int? _rejectingAppId;
   String _filter = 'all';
   final Set<int> _expandedAppIds = {};
 
@@ -94,6 +95,40 @@ class _TaskApplicantsScreenState extends State<TaskApplicantsScreen> {
         SnackBar(
           content: Text(
               context.read<TaskProvider>().error ?? 'Could not hire partner'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
+  Future<void> _rejectApplicant(TaskApplicant app) async {
+    if (_rejectingAppId != null || _hiringAppId != null) return;
+    setState(() => _rejectingAppId = app.id);
+    final ok = await context
+        .read<TaskProvider>()
+        .rejectTaskApplicant(widget.task.id, app.id);
+    if (!mounted) return;
+    setState(() {
+      _rejectingAppId = null;
+      if (ok) {
+        _applicants.removeWhere((a) => a.id == app.id);
+      }
+    });
+    if (ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${app.partnerName} rejected. A slot is now open for new applicants.',
+          ),
+          backgroundColor: const Color(0xFF475569),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            context.read<TaskProvider>().error ?? 'Could not reject applicant',
+          ),
           backgroundColor: AppColors.danger,
         ),
       );
@@ -314,26 +349,55 @@ class _TaskApplicantsScreenState extends State<TaskApplicantsScreen> {
                 ),
               ],
               const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                height: 48,
-                child: ElevatedButton.icon(
-                  onPressed: _hiringAppId != null
-                      ? null
-                      : () {
-                          Navigator.pop(ctx);
-                          _hireApplicant(app);
-                        },
-                  icon: const Icon(Icons.check_circle_outline_rounded, size: 20),
-                  label: Text('Accept & Hire ${app.partnerName}'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF059669),
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+              Row(
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: 48,
+                      child: OutlinedButton.icon(
+                        onPressed: (_hiringAppId != null || _rejectingAppId != null)
+                            ? null
+                            : () {
+                                Navigator.pop(ctx);
+                                _rejectApplicant(app);
+                              },
+                        icon: const Icon(Icons.close_rounded, size: 19),
+                        label: const Text('Reject'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFFDC2626),
+                          side: const BorderSide(color: Color(0xFFFCA5A5)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: SizedBox(
+                      height: 48,
+                      child: ElevatedButton.icon(
+                        onPressed: (_hiringAppId != null || _rejectingAppId != null)
+                            ? null
+                            : () {
+                                Navigator.pop(ctx);
+                                _hireApplicant(app);
+                              },
+                        icon: const Icon(Icons.check_circle_outline_rounded, size: 20),
+                        label: const Text('Accept & Hire'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF059669),
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -842,7 +906,7 @@ class _TaskApplicantsScreenState extends State<TaskApplicantsScreen> {
                                           children: [
                                             Expanded(
                                               child: SizedBox(
-                                                height: 44,
+                                                height: 42,
                                                 child: OutlinedButton(
                                                   onPressed: () =>
                                                       _openApplicantDetail(app),
@@ -851,7 +915,7 @@ class _TaskApplicantsScreenState extends State<TaskApplicantsScreen> {
                                                     minimumSize: Size.zero,
                                                     padding: const EdgeInsets
                                                         .symmetric(
-                                                        horizontal: 10),
+                                                        horizontal: 8),
                                                     foregroundColor:
                                                         const Color(0xFF1D4ED8),
                                                     side: const BorderSide(
@@ -865,27 +929,64 @@ class _TaskApplicantsScreenState extends State<TaskApplicantsScreen> {
                                                     ),
                                                   ),
                                                   child: const Text(
-                                                    'View Portfolio',
+                                                    'Portfolio',
                                                     maxLines: 1,
                                                     softWrap: false,
                                                     overflow:
                                                         TextOverflow.ellipsis,
                                                     style: TextStyle(
-                                                      fontSize: 13.5,
+                                                      fontSize: 12.5,
                                                       fontWeight:
                                                           FontWeight.w700,
-                                                      letterSpacing: -0.1,
                                                     ),
                                                   ),
                                                 ),
                                               ),
                                             ),
-                                            const SizedBox(width: 10),
+                                            const SizedBox(width: 8),
+                                            SizedBox(
+                                              height: 42,
+                                              child: OutlinedButton(
+                                                onPressed: (_rejectingAppId == app.id || isHiring)
+                                                    ? null
+                                                    : () => _rejectApplicant(app),
+                                                style: OutlinedButton.styleFrom(
+                                                  minimumSize: Size.zero,
+                                                  padding: const EdgeInsets.symmetric(
+                                                      horizontal: 12),
+                                                  foregroundColor:
+                                                      const Color(0xFFDC2626),
+                                                  side: const BorderSide(
+                                                      color: Color(0xFFFCA5A5)),
+                                                  shape: RoundedRectangleBorder(
+                                                    borderRadius:
+                                                        BorderRadius.circular(12),
+                                                  ),
+                                                ),
+                                                child: _rejectingAppId == app.id
+                                                    ? const SizedBox(
+                                                        width: 16,
+                                                        height: 16,
+                                                        child: CircularProgressIndicator(
+                                                          strokeWidth: 2,
+                                                          color: Color(0xFFDC2626),
+                                                        ),
+                                                      )
+                                                    : const Text(
+                                                        'Reject',
+                                                        style: TextStyle(
+                                                          fontSize: 12.5,
+                                                          fontWeight: FontWeight.w700,
+                                                        ),
+                                                      ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
                                             Expanded(
                                               child: SizedBox(
-                                                height: 44,
+                                                height: 42,
                                                 child: ElevatedButton(
-                                                  onPressed: isHiring
+                                                  onPressed: (isHiring || _rejectingAppId == app.id)
                                                       ? null
                                                       : () =>
                                                           _hireApplicant(app),
@@ -924,10 +1025,9 @@ class _TaskApplicantsScreenState extends State<TaskApplicantsScreen> {
                                                           overflow: TextOverflow
                                                               .ellipsis,
                                                           style: TextStyle(
-                                                            fontSize: 13.5,
+                                                            fontSize: 12.5,
                                                             fontWeight:
                                                                 FontWeight.w700,
-                                                            letterSpacing: -0.1,
                                                           ),
                                                         ),
                                                 ),

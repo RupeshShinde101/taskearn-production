@@ -113,19 +113,20 @@ void main() {
 
       expect(find.text('Add the service location for this task'), findsNothing);
       expect(find.byType(CategoryPriceBreakdownScreen), findsOneWidget);
-      expect(find.text('Freelancer Pricing Model'), findsOneWidget);
-      expect(find.byKey(const Key('freelancer_remote_badge')), findsOneWidget);
+      expect(find.text('Pricing Model'), findsOneWidget);
+      expect(find.text('Project Brief & Requirements'), findsOneWidget);
+      expect(find.text('Remote'), findsOneWidget);
       expect(find.text('Platform Fee & GST'), findsOneWidget);
       expect(find.text('Flat ₹12'), findsOneWidget);
-      expect(find.text(kPlatformFeeExclusionNote), findsOneWidget);
+      expect(find.text(kPlatformFeeExclusionNote), findsNothing);
 
       // Navigate back to PostTaskScreen and confirm inline pricing/budget/breakdown data is NOT shown below Other
       await tester.tap(find.byIcon(Icons.arrow_back_rounded).first);
       await tester.pumpAndSettle();
 
       expect(find.byType(PostTaskScreen), findsOneWidget);
-      expect(find.text('Freelancer Pricing Model'), findsNothing);
-      expect(find.byKey(const Key('freelancer_remote_badge')), findsNothing);
+      expect(find.text('Pricing Model'), findsNothing);
+      expect(find.text('Project Brief & Requirements'), findsNothing);
       expect(find.text('Price Breakdown'), findsNothing);
       expect(find.text('Budget (₹)'), findsNothing);
     });

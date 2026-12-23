@@ -161,17 +161,8 @@ class CareServiceConfigurator extends StatelessWidget {
     );
   }
 
-  // ── 1) CHILD CARE (ALL 8 FIELDS IN UNIFORM DROPDOWNS + DATE) ────────────────
+  // ── 1) CHILD CARE (UNIFORM DROPDOWNS + STEPPER + DATE) ──────────────────────
   Widget _buildChildCareFields(BuildContext context, Color accent) {
-    const childCountOptions = [
-      '1 Child',
-      '2 Children (+40%)',
-      '3 Children (+80%)',
-      '4 Children (+120%)',
-    ];
-    final childCountVal = childCountOptions[
-        (childConfig.numberOfChildren - 1).clamp(0, childCountOptions.length - 1)];
-
     const foodOptions = ['No', 'Yes (+₹100)'];
     const overnightOptions = ['No', 'Yes (+₹500)'];
 
@@ -207,16 +198,14 @@ class CareServiceConfigurator extends StatelessWidget {
         Row(
           children: [
             Expanded(
-              child: _dropdownField(
+              child: _compactStepper(
                 label: '3. Number of Children',
-                value: childCountVal,
-                options: childCountOptions,
+                value: childConfig.numberOfChildren,
+                min: 1,
+                max: 4,
                 accent: accent,
-                onChanged: (v) {
-                  final count = childCountOptions.indexOf(v) + 1;
-                  onChildConfigChanged(
-                      childConfig.copyWith(numberOfChildren: count));
-                },
+                onChanged: (v) => onChildConfigChanged(
+                    childConfig.copyWith(numberOfChildren: v)),
               ),
             ),
             const SizedBox(width: 10),
@@ -558,7 +547,97 @@ class CareServiceConfigurator extends StatelessWidget {
     );
   }
 
-  // ── UNIFORM DROPDOWN & SCHEDULE HELPERS ─────────────────────────────────────
+  // ── UNIFORM DROPDOWN, STEPPER & SCHEDULE HELPERS ────────────────────────────
+  Widget _compactStepper({
+    required String label,
+    required int value,
+    required int min,
+    required int max,
+    required Color accent,
+    required ValueChanged<int> onChanged,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            color: Color(0xFF475569),
+          ),
+        ),
+        const SizedBox(height: 5),
+        Container(
+          height: 42,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF8FAFC),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              _stepBtn(
+                icon: Icons.remove_rounded,
+                enabled: value > min,
+                accent: accent,
+                onTap: () => onChanged(value - 1),
+              ),
+              Text(
+                '$value',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  color: accent,
+                ),
+              ),
+              _stepBtn(
+                icon: Icons.add_rounded,
+                enabled: value < max,
+                accent: accent,
+                onTap: () => onChanged(value + 1),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _stepBtn({
+    required IconData icon,
+    required bool enabled,
+    required Color accent,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: enabled ? onTap : null,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        width: 28,
+        height: 28,
+        decoration: BoxDecoration(
+          color: enabled ? Colors.white : const Color(0xFFF1F5F9),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: enabled
+                ? accent.withValues(alpha: 0.45)
+                : const Color(0xFFE2E8F0),
+          ),
+        ),
+        child: Icon(
+          icon,
+          size: 16,
+          color: enabled ? accent : const Color(0xFFCBD5E1),
+        ),
+      ),
+    );
+  }
+
   Widget _dropdownField({
     required String label,
     required String value,
@@ -594,6 +673,8 @@ class CareServiceConfigurator extends StatelessWidget {
               value: activeValue,
               isExpanded: true,
               isDense: true,
+              dropdownColor: Colors.white,
+              borderRadius: BorderRadius.circular(12),
               icon: Icon(
                 Icons.keyboard_arrow_down_rounded,
                 size: 18,
@@ -604,18 +685,49 @@ class CareServiceConfigurator extends StatelessWidget {
                 fontWeight: FontWeight.w600,
                 color: Color(0xFF334155),
               ),
-              items: options
+              selectedItemBuilder: (context) => options
                   .map(
-                    (opt) => DropdownMenuItem<String>(
-                      value: opt,
+                    (opt) => Align(
+                      alignment: Alignment.centerLeft,
                       child: Text(
                         opt,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF334155),
+                        ),
                       ),
                     ),
                   )
                   .toList(),
+              items: options.map((opt) {
+                final isSelected = opt == activeValue;
+                return DropdownMenuItem<String>(
+                  value: opt,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          opt,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight:
+                                isSelected ? FontWeight.w700 : FontWeight.w500,
+                            color:
+                                isSelected ? accent : const Color(0xFF334155),
+                          ),
+                        ),
+                      ),
+                      if (isSelected)
+                        Icon(Icons.check_rounded, size: 15, color: accent),
+                    ],
+                  ),
+                );
+              }).toList(),
               onChanged: (v) {
                 if (v != null) onChanged(v);
               },

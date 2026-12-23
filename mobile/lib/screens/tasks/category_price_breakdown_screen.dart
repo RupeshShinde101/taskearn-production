@@ -2006,6 +2006,7 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
   Widget _buildPriceBreakdownCard(double offer, double fee, double total) {
     final quote = _freelancerQuote;
     final photoDetails = _isPhotography ? _photoBookingDetails : null;
+    final careQuote = _careQuote;
     final serviceLabel = (_isPhotography && photoDetails != null)
         ? '${photoDetails.packageName} (${photoDetails.unitSummary})'
         : (_isFreelancer && quote != null)
@@ -2013,7 +2014,9 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
             : 'Service Estimate (${_budgetSuggestion.localityName})';
     final primaryLineAmount = (_isPhotography && photoDetails != null)
         ? photoDetails.packagePrice
-        : offer;
+        : (careQuote != null)
+            ? careQuote.baseAmount
+            : offer;
     return Container(
       padding: EdgeInsets.all(_isFreelancer ? 11 : 16),
       decoration: BoxDecoration(
@@ -2086,11 +2089,29 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Expanded(
-                child: Text(
-                  serviceLabel,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      serviceLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+                    ),
+                    if (careQuote != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        '${CareServiceCatalog.infoFor(_effectiveCategoryId).title} · ${careQuote.basisLabel}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: _primaryColor,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
               const SizedBox(width: 8),
@@ -2117,6 +2138,27 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
                 Text(
                   '+₹${photoDetails.addonsPrice.toInt()}',
                   style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFF059669)),
+                ),
+              ],
+            ),
+          ],
+          if (careQuote != null && careQuote.addonsAmount > 0) ...[
+            const SizedBox(height: 9),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Text(
+                    'Add-Ons (${careQuote.addonLabels.join(', ')})',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '+₹${careQuote.addonsAmount.toInt()}',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: _primaryColor),
                 ),
               ],
             ),
@@ -2177,9 +2219,15 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
                 ? const EdgeInsets.symmetric(horizontal: 11, vertical: 8)
                 : const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
+              color: careQuote != null
+                  ? _primaryColor.withValues(alpha: 0.06)
+                  : const Color(0xFFF8FAFC),
               borderRadius: BorderRadius.circular(_isFreelancer ? 11 : 14),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
+              border: Border.all(
+                color: careQuote != null
+                    ? _primaryColor.withValues(alpha: 0.25)
+                    : const Color(0xFFE2E8F0),
+              ),
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,

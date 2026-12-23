@@ -25,6 +25,7 @@ class StoreOrderAlarmDialog extends StatefulWidget {
   });
 
   static final Set<int> _shownOrActiveOrderIds = {};
+  static final Set<int> _shownOrActiveTaskIds = {};
 
   static Future<Map<String, dynamic>?> show(
     BuildContext context, {
@@ -34,7 +35,8 @@ class StoreOrderAlarmDialog extends StatefulWidget {
     required List<Map<String, dynamic>> items,
     DateTime? expiresAt,
   }) {
-    _shownOrActiveOrderIds.add(storeOrderId);
+    if (storeOrderId > 0) _shownOrActiveOrderIds.add(storeOrderId);
+    if (taskId > 0) _shownOrActiveTaskIds.add(taskId);
     return showDialog<Map<String, dynamic>>(
       context: context,
       barrierDismissible: false,
@@ -48,7 +50,7 @@ class StoreOrderAlarmDialog extends StatefulWidget {
     );
   }
 
-  /// Shows the Store Order Alarm dialog at most once per [storeOrderId] so
+  /// Shows the Store Order Alarm dialog at most once per [storeOrderId] or [taskId] so
   /// foreground FCM, global user Socket.IO, and store polling never stack duplicates.
   static Future<Map<String, dynamic>?> showOnceIfUnseen(
     BuildContext context,
@@ -62,14 +64,20 @@ class StoreOrderAlarmDialog extends StatefulWidget {
           (rawData['taskId'] ?? rawData['task_id'] ?? '').toString(),
         ) ??
         0;
-    if (oid <= 0 || _shownOrActiveOrderIds.contains(oid) || !context.mounted) {
+    final items = parseItemsJson(rawData['itemsJson'] ?? rawData['items_json']);
+    final isGarage = items.isNotEmpty && items.first['isGarageService'] == true;
+    if (!context.mounted) return null;
+    if (oid > 0) {
+      if (_shownOrActiveOrderIds.contains(oid)) return null;
+    } else if (isGarage && tid > 0) {
+      if (_shownOrActiveTaskIds.contains(tid)) return null;
+    } else {
       return null;
     }
     final total = double.tryParse(
           (rawData['itemsTotal'] ?? rawData['items_total'] ?? '0').toString(),
         ) ??
         0;
-    final items = parseItemsJson(rawData['itemsJson'] ?? rawData['items_json']);
     final exp = parseUtcDateTime(rawData['offerExpiresAt'] ?? rawData['offer_expires_at']);
     return show(
       context,
@@ -170,10 +178,17 @@ class _StoreOrderAlarmDialogState extends State<StoreOrderAlarmDialog> {
     });
     await AlarmSoundService.stopAlarm();
     try {
-      final res = await PartnerApiService.respondStoreOrder(
-        widget.storeOrderId,
-        action,
-      );
+      final Map<String, dynamic> res;
+      if (widget.storeOrderId > 0) {
+        res = await PartnerApiService.respondStoreOrder(
+          widget.storeOrderId,
+          action,
+        );
+      } else if (action == 'accept' && widget.taskId > 0) {
+        res = await PartnerApiService.acceptGarageServiceTask(widget.taskId);
+      } else {
+        res = {'success': true};
+      }
       if (!mounted) return;
       _timer?.cancel();
       Navigator.of(context).pop({'action': action, ...res});
@@ -198,12 +213,16 @@ class _StoreOrderAlarmDialogState extends State<StoreOrderAlarmDialog> {
     return Dialog(
       insetPadding: const EdgeInsets.all(16),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(context).size.height * 0.84,
+        ),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
             Row(
               children: [
                 Container(
@@ -357,9 +376,9 @@ class _StoreOrderAlarmDialogState extends State<StoreOrderAlarmDialog> {
                     ),
                   ],
                   const SizedBox(height: 8),
-                  Flexible(
-                    child: ListView.separated(
+                  ListView.separated(
                       shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
                       itemCount: widget.items.length,
                       separatorBuilder: (_, __) => const Divider(height: 10),
                       itemBuilder: (_, idx) {
@@ -390,7 +409,6 @@ class _StoreOrderAlarmDialogState extends State<StoreOrderAlarmDialog> {
                         );
                       },
                     ),
-                  ),
                 ],
               ),
             ),
@@ -404,13 +422,16 @@ class _StoreOrderAlarmDialogState extends State<StoreOrderAlarmDialog> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'Your Store Payout (0% Fee)',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
+                      isGarage
+                          ? 'Garage Payout (0% Fee)'
+                          : 'Store Payout (0% Fee)',
+                      maxLines: 2,
+                      softWrap: true,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
                         color: Color(0xFF065F46),
                       ),
                     ),
@@ -435,61 +456,140 @@ class _StoreOrderAlarmDialogState extends State<StoreOrderAlarmDialog> {
               ),
             ],
             const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: _submitting ? null : () => _respond('reject'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.danger,
-                      side: const BorderSide(color: AppColors.danger),
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                    child: const Text(
-                      'Reject',
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
+            _SlideToAcceptBar(
+              label: isGarage
+                  ? 'Slide to Accept Service'
+                  : 'Slide to Accept & Pack',
+              submitting: _submitting,
+              onAccepted: () => _respond('accept'),
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                onPressed: _submitting ? null : () => _respond('reject'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.danger,
+                  side: const BorderSide(color: AppColors.danger),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
                   ),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  flex: 2,
-                  child: ElevatedButton(
-                    onPressed: _submitting ? null : () => _respond('accept'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF16A34A),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                    child: _submitting
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : Text(
-                            isGarage ? 'Accept Service' : 'Accept & Pack',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 15,
-                            ),
-                          ),
-                  ),
+                child: const Text(
+                  'Reject',
+                  style: TextStyle(fontWeight: FontWeight.w700),
                 ),
-              ],
+              ),
             ),
           ],
         ),
+        ),
       ),
+    );
+  }
+}
+
+class _SlideToAcceptBar extends StatefulWidget {
+  final String label;
+  final bool submitting;
+  final VoidCallback onAccepted;
+
+  const _SlideToAcceptBar({
+    required this.label,
+    required this.submitting,
+    required this.onAccepted,
+  });
+
+  @override
+  State<_SlideToAcceptBar> createState() => _SlideToAcceptBarState();
+}
+
+class _SlideToAcceptBarState extends State<_SlideToAcceptBar> {
+  double _drag = 0.0;
+
+  @override
+  void didUpdateWidget(covariant _SlideToAcceptBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.submitting && !widget.submitting) {
+      _drag = 0.0;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const height = 52.0;
+        const thumbSize = 44.0;
+        final maxDrag = (constraints.maxWidth - thumbSize - 8).clamp(1.0, 600.0);
+        final offset = (_drag * maxDrag).clamp(0.0, maxDrag);
+
+        return Container(
+          height: height,
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: const Color(0xFF16A34A),
+            borderRadius: BorderRadius.circular(28),
+          ),
+          child: Stack(
+            alignment: Alignment.centerLeft,
+            children: [
+              Center(
+                child: widget.submitting
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : Text(
+                        widget.label,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+              ),
+              if (!widget.submitting)
+                Positioned(
+                  left: offset,
+                  child: GestureDetector(
+                    onHorizontalDragUpdate: (d) {
+                      setState(() {
+                        _drag = (_drag + d.delta.dx / maxDrag).clamp(0.0, 1.0);
+                      });
+                    },
+                    onHorizontalDragEnd: (_) {
+                      if (_drag >= 0.82) {
+                        setState(() => _drag = 1.0);
+                        widget.onAccepted();
+                      } else {
+                        setState(() => _drag = 0.0);
+                      }
+                    },
+                    child: Container(
+                      width: thumbSize,
+                      height: thumbSize,
+                      decoration: const BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.keyboard_double_arrow_right_rounded,
+                        color: Color(0xFF16A34A),
+                        size: 26,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

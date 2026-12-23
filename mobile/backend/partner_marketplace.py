@@ -383,6 +383,18 @@ def partner_can_accept_category(cursor, partner_id: str, task_category: str, tas
 
     if p_cat == 'store':
         if p_sub == 'garage' and cat == 'vehicle':
+            _ensure_garage_vehicle_types_column(cursor, cursor.connection)
+            cursor.execute(
+                f"SELECT garage_vehicle_types FROM partner_stores WHERE owner_partner_id = {PH} AND LOWER(category) = 'garage' LIMIT 1",
+                (str(partner_id),),
+            )
+            g_row = cursor.fetchone()
+            g_types = set(_parse_garage_vehicle_types(s.dict_from_row(g_row).get('garage_vehicle_types') if g_row else None))
+            txt = f"{task_title or ''} {task_desc or ''}".lower()
+            vtype = next((c for c in ('scooty', 'bike', 'car') if c in txt), '')
+            if vtype and g_types and vtype not in g_types:
+                allowed_lbl = ', '.join(t.title() for t in sorted(g_types))
+                return False, f'Your garage only accepts {allowed_lbl} tasks.', 'VEHICLE_TYPE_MISMATCH'
             return True, 'OK', None
         return False, 'Store Partners manage store orders and cannot accept delivery or service tasks.', 'STORE_PARTNER_ONLY'
 
@@ -2012,12 +2024,13 @@ def notify_garage_partners_for_vehicle_task(
             _ensure_garage_vehicle_types_column(cursor, conn)
             cursor.execute(
                 f"""
-                SELECT id, owner_partner_id, store_name, lat, lng, garage_vehicle_types
-                FROM partner_stores
-                WHERE LOWER(category) = 'garage'
-                  AND is_verified = TRUE
-                  AND COALESCE(is_open, TRUE) = TRUE
-                  AND owner_partner_id != {PH}
+                SELECT ps.id, ps.owner_partner_id, ps.store_name, ps.lat, ps.lng, ps.garage_vehicle_types
+                FROM partner_stores ps
+                LEFT JOIN users u ON u.id = ps.owner_partner_id
+                WHERE LOWER(ps.category) = 'garage'
+                  AND (ps.is_verified = TRUE OR LOWER(COALESCE(u.partner_onboarding_status, '')) = 'verified')
+                  AND COALESCE(ps.is_open, TRUE) = TRUE
+                  AND ps.owner_partner_id != {PH}
                 """,
                 (str(poster_id),),
             )
@@ -2031,7 +2044,7 @@ def notify_garage_partners_for_vehicle_task(
                 if lat is not None and lng is not None and g.get('lat') is not None and g.get('lng') is not None:
                     try:
                         dist = haversine_km(float(lat), float(lng), float(g['lat']), float(g['lng']))
-                        if dist > 30.0:
+                        if dist > 50.0:
                             continue
                     except Exception:
                         pass
@@ -2107,6 +2120,28 @@ def _list_store_orders(store_id):
 
         if (store_info.get('category') or '').lower() == 'garage':
             g_types = set(_parse_garage_vehicle_types(store_info.get('garage_vehicle_types')))
+            # Filter orders strictly to matching vehicle types for this garage
+            filtered_orders = []
+            for o in orders:
+                o_vtype = ''
+                try:
+                    raw_o = o.get('items_json')
+                    parsed_o = json.loads(raw_o) if isinstance(raw_o, str) and raw_o else (raw_o if isinstance(raw_o, list) else [])
+                    if parsed_o and isinstance(parsed_o[0], dict):
+                        o_vtype = str(parsed_o[0].get('vehicleType') or '').strip().lower()
+                except Exception:
+                    pass
+                if not o_vtype:
+                    txt_o = str(o.get('title') or '').lower()
+                    for cand in ('scooty', 'bike', 'car'):
+                        if cand in txt_o:
+                            o_vtype = cand
+                            break
+                if o_vtype and g_types and o_vtype not in g_types:
+                    continue
+                filtered_orders.append(o)
+            orders = filtered_orders
+
             existing_active_task_ids = {
                 int(o['task_id']) for o in orders
                 if o.get('task_id') is not None and (o.get('status') or '').lower() == 'pending_store_acceptance'
@@ -2133,6 +2168,7 @@ def _list_store_orders(store_id):
                 if int(t['id']) in existing_active_task_ids:
                     continue
                 vtype = ''
+                parsed = []
                 try:
                     raw_items = t.get('items_json')
                     parsed = json.loads(raw_items) if isinstance(raw_items, str) and raw_items else (raw_items if isinstance(raw_items, list) else [])
@@ -2151,11 +2187,21 @@ def _list_store_orders(store_id):
                 if store_info.get('lat') and store_info.get('lng') and t.get('location_lat') and t.get('location_lng'):
                     try:
                         dist = haversine_km(float(store_info['lat']), float(store_info['lng']), float(t['location_lat']), float(t['location_lng']))
-                        if dist > 30.0:
+                        if dist > 50.0:
                             continue
                         t['distanceKm'] = round(dist, 2)
                     except Exception:
                         pass
+                if not parsed:
+                    parsed = [{
+                        'isGarageService': True,
+                        'vehicleType': vtype,
+                        'name': t.get('title') or 'Vehicle Service',
+                        'unit': '1 service',
+                        'quantity': 1,
+                        'lineTotal': float(t.get('price') or 0),
+                    }]
+                    t['items_json'] = json.dumps(parsed)
                 t['vehicleType'] = vtype
                 available_tasks.append(t)
 
@@ -2173,22 +2219,31 @@ def _accept_garage_service_task(task_id):
     PH = s.PH
     now = _now_iso()
     with s.get_db() as (cursor, conn):
+        _ensure_garage_vehicle_types_column(cursor, conn)
         cursor.execute(
-            f"SELECT id, store_name, is_verified FROM partner_stores WHERE owner_partner_id = {PH} AND LOWER(category) = 'garage' LIMIT 1",
+            f"SELECT id, store_name, is_verified, garage_vehicle_types FROM partner_stores WHERE owner_partner_id = {PH} AND LOWER(category) = 'garage' LIMIT 1",
             (str(request.user_id),),
         )
         st_row = cursor.fetchone()
         if not st_row:
             return jsonify({'success': False, 'message': 'Garage profile not found'}), 404
         store = s.dict_from_row(st_row)
+        g_types = set(_parse_garage_vehicle_types(store.get('garage_vehicle_types')))
         cursor.execute(
-            f"SELECT id, posted_by, status, price FROM tasks WHERE id = {PH} FOR UPDATE",
+            f"SELECT id, posted_by, status, price, category, title, description FROM tasks WHERE id = {PH} FOR UPDATE",
             (task_id,),
         )
         t_row = cursor.fetchone()
         if not t_row:
             return jsonify({'success': False, 'message': 'Task not found'}), 404
         task = s.dict_from_row(t_row)
+        if (task.get('category') or '').lower() != 'vehicle':
+            return jsonify({'success': False, 'message': 'Garage partners can only accept vehicle service tasks.'}), 403
+        txt = f"{task.get('title') or ''} {task.get('description') or ''}".lower()
+        vtype = next((c for c in ('scooty', 'bike', 'car') if c in txt), '')
+        if vtype and g_types and vtype not in g_types:
+            allowed_lbl = ', '.join(t.title() for t in sorted(g_types))
+            return jsonify({'success': False, 'message': f'Your garage only accepts {allowed_lbl} tasks.'}), 403
         if (task.get('status') or '').lower() not in ('active', 'open', 'posted'):
             return jsonify({'success': False, 'message': 'This service request was already accepted by another garage.'}), 409
 

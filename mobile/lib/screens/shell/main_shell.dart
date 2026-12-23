@@ -107,7 +107,7 @@ class _FloatingNavBar extends StatelessWidget {
         if (partnerSubcategory == 'garage') {
           return const [
             (Icons.car_repair_rounded, 'Garage'),
-            (Icons.assignment_rounded, 'Bookings'),
+            (Icons.assignment_rounded, 'Tasks'),
             (Icons.build_circle_rounded, 'Services'),
             (Icons.person_rounded, 'Profile'),
           ];

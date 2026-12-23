@@ -562,20 +562,79 @@ def sync_partner_onboarding_case(partner_id, source_type='partner_onboarding', s
 
 
 def _backfill_pending_partners():
-    """Ensures all pending partners in Workmate4u DB have an onboarding_verification_cases row."""
+    """Ensures all pending partners across Workmate4u DB tables have an onboarding_verification_cases row."""
     s = _srv()
     PH = s.PH
+    partner_ids = []
+    seen = set()
+
+    def _collect(cursor, sp_name, sql):
+        try:
+            if PH == '%s':
+                cursor.execute(f'SAVEPOINT {sp_name}')
+            cursor.execute(sql)
+            for row in cursor.fetchall():
+                d = s.dict_from_row(row)
+                val = str(next(iter(d.values())) or '').strip()
+                if val and val not in seen:
+                    seen.add(val)
+                    partner_ids.append(val)
+            if PH == '%s':
+                cursor.execute(f'RELEASE SAVEPOINT {sp_name}')
+        except Exception:
+            if PH == '%s':
+                try:
+                    cursor.execute(f'ROLLBACK TO SAVEPOINT {sp_name}')
+                except Exception:
+                    pass
+
     try:
         with s.get_db() as (cursor, _):
-            cursor.execute(
-                f'''SELECT u.id FROM users u
-                    WHERE LOWER(COALESCE(u.partner_onboarding_status, 'none')) = 'pending'
-                       OR LOWER(COALESCE(u.physical_verification_status, 'none')) = 'pending'
-                       OR LOWER(COALESCE(u.vehicle_verification_status, 'none')) = 'pending'
-                    LIMIT 50'''
+            _collect(
+                cursor,
+                'sp_bf_users',
+                '''SELECT id FROM users
+                   WHERE LOWER(COALESCE(partner_onboarding_status, 'none')) = 'pending'
+                      OR LOWER(COALESCE(physical_verification_status, 'none')) = 'pending'
+                      OR LOWER(COALESCE(vehicle_verification_status, 'none')) = 'pending'
+                   LIMIT 50''',
             )
-            rows = [s.dict_from_row(r)['id'] for r in cursor.fetchall()]
-        for uid in rows:
+            _collect(
+                cursor,
+                'sp_bf_phy',
+                '''SELECT CAST(user_id AS VARCHAR) AS uid FROM physical_onboarding_requests
+                   WHERE LOWER(COALESCE(status, 'pending')) = 'pending'
+                   LIMIT 50''',
+            )
+            _collect(
+                cursor,
+                'sp_bf_stores',
+                '''SELECT CAST(owner_partner_id AS VARCHAR) AS uid FROM partner_stores
+                   WHERE LOWER(COALESCE(verification_status, 'pending')) = 'pending'
+                   LIMIT 50''',
+            )
+            _collect(
+                cursor,
+                'sp_bf_veh',
+                '''SELECT CAST(partner_id AS VARCHAR) AS uid FROM partner_vehicles
+                   WHERE LOWER(COALESCE(status, 'pending')) = 'pending'
+                   LIMIT 50''',
+            )
+            _collect(
+                cursor,
+                'sp_bf_skills',
+                '''SELECT CAST(partner_id AS VARCHAR) AS uid FROM partner_skill_verifications
+                   WHERE LOWER(COALESCE(status, 'pending')) = 'pending'
+                   LIMIT 50''',
+            )
+            _collect(
+                cursor,
+                'sp_bf_adm_cases',
+                '''SELECT CAST(partner_user_id AS VARCHAR) AS uid FROM onboarding_cases
+                   WHERE LOWER(COALESCE(workflow_stage, '')) NOT IN ('approved', 'rejected', 'cancelled', 'closed')
+                   LIMIT 50''',
+            )
+        for uid in partner_ids:
             sync_partner_onboarding_case(uid)
     except Exception as e:
         print(f'[OnboardingSync] backfill warning: {e}')
@@ -1746,19 +1805,63 @@ def get_checklist_template(category_code):
 @require_onboarding_employee
 def list_appointments():
     s = _srv()
-    with s.get_db() as (cursor, _):
-        cursor.execute('SELECT * FROM onboarding_appointments ORDER BY scheduled_at ASC LIMIT 100')
-        rows = [s.dict_from_row(r) for r in cursor.fetchall()]
+    PH = s.PH
+    rows = []
+    try:
+        with s.get_db() as (cursor, _):
+            try:
+                if PH == '%s':
+                    cursor.execute('SAVEPOINT sp_apt_q')
+                cursor.execute('SELECT * FROM onboarding_appointments ORDER BY id DESC LIMIT 100')
+                rows = [s.dict_from_row(r) for r in cursor.fetchall()]
+                if PH == '%s':
+                    cursor.execute('RELEASE SAVEPOINT sp_apt_q')
+            except Exception:
+                if PH == '%s':
+                    try:
+                        cursor.execute('ROLLBACK TO SAVEPOINT sp_apt_q')
+                    except Exception:
+                        pass
+                rows = []
+
+            if not rows:
+                cursor.execute(
+                    '''SELECT * FROM onboarding_verification_cases
+                       WHERE scheduled_at IS NOT NULL
+                       ORDER BY scheduled_at ASC LIMIT 100'''
+                )
+                for c_row in cursor.fetchall():
+                    c = _build_case_payload(cursor, c_row)
+                    p = c.get('partner') or {}
+                    rows.append({
+                        'id': c.get('appointment_id') or f"apt-{c['id']}",
+                        'case_id': c['id'],
+                        'case_code': c['case_code'],
+                        'partner_name': p.get('business_name') or p.get('full_name') or 'Partner',
+                        'category_name': p.get('category_name') or 'Service Partner',
+                        'visit_mode': c.get('visit_mode') or 'HOME_VISIT',
+                        'scheduled_at': c.get('scheduled_at'),
+                        'slot_label': c.get('selected_time_slot') or '',
+                        'location_address': f"{p.get('address_line') or ''}, {p.get('city') or ''}".strip(', '),
+                        'status': 'CONFIRMED',
+                        'partner_phone': p.get('phone') or '',
+                        'assigned_area': c.get('assigned_area') or 'All India',
+                        'partner_notified': bool(c.get('partner_notified', False)),
+                    })
+    except Exception as e:
+        print(f'[OnboardingAppointments] list warning: {e}')
+        return jsonify([])
+
     return jsonify([
         {
-            'id': str(r['id']),
-            'case_id': str(r['case_id']),
-            'case_code': str(r.get('case_code') or r['case_id']),
+            'id': str(r.get('id') or ''),
+            'case_id': str(r.get('case_id') or ''),
+            'case_code': str(r.get('case_code') or r.get('case_id') or ''),
             'partner_name': str(r.get('partner_name') or 'Partner'),
             'category_name': str(r.get('category_name') or 'Service Partner'),
             'visit_mode': str(r.get('visit_mode') or 'HOME_VISIT'),
-            'scheduled_at': _iso(r.get('scheduled_at')),
-            'slot_label': str(r.get('slot_label') or ''),
+            'scheduled_at': _iso(r.get('scheduled_at') or r.get('appointment_date') or r.get('created_at')),
+            'slot_label': str(r.get('slot_label') or r.get('time_slot') or ''),
             'location_address': str(r.get('location_address') or ''),
             'status': str(r.get('status') or 'CONFIRMED'),
             'partner_phone': str(r.get('partner_phone') or ''),

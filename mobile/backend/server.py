@@ -3325,17 +3325,21 @@ def create_task():
             # Insert task and get its ID in one atomic operation (RETURNING avoids
             # lastval() race with other concurrent sequences on the same connection).
             print('   Executing INSERT query...')
+            _order_type_val = (data.get('orderType') or data.get('order_type') or '').strip() or (
+                'vehicle_service' if str(data.get('category') or '').strip().lower() == 'vehicle' else None
+            )
             if config.USE_POSTGRES:
                 cursor.execute(f'''
-                    INSERT INTO tasks (title, description, category, location_lat, location_lng,
+                    INSERT INTO tasks (title, description, category, order_type, location_lat, location_lng,
                                       location_address, drop_location_lat, drop_location_lng, drop_location_address,
                                       price, service_charge, posted_by, posted_at, expires_at, status, flag_reason)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'active', {PH})
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'active', {PH})
                     RETURNING id
                 ''', (
                     html_escape(data['title']),
                     html_escape(data['description']),
                     html_escape(data['category']),
+                    _order_type_val,
                     location.get('lat'),
                     location.get('lng'),
                     html_escape(location.get('address', '') or ''),
@@ -3353,14 +3357,15 @@ def create_task():
                 task_id = result['id'] if result else None
             else:
                 cursor.execute(f'''
-                    INSERT INTO tasks (title, description, category, location_lat, location_lng,
+                    INSERT INTO tasks (title, description, category, order_type, location_lat, location_lng,
                                       location_address, drop_location_lat, drop_location_lng, drop_location_address,
                                       price, service_charge, posted_by, posted_at, expires_at, status, flag_reason)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'active', {PH})
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'active', {PH})
                 ''', (
                     html_escape(data['title']),
                     html_escape(data['description']),
                     html_escape(data['category']),
+                    _order_type_val,
                     location.get('lat'),
                     location.get('lng'),
                     html_escape(location.get('address', '') or ''),
@@ -3429,11 +3434,43 @@ def create_task():
         import threading as _notify_thread
         _auto_task_id   = task_id
         _auto_poster_id = request.user_id
+        _auto_cat = str(data.get('category') or '').strip().lower()
+        _auto_title = str(data.get('title') or '')
+        _auto_desc = str(data.get('description') or '')
+        _auto_price = float(data.get('price') or 0)
+        _auto_lat = location.get('lat')
+        _auto_lng = location.get('lng')
+        _auto_vtype = str(data.get('vehicleType') or '')
+        _auto_brand = str(data.get('brand') or '')
+        _auto_slot = str(data.get('slotLabel') or '')
+        _auto_material = str(data.get('materialOption') or '')
+        _auto_services = data.get('garageServices') if isinstance(data.get('garageServices'), list) else None
+
+        def _run_notifications():
+            _do_notify_skill_matched(_auto_task_id, _auto_poster_id)
+            _do_notify_nearby(_auto_task_id, _auto_poster_id)
+            if _auto_cat == 'vehicle':
+                try:
+                    from partner_marketplace import notify_garage_partners_for_vehicle_task
+                    notify_garage_partners_for_vehicle_task(
+                        _auto_task_id,
+                        _auto_poster_id,
+                        _auto_title,
+                        _auto_desc,
+                        _auto_price,
+                        _auto_lat,
+                        _auto_lng,
+                        vehicle_type=_auto_vtype,
+                        brand=_auto_brand,
+                        slot_label=_auto_slot,
+                        services=_auto_services,
+                        material_option=_auto_material,
+                    )
+                except Exception as _ge:
+                    print(f'[GARAGE] notify error: {_ge}')
+
         _notify_thread.Thread(
-            target=lambda: (
-                _do_notify_skill_matched(_auto_task_id, _auto_poster_id),
-                _do_notify_nearby(_auto_task_id, _auto_poster_id),
-            ),
+            target=_run_notifications,
             daemon=True,
         ).start()
 

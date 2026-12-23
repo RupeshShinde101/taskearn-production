@@ -35,17 +35,21 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
   List<Map<String, dynamic>> _stores = [];
   Map<String, dynamic>? _activeStore;
   List<Map<String, dynamic>> _products = [];
+  List<Map<String, dynamic>> _garageMasterServices = [];
   String _catalogSearch = '';
   String _selectedCatalogCategory = 'All';
   List<Map<String, dynamic>> _orders = [];
+  List<Map<String, dynamic>> _availableVehicleTasks = [];
   Timer? _pollTimer;
   io.Socket? _socket;
   final Set<int> _shownAlarmOrderIds = {};
+  final Set<int> _shownAvailableTaskIds = {};
   bool _subPopupShownForSession = false;
 
   Future<void> _maybeShowSubscriptionDialog({bool force = false}) async {
     final store = _activeStore;
     if (store == null || !mounted) return;
+    if ((store['category'] ?? '').toString().toLowerCase() == 'garage') return;
     final subRaw = store['subscription'];
     if (subRaw is! Map) return;
     final sub = Map<String, dynamic>.from(subRaw);
@@ -144,8 +148,30 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
     final storeId = parseSafeInt(_activeStore!['id']) ?? 0;
     if (storeId <= 0) return;
     try {
-      final prods = await PartnerApiService.getStoreProducts(storeId);
-      if (mounted) setState(() => _products = prods);
+      final isGarage =
+          (_activeStore!['category'] ?? '').toString().toLowerCase() == 'garage';
+      if (isGarage) {
+        var list = await PartnerApiService.getMasterProducts(category: 'garage');
+        final rawTypes = _activeStore!['garageVehicleTypes'] ??
+            _activeStore!['garage_vehicle_types'];
+        if (rawTypes is List && rawTypes.isNotEmpty) {
+          final allowed =
+              rawTypes.map((e) => e.toString().toLowerCase()).toSet();
+          list = list.where((it) {
+            final nm = (it['name'] ?? '').toString().toLowerCase();
+            if (nm.startsWith('bike ') && !allowed.contains('bike')) return false;
+            if (nm.startsWith('scooty ') && !allowed.contains('scooty')) {
+              return false;
+            }
+            if (nm.startsWith('car ') && !allowed.contains('car')) return false;
+            return true;
+          }).toList();
+        }
+        if (mounted) setState(() => _garageMasterServices = list);
+      } else {
+        final prods = await PartnerApiService.getStoreProducts(storeId);
+        if (mounted) setState(() => _products = prods);
+      }
     } catch (_) {}
   }
 
@@ -402,13 +428,19 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
     final storeId = parseSafeInt(_activeStore!['id']) ?? 0;
     if (storeId <= 0) return;
     try {
-      final orders = await PartnerApiService.getStoreOrders(storeId);
+      final res = await PartnerApiService.getStoreOrdersWithAvailable(storeId);
+      final orders = res.orders;
       if (!mounted) return;
-      setState(() => _orders = orders);
+      setState(() {
+        _orders = orders;
+        _availableVehicleTasks = res.availableTasks;
+      });
+      bool alarmTriggered = false;
       for (final ord in orders) {
         if (ord['status'] == 'pending_store_acceptance') {
           final oid = parseSafeInt(ord['id']) ?? 0;
           if (oid > 0 && !_shownAlarmOrderIds.contains(oid)) {
+            alarmTriggered = true;
             _triggerAlarmForOrderMap({
               'storeOrderId': oid,
               'taskId': ord['task_id'],
@@ -420,7 +452,138 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
           }
         }
       }
+      if (!alarmTriggered &&
+          (_activeStore?['category'] ?? '').toString().toLowerCase() ==
+              'garage') {
+        for (final t in res.availableTasks) {
+          final tid = parseSafeInt(t['id']) ?? 0;
+          if (tid > 0 && !_shownAvailableTaskIds.contains(tid)) {
+            _showAvailableGarageTaskPopup(t);
+            break;
+          }
+        }
+      }
     } catch (_) {}
+  }
+
+  Future<void> _showAvailableGarageTaskPopup(Map<String, dynamic> task) async {
+    final tid = parseSafeInt(task['id']) ?? 0;
+    if (tid <= 0 || _shownAvailableTaskIds.contains(tid) || !mounted) return;
+    _shownAvailableTaskIds.add(tid);
+
+    final vt = (task['vehicleType'] ?? '').toString().trim();
+    final vtLabel = vt.isEmpty
+        ? 'Vehicle'
+        : '${vt[0].toUpperCase()}${vt.substring(1)}';
+    final title = (task['title'] ?? 'Vehicle Service').toString();
+    final addr = (task['location_address'] ?? '').toString();
+    final price = task['price'] ?? 0;
+    final dist = task['distanceKm'];
+
+    final accepted = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        title: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: const Color(0xFFDBEAFE),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(Icons.car_repair_rounded,
+                  color: Color(0xFF2563EB), size: 24),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'New Vehicle Service!',
+                    style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
+                  ),
+                  Text(
+                    '$vtLabel • Task #$tid${dist != null ? ' • $dist km' : ''}',
+                    style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF64748B)),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: const TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF0F172A)),
+            ),
+            if (addr.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                addr,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12.5, color: Color(0xFF475569)),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFECFDF5),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Service Payout',
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF047857))),
+                  Text('₹$price',
+                      style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF047857))),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Later'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF059669),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12)),
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Accept Service'),
+          ),
+        ],
+      ),
+    );
+    if (accepted == true && mounted) {
+      await _acceptAvailableVehicleTask(tid);
+    }
   }
 
   Future<void> _triggerAlarmForOrderMap(Map<String, dynamic> data) async {
@@ -545,31 +708,33 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
       final createdMap = created;
       await _loadAll();
       if (!mounted) return;
-      final storeName = nameCtrl.text.trim();
-      final wantUpgrade = await StoreTrialActivatedDialog.show(
-        context,
-        storeName: storeName,
-      );
-      if (wantUpgrade == true && mounted) {
-        final storeMap = createdMap['store'] is Map
-            ? Map<String, dynamic>.from(createdMap['store'] as Map)
-            : (_activeStore ?? <String, dynamic>{});
-        final sid = parseSafeInt(createdMap['storeId'] ?? storeMap['id']) ?? 0;
-        if (sid > 0) {
-          final sub = storeMap['subscription'] is Map
-              ? Map<String, dynamic>.from(storeMap['subscription'] as Map)
-              : <String, dynamic>{
-                  'status': 'trial',
-                  'plan': 'trial',
-                  'daysLeftInTrial': 90,
-                  'canDismissPopup': true,
-                };
-          await StoreSubscriptionDialog.show(
-            context,
-            storeId: sid,
-            storeName: storeName,
-            subscription: sub,
-          );
+      if (category.toLowerCase() != 'garage') {
+        final storeName = nameCtrl.text.trim();
+        final wantUpgrade = await StoreTrialActivatedDialog.show(
+          context,
+          storeName: storeName,
+        );
+        if (wantUpgrade == true && mounted) {
+          final storeMap = createdMap['store'] is Map
+              ? Map<String, dynamic>.from(createdMap['store'] as Map)
+              : (_activeStore ?? <String, dynamic>{});
+          final sid = parseSafeInt(createdMap['storeId'] ?? storeMap['id']) ?? 0;
+          if (sid > 0) {
+            final sub = storeMap['subscription'] is Map
+                ? Map<String, dynamic>.from(storeMap['subscription'] as Map)
+                : <String, dynamic>{
+                    'status': 'trial',
+                    'plan': 'trial',
+                    'daysLeftInTrial': 90,
+                    'canDismissPopup': true,
+                  };
+            await StoreSubscriptionDialog.show(
+              context,
+              storeId: sid,
+              storeName: storeName,
+              subscription: sub,
+            );
+          }
         }
       }
     }
@@ -605,18 +770,22 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
               height: MediaQuery.of(ctx).size.height * 0.78,
               child: Column(
                 children: [
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                     child: Text(
-                      'Add Products from Master Catalog',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                      cat.toLowerCase() == 'garage'
+                          ? 'Add Services from Master Catalog'
+                          : 'Add Products from Master Catalog',
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                     ),
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                     child: TextField(
                       decoration: InputDecoration(
-                        hintText: 'Search products (e.g. Atta, Dal, Oil, Soap...)',
+                        hintText: cat.toLowerCase() == 'garage'
+                            ? 'Search Bike, Scooty, Car services...'
+                            : 'Search catalog items...',
                         prefixIcon: const Icon(Icons.search_rounded, size: 20),
                         isDense: true,
                         contentPadding: const EdgeInsets.symmetric(
@@ -747,8 +916,12 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
     }
 
     final store = _activeStore!;
+    final catStr = store['category']?.toString() ?? 'grocery';
     if (widget.catalogOnly) {
-      return _buildCatalogTab(store['category']?.toString() ?? 'grocery');
+      if (catStr.toLowerCase() == 'garage') {
+        return _buildGarageServiceCardsTab(store);
+      }
+      return _buildCatalogTab(catStr);
     }
     if (widget.ordersOnly) {
       return _buildOrdersTab();
@@ -756,8 +929,22 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
     final isOpen = store['is_open'] == true;
     final isVerified = store['is_verified'] == true;
     final storeCat = (store['category'] ?? 'grocery').toString().toLowerCase();
+    final isGarageCat = storeCat == 'garage';
     final isGroceryCat = storeCat == 'grocery' || storeCat == 'groceries';
     final isShoppingCat = storeCat == 'shopping' || storeCat == 'clothing';
+    final rawGarageTypes =
+        store['garageVehicleTypes'] ?? store['garage_vehicle_types'];
+    final garageTypesLabel = rawGarageTypes is List && rawGarageTypes.isNotEmpty
+        ? rawGarageTypes
+            .map((e) {
+              final s = e.toString().trim();
+              return s.isEmpty
+                  ? ''
+                  : '${s[0].toUpperCase()}${s.substring(1)}';
+            })
+            .where((s) => s.isNotEmpty)
+            .join(' • ')
+        : 'Bike • Scooty • Car';
     final storeCatLabel = isGroceryCat
         ? 'Grocery & Kirana'
         : isShoppingCat
@@ -819,7 +1006,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                           spacing: 6,
                           runSpacing: 4,
                           children: [
-                            if (isTrialActive)
+                            if (isTrialActive && !isGarageCat)
                               Container(
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 8, vertical: 3),
@@ -833,6 +1020,23 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                                     fontSize: 10.5,
                                     fontWeight: FontWeight.w700,
                                     color: Color(0xFF047857),
+                                  ),
+                                ),
+                              ),
+                            if (isGarageCat)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFEFF6FF),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Text(
+                                  garageTypesLabel,
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF1D4ED8),
                                   ),
                                 ),
                               ),
@@ -913,11 +1117,15 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                 children: [
                   Expanded(
                     child: _StoreStatCard(
-                      icon: Icons.shopping_bag_rounded,
+                      icon: isGarageCat
+                          ? Icons.car_repair_rounded
+                          : Icons.shopping_bag_rounded,
                       iconColor: const Color(0xFF2563EB),
                       iconBg: const Color(0xFFEFF6FF),
-                      value: '${_orders.length}',
-                      label: 'Orders',
+                      value: isGarageCat
+                          ? '${_orders.length + _availableVehicleTasks.length}'
+                          : '${_orders.length}',
+                      label: isGarageCat ? 'Bookings' : 'Orders',
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -944,29 +1152,54 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
               ),
               const SizedBox(height: 12),
               // 2x2 Quick Actions Grid
-              Row(
-                children: [
-                  Expanded(
-                    child: _StoreQuickActionTile(
-                      icon: Icons.playlist_add_rounded,
-                      iconColor: const Color(0xFF059669),
-                      iconBg: const Color(0xFFECFDF5),
-                      label: 'Add from Master Catalog',
-                      onTap: _showAddFromMasterCatalog,
+              if (isGarageCat)
+                Row(
+                  children: [
+                    Expanded(
+                      child: _StoreQuickActionTile(
+                        icon: Icons.car_repair_rounded,
+                        iconColor: const Color(0xFF2563EB),
+                        iconBg: const Color(0xFFEFF6FF),
+                        label: 'Service Cards',
+                        onTap: () => context.go('/store-catalog'),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _StoreQuickActionTile(
-                      icon: Icons.inventory_2_rounded,
-                      iconColor: const Color(0xFF2563EB),
-                      iconBg: const Color(0xFFEFF6FF),
-                      label: 'Manage Stock',
-                      onTap: () => context.go('/store-catalog'),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _StoreQuickActionTile(
+                        icon: Icons.assignment_rounded,
+                        iconColor: const Color(0xFF059669),
+                        iconBg: const Color(0xFFECFDF5),
+                        label: 'Service Bookings',
+                        onTap: () => context.go('/store-hub'),
+                      ),
                     ),
-                  ),
-                ],
-              ),
+                  ],
+                )
+              else
+                Row(
+                  children: [
+                    Expanded(
+                      child: _StoreQuickActionTile(
+                        icon: Icons.playlist_add_rounded,
+                        iconColor: const Color(0xFF059669),
+                        iconBg: const Color(0xFFECFDF5),
+                        label: 'Add from Master Catalog',
+                        onTap: _showAddFromMasterCatalog,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _StoreQuickActionTile(
+                        icon: Icons.inventory_2_rounded,
+                        iconColor: const Color(0xFF2563EB),
+                        iconBg: const Color(0xFFEFF6FF),
+                        label: 'Manage Stock',
+                        onTap: () => context.go('/store-catalog'),
+                      ),
+                    ),
+                  ],
+                ),
               const SizedBox(height: 10),
               Row(
                 children: [
@@ -975,7 +1208,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                       icon: Icons.account_balance_rounded,
                       iconColor: const Color(0xFF4F46E5),
                       iconBg: const Color(0xFFEEF2FF),
-                      label: 'Store Payouts',
+                      label: isGarageCat ? 'Service Payouts' : 'Store Payouts',
                       onTap: () => context.push('/wallet'),
                     ),
                   ),
@@ -994,7 +1227,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
             ],
           ),
         ),
-        if (store['subscription'] is Map) ...[
+        if (!isGarageCat && store['subscription'] is Map) ...[
           Builder(builder: (_) {
             final sub = Map<String, dynamic>.from(store['subscription'] as Map);
             final status = (sub['status'] ?? 'trial').toString();
@@ -1067,10 +1300,16 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
           child: Row(
             children: [
-              const Icon(Icons.receipt_long_rounded, size: 18, color: Color(0xFF2563EB)),
+              Icon(
+                isGarageCat ? Icons.car_repair_rounded : Icons.receipt_long_rounded,
+                size: 18,
+                color: const Color(0xFF2563EB),
+              ),
               const SizedBox(width: 6),
               Text(
-                'Store Orders (${_orders.length})',
+                isGarageCat
+                    ? 'Service Bookings (${_orders.length + _availableVehicleTasks.length})'
+                    : 'Store Orders (${_orders.length})',
                 style: const TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w800,
@@ -1135,15 +1374,41 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
     }
   }
 
+  Future<void> _acceptAvailableVehicleTask(int taskId) async {
+    try {
+      await PartnerApiService.acceptGarageServiceTask(taskId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Vehicle service request accepted!'),
+          backgroundColor: Color(0xFF059669),
+        ),
+      );
+      await _loadAll();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
   Widget _buildOrdersTab() {
-    if (_orders.isEmpty) {
-      return const Center(
+    final isGarage =
+        (_activeStore?['category'] ?? '').toString().toLowerCase() == 'garage';
+    if (_orders.isEmpty && (!isGarage || _availableVehicleTasks.isEmpty)) {
+      return Center(
         child: Padding(
-          padding: EdgeInsets.all(24),
+          padding: const EdgeInsets.all(24),
           child: Text(
-            'No store orders yet.\nNew prepaid orders ring an alarm popup for 120 seconds.',
+            isGarage
+                ? 'No vehicle service bookings yet.\nMatching Bike, Scooty & Car service requests will appear here.'
+                : 'No store orders yet.\nNew prepaid orders ring an alarm popup for 120 seconds.',
             textAlign: TextAlign.center,
-            style: TextStyle(color: Color(0xFF64748B)),
+            style: const TextStyle(color: Color(0xFF64748B)),
           ),
         ),
       );
@@ -1541,14 +1806,163 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
         padding: EdgeInsets.fromLTRB(
             16, 16, 16, MediaQuery.of(context).padding.bottom + 24),
         children: [
+          if (isGarage && _availableVehicleTasks.isNotEmpty) ...[
+            Row(
+              children: [
+                const Icon(Icons.car_repair_rounded,
+                    size: 19, color: Color(0xFF2563EB)),
+                const SizedBox(width: 6),
+                const Flexible(
+                  child: Text(
+                    'Available Vehicle Service Tasks',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF059669),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Text(
+                    '${_availableVehicleTasks.length}',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            ..._availableVehicleTasks.map((t) {
+              final tid = parseSafeInt(t['id']) ?? 0;
+              final vt = (t['vehicleType'] ?? '').toString().trim();
+              final vtLabel = vt.isEmpty
+                  ? 'Vehicle'
+                  : '${vt[0].toUpperCase()}${vt.substring(1)}';
+              final price = t['price'] ?? 0;
+              final dist = t['distanceKm'];
+              return Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEFF6FF),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                      color: const Color(0xFF2563EB), width: 1.4),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF2563EB),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            vtLabel,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        if (dist != null)
+                          Text(
+                            '$dist km away',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF1D4ED8),
+                            ),
+                          ),
+                        const Spacer(),
+                        Text(
+                          '₹$price',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w900,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      (t['title'] ?? 'Vehicle Service').toString(),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    if ((t['location_address'] ?? '')
+                        .toString()
+                        .isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        t['location_address'].toString(),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF475569),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        icon: const Icon(Icons.check_circle_outline_rounded,
+                            size: 18),
+                        label: const Text('Accept Service'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF059669),
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: tid > 0
+                            ? () => _acceptAvailableVehicleTask(tid)
+                            : null,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+            const SizedBox(height: 8),
+          ],
           Row(
             children: [
-              const Flexible(
+              Flexible(
                 child: Text(
-                  'Incoming & Active Orders',
+                  isGarage
+                      ? 'Incoming & Active Bookings'
+                      : 'Incoming & Active Orders',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w900,
                     color: Color(0xFF0F172A),
@@ -1593,6 +2007,200 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
             ...completedOrders.map(buildOrderCard),
         ],
       ),
+    );
+  }
+
+  Widget _buildGarageServiceCardsTab(Map<String, dynamic> store) {
+    final rawTypes =
+        store['garageVehicleTypes'] ?? store['garage_vehicle_types'];
+    final typesLabel = rawTypes is List && rawTypes.isNotEmpty
+        ? rawTypes
+            .map((e) {
+              final s = e.toString().trim();
+              return s.isEmpty
+                  ? ''
+                  : '${s[0].toUpperCase()}${s.substring(1)}';
+            })
+            .where((s) => s.isNotEmpty)
+            .join(' • ')
+        : 'Bike • Scooty • Car';
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: OnboardingPalette.border),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF6FF),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(
+                    Icons.car_repair_rounded,
+                    color: Color(0xFF2563EB),
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Garage Service Cards',
+                        style: TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                      Text(
+                        '$typesLabel • Fixed Poster App Rates',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF475569),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF6FF),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    '${_garageMasterServices.length} Services',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF1D4ED8),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Expanded(
+          child: _garageMasterServices.isEmpty
+              ? const Center(
+                  child: Text(
+                    'Loading service cards...',
+                    style: TextStyle(color: OnboardingPalette.subInk),
+                  ),
+                )
+              : GridView.builder(
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    8,
+                    16,
+                    MediaQuery.of(context).padding.bottom + 88,
+                  ),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    mainAxisSpacing: 10,
+                    crossAxisSpacing: 10,
+                    childAspectRatio: 0.96,
+                  ),
+                  itemCount: _garageMasterServices.length,
+                  itemBuilder: (_, i) {
+                    final s = _garageMasterServices[i];
+                    final nm = (s['name'] ?? '').toString();
+                    final price = double.tryParse(
+                            (s['default_price'] ?? s['price'] ?? 0)
+                                .toString()) ??
+                        0;
+                    final nmLow = nm.toLowerCase();
+                    final vBadge = nmLow.startsWith('bike ')
+                        ? 'Bike'
+                        : nmLow.startsWith('scooty ')
+                            ? 'Scooty'
+                            : nmLow.startsWith('car ')
+                                ? 'Car'
+                                : 'All';
+                    return Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              StoreProductThumbnail(
+                                storeCategory: 'garage',
+                                item: s,
+                                size: 48,
+                                borderRadius: 10,
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 7, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFEFF6FF),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  vBadge,
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF1D4ED8),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const Spacer(),
+                          Text(
+                            nm,
+                            maxLines: 3,
+                            softWrap: true,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              height: 1.25,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            '₹${price.toStringAsFixed(0)}',
+                            style: const TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
     );
   }
 
@@ -1717,7 +2325,9 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                     ? 'Search Atta, Dal, Oil, Soap...'
                     : isShopping
                         ? 'Search Kurtis, Shirts, Accessories...'
-                        : 'Search your store catalog...',
+                        : scLower == 'garage'
+                            ? 'Search Bike, Scooty, Car services...'
+                            : 'Search your catalog...',
                 prefixIcon: const Icon(Icons.search_rounded, size: 20),
                 filled: true,
                 fillColor: Colors.white,

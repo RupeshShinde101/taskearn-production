@@ -75,6 +75,8 @@ flutter:
     - assets/images/
     - assets/images/items/
     - assets/images/subcats/
+    - assets/images/services/
+    - assets/images/brands/
     - assets/animations/
     - assets/icons/
     - assets/config/

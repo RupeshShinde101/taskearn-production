@@ -323,10 +323,15 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
     final user = auth.user;
     final isStore = user?.isStorePartner == true;
     final catTitle = user?.hasSelectedPartnerCategory == true
-        ? formatPartnerCategoryTitle(user!.partnerCategory)
+        ? formatPartnerCategoryTitle(
+            user!.partnerCategory, user.partnerSubcategory)
         : 'Workmate4u Partner';
     final subTitle = user?.hasSelectedPartnerCategory == true
-        ? formatPartnerSubcategoryLabel(user!.partnerSubcategory)
+        ? (user!.partnerCategory == 'store'
+            ? (user.email.isNotEmpty
+                ? user.email
+                : formatPartnerSubcategoryLabel(user.partnerSubcategory))
+            : formatPartnerSubcategoryLabel(user.partnerSubcategory))
         : '';
 
     return Theme(

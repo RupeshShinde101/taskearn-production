@@ -18370,6 +18370,14 @@ try:
 except Exception as _bp_err:
     print(f"⚠️  Could not register partner_marketplace blueprint: {_bp_err}")
 
+# Register Workmate4U Onboarding App Blueprint
+try:
+    from onboarding_api import onboarding_bp
+    app.register_blueprint(onboarding_bp)
+    print("✅ Workmate4U Onboarding App blueprint registered")
+except Exception as _onb_err:
+    print(f"⚠️  Could not register onboarding_api blueprint: {_onb_err}")
+
 
 # Wrap Flask's wsgi_app with Socket.IO while keeping `app` a Flask instance so BOTH
 # `server:app` (including any dashboard Start Command) and `server:wsgi_app` serve /socket.io/!

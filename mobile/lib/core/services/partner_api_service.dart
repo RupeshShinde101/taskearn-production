@@ -1017,4 +1017,26 @@ class PartnerApiService {
     );
     return Map<String, dynamic>.from(res as Map);
   }
+
+  // ── Workmate4U Onboarding App Sync (Partner & Poster) ─────────────────
+
+  static Future<Map<String, dynamic>> getPartnerVerificationVisit() async {
+    try {
+      final res = await ApiService.get('/partner/onboarding/verification-visit');
+      return Map<String, dynamic>.from(res as Map);
+    } catch (_) {
+      return {'success': false, 'hasCase': false};
+    }
+  }
+
+  static Future<Map<String, dynamic>> getPosterPartnerVerificationBadge(
+      String partnerId) async {
+    try {
+      final res = await ApiService.get(
+          '/poster/partners/$partnerId/verification-badge');
+      return Map<String, dynamic>.from(res as Map);
+    } catch (_) {
+      return {'success': false, 'isVerifiedPartner': false};
+    }
+  }
 }

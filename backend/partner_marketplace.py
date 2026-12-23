@@ -906,6 +906,12 @@ def _submit_home_repair_onboarding():
         )
         conn.commit()
 
+    try:
+        from onboarding_api import sync_partner_onboarding_case
+        sync_partner_onboarding_case(uid, source_type='home_repair', source_id=req_id, priority='HIGH')
+    except Exception as _sync_err:
+        print(f'[OnboardingSync] home_repair sync warning: {_sync_err}')
+
     return jsonify({
         'success': True,
         'requestId': req_id,
@@ -1091,6 +1097,12 @@ def _submit_partner_vehicle_verification():
              aadhaar_num, aadhaar_front, aadhaar_back, pan_num, pan_front, live_photo, next_kyc_status, uid),
         )
         conn.commit()
+
+    try:
+        from onboarding_api import sync_partner_onboarding_case
+        sync_partner_onboarding_case(uid, source_type='vehicle', source_id=req_id, priority='HIGH')
+    except Exception as _sync_err:
+        print(f'[OnboardingSync] vehicle sync warning: {_sync_err}')
 
     unlocked = sorted(VEHICLE_CATEGORY_MAP.get(v_cat, set()))
     return jsonify({
@@ -1284,6 +1296,12 @@ def _request_partner_skill_verification():
                 )
             created_or_updated.append({'skillSlug': slug, 'skillLabel': label, 'status': 'pending'})
         conn.commit()
+
+    try:
+        from onboarding_api import sync_partner_onboarding_case
+        sync_partner_onboarding_case(request.user_id, source_type='skill', priority='NORMAL')
+    except Exception as _sync_err:
+        print(f'[OnboardingSync] skill sync warning: {_sync_err}')
 
     return jsonify({
         'success': True,
@@ -1603,6 +1621,13 @@ def _create_or_update_store():
              aadhaar_num or None, aadhaar_front, aadhaar_back, pan_num or None, pan_front, uid),
         )
         conn.commit()
+
+    try:
+        from onboarding_api import sync_partner_onboarding_case
+        sync_partner_onboarding_case(uid, source_type='store', source_id=store_id, priority='HIGH')
+    except Exception as _sync_err:
+        print(f'[OnboardingSync] store sync warning: {_sync_err}')
+
     return jsonify({'success': True, 'store': store, 'productsCount': len(saved_products)}), 201
 
 

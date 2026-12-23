@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import '../../../core/services/partner_api_service.dart';
 import '../../../providers/auth_provider.dart';
 import 'partner_onboarding_helpers.dart';
 
@@ -34,6 +35,7 @@ class _PartnerVerificationPendingScreenState
   Timer? _countdownTimer;
   bool _checking = false;
   bool _resubmitting = false;
+  Map<String, dynamic>? _visitInfo;
 
   @override
   void initState() {
@@ -82,7 +84,11 @@ class _PartnerVerificationPendingScreenState
     try {
       final auth = context.read<AuthProvider>();
       await auth.refreshUser();
+      final visitData = await PartnerApiService.getPartnerVerificationVisit();
       if (!mounted) return;
+      if (visitData['hasCase'] == true) {
+        setState(() => _visitInfo = visitData);
+      }
       final user = auth.user;
       if (user != null && user.isPartnerOnboardingVerified) {
         context.go('/home');
@@ -282,6 +288,70 @@ class _PartnerVerificationPendingScreenState
                           ),
                         ),
                         const SizedBox(height: 18),
+                        if (!rejected &&
+                            _visitInfo != null &&
+                            _visitInfo!['hasCase'] == true) ...[
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(14),
+                            margin: const EdgeInsets.only(bottom: 14),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEFF6FF),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                  color: const Color(0xFF93C5FD), width: 1.2),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    const Icon(
+                                        Icons.verified_user_outlined,
+                                        color: Color(0xFF1D4ED8),
+                                        size: 18),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        'Case ${_visitInfo!['caseCode'] ?? ''} • ${(_visitInfo!['status'] ?? 'ASSIGNED').toString().replaceAll('_', ' ')}',
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFF1E3A8A),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if ((_visitInfo!['selectedTimeSlot'] ?? '')
+                                    .toString()
+                                    .isNotEmpty) ...[
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    'Scheduled Visit Slot: ${_visitInfo!['selectedTimeSlot']}',
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF1D4ED8),
+                                    ),
+                                  ),
+                                ],
+                                if ((_visitInfo!['assignedAgentName'] ?? '')
+                                    .toString()
+                                    .isNotEmpty) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Verification Officer: ${_visitInfo!['assignedAgentName']}',
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      color: Color(0xFF334155),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
                         if (rejected)
                           Container(
                             width: double.infinity,

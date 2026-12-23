@@ -1352,6 +1352,210 @@ def init_postgres_db():
                 print(f"[DB] ⚠️  Support table migration skipped: {e}")
 
         # ========================================
+        # WORKMATE4U ONBOARDING APP TABLES
+        # ========================================
+        for onb_sql in [
+            """CREATE TABLE IF NOT EXISTS onboarding_employees (
+                id VARCHAR(64) PRIMARY KEY,
+                employee_id VARCHAR(64) UNIQUE NOT NULL,
+                full_name VARCHAR(200) NOT NULL,
+                official_email VARCHAR(255) UNIQUE NOT NULL,
+                mobile_number VARCHAR(30),
+                password_hash TEXT NOT NULL,
+                designation VARCHAR(120) DEFAULT 'Field Verification Executive',
+                role VARCHAR(64) NOT NULL DEFAULT 'FIELD_VERIFICATION_AGENT',
+                assigned_team VARCHAR(120) DEFAULT 'Partner Onboarding Ops',
+                reporting_manager VARCHAR(150) DEFAULT 'Onboarding Team Lead',
+                assigned_region VARCHAR(120) DEFAULT 'All India',
+                employment_start_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                account_status VARCHAR(32) DEFAULT 'ACTIVE',
+                must_change_password BOOLEAN DEFAULT FALSE,
+                device_pin_hash TEXT,
+                biometric_enabled BOOLEAN DEFAULT FALSE,
+                device_verified BOOLEAN DEFAULT FALSE,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+            """CREATE TABLE IF NOT EXISTS onboarding_employee_otps (
+                id VARCHAR(64) PRIMARY KEY,
+                employee_id VARCHAR(64),
+                identifier VARCHAR(255) NOT NULL,
+                otp_code VARCHAR(16) NOT NULL,
+                purpose VARCHAR(32) DEFAULT 'LOGIN',
+                challenge_id VARCHAR(64),
+                expires_at TIMESTAMP NOT NULL,
+                verified BOOLEAN DEFAULT FALSE,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+            """CREATE TABLE IF NOT EXISTS onboarding_verification_cases (
+                id VARCHAR(64) PRIMARY KEY,
+                case_code VARCHAR(64) UNIQUE NOT NULL,
+                partner_id VARCHAR(100) NOT NULL,
+                source_type VARCHAR(40) DEFAULT 'partner_onboarding',
+                source_id VARCHAR(100),
+                status VARCHAR(40) NOT NULL DEFAULT 'ASSIGNED',
+                priority VARCHAR(24) NOT NULL DEFAULT 'NORMAL',
+                visit_mode VARCHAR(32) NOT NULL DEFAULT 'HOME_VISIT',
+                assigned_area VARCHAR(120) DEFAULT 'All India',
+                assigned_employee_id VARCHAR(64),
+                team_name VARCHAR(120) DEFAULT 'Partner Onboarding Ops',
+                appointment_id VARCHAR(64),
+                scheduled_at TIMESTAMP,
+                selected_time_slot VARCHAR(120),
+                partner_notified BOOLEAN DEFAULT FALSE,
+                partner_notified_at TIMESTAMP,
+                return_reason TEXT,
+                recommendation VARCHAR(40),
+                aadhaar_verified BOOLEAN DEFAULT FALSE,
+                pan_verified BOOLEAN DEFAULT FALSE,
+                driving_licence_verified BOOLEAN DEFAULT FALSE,
+                physical_identity_verified BOOLEAN DEFAULT FALSE,
+                realtime_photo_path TEXT,
+                verified_by_employee_id VARCHAR(64),
+                verified_by_employee_name VARCHAR(200),
+                published_to_admin_workspace BOOLEAN DEFAULT FALSE,
+                draft_payload TEXT,
+                sla_due_at TIMESTAMP DEFAULT (CURRENT_TIMESTAMP + INTERVAL '24 hours'),
+                assigned_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                submitted_at TIMESTAMP,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+            """CREATE TABLE IF NOT EXISTS onboarding_verification_documents (
+                id VARCHAR(64) PRIMARY KEY,
+                case_id VARCHAR(64) NOT NULL,
+                document_type VARCHAR(40) NOT NULL,
+                document_label VARCHAR(150),
+                raw_number VARCHAR(120),
+                is_mandatory BOOLEAN DEFAULT TRUE,
+                result VARCHAR(32) NOT NULL DEFAULT 'PENDING',
+                mismatch_remarks TEXT,
+                file_url TEXT,
+                file_name VARCHAR(255),
+                mime_type VARCHAR(80) DEFAULT 'image/jpeg',
+                uploaded_source VARCHAR(40) DEFAULT 'PARTNER_APP',
+                expiry_date TIMESTAMP,
+                uploaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                reviewed_by VARCHAR(64),
+                reviewed_at TIMESTAMP
+            )""",
+            """CREATE TABLE IF NOT EXISTS onboarding_appointments (
+                id VARCHAR(64) PRIMARY KEY,
+                case_id VARCHAR(64) NOT NULL,
+                case_code VARCHAR(64),
+                partner_id VARCHAR(100),
+                partner_name VARCHAR(200),
+                category_name VARCHAR(120),
+                visit_mode VARCHAR(32) DEFAULT 'HOME_VISIT',
+                scheduled_at TIMESTAMP NOT NULL,
+                slot_label VARCHAR(120),
+                location_address TEXT,
+                status VARCHAR(32) NOT NULL DEFAULT 'CONFIRMED',
+                partner_phone VARCHAR(40),
+                assigned_area VARCHAR(120) DEFAULT 'All India',
+                assigned_employee_id VARCHAR(64),
+                partner_notified BOOLEAN DEFAULT FALSE,
+                notes TEXT,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+            """CREATE TABLE IF NOT EXISTS onboarding_employee_notifications (
+                id VARCHAR(64) PRIMARY KEY,
+                employee_id VARCHAR(64),
+                title VARCHAR(255) NOT NULL,
+                body TEXT NOT NULL,
+                category VARCHAR(40) DEFAULT 'SYSTEM',
+                case_id VARCHAR(64),
+                is_read BOOLEAN DEFAULT FALSE,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+            """CREATE TABLE IF NOT EXISTS onboarding_admin_workspace_records (
+                id VARCHAR(64) PRIMARY KEY,
+                case_id VARCHAR(64) UNIQUE NOT NULL,
+                case_code VARCHAR(64),
+                partner_id VARCHAR(100) NOT NULL,
+                partner_name VARCHAR(200),
+                category_name VARCHAR(120),
+                assigned_area VARCHAR(120),
+                phone_number VARCHAR(40),
+                aadhaar_verified BOOLEAN DEFAULT FALSE,
+                pan_verified BOOLEAN DEFAULT FALSE,
+                driving_licence_verified BOOLEAN DEFAULT FALSE,
+                physical_identity_verified BOOLEAN DEFAULT FALSE,
+                realtime_photo_path TEXT,
+                verified_by_employee_id VARCHAR(64),
+                verified_by_employee_name VARCHAR(200),
+                workspace_status VARCHAR(64) DEFAULT 'VERIFIED_BY_ONBOARDING',
+                verified_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+            "CREATE INDEX IF NOT EXISTS idx_onb_cases_partner ON onboarding_verification_cases (partner_id)",
+            "CREATE INDEX IF NOT EXISTS idx_onb_cases_status ON onboarding_verification_cases (status)",
+            "CREATE INDEX IF NOT EXISTS idx_onb_docs_case ON onboarding_verification_documents (case_id)",
+            "CREATE INDEX IF NOT EXISTS idx_onb_appts_case ON onboarding_appointments (case_id)",
+            "CREATE INDEX IF NOT EXISTS idx_onb_notif_emp ON onboarding_employee_notifications (employee_id, is_read)",
+            "ALTER TABLE onboarding_verification_cases ADD COLUMN IF NOT EXISTS assigned_employee_name VARCHAR(200)",
+            "ALTER TABLE onboarding_verification_cases ADD COLUMN IF NOT EXISTS accepted_at TIMESTAMP",
+        ]:
+            try:
+                cursor.execute(onb_sql)
+                conn.commit()
+            except Exception as e:
+                conn.rollback()
+                print(f"[DB] ⚠️  Onboarding table migration skipped: {e}")
+
+        # Seed default operational onboarding agents if table is empty
+        try:
+            cursor.execute("SELECT COUNT(*) AS cnt FROM onboarding_employees")
+            emp_cnt_row = cursor.fetchone()
+            emp_cnt = emp_cnt_row['cnt'] if isinstance(emp_cnt_row, dict) else emp_cnt_row[0]
+            if emp_cnt == 0:
+                from werkzeug.security import generate_password_hash as _gen_pw
+                default_pw_hash = _gen_pw('Workmate@2026', method='pbkdf2:sha256')
+                for emp in [
+                    (
+                        'emp-field-001',
+                        'EMP-1001',
+                        'Aarav Kulkarni',
+                        'field.agent@workmate4u.com',
+                        '9800001001',
+                        default_pw_hash,
+                        'Field Verification Executive',
+                        'FIELD_VERIFICATION_AGENT',
+                        'Partner Onboarding Field Ops',
+                        'Vikram Sharma',
+                        'All India',
+                    ),
+                    (
+                        'emp-office-001',
+                        'EMP-1002',
+                        'Priya Nair',
+                        'office.agent@workmate4u.com',
+                        '9800001002',
+                        default_pw_hash,
+                        'Office Verification Specialist',
+                        'OFFICE_VERIFICATION_AGENT',
+                        'Partner Onboarding Central Desk',
+                        'Vikram Sharma',
+                        'All India',
+                    ),
+                ]:
+                    cursor.execute(
+                        """INSERT INTO onboarding_employees
+                           (id, employee_id, full_name, official_email, mobile_number, password_hash,
+                            designation, role, assigned_team, reporting_manager, assigned_region,
+                            account_status, must_change_password)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'ACTIVE', FALSE)
+                           ON CONFLICT (employee_id) DO NOTHING""",
+                        emp,
+                    )
+                conn.commit()
+                print("[DB] ✅ Seeded default onboarding_employees (EMP-1001, EMP-1002)")
+        except Exception as e:
+            conn.rollback()
+            print(f"[DB] ⚠️  onboarding_employees seed warning: {e}")
+
+        # ========================================
         # CREATE SYSTEM/COMPANY USER
         # ========================================
         # Ensure a company user with id '1' exists for the platform wallet

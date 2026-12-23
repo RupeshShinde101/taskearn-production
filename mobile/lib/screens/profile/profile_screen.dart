@@ -405,15 +405,36 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       color: Color(0xFF0F172A),
                     ),
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    user?.email ?? '',
-                    style: const TextStyle(
-                      color: Color(0xFF64748B),
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w400,
+                  const SizedBox(height: 4),
+                  if ((user?.email ?? '').isNotEmpty)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF1F5F9),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.email_outlined,
+                              size: 14, color: Color(0xFF475569)),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              user!.email,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Color(0xFF334155),
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
                   if (user?.phone != null && user!.phone!.isNotEmpty) ...[
                     const SizedBox(height: 2),
                     Text(
@@ -682,9 +703,93 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 const SizedBox(height: 12),
               ],
 
-              // ── Store Partner Active Plan Tab / Card ──────────────────────────
+              // ── Store Partner Active Plan / Garage Vehicle Types Card ──────────
               Builder(builder: (_) {
                 final storeMap = _storeProfile ?? const <String, dynamic>{};
+                final storeCat =
+                    (storeMap['category'] ?? user?.partnerSubcategory ?? '')
+                        .toString()
+                        .toLowerCase();
+                if (storeCat == 'garage') {
+                  final rawTypes = storeMap['garageVehicleTypes'] ??
+                      storeMap['garage_vehicle_types'];
+                  final typesList = rawTypes is List && rawTypes.isNotEmpty
+                      ? rawTypes.map((e) {
+                          final s = e.toString().trim();
+                          return s.isEmpty
+                              ? ''
+                              : '${s[0].toUpperCase()}${s.substring(1)}';
+                        }).where((s) => s.isNotEmpty).toList()
+                      : <String>['Bike', 'Scooty', 'Car'];
+                  return Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.car_repair_rounded,
+                                color: Color(0xFF2563EB), size: 21),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                (storeMap['store_name'] ?? 'Garage & Vehicle Services')
+                                    .toString(),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF0F172A),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          'Selected Vehicle Services',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: typesList
+                              .map((vt) => Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 5),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFEFF6FF),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                          color: const Color(0xFFBFDBFE)),
+                                    ),
+                                    child: Text(
+                                      vt,
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF1D4ED8),
+                                      ),
+                                    ),
+                                  ))
+                              .toList(),
+                        ),
+                      ],
+                    ),
+                  );
+                }
                 final sub = storeMap['subscription'] is Map
                     ? Map<String, dynamic>.from(storeMap['subscription'] as Map)
                     : <String, dynamic>{

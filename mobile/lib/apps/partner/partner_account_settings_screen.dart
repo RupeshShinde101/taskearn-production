@@ -257,6 +257,14 @@ class _PartnerAccountSettingsScreenState
 
   Widget _buildStoreProfileReadOnlyCard() {
     final st = _storeProfile!;
+    final isGarage = (st['category'] ?? '').toString().toLowerCase() == 'garage';
+    final rawTypes = st['garageVehicleTypes'] ?? st['garage_vehicle_types'];
+    final vehicleTypesText = rawTypes is List && rawTypes.isNotEmpty
+        ? rawTypes.map((e) {
+            final s = e.toString().trim();
+            return s.isEmpty ? '' : '${s[0].toUpperCase()}${s.substring(1)}';
+          }).where((s) => s.isNotEmpty).join(', ')
+        : 'Bike, Scooty, Car';
 
     return _sectionCard(
       child: Column(
@@ -267,15 +275,17 @@ class _PartnerAccountSettingsScreenState
             onTap: () => setState(() => _showStoreInfo = !_showStoreInfo),
             child: Row(
               children: [
-                const Icon(Icons.storefront_rounded,
-                    color: Color(0xFF2563EB), size: 21),
+                Icon(
+                    isGarage ? Icons.car_repair_rounded : Icons.storefront_rounded,
+                    color: const Color(0xFF2563EB),
+                    size: 21),
                 const SizedBox(width: 8),
-                const Expanded(
+                Expanded(
                   child: Text(
-                    'Store Info',
+                    isGarage ? 'Garage Info' : 'Store Info',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
+                    style: const TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w800,
                       color: Color(0xFF0F172A),
@@ -325,6 +335,7 @@ class _PartnerAccountSettingsScreenState
               'Category',
               (st['category'] ?? '').toString().replaceAll('_', ' ').toUpperCase(),
             ),
+            if (isGarage) _infoRow('Vehicle Types', vehicleTypesText),
             _infoRow('Address', (st['address'] ?? '').toString()),
             _infoRow(
               'GST Status',
@@ -399,6 +410,11 @@ class _PartnerAccountSettingsScreenState
   Widget build(BuildContext context) {
     final user = context.watch<AuthProvider>().user;
     final isStore = user?.isStorePartner == true || _storeProfile != null;
+    final isGarage =
+        (_storeProfile?['category'] ?? user?.partnerSubcategory ?? '')
+                .toString()
+                .toLowerCase() ==
+            'garage';
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -426,7 +442,7 @@ class _PartnerAccountSettingsScreenState
           ),
           child: Column(
           children: [
-            if (isStore) ...[
+            if (isStore && !isGarage) ...[
               _buildActivePlanCard(context),
               const SizedBox(height: 14),
             ],
@@ -453,6 +469,10 @@ class _PartnerAccountSettingsScreenState
                         ),
                       ],
                     ),
+                    if ((user?.email ?? '').isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      _infoRow('Registered Email', user!.email),
+                    ],
                     const SizedBox(height: 14),
                     TextFormField(
                       controller: _nameCtrl,

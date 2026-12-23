@@ -189,6 +189,12 @@ class _StoreOrderAlarmDialogState extends State<StoreOrderAlarmDialog> {
   @override
   Widget build(BuildContext context) {
     final progress = _secondsLeft / 120.0;
+    final firstMeta = widget.items.isNotEmpty ? widget.items.first : const <String, dynamic>{};
+    final isGarage = firstMeta['isGarageService'] == true;
+    final vehicleType = (firstMeta['vehicleType'] ?? '').toString();
+    final brand = (firstMeta['brand'] ?? '').toString();
+    final slotLabel = (firstMeta['slotLabel'] ?? '').toString();
+    final materialOption = (firstMeta['materialOption'] ?? '').toString();
     return Dialog(
       insetPadding: const EdgeInsets.all(16),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
@@ -204,12 +210,12 @@ class _StoreOrderAlarmDialogState extends State<StoreOrderAlarmDialog> {
                   width: 48,
                   height: 48,
                   decoration: BoxDecoration(
-                    color: const Color(0xFFFEF3C7),
+                    color: isGarage ? const Color(0xFFDBEAFE) : const Color(0xFFFEF3C7),
                     borderRadius: BorderRadius.circular(14),
                   ),
-                  child: const Icon(
-                    Icons.notifications_active_rounded,
-                    color: Color(0xFFD97706),
+                  child: Icon(
+                    isGarage ? Icons.car_repair_rounded : Icons.notifications_active_rounded,
+                    color: isGarage ? const Color(0xFF2563EB) : const Color(0xFFD97706),
                     size: 28,
                   ),
                 ),
@@ -218,16 +224,18 @@ class _StoreOrderAlarmDialogState extends State<StoreOrderAlarmDialog> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'New Store Order!',
-                        style: TextStyle(
+                      Text(
+                        isGarage ? 'New Vehicle Service!' : 'New Store Order!',
+                        style: const TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w800,
                           color: Color(0xFF0F172A),
                         ),
                       ),
                       Text(
-                        'Order #${widget.storeOrderId} • Task #${widget.taskId}',
+                        isGarage
+                            ? 'Task #${widget.taskId} • ${vehicleType.isNotEmpty ? vehicleType.toUpperCase() : "Garage"}'
+                            : 'Order #${widget.storeOrderId} • Task #${widget.taskId}',
                         style: const TextStyle(
                           fontSize: 12.5,
                           color: Color(0xFF64748B),
@@ -281,14 +289,73 @@ class _StoreOrderAlarmDialogState extends State<StoreOrderAlarmDialog> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text(
-                    'Ordered Items',
-                    style: TextStyle(
+                  Text(
+                    isGarage ? 'Requested Services' : 'Ordered Items',
+                    style: const TextStyle(
                       fontWeight: FontWeight.w700,
                       fontSize: 13,
                       color: Color(0xFF334155),
                     ),
                   ),
+                  if (isGarage && (brand.isNotEmpty || slotLabel.isNotEmpty)) ...[
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        if (brand.isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEFF6FF),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              'Brand: $brand',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF1D4ED8),
+                              ),
+                            ),
+                          ),
+                        if (slotLabel.isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEF3C7),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              'Slot: $slotLabel',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFFB45309),
+                              ),
+                            ),
+                          ),
+                        if (materialOption.isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFDCFCE7),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              materialOption == 'poster_provides'
+                                  ? 'Parts: Poster provides'
+                                  : 'Parts: Bring (on-site bill)',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF15803D),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 8),
                   Flexible(
                     child: ListView.separated(
@@ -409,9 +476,9 @@ class _StoreOrderAlarmDialogState extends State<StoreOrderAlarmDialog> {
                               color: Colors.white,
                             ),
                           )
-                        : const Text(
-                            'Accept & Pack',
-                            style: TextStyle(
+                        : Text(
+                            isGarage ? 'Accept Service' : 'Accept & Pack',
+                            style: const TextStyle(
                               fontWeight: FontWeight.w700,
                               fontSize: 15,
                             ),

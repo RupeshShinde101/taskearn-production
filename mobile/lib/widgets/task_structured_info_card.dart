@@ -30,7 +30,10 @@ class TaskStructuredInfoCard extends StatelessWidget {
     if (photoDetails != null) {
       return _buildPhotographySummaryCard(photoDetails);
     }
-    if (isRepair) {
+    final isVehicleBooking = normCat == 'vehicle' &&
+        (task.description.contains('Vehicle Type:') ||
+            task.description.contains('Booked Slot:'));
+    if (isRepair && !isVehicleBooking) {
       return _buildRepairSummaryCard(normCat);
     }
 

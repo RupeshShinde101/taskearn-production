@@ -234,7 +234,7 @@ class _Workmate4uAppState extends State<Workmate4uApp>
                 final sub = (context.watch<AuthProvider>().user?.partnerSubcategory ?? '').toLowerCase();
                 final isGarage = sub == 'garage';
                 return Scaffold(
-                  appBar: AppBar(title: Text(isGarage ? 'Service Bookings' : 'Store Orders')),
+                  appBar: AppBar(title: Text(isGarage ? 'Vehicle Tasks' : 'Store Orders')),
                   body: const StorePartnerHubScreen(ordersOnly: true),
                 );
               },

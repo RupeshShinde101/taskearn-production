@@ -1230,7 +1230,7 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
                             crossAxisCount: 2,
                             mainAxisSpacing: 10,
                             crossAxisSpacing: 10,
-                            childAspectRatio: 0.96,
+                            childAspectRatio: 0.88,
                           ),
                           itemCount: _items.length,
                           itemBuilder: (_, i) {

@@ -763,20 +763,96 @@ class PartnerApiService {
   }
 
   static Future<({List<Map<String, dynamic>> orders, List<Map<String, dynamic>> availableTasks})>
-      getStoreOrdersWithAvailable(int storeId) async {
+      getStoreOrdersWithAvailable(
+    int storeId, {
+    bool isGarage = false,
+    List<String>? garageVehicleTypes,
+    String? ownerId,
+  }) async {
     final res = await ApiService.get('/partner/stores/$storeId/orders');
     final ordersList = (res['orders'] as List?) ?? const [];
+    final orders =
+        ordersList.map((e) => Map<String, dynamic>.from(e as Map)).toList();
     final availList = (res['availableTasks'] as List?) ?? const [];
-    return (
-      orders: ordersList.map((e) => Map<String, dynamic>.from(e as Map)).toList(),
-      availableTasks:
-          availList.map((e) => Map<String, dynamic>.from(e as Map)).toList(),
-    );
+    var availableTasks =
+        availList.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+
+    if (isGarage && availableTasks.isEmpty) {
+      try {
+        final tasksRes = await ApiService.get('/tasks', queryParams: {
+          'category': 'vehicle',
+          'status': 'active',
+        });
+        final rawTasks = (tasksRes['tasks'] as List?) ?? const [];
+        final allowedTypes = (garageVehicleTypes ?? const ['bike', 'scooty', 'car'])
+            .map((e) => e.toLowerCase().trim())
+            .where((e) => e.isNotEmpty)
+            .toSet();
+        final activeOrderTaskIds = orders
+            .where((o) =>
+                (o['status'] ?? '').toString().toLowerCase() ==
+                'pending_store_acceptance')
+            .map((o) => (o['task_id'] ?? o['taskId']).toString())
+            .toSet();
+
+        for (final raw in rawTasks) {
+          final t = Map<String, dynamic>.from(raw as Map);
+          final tid = (t['id'] ?? '').toString();
+          if (tid.isEmpty || activeOrderTaskIds.contains(tid)) continue;
+          final st = (t['status'] ?? '').toString().toLowerCase();
+          if (st != 'active' && st != 'open' && st != 'posted') continue;
+          final cat = (t['category'] ?? '').toString().toLowerCase();
+          if (cat != 'vehicle') continue;
+          final postedBy = (t['posted_by'] ?? t['postedBy'] ?? '').toString();
+          if (ownerId != null && ownerId.isNotEmpty && postedBy == ownerId) {
+            continue;
+          }
+          var vtype = (t['vehicleType'] ?? '').toString().toLowerCase().trim();
+          if (vtype.isEmpty) {
+            final txt =
+                '${t['title'] ?? ''} ${t['description'] ?? ''}'.toLowerCase();
+            for (final cand in const ['scooty', 'bike', 'car']) {
+              if (txt.contains(cand)) {
+                vtype = cand;
+                break;
+              }
+            }
+          }
+          if (vtype.isNotEmpty &&
+              allowedTypes.isNotEmpty &&
+              !allowedTypes.contains(vtype)) {
+            continue;
+          }
+          t['vehicleType'] = vtype;
+          t['location_address'] = t['location_address'] ??
+              (t['location'] is Map ? t['location']['address'] : null) ??
+              '';
+          t['items_json'] ??= [
+            {
+              'isGarageService': true,
+              'vehicleType': vtype,
+              'name': (t['title'] ?? 'Vehicle Service').toString(),
+              'unit': '1 service',
+              'quantity': 1,
+              'lineTotal': t['price'] ?? t['budget'] ?? 0,
+            }
+          ];
+          availableTasks.add(t);
+        }
+      } catch (_) {}
+    }
+
+    return (orders: orders, availableTasks: availableTasks);
   }
 
   static Future<Map<String, dynamic>> acceptGarageServiceTask(int taskId) async {
-    final res = await ApiService.post('/partner/garage/tasks/$taskId/accept');
-    return Map<String, dynamic>.from(res as Map);
+    try {
+      final res = await ApiService.post('/partner/garage/tasks/$taskId/accept');
+      return Map<String, dynamic>.from(res as Map);
+    } catch (_) {
+      final res = await ApiService.post('/tasks/$taskId/accept');
+      return Map<String, dynamic>.from(res as Map);
+    }
   }
 
   static Future<Map<String, dynamic>> respondStoreOrder(

@@ -392,18 +392,31 @@ def sync_partner_onboarding_case(partner_id, source_type='partner_onboarding', s
         phy = s.dict_from_row(cursor.fetchone())
 
         p_cat = (user.get('partner_category') or (phy or {}).get('partner_category') or '').strip().lower()
-        p_sub = (user.get('partner_subcategory') or '').strip().lower()
+        p_sub = (user.get('partner_subcategory') or (phy or {}).get('skills') or '').strip().lower()
         cat_code = _normalize_category_code(p_cat, p_sub, (phy or {}).get('skills') or '')
         visit_mode = 'STORE_VISIT' if cat_code == 'STORE_BUSINESS' else 'HOME_VISIT'
 
-        # Determine if there is an existing active case for this partner
-        cursor.execute(
-            f'''SELECT * FROM onboarding_verification_cases
-                WHERE partner_id = {PH}
-                  AND status NOT IN ('APPROVED', 'REJECTED')
-                ORDER BY created_at DESC LIMIT 1''',
-            (uid,),
+        por_status = str((phy or {}).get('status') or user.get('physical_verification_status') or 'pending').strip().lower()
+        mapped_status = (
+            'APPROVED' if por_status in ('verified', 'approved')
+            else ('REJECTED' if por_status == 'rejected' else 'ASSIGNED')
         )
+
+        # Determine if there is an existing case for this partner (matching source_id if available)
+        if source_id is not None:
+            cursor.execute(
+                f'''SELECT * FROM onboarding_verification_cases
+                    WHERE partner_id = {PH} AND source_id = {PH}
+                    ORDER BY created_at DESC LIMIT 1''',
+                (uid, str(source_id)),
+            )
+        else:
+            cursor.execute(
+                f'''SELECT * FROM onboarding_verification_cases
+                    WHERE partner_id = {PH}
+                    ORDER BY created_at DESC LIMIT 1''',
+                (uid,),
+            )
         existing_case = s.dict_from_row(cursor.fetchone())
 
         if existing_case:
@@ -412,17 +425,20 @@ def sync_partner_onboarding_case(partner_id, source_type='partner_onboarding', s
                 f'''UPDATE onboarding_verification_cases
                     SET source_type = COALESCE({PH}, source_type),
                         source_id = COALESCE({PH}, source_id),
+                        status = CASE WHEN status IN ('SCHEDULED', 'CHECKED_IN', 'IN_PROGRESS', 'SUBMITTED', 'RETURNED_FOR_CORRECTION') THEN status ELSE {PH} END,
                         visit_mode = {PH},
                         updated_at = {PH}
                     WHERE id = {PH}''',
-                (source_type, str(source_id) if source_id else None, visit_mode, now, case_id),
+                (source_type, str(source_id) if source_id else None, mapped_status, visit_mode, now, case_id),
             )
         else:
-            case_id = f'case-{uid}-{uuid.uuid4().hex[:6]}'
-            case_code = f'WM4U-VER-{uid[-4:] if len(uid) >= 4 else uid}-{uuid.uuid4().hex[:4].upper()}'
+            case_id = f'case-{uid}-{source_id or uuid.uuid4().hex[:6]}'
+            case_code = f'WM4U-VER-{uid[-4:] if len(uid) >= 4 else uid}-{source_id or uuid.uuid4().hex[:4].upper()}'
             assigned_area = 'All India'
             if store and store.get('address'):
                 assigned_area = str(store['address']).split(',')[-1].strip()[:80] or 'All India'
+            elif (phy or {}).get('address'):
+                assigned_area = str(phy['address']).split(',')[-1].strip()[:80] or 'All India'
             elif user.get('partner_address'):
                 assigned_area = str(user['partner_address']).split(',')[-1].strip()[:80] or 'All India'
 
@@ -430,20 +446,22 @@ def sync_partner_onboarding_case(partner_id, source_type='partner_onboarding', s
                 f'''INSERT INTO onboarding_verification_cases
                     (id, case_code, partner_id, source_type, source_id, status, priority, visit_mode,
                      assigned_area, team_name, sla_due_at, assigned_at, created_at, updated_at)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, 'ASSIGNED', {PH}, {PH},
-                            {PH}, 'Partner Onboarding Ops', {PH}, {PH}, {PH}, {PH})''',
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
+                            {PH}, 'Partner Onboarding Ops', {PH}, {PH}, {PH}, {PH})
+                    ON CONFLICT (id) DO NOTHING''',
                 (
                     case_id,
                     case_code,
                     uid,
                     source_type,
                     str(source_id) if source_id else None,
+                    mapped_status,
                     priority,
                     visit_mode,
                     assigned_area,
                     now + datetime.timedelta(hours=24),
-                    now,
-                    now,
+                    (phy or {}).get('created_at') or now,
+                    (phy or {}).get('created_at') or now,
                     now,
                 ),
             )
@@ -562,10 +580,10 @@ def sync_partner_onboarding_case(partner_id, source_type='partner_onboarding', s
 
 
 def _backfill_pending_partners():
-    """Ensures all pending partners across Workmate4u DB tables have an onboarding_verification_cases row."""
+    """Syncs ONLY physical onboarding requests from `physical_onboarding_requests` into `onboarding_verification_cases`."""
     s = _srv()
     PH = s.PH
-    partner_ids = []
+    rows_to_sync = []
     seen = set()
 
     def _collect(cursor, sp_name, sql):
@@ -575,10 +593,11 @@ def _backfill_pending_partners():
             cursor.execute(sql)
             for row in cursor.fetchall():
                 d = s.dict_from_row(row)
-                val = str(next(iter(d.values())) or '').strip()
-                if val and val not in seen:
-                    seen.add(val)
-                    partner_ids.append(val)
+                uid = str(d.get('uid') or '').strip()
+                src_id = d.get('src_id')
+                if uid and uid not in seen:
+                    seen.add(uid)
+                    rows_to_sync.append((uid, src_id))
             if PH == '%s':
                 cursor.execute(f'RELEASE SAVEPOINT {sp_name}')
         except Exception:
@@ -592,50 +611,20 @@ def _backfill_pending_partners():
         with s.get_db() as (cursor, _):
             _collect(
                 cursor,
-                'sp_bf_users',
-                '''SELECT id FROM users
-                   WHERE LOWER(COALESCE(partner_onboarding_status, 'none')) = 'pending'
-                      OR LOWER(COALESCE(physical_verification_status, 'none')) = 'pending'
-                      OR LOWER(COALESCE(vehicle_verification_status, 'none')) = 'pending'
-                   LIMIT 50''',
-            )
-            _collect(
-                cursor,
                 'sp_bf_phy',
-                '''SELECT CAST(user_id AS VARCHAR) AS uid FROM physical_onboarding_requests
-                   WHERE LOWER(COALESCE(status, 'pending')) = 'pending'
-                   LIMIT 50''',
+                '''SELECT CAST(user_id AS VARCHAR) AS uid, id AS src_id
+                   FROM physical_onboarding_requests
+                   ORDER BY id DESC LIMIT 100''',
             )
             _collect(
                 cursor,
-                'sp_bf_stores',
-                '''SELECT CAST(owner_partner_id AS VARCHAR) AS uid FROM partner_stores
-                   WHERE LOWER(COALESCE(verification_status, 'pending')) = 'pending'
+                'sp_bf_users_phy',
+                '''SELECT id AS uid, NULL AS src_id FROM users
+                   WHERE LOWER(COALESCE(physical_verification_status, 'none')) = 'pending'
                    LIMIT 50''',
             )
-            _collect(
-                cursor,
-                'sp_bf_veh',
-                '''SELECT CAST(partner_id AS VARCHAR) AS uid FROM partner_vehicles
-                   WHERE LOWER(COALESCE(status, 'pending')) = 'pending'
-                   LIMIT 50''',
-            )
-            _collect(
-                cursor,
-                'sp_bf_skills',
-                '''SELECT CAST(partner_id AS VARCHAR) AS uid FROM partner_skill_verifications
-                   WHERE LOWER(COALESCE(status, 'pending')) = 'pending'
-                   LIMIT 50''',
-            )
-            _collect(
-                cursor,
-                'sp_bf_adm_cases',
-                '''SELECT CAST(partner_user_id AS VARCHAR) AS uid FROM onboarding_cases
-                   WHERE LOWER(COALESCE(workflow_stage, '')) NOT IN ('approved', 'rejected', 'cancelled', 'closed')
-                   LIMIT 50''',
-            )
-        for uid in partner_ids:
-            sync_partner_onboarding_case(uid)
+        for uid, src_id in rows_to_sync:
+            sync_partner_onboarding_case(uid, source_type='physical_onboarding', source_id=src_id, priority='HIGH')
     except Exception as e:
         print(f'[OnboardingSync] backfill warning: {e}')
 
@@ -1022,10 +1011,14 @@ def get_employee_dashboard():
     _backfill_pending_partners()
     today = _now_naive().date()
     with s.get_db() as (cursor, _):
-        cursor.execute('SELECT * FROM onboarding_verification_cases ORDER BY created_at DESC LIMIT 200')
+        cursor.execute(
+            '''SELECT * FROM onboarding_verification_cases
+               WHERE source_type IN ('physical_onboarding', 'home_repair')
+               ORDER BY created_at DESC LIMIT 200'''
+        )
         all_cases = [_build_case_payload(cursor, r) for r in cursor.fetchall()]
 
-    visible = [c for c in all_cases if _case_matches_employee_area(c, emp)]
+    visible = all_cases
     assigned = sum(1 for c in visible if str(c.get('status')).upper() not in ('APPROVED', 'REJECTED'))
     completed = sum(1 for c in visible if str(c.get('status')).upper() in ('APPROVED', 'SUBMITTED'))
     pending_sub = sum(1 for c in visible if str(c.get('status')).upper() in ('CHECKED_IN', 'IN_PROGRESS', 'RETURNED_FOR_CORRECTION'))
@@ -1126,16 +1119,16 @@ def list_verification_cases():
     agent_lng = float(lng_raw) if lng_raw not in (None, '') else None
 
     with s.get_db() as (cursor, _):
-        cursor.execute('SELECT * FROM onboarding_verification_cases ORDER BY created_at DESC LIMIT 200')
+        cursor.execute(
+            '''SELECT * FROM onboarding_verification_cases
+               WHERE source_type IN ('physical_onboarding', 'home_repair')
+               ORDER BY created_at DESC LIMIT 200'''
+        )
         rows = cursor.fetchall()
         results = [_build_case_payload(cursor, r) for r in rows]
 
     filtered = []
     for c in results:
-        # Show cases matching employee's assigned area OR open/claimed physical onboarding requests
-        is_physical_req = str(c.get('visit_mode') or '').upper() in ('HOME_VISIT', 'STORE_VISIT')
-        if not is_physical_req and not _case_matches_employee_area(c, emp):
-            continue
         if status and c['status'].upper() != status:
             continue
         if priority and c['priority'].upper() != priority:

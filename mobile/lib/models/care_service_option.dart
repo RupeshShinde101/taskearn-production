@@ -208,7 +208,7 @@ class CareServiceCatalog {
           'Compassionate non-medical attendants for mobility, meals, daily routines & companionship.',
       imageAsset: 'assets/images/subcats/elder_care.png',
       icon: Icons.elderly_rounded,
-      accentColor: Color(0xFF0D9488),
+      accentColor: Color(0xFF6366F1),
       startingRateLabel: 'From ₹650/visit',
     ),
     CareSubcategoryInfo(

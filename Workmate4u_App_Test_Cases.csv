@@ -1,0 +1,181 @@
+﻿Test Case ID,Module,Feature / Screen,Test Scenario,Pre-conditions,Test Steps,Test Data,Expected Result,Test Type,Priority,Status
+TC-AUTH-001,Authentication,Registration,Verify registration with valid details and 18+ compliance,"App installed, user on Register screen","1. Enter full name
+2. Enter valid 10-digit mobile number
+3. Enter valid password
+4. Check 'I am 18+ years old and accept Terms & Conditions'
+5. Tap 'Register'","Name: 'Rahul Sharma', Mobile: '9876543210', Password: 'Pass@123', Age Checkbox: Checked",User receives OTP on entered mobile; redirected to OTP verification screen with 60s countdown timer,Functional,Critical,Not Executed
+TC-AUTH-002,Authentication,Registration,Verify registration fails when 18+ age checkbox is unchecked,User on Register screen,"1. Enter valid name, mobile, and password
+2. Leave '18+ compliance' checkbox unchecked
+3. Tap 'Register'",Age Checkbox: Unchecked,Registration is blocked; validation error 'You must be at least 18 years old to use Workmate4u' is displayed,Validation / Legal,High,Not Executed
+TC-AUTH-003,Authentication,Registration,Verify registration validation with invalid phone numbers,User on Register screen,"1. Enter <10 digits (e.g. 98765)
+2. Enter letters or special characters
+3. Leave mobile field empty
+4. Tap 'Register'","Mobile: '98765', 'abcdefghij', ''",Proper inline error displayed: 'Please enter a valid 10-digit mobile number',Validation,High,Not Executed
+TC-AUTH-004,Authentication,Registration,Verify registration with already registered mobile number,Mobile number already exists in backend database,"1. Enter existing registered mobile number
+2. Fill remaining fields and submit",Mobile: Already registered user mobile,Error message displayed: 'Account already exists. Please login instead',Negative,High,Not Executed
+TC-AUTH-005,Authentication,OTP Verification,Verify successful OTP verification with correct 6-digit code,User has submitted registration or login via OTP,"1. Enter received 6-digit OTP into Pinput boxes
+2. Tap 'Verify & Continue'",OTP: Valid 6-digit code (e.g. '123456'),OTP verified successfully; Auth token stored in SecureStorage; User redirected to Home screen / Role Selection,Functional,Critical,Not Executed
+TC-AUTH-006,Authentication,OTP Verification,Verify error handling for invalid or expired OTP,User on OTP verification screen,"1. Enter incorrect 6-digit code
+2. Tap 'Verify'",OTP: '000000',Error message 'Invalid OTP. Please check and try again' displayed; input fields cleared or highlighted in red,Negative,High,Not Executed
+TC-AUTH-007,Authentication,OTP Verification,Verify 'Resend OTP' countdown timer and re-trigger,User on OTP verification screen,"1. Observe 60s countdown timer
+2. Verify 'Resend OTP' button is disabled during countdown
+3. Wait for timer to reach 00:00
+4. Tap 'Resend OTP'",Timer: 0s,'Resend OTP' button becomes clickable; tapping triggers new OTP SMS and resets timer back to 60s,Functional,Medium,Not Executed
+TC-AUTH-008,Authentication,Login,Verify login with valid mobile number and password,Existing registered user account,"1. Enter registered mobile number
+2. Enter correct password
+3. Tap 'Login'","Mobile: Registered mobile, Password: Correct password",Login succeeds; JWT token securely saved; Home screen loads with user profile data,Functional,Critical,Not Executed
+TC-AUTH-009,Authentication,Login,Verify login failure with incorrect password,User on Login screen,"1. Enter registered mobile number
+2. Enter incorrect password
+3. Tap 'Login'",Password: 'WrongPassword',Error message 'Invalid mobile number or password' displayed; password field cleared,Negative,High,Not Executed
+TC-AUTH-010,Authentication,OAuth / Google Sign-In,Verify Google Sign-In flow and profile popup,Active Google account configured on device,"1. Tap 'Continue with Google' button
+2. Select Google account from system dialog
+3. Confirm profile completion popup if new user",Google Account Credentials,OAuth authenticates successfully; Profile popup captures missing phone number / age consent; User lands on Home,Functional,High,Not Executed
+TC-AUTH-011,Authentication,Forgot Password,Verify password reset flow via OTP,User on Login screen,"1. Tap 'Forgot Password?'
+2. Enter registered mobile number
+3. Verify OTP
+4. Enter new password & confirm
+5. Tap 'Reset Password'",New Password: 'NewSecurePass@2026',Password updated successfully; User redirected to Login with success toast,Functional,High,Not Executed
+TC-AUTH-012,Authentication,Session Persistence,Verify auto-login on app restart,User logged in previously,"1. Close app completely (kill from recent apps)
+2. Relaunch app from launcher",Active session token in FlutterSecureStorage,"Splash screen checks stored token, skips login screen, and directly loads Main Shell / Home screen",Functional,Critical,Not Executed
+TC-AUTH-013,Authentication,Logout,Verify logout clears session tokens and state,User logged in on Profile screen,"1. Navigate to Profile > Settings
+2. Tap 'Log Out'
+3. Confirm logout in popup dialog",N/A,User logged out; Secure storage cleared; User redirected to Login screen; Back button does not navigate back into authenticated screens,Security,High,Not Executed
+TC-KYC-001,Profile & KYC,Profile Edit,Verify updating personal profile information,User logged in on Profile screen,"1. Tap 'Edit Profile'
+2. Update Full Name, Bio, and Skills tags
+3. Change profile avatar using camera / gallery
+4. Tap 'Save Changes'","Name: 'Amit Verma', Bio: 'Experienced Electrician & Handyman', Skills: ['Electrical', 'Plumbing']",Profile details updated on backend and reflected immediately across UI and task cards,Functional,High,Not Executed
+TC-KYC-002,Profile & KYC,Role Switching,Verify switching between Task Poster and Worker mode,User on Profile screen,"1. Tap role switch toggle / dialog ('Switch to Worker' / 'Switch to Poster')
+2. Confirm mode switch dialog",Current mode: Poster,"UI theme/dashboard switches to Worker mode (shows Earnings, Available Jobs, KYC status banner instead of Posted Tasks)",Functional,High,Not Executed
+TC-KYC-003,Profile & KYC,KYC Submission,Verify Aadhaar and PAN number validation,Worker on KYC Verification screen,"1. Enter 12-digit Aadhaar number with spaces/hyphens
+2. Enter invalid PAN format (e.g. '12345ABCDE')
+3. Tap 'Next'","Aadhaar: '1234 5678 9012', PAN: 'INVALID'",Aadhaar format normalized; PAN flagged with error 'Please enter a valid 10-character PAN (e.g. ABCDE1234F)',Validation,High,Not Executed
+TC-KYC-004,Profile & KYC,KYC Document Upload,Verify document capture via camera and photo gallery,Worker on Document Upload step,"1. Tap 'Upload Front of Aadhaar'
+2. Choose Camera -> capture photo -> accept
+3. Tap 'Upload Back of Aadhaar' -> choose Gallery -> select image
+4. Observe image compression and preview",Image: Valid JPG/PNG under 5MB,Images previewed with delete/retake icons; images compressed cleanly without app memory crash,Functional,High,Not Executed
+TC-KYC-005,Profile & KYC,KYC Selfie Verification,Verify live selfie capture for identity matching,Worker on Selfie verification step,"1. Grant camera permission
+2. Align face inside circular overlay
+3. Capture selfie and confirm",Camera stream active,Selfie captured; Face detected; Submitted successfully with 'KYC Submitted - Pending Approval' banner,Functional,High,Not Executed
+TC-KYC-006,Profile & KYC,KYC Status Restriction,Verify unverified workers are restricted from bidding on high-value tasks,Worker account with KYC status = null or 'pending',"1. Browse tasks and select a task > Rs 2,000
+2. Tap 'Place Bid' / 'Accept Task'",KYC Status: Not Verified,Restriction popup shown: 'KYC Verification Required. Please complete KYC to bid on tasks above threshold',Business Logic / Security,Critical,Not Executed
+TC-KYC-007,Profile & KYC,KYC Rejection Handling,Verify UI state when KYC is rejected with reason,Worker account with KYC status = 'rejected',"1. Open Profile / KYC screen
+2. Observe rejection banner and reason",Rejection reason: 'Aadhaar photo is blurry',Clear rejection notice displayed with reason; 'Re-submit KYC' button enabled to allow fresh upload,Functional,Medium,Not Executed
+TC-POST-001,Task Posting,Category Selection,Verify browsing and selecting from 33 child categories,User logged in as Poster on Post Task screen,"1. Open Category picker
+2. Search/filter categories by name (e.g. 'AC Repair', 'Moving', 'House Cleaning')
+3. Select subcategory",Category: 'Home Maintenance' -> 'Electrician',Selected category icon and label highlighted; custom requirements for that category populated,Functional,High,Not Executed
+TC-POST-002,Task Posting,Task Type,Verify switching between Physical (In-Person) and Remote Task,User on Post Task screen,"1. Toggle between 'In-Person / Physical' and 'Online / Remote'
+2. Observe required fields change",Toggle: Remote vs Physical,"When 'Remote' is selected, location picker is hidden/optional and Pan-India tag is assigned; When 'Physical', address/GPS map picker is mandatory",Functional,Critical,Not Executed
+TC-POST-003,Task Posting,Location Picker,Verify map location picker and address autocomplete,Poster creating Physical task,"1. Tap location field
+2. Type address in search autocomplete dropdown
+3. Select matching suggestion
+4. Adjust pin manually on FlutterMap
+5. Tap 'Confirm Location'","Location: 'Kothrud, Pune, Maharashtra'",Latitude/longitude and formatted address captured correctly; Hero map preview displays pin marker,Functional,Critical,Not Executed
+TC-POST-004,Task Posting,Vehicle Options,Verify vehicle requirement dialog for moving / delivery tasks,Poster selected 'Moving & Delivery' category,"1. Tap 'Vehicle Options'
+2. Choose required vehicle type (Two-Wheeler, 3-Wheeler/Auto, Pickup Truck, Large Truck)
+3. Confirm selection",Vehicle: 'Pickup Truck (Tata Ace)',Vehicle requirement attached to task metadata and visible to bidding workers,Functional,Medium,Not Executed
+TC-POST-005,Task Posting,Pricing Breakdown,"Verify task budget calculation, category minimums, and fees",User entering task budget,"1. Enter amount below category minimum (e.g. Rs 50 for Home Cleaning)
+2. Enter valid budget (e.g. Rs 500)
+3. Expand price breakdown card",Budget: Rs 50 -> Rs 500,Under-budget shows warning 'Minimum price for this category is Rs 200'; Valid price shows breakdown (Task Price + Platform Fee + GST = Total Payable),Business Logic / Financial,Critical,Not Executed
+TC-POST-006,Task Posting,Submission,Verify successful task posting and success dialog,All required fields filled with valid data,"1. Tap 'Post Task Now'
+2. Confirm details in pre-submission dialog","Title: 'Fix leaking kitchen pipe', Budget: Rs 400",Task posted to backend; 'Task Posted Successfully' dialog displayed with shareable task link; Redirected to My Tasks tab,Functional,Critical,Not Executed
+TC-POST-007,Task Posting,Edit Task,Verify editing task details before offer acceptance,Task posted with status = 'Open' (no accepted offer),"1. Go to My Tasks > Posted > Tap Task > Edit
+2. Modify description and increase budget
+3. Tap 'Save Changes'",Updated Budget: Rs 600,Task updated successfully; updated budget and description reflected on Browse feed immediately,Functional,High,Not Executed
+TC-POST-008,Task Posting,Cancel Task,Verify cancelling an open task,Task posted with status = 'Open',"1. Open task details
+2. Tap 'Cancel Task'
+3. Select cancellation reason and confirm",Reason: 'Requirement changed',Task status transitions to 'Cancelled'; removed from Browse feed; any bidding workers notified,Functional,Medium,Not Executed
+TC-DISC-001,Task Discovery,Browse Feed,Verify task list feed with distance calculation,Worker with GPS location enabled on Browse screen,"1. Open Browse screen
+2. Observe distance badge on each task card (e.g. '2.4 km away')
+3. Pull-down to refresh","User GPS: 18.457, 73.789",Tasks ordered by proximity or newest; distance accurately computed using LatLong coordinates; pull-to-refresh reloads latest tasks,Functional,Critical,Not Executed
+TC-DISC-002,Task Discovery,Filters & Search,"Verify filtering by category, radius, and price range",User on Browse screen,"1. Tap Filter icon
+2. Select Category: 'Delivery'
+3. Set Max Distance slider to '10 km'
+4. Set Price Range: Rs 300 - Rs 1000
+5. Tap 'Apply Filters'","Category: Delivery, Distance: <=10km, Budget: 300-1000",Feed updates to only show tasks meeting all 3 filter criteria; Filter count badge shows '3 active filters',Functional,High,Not Executed
+TC-DISC-003,Task Discovery,Keyword Search,Verify searching tasks by text keywords,User on Browse screen,"1. Type 'Sofa cleaning' in search bar
+2. Tap Search
+3. Clear search bar with (X) button",Query: 'Sofa cleaning',Tasks containing 'Sofa' or 'cleaning' in title/description are shown; clearing restores full list,Functional,Medium,Not Executed
+TC-DISC-004,Task Discovery,Bidding / Offer,Verify worker submitting an offer on an open task,Worker on Task Detail screen of an open task,"1. Tap 'Make an Offer'
+2. Enter proposed bid amount (e.g. Rs 450)
+3. Enter proposal cover message
+4. Tap 'Send Offer'","Proposed Amount: Rs 450, Message: 'Can reach within 30 minutes with required tools'",Offer submitted; 'Offer Sent' banner replaces button; Poster receives instant push notification,Functional,Critical,Not Executed
+TC-DISC-005,Task Discovery,Bidding Validation,Verify worker cannot submit multiple bids or negative amounts,Worker already placed an offer on the task,"1. Attempt to place another bid on same task
+2. Try entering bid amount = 0 or negative",Bid: Rs -100 or Duplicate,Input rejects negative numbers; task detail shows 'Offer already submitted - View/Update Offer',Validation,High,Not Executed
+TC-DISC-006,Task Discovery,Poster Offer Review,Verify poster can view all applicant offers and profiles,Poster has received multiple offers on their task,"1. Open task from My Tasks > Posted
+2. View 'Offers Received (3)' section
+3. Tap worker profile card to view ratings, badges, and completed task history",3 Applicant profiles,"All applicants displayed with their bid amounts, star ratings, and proposal messages; worker profile bottom sheet opens smoothly",Functional,High,Not Executed
+TC-DISC-007,Task Discovery,Accept Offer,Verify poster accepting worker's offer,Poster on Offers screen,"1. Choose preferred worker offer
+2. Tap 'Accept Offer'
+3. Confirm escrow payment dialog","Accepted Worker: 'Sunil Kumar', Amount: Rs 450",Task status updates to 'Assigned'; Other pending offers marked as 'Not Selected'; Worker receives 'Offer Accepted!' push notification,Functional,Critical,Not Executed
+TC-EXEC-001,Task Lifecycle,Escrow Payment,Verify escrow payment hold upon offer acceptance,Poster accepting offer with wallet balance,"1. Poster taps 'Accept Offer & Pay to Escrow'
+2. Choose Payment Method: Wallet Balance (or Razorpay)
+3. Confirm payment in ConfirmPaymentDialog",Task Escrow Amount: Rs 450,Funds deducted from Poster Available Balance and moved to Locked Escrow; Task state becomes 'Assigned',Financial / Functional,Critical,Not Executed
+TC-EXEC-002,Task Lifecycle,Status Progression,Verify worker updates task status to 'In Progress',Worker assigned to task,"1. Open My Tasks > Assigned
+2. Tap 'Start Job' / 'On the Way'
+3. Tap 'I Have Arrived' -> 'Start Work'",Current Status: Assigned -> On the way -> In Progress,Status updates in real-time on Poster's screen via Socket.IO; UI updates banner to 'Task In Progress',Functional,High,Not Executed
+TC-EXEC-003,Task Lifecycle,Live GPS Tracking,Verify real-time worker location tracking on Poster's map,"Task status = 'In Progress', Worker moving towards location","1. Poster opens 'Live Tracking' screen
+2. Worker moves with GPS active
+3. Observe map marker updates",Worker coordinates streaming every 10s,Worker vehicle/person marker moves smoothly on Poster's map; ETA and remaining distance recalculate,Functional,High,Not Executed
+TC-EXEC-004,Task Lifecycle,Completion Request,Verify worker requesting task completion and generating OTP,"Task in progress, worker finishes work","1. Worker taps 'Complete Task'
+2. Upload proof photos (optional/mandatory per category)
+3. Tap 'Request Completion OTP'",Completion proof uploaded,System generates secure 4-digit completion OTP; Poster app receives OTP prompt via push notification & in-app modal,Functional,Critical,Not Executed
+TC-EXEC-005,Task Lifecycle,Completion OTP Verify,Verify entering completion OTP releases task and payment,"Worker on OTP verification screen, Poster has OTP","1. Poster provides OTP (e.g. '7492') to Worker
+2. Worker enters OTP and taps 'Submit & Finish'",OTP: Correct 4-digit code,Task marked 'Completed'; Locked escrow funds released instantly to Worker's wallet; TaskReleasedDialog appears on Poster screen,Functional / Financial,Critical,Not Executed
+TC-EXEC-006,Task Lifecycle,Invalid Completion OTP,Verify error handling when incorrect completion OTP is entered,Worker on OTP input modal,"1. Enter wrong OTP (e.g. '0000')
+2. Tap 'Submit'",OTP: '0000',Error message 'Invalid completion OTP. Ask poster for the correct code' displayed; Escrow payment remains locked,Security / Financial,High,Not Executed
+TC-EXEC-007,Task Lifecycle,Reviews & Rating,Verify mutual rating and review submission,Task completed successfully,"1. Poster rates Worker (1-5 stars) and enters review text
+2. Tap 'Submit Review'
+3. Worker rates Poster (1-5 stars) and submits","Rating: 5 Stars, Review: 'Punctual and very neat work!'",Reviews saved to respective profiles; Average star rating and total reviews count recalculate,Functional,High,Not Executed
+TC-CHAT-001,Chat & Messaging,Real-time Messaging,Verify sending and receiving text messages via Socket.IO,Poster and Worker in active task chat screen,"1. Type text message 'I am waiting outside'
+2. Tap Send button
+3. Observe receiver's screen in real-time",Message: 'I am waiting outside',Message appears instantly without manual refresh on both devices; Timestamp and sender bubble formatted properly,Functional,Critical,Not Executed
+TC-CHAT-002,Chat & Messaging,Encryption,Verify end-to-end chat message encryption,Active chat session,"1. Send sensitive message containing address/instructions
+2. Verify network payload in transit",Message payload over WebSocket,Payload encrypted using chat_encryption_service; plain text not exposed in network logs,Security,High,Not Executed
+TC-CHAT-003,Chat & Messaging,Photo Attachment,Verify capturing and sending image attachments in chat,User in chat screen,"1. Tap attachment (+) / Camera icon
+2. Capture image or pick from gallery
+3. Tap Send",Photo under 5MB,Image uploads with progress indicator; thumbnail renders in chat; tapping opens full-screen zoomable image viewer,Functional,High,Not Executed
+TC-CHAT-004,Chat & Messaging,Delivery Receipts,"Verify sent, delivered, and read status checkmarks",Two users active in chat,"1. Send message (observe single checkmark 'Sent')
+2. Receiver device connects (observe double checkmark 'Delivered')
+3. Receiver opens chat screen (observe blue double checkmark 'Read')",Status checkmarks,Checkmark states transition cleanly from Sent -> Delivered -> Read,UI / Functional,Medium,Not Executed
+TC-CHAT-005,Chat & Messaging,Call Launcher,Verify phone call button launches phone dialer with masked/direct number,User in active task chat screen,"1. Tap Call / Phone icon in top AppBar
+2. Confirm dialer intent popup",Contact button,Device native phone dialer opens with phone number pre-filled; app does not crash,Integration,Medium,Not Executed
+TC-PAY-001,Wallet & Payments,Add Funds (Razorpay),Verify adding money to wallet via UPI / NetBanking / Cards,User on Wallet screen with active internet,"1. Tap 'Add Money'
+2. Enter amount: Rs 1,000
+3. Tap 'Proceed to Pay'
+4. Select UPI (GPay/PhonePe/Paytm) or Test Card on Razorpay gateway
+5. Complete transaction","Amount: Rs 1000, Gateway: Razorpay","Razorpay payment callback triggers; Success toast shown; Wallet Available Balance increases by Rs 1,000 immediately",Financial,Critical,Not Executed
+TC-PAY-002,Wallet & Payments,Payment Failure Handling,Verify wallet state when user cancels or fails payment on Razorpay,User on Razorpay checkout sheet,"1. Tap Android Back button or cancel icon on Razorpay sheet
+2. Confirm cancellation",Payment cancelled by user,Error message 'Payment was cancelled' displayed; Wallet balance remains unchanged; No stuck pending transaction state,Negative / Financial,Critical,Not Executed
+TC-PAY-003,Wallet & Payments,Withdrawal Request,Verify worker requesting wallet payout to Bank/UPI,Worker with available wallet balance > Rs 500,"1. Tap 'Withdraw Funds'
+2. Enter withdrawal amount (e.g. Rs 500)
+3. Enter valid UPI ID ('worker@upi') or Bank details (Account + IFSC)
+4. Tap 'Submit Withdrawal'","Amount: Rs 500, UPI: 'worker@okaxis'",Amount deducted from Available Balance and marked as 'Payout In-Process'; Withdrawal entry added to Passbook,Financial,Critical,Not Executed
+TC-PAY-004,Wallet & Payments,Insufficient Balance,Verify error when attempting withdrawal greater than available balance,Worker wallet balance = Rs 250,"1. Enter withdrawal amount Rs 500
+2. Tap 'Submit Withdrawal'",Withdrawal amount: Rs 500 (Available: Rs 250),Inline error 'Withdrawal amount exceeds available balance' shown; Submit button disabled,Validation,High,Not Executed
+TC-PAY-005,Wallet & Payments,Transaction History,Verify wallet passbook list and filter by Credit / Debit,User on Wallet screen with existing transaction history,"1. Scroll through Transaction History list
+2. Filter by 'Credits' (Earnings / Deposits)
+3. Filter by 'Debits' (Task payments / Withdrawals)
+4. Tap transaction card for details",Filter: Credits vs Debits,"Transactions accurately tagged with Green (+Rs) for credit and Red (-Rs) for debit; Transaction ID, date, and task reference displayed",Functional,High,Not Executed
+TC-NOTIF-001,Notifications,FCM Push Notifications,Verify receiving push notification when new task offer is received,Poster app in background or closed,"1. Worker submits an offer on Poster's task
+2. Observe device notification tray on Poster's phone",Push trigger: Offer submitted,FCM push notification received with Title 'New Offer Received!' and task summary; Notification tone/vibrate plays,Functional,High,Not Executed
+TC-NOTIF-002,Notifications,Deep Linking,Verify tapping notification navigates directly to corresponding screen,Notification tray has 'New Message from Ramesh' or 'Offer Accepted',"1. Pull down notification tray
+2. Tap the Workmate4u notification",Tap push notification,App opens and automatically routes to the specific Chat Screen or Task In Progress screen (not generic home),Functional,High,Not Executed
+TC-NOTIF-003,Notifications,In-App Notification Center,Verify in-app notifications screen and marking as read,User has unread notifications,"1. Tap Notification Bell icon in AppBar
+2. Verify red unread badge count
+3. Tap individual notification or tap 'Mark all as read'",Notification list,Unread highlight removed; Badge count on bell icon clears; Timestamp matches event time,Functional,Medium,Not Executed
+TC-NFR-001,System & Edge Cases,Network Loss (Offline),Verify app behavior when internet connectivity is lost,User performing an action (e.g. browsing or in chat),"1. Turn on Airplane mode or turn OFF Wi-Fi & Mobile Data
+2. Attempt to submit a form / load tasks
+3. Turn internet back ON",Network: Disconnected -> Reconnected,Non-intrusive 'No Internet Connection' snackbar/banner displayed; No app crash; 'Retry' button reloads data upon reconnection,Resilience,Critical,Not Executed
+TC-NFR-002,System & Edge Cases,Permission Denials,Verify app behavior when location permission is denied by user,Fresh app launch or location reset in device settings,"1. Tap 'Current Location' on map picker
+2. In Android system permission popup, tap 'Don't Allow'",Permission: Denied,App does not crash; Friendly explanation dialog shown: 'Location permission is needed to find nearby tasks. You can still enter your address manually',Permissions / UX,High,Not Executed
+TC-NFR-003,System & Edge Cases,Double-Tap Back Exit,Verify double-tap back button to exit app on root screen,User on Home screen (Root of app),"1. Press Android system Back button once
+2. Observe toast notification
+3. Press Back button again within 2 seconds",Back button input,First press shows toast 'Press back again to exit'; Second press within 2s cleanly exits app; Back press in sub-screens navigates back properly,Usability / Navigation,Medium,Not Executed
+TC-NFR-004,System & Edge Cases,Backgrounding & Resume,Verify app state preservation when backgrounded during task creation,Poster filling multi-step task creation wizard,"1. Fill Title, Category, and Description
+2. Press Home button / switch to another app for 2 minutes
+3. Switch back to Workmate4u",App backgrounded -> Resumed,App resumes without restarting from splash screen; All entered form inputs remain intact,Lifecycle / UX,High,Not Executed
+TC-NFR-005,System & Edge Cases,Security & Data Wipe,Verify JWT token and sensitive user data wiped upon logout,User logs out,"1. Complete logout
+2. Inspect FlutterSecureStorage and SharedPreferences storage",Local secure storage,"Auth tokens, user IDs, and KYC draft files are completely purged; No residual auth keys remain",Security,Critical,Not Executed
+TC-NFR-006,System & Edge Cases,Screen Responsiveness,Verify UI responsiveness across different aspect ratios & text scaling,"Tested on standard phones (6.0""), compact phones (5.5""), and large screens (6.7""+)","1. Open Home, Post Task, and Wallet screens
+2. Increase Android System Font Size to 'Largest'
+3. Observe text and layout",Text scaling = 1.3x - 1.5x,No RenderFlex overflow yellow-and-black stripes; Buttons and cards scale or scroll vertically without clipping,UI / Responsiveness,High,Not Executed

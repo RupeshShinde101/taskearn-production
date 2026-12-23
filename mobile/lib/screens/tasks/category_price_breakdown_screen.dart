@@ -4,11 +4,13 @@ import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import '../../apps/poster/partner_store_order_screen.dart';
+import '../../models/care_service_option.dart';
 import '../../models/photography_pricing_option.dart';
 import '../../models/task.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
 import '../../utils/task_validation.dart';
+import '../../widgets/care_service_configurator.dart';
 import '../../widgets/category_task_posting_dialog.dart';
 import '../../widgets/photography_configurator.dart';
 import '../../widgets/profile_mode_switch_dialog.dart';
@@ -72,8 +74,16 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
   int _photoUnits = 1;
   final Set<String> _selectedPhotoAddons = <String>{};
 
+  // Care Services structured booking state
+  String? _careSubCategoryOverride;
+  late ChildCareConfig _childCareConfig;
+  late ElderCareConfig _elderCareConfig;
+  late PetCareConfig _petCareConfig;
+
   String get _effectiveCategoryId =>
-      widget.subCategory?.id ?? widget.parentGroup.categoryIds.first;
+      _careSubCategoryOverride ??
+      widget.subCategory?.id ??
+      widget.parentGroup.categoryIds.first;
 
   String get _groupLabel => widget.parentGroup.label.toLowerCase();
 
@@ -140,7 +150,7 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
   Color get _primaryColor {
     if (_isRepair) return const Color(0xFF0284C7);
     if (_isHome) return const Color(0xFF059669);
-    if (_isCare) return const Color(0xFFDB2777);
+    if (_isCare) return CareServiceCatalog.infoFor(_effectiveCategoryId).accentColor;
     if (_isProfessional) return const Color(0xFF1D4ED8);
     if (_isShopping) return const Color(0xFF7C3AED);
     return const Color(0xFF4338CA); // Other
@@ -152,7 +162,11 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
     } else if (_isHome) {
       return const [Color(0xFF059669), Color(0xFF10B981)];
     } else if (_isCare) {
-      return const [Color(0xFFDB2777), Color(0xFFF43F5E)];
+      final accent = CareServiceCatalog.infoFor(_effectiveCategoryId).accentColor;
+      return [
+        accent.withValues(alpha: 0.88),
+        accent.withValues(alpha: 0.68),
+      ];
     } else if (_isProfessional) {
       return const [Color(0xFF1D4ED8), Color(0xFF4F46E5)];
     } else if (_isShopping) {
@@ -281,9 +295,28 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
     return 'Task details, preferred timing, and any special instructions...';
   }
 
+  CareServiceQuote? get _careQuote {
+    if (!_isCare) return null;
+    final baseNoArea =
+        Task.getBudgetSuggestion(_effectiveCategoryId).suggestedBudget;
+    final mult = baseNoArea > 0
+        ? (_budgetSuggestion.suggestedBudget / baseNoArea)
+        : 1.0;
+    return CareServiceCatalog.calculateQuote(
+      categoryId: _effectiveCategoryId,
+      childConfig: _childCareConfig,
+      elderConfig: _elderCareConfig,
+      petConfig: _petCareConfig,
+      areaMultiplier: mult,
+    );
+  }
+
   double get _currentOffer {
     if (_isPhotography) {
       return _photoBookingDetails.totalBudget;
+    }
+    if (_isCare && _careQuote != null) {
+      return _careQuote!.totalOffer;
     }
     if (_isFreelancer && _freelancerQuote != null) {
       return _freelancerQuote!.suggestedBudget;
@@ -318,6 +351,10 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
   @override
   void initState() {
     super.initState();
+    final today = DateTime.now();
+    _childCareConfig = ChildCareConfig(startDate: today);
+    _elderCareConfig = ElderCareConfig(startDate: today);
+    _petCareConfig = PetCareConfig(startDate: today);
 
     _titleCtrl = TextEditingController(
       text: (widget.initialTitle != null && widget.initialTitle!.trim().isNotEmpty)
@@ -376,12 +413,15 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
 
     final catId = _effectiveCategoryId;
     final quote = _freelancerQuote;
+    final careQuote = _careQuote;
     final rawTitle = _titleCtrl.text.trim();
     final title = rawTitle.isNotEmpty
         ? rawTitle
         : (_isFreelancer && quote != null
             ? '${widget.subCategory?.label ?? 'Freelancer'} — ${quote.scopeSummary}'
-            : (widget.subCategory?.label ?? widget.parentGroup.label));
+            : (_isCare && careQuote != null
+                ? '${widget.subCategory?.label ?? 'Care Service'} — ${careQuote.basisLabel}'
+                : (widget.subCategory?.label ?? widget.parentGroup.label)));
     final instructions = _instructionsCtrl.text.trim();
     final baseDesc = instructions.isNotEmpty
         ? instructions
@@ -400,7 +440,12 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
               '• Escrow Protection: 50% released on Shoot OTP · 50% on Gallery Delivery',
             photoDetails.encodeTag(),
           ].join('\n')
-        : (_isFreelancer && quote != null)
+        : (_isCare && careQuote != null)
+            ? [
+                baseDesc,
+                ...careQuote.summaryLines,
+              ].join('\n')
+            : (_isFreelancer && quote != null)
             ? [
                 baseDesc,
                 '• Pricing Scope: ${quote.scopeSummary}',
@@ -687,10 +732,28 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
                         const SizedBox(height: 14),
                       ],
 
+                      if (_isCare) ...[
+                        CareServiceConfigurator(
+                          activeCategoryId: _effectiveCategoryId,
+                          childConfig: _childCareConfig,
+                          elderConfig: _elderCareConfig,
+                          petConfig: _petCareConfig,
+                          onCategorySelected: (id) =>
+                              setState(() => _careSubCategoryOverride = id),
+                          onChildConfigChanged: (cfg) =>
+                              setState(() => _childCareConfig = cfg),
+                          onElderConfigChanged: (cfg) =>
+                              setState(() => _elderCareConfig = cfg),
+                          onPetConfigChanged: (cfg) =>
+                              setState(() => _petCareConfig = cfg),
+                        ),
+                        const SizedBox(height: 14),
+                      ],
+
                       // 2. Task Details / Freelancer Project Brief Card
                       if (_isFreelancer)
                         _buildFreelancerBriefCard()
-                      else
+                      else if (!_isCare)
                         _buildTaskDetailsCard(),
                       SizedBox(height: _isFreelancer ? 9 : 14),
 

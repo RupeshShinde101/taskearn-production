@@ -338,10 +338,25 @@ void main() {
       expect(find.text('Flat ₹12'), findsOneWidget);
       expect(find.text(kPlatformFeeExclusionNote), findsOneWidget);
 
-      // Area suggestion for Child Care in Baner (1.25x of 300 = 375) + 12 = 387
+      // Area suggestion for Child Care Visit (650 * 1.25 = 813) + 12 = 825
       expect(find.text('Service Estimate (Baner)'), findsOneWidget);
-      expect(find.text('₹375'), findsOneWidget);
-      expect(find.text('₹387'), findsOneWidget);
+      expect(find.text('₹813'), findsOneWidget);
+      expect(find.text('₹825'), findsOneWidget);
+
+      // Verify ONLY Child Care card & details are shown (no repeated Elder/Pet cards or Task Details)
+      expect(find.text('Task Details'), findsNothing);
+      expect(find.text('Child Care Details'), findsOneWidget);
+      expect(find.text('Elder Care Details'), findsNothing);
+      expect(find.text('Pet Care Details'), findsNothing);
+      expect(find.text('1. Care Type'), findsOneWidget);
+      expect(find.text('8. Overnight Care'), findsOneWidget);
+
+      // Verify duration-based time slot updates when switching to Half-Day (5 hrs)
+      expect(find.text('08:00 AM – 11:00 AM'), findsOneWidget);
+      await tester.ensureVisible(find.text('Half-Day (5 hrs)'));
+      await tester.tap(find.text('Half-Day (5 hrs)'));
+      await tester.pumpAndSettle();
+      expect(find.text('08:00 AM – 01:00 PM'), findsOneWidget);
     });
   });
 }

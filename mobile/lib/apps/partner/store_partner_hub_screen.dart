@@ -42,6 +42,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
   List<Map<String, dynamic>> _availableVehicleTasks = [];
   String _garageTasksTab = 'all'; // 'all' | 'available' | 'bookings'
   bool _loadingOrders = false;
+  bool _initialOrdersLoaded = false;
   Timer? _pollTimer;
   io.Socket? _socket;
   final Set<int> _shownAlarmOrderIds = {};
@@ -480,14 +481,23 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
       if (!alarmTriggered &&
           (_activeStore?['category'] ?? '').toString().toLowerCase() ==
               'garage') {
-        for (final t in res.availableTasks) {
-          final tid = parseSafeInt(t['id']) ?? 0;
-          if (tid > 0 && !_shownAvailableTaskIds.contains(tid)) {
-            _showAvailableGarageTaskPopup(t);
-            break;
+        if (!_initialOrdersLoaded) {
+          // Record existing tasks on initial load so popups only trigger for NEW tasks.
+          for (final t in res.availableTasks) {
+            final tid = parseSafeInt(t['id']) ?? 0;
+            if (tid > 0) _shownAvailableTaskIds.add(tid);
+          }
+        } else {
+          for (final t in res.availableTasks) {
+            final tid = parseSafeInt(t['id']) ?? 0;
+            if (tid > 0 && !_shownAvailableTaskIds.contains(tid)) {
+              _showAvailableGarageTaskPopup(t);
+              break;
+            }
           }
         }
       }
+      _initialOrdersLoaded = true;
     } catch (_) {
     } finally {
       _loadingOrders = false;
@@ -512,7 +522,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
           }
         ];
 
-    await StoreOrderAlarmDialog.showOnceIfUnseen(context, {
+    final res = await StoreOrderAlarmDialog.showOnceIfUnseen(context, {
       'storeOrderId': 0,
       'taskId': tid,
       'itemsTotal': task['price'] ?? 0,
@@ -520,6 +530,9 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
     });
     if (mounted) {
       await _loadOrders(silent: true);
+      if (res != null && res['action'] == 'accept' && mounted) {
+        context.push('/task-in-progress/$tid');
+      }
     }
   }
 
@@ -1317,11 +1330,14 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Vehicle service request accepted!'),
+          content: Text('Vehicle service accepted! Opening task workflow...'),
           backgroundColor: Color(0xFF059669),
         ),
       );
-      await _loadAll();
+      await _loadOrders(silent: true);
+      if (mounted) {
+        context.push('/task-in-progress/$taskId');
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1463,8 +1479,10 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
 
     Widget buildOrderCard(Map<String, dynamic> ord) {
       final orderId = parseSafeInt(ord['id']) ?? 0;
+      final taskId = parseSafeInt(ord['task_id']) ?? 0;
       final status = ord['status']?.toString() ?? '';
       final stLower = status.toLowerCase();
+      final taskStLower = (ord['task_status'] ?? '').toString().toLowerCase();
       final items = StoreOrderAlarmDialog.parseItemsJson(ord['items_json']);
       final isPending = stLower == 'pending_store_acceptance';
       final isPacked = ord['packed_at'] != null || stLower == 'packed';
@@ -1474,17 +1492,63 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
       final isPendingHandover = isPacked && (reachedStore || hasDp);
       final isCompletedSuccess = stLower == 'handed_over' ||
           stLower == 'picked_up' ||
-          stLower == 'delivered';
-      final theme = orderThemeFor(ord);
+          stLower == 'delivered' ||
+          taskStLower == 'completed';
+      final theme = isGarage
+          ? (isPending
+              ? (
+                  bg: const Color(0xFFFFFBEB),
+                  border: const Color(0xFFF59E0B),
+                  badgeBg: const Color(0xFFFEF3C7),
+                  badgeText: const Color(0xFF92400E),
+                  badgeLabel: 'NEW OFFER • 120s',
+                )
+              : isCompletedSuccess
+                  ? (
+                      bg: const Color(0xFFECFDF5),
+                      border: const Color(0xFF059669),
+                      badgeBg: const Color(0xFFD1FAE5),
+                      badgeText: const Color(0xFF065F46),
+                      badgeLabel: 'COMPLETED • PAID',
+                    )
+                  : (stLower == 'rejected' ||
+                          stLower == 'cancelled' ||
+                          stLower == 'expired' ||
+                          stLower == 'taken_by_other')
+                      ? (
+                          bg: const Color(0xFFFEF2F2),
+                          border: const Color(0xFFDC2626),
+                          badgeBg: const Color(0xFFFEE2E2),
+                          badgeText: const Color(0xFF991B1B),
+                          badgeLabel: stLower.replaceAll('_', ' ').toUpperCase(),
+                        )
+                      : (
+                          bg: const Color(0xFFEFF6FF),
+                          border: const Color(0xFF2563EB),
+                          badgeBg: const Color(0xFFDBEAFE),
+                          badgeText: const Color(0xFF1D4ED8),
+                          badgeLabel: 'BOOKED • IN PROGRESS',
+                        ))
+          : orderThemeFor(ord);
 
-      final itemsSummary = items.isEmpty
-          ? 'Order items'
-          : '${items.length} ${items.length == 1 ? 'item' : 'items'} • ${items.take(3).map((it) => '${it['name'] ?? ''} ${(it['unit'] ?? '').toString()}'.trim()).where((s) => s.isNotEmpty).join(', ')}${items.length > 3 ? '...' : ''}';
+      final itemsSummary = isGarage
+          ? (ord['title']?.toString().isNotEmpty == true
+              ? ord['title'].toString()
+              : (items.isNotEmpty ? items.first['name'].toString() : 'Vehicle Service'))
+          : items.isEmpty
+              ? 'Order items'
+              : '${items.length} ${items.length == 1 ? 'item' : 'items'} • ${items.take(3).map((it) => '${it['name'] ?? ''} ${(it['unit'] ?? '').toString()}'.trim()).where((s) => s.isNotEmpty).join(', ')}${items.length > 3 ? '...' : ''}';
 
       return Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: () => openOrderDetail(ord),
+          onTap: () {
+            if (isGarage && taskId > 0 && !isPending) {
+              context.push('/task-in-progress/$taskId');
+            } else {
+              openOrderDetail(ord);
+            }
+          },
           borderRadius: BorderRadius.circular(18),
           child: Container(
             margin: const EdgeInsets.only(bottom: 12),
@@ -1508,7 +1572,9 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      '#ORD-${ord['id']}',
+                      isGarage && taskId > 0
+                          ? 'Task #$taskId'
+                          : '#ORD-${ord['id']}',
                       style: const TextStyle(
                         fontSize: 16.5,
                         fontWeight: FontWeight.w900,
@@ -1585,16 +1651,38 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                               borderRadius: BorderRadius.circular(12),
                             ),
                           ),
-                          child: const Text(
-                            'Accept & Pack',
-                            style: TextStyle(
+                          child: Text(
+                            isGarage ? 'Accept Service' : 'Accept & Pack',
+                            style: const TextStyle(
                                 fontWeight: FontWeight.w800, fontSize: 13.5),
                           ),
                         ),
                       ),
                     ],
                   ),
-                ] else if (stLower == 'accepted_packing' && !isPacked) ...[
+                ] else if (isGarage && !isCompletedSuccess && taskId > 0) ...[
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      icon: const Icon(Icons.build_circle_outlined, size: 18),
+                      onPressed: () => context.push('/task-in-progress/$taskId'),
+                      style: ElevatedButton.styleFrom(
+                        minimumSize: const Size(0, 42),
+                        backgroundColor: const Color(0xFF2563EB),
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      label: const Text(
+                        'Open Task & Complete',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w800, fontSize: 14),
+                      ),
+                    ),
+                  ),
+                ] else if (!isGarage && stLower == 'accepted_packing' && !isPacked) ...[
                   const SizedBox(height: 12),
                   SizedBox(
                     width: double.infinity,
@@ -1615,7 +1703,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                       ),
                     ),
                   ),
-                ] else if (isPendingHandover) ...[
+                ] else if (!isGarage && isPendingHandover) ...[
                   const SizedBox(height: 10),
                   Row(
                     children: [

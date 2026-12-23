@@ -43,6 +43,7 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
   String _pinnedAreaLabel = '';
   bool _locating = false;
   CapturedImageResult? _storeOwnerPhoto;
+  final Set<String> _garageVehicleTypes = {'bike', 'scooty', 'car'};
 
   @override
   void initState() {
@@ -167,6 +168,15 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
 
   Future<void> _onContinue() async {
     if (!_formKey.currentState!.validate()) return;
+    if (widget.storeCategory == 'garage' && _garageVehicleTypes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please select at least one vehicle type (Bike, Scooty, or Car).'),
+          backgroundColor: OnboardingPalette.danger,
+        ),
+      );
+      return;
+    }
     if (_storeOwnerPhoto == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -203,6 +213,9 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
           lat: _lat,
           lng: _lng,
           storeOwnerPhotoDataUri: _storeOwnerPhoto!.dataUri,
+          garageVehicleTypes: widget.storeCategory == 'garage'
+              ? _garageVehicleTypes.toList()
+              : null,
         ),
       ),
     );
@@ -306,15 +319,135 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
                       const SizedBox(height: 12),
                       TextFormField(
                         controller: _storeNameCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Store / Business Name *',
-                          hintText: 'e.g., FreshMart Super Kirana',
-                          prefixIcon: Icon(Icons.store_mall_directory_outlined),
+                        decoration: InputDecoration(
+                          labelText: widget.storeCategory == 'garage'
+                              ? 'Garage / Workshop Name *'
+                              : 'Store / Business Name *',
+                          hintText: widget.storeCategory == 'garage'
+                              ? 'e.g., Sai Auto Garage & Service'
+                              : 'e.g., FreshMart Super Kirana',
+                          prefixIcon: Icon(widget.storeCategory == 'garage'
+                              ? Icons.car_repair_outlined
+                              : Icons.store_mall_directory_outlined),
                         ),
                         validator: (v) => (v == null || v.trim().length < 2)
-                            ? 'Enter store name'
+                            ? (widget.storeCategory == 'garage'
+                                ? 'Enter garage name'
+                                : 'Enter store name')
                             : null,
                       ),
+                      if (widget.storeCategory == 'garage') ...[
+                        const SizedBox(height: 14),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: OnboardingPalette.card,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: OnboardingPalette.black,
+                              width: 1.4,
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Vehicle Types Serviced *',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                  color: OnboardingPalette.ink,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              const Text(
+                                'Select the vehicles your garage services (Bike, Scooty, Car, or All).',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: OnboardingPalette.subInk,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  for (final opt in const [
+                                    ('bike', 'Bike', Icons.two_wheeler_rounded),
+                                    ('scooty', 'Scooty', Icons.moped_rounded),
+                                    ('car', 'Car', Icons.directions_car_rounded),
+                                  ])
+                                    FilterChip(
+                                      selected: _garageVehicleTypes.contains(opt.$1),
+                                      avatar: Icon(
+                                        opt.$3,
+                                        size: 17,
+                                        color: _garageVehicleTypes.contains(opt.$1)
+                                            ? Colors.white
+                                            : OnboardingPalette.ink,
+                                      ),
+                                      label: Text(
+                                        opt.$2,
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: _garageVehicleTypes.contains(opt.$1)
+                                              ? Colors.white
+                                              : OnboardingPalette.ink,
+                                        ),
+                                      ),
+                                      selectedColor: OnboardingPalette.black,
+                                      backgroundColor: OnboardingPalette.bg,
+                                      checkmarkColor: Colors.white,
+                                      onSelected: (sel) {
+                                        setState(() {
+                                          if (sel) {
+                                            _garageVehicleTypes.add(opt.$1);
+                                          } else {
+                                            _garageVehicleTypes.remove(opt.$1);
+                                          }
+                                        });
+                                      },
+                                    ),
+                                  ActionChip(
+                                    avatar: Icon(
+                                      Icons.done_all_rounded,
+                                      size: 17,
+                                      color: _garageVehicleTypes.length == 3
+                                          ? Colors.white
+                                          : OnboardingPalette.black,
+                                    ),
+                                    label: Text(
+                                      'All of the Above',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        color: _garageVehicleTypes.length == 3
+                                            ? Colors.white
+                                            : OnboardingPalette.black,
+                                      ),
+                                    ),
+                                    backgroundColor: _garageVehicleTypes.length == 3
+                                        ? OnboardingPalette.black
+                                        : OnboardingPalette.card,
+                                    side: const BorderSide(color: OnboardingPalette.black),
+                                    onPressed: () {
+                                      setState(() {
+                                        if (_garageVehicleTypes.length == 3) {
+                                          _garageVehicleTypes.clear();
+                                        } else {
+                                          _garageVehicleTypes
+                                            ..clear()
+                                            ..addAll(['bike', 'scooty', 'car']);
+                                        }
+                                      });
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 14),
 
                       // GST Toggle Card
@@ -594,7 +727,14 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
                   height: 54,
                   child: ElevatedButton(
                     onPressed: _onContinue,
-                    child: const Text('Continue to Product Catalog'),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        widget.storeCategory == 'garage'
+                            ? 'Continue to Services'
+                            : 'Continue to Product Catalog',
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -621,6 +761,7 @@ class PartnerStoreCatalogScreen extends StatefulWidget {
   final double lat;
   final double lng;
   final String storeOwnerPhotoDataUri;
+  final List<String>? garageVehicleTypes;
 
   const PartnerStoreCatalogScreen({
     super.key,
@@ -636,6 +777,7 @@ class PartnerStoreCatalogScreen extends StatefulWidget {
     required this.lat,
     required this.lng,
     required this.storeOwnerPhotoDataUri,
+    this.garageVehicleTypes,
   });
 
   @override
@@ -646,6 +788,7 @@ class PartnerStoreCatalogScreen extends StatefulWidget {
 class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
   bool _loading = true;
   bool _submitting = false;
+  int? _submittedStoreId;
   List<Map<String, dynamic>> _items = [];
   String _searchQuery = '';
   String _selectedCat = 'All';
@@ -669,14 +812,26 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
   Future<void> _loadCatalog() async {
     setState(() => _loading = true);
     try {
-      final list = await PartnerApiService.getMasterProducts(
+      var list = await PartnerApiService.getMasterProducts(
         category: widget.storeCategory,
       );
+      if (widget.storeCategory == 'garage' &&
+          widget.garageVehicleTypes != null &&
+          widget.garageVehicleTypes!.isNotEmpty) {
+        final allowed = widget.garageVehicleTypes!.map((e) => e.toLowerCase()).toSet();
+        list = list.where((it) {
+          final nm = (it['name'] ?? '').toString().toLowerCase();
+          if (nm.startsWith('bike ') && !allowed.contains('bike')) return false;
+          if (nm.startsWith('scooty ') && !allowed.contains('scooty')) return false;
+          if (nm.startsWith('car ') && !allowed.contains('car')) return false;
+          return true;
+        }).toList();
+      }
       if (!mounted) return;
       for (var i = 0; i < list.length; i++) {
         final def =
             double.tryParse(list[i]['default_price']?.toString() ?? '50') ?? 50;
-        _selected[i] = i < 5;
+        _selected[i] = widget.storeCategory == 'garage' ? true : i < 5;
         _priceCtrls[i] = TextEditingController(text: def.toStringAsFixed(0));
       }
       setState(() {
@@ -832,6 +987,7 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
   }
 
   Future<void> _submitStore() async {
+    if (_submitting) return;
     final chosenProducts = <Map<String, dynamic>>[];
     for (var i = 0; i < _items.length; i++) {
       if (_selected[i] != true) continue;
@@ -871,20 +1027,33 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
         await auth.updateProfile(phone: cleanPhone);
       }
 
-      final createRes = await PartnerApiService.createStore(
-        ownerName: widget.ownerName,
-        storeName: widget.storeName,
-        category: widget.storeCategory,
-        address: widget.address,
-        pincode: widget.pincode,
-        lat: widget.lat,
-        lng: widget.lng,
-        gstEnabled: widget.gstEnabled,
-        gstNumber: widget.gstNumber,
-        gstRate: widget.gstRate,
-        storeOwnerPhoto: widget.storeOwnerPhotoDataUri,
-        products: chosenProducts,
-      );
+      final Map<String, dynamic> createRes;
+      if (_submittedStoreId != null) {
+        createRes = {'storeId': _submittedStoreId, 'store': {'id': _submittedStoreId}};
+      } else {
+        createRes = await PartnerApiService.createStore(
+          ownerName: widget.ownerName,
+          storeName: widget.storeName,
+          category: widget.storeCategory,
+          address: widget.address,
+          pincode: widget.pincode,
+          lat: widget.lat,
+          lng: widget.lng,
+          gstEnabled: widget.gstEnabled,
+          gstNumber: widget.gstNumber,
+          gstRate: widget.gstRate,
+          storeOwnerPhoto: widget.storeOwnerPhotoDataUri,
+          products: chosenProducts,
+          garageVehicleTypes: widget.garageVehicleTypes,
+        );
+        final createdId = parseSafeInt(
+          createRes['storeId'] ??
+              (createRes['store'] is Map ? createRes['store']['id'] : null),
+        );
+        if (createdId != null && createdId > 0) {
+          _submittedStoreId = createdId;
+        }
+      }
       await PartnerApiService.saveLocalPartnerState(
         category: 'store',
         subcategory: widget.storeCategory,
@@ -896,37 +1065,40 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
       if (!mounted) return;
       setState(() => _submitting = false);
 
-      final wantUpgrade = await StoreTrialActivatedDialog.show(
-        context,
-        storeName: widget.storeName,
-      );
-      if (!mounted) return;
-      if (wantUpgrade == true) {
-        final storeMap = createRes['store'] is Map
-            ? Map<String, dynamic>.from(createRes['store'] as Map)
-            : <String, dynamic>{};
-        final createdStoreId = parseSafeInt(
-                createRes['storeId'] ?? storeMap['id']) ??
-            0;
-        if (createdStoreId > 0) {
-          final sub = storeMap['subscription'] is Map
-              ? Map<String, dynamic>.from(storeMap['subscription'] as Map)
-              : <String, dynamic>{
-                  'status': 'trial',
-                  'plan': 'trial',
-                  'daysLeftInTrial': 90,
-                  'canDismissPopup': true,
-                };
-          await StoreSubscriptionDialog.show(
-            context,
-            storeId: createdStoreId,
-            storeName: widget.storeName,
-            subscription: sub,
-          );
-          if (!mounted) return;
-        } else {
-          await context.push('/partner-account-settings');
-          if (!mounted) return;
+      // Subscription / Upgrade Plan popup is NOT used for Garage & Vehicle Services
+      if (widget.storeCategory.toLowerCase() != 'garage') {
+        final wantUpgrade = await StoreTrialActivatedDialog.show(
+          context,
+          storeName: widget.storeName,
+        );
+        if (!mounted) return;
+        if (wantUpgrade == true) {
+          final storeMap = createRes['store'] is Map
+              ? Map<String, dynamic>.from(createRes['store'] as Map)
+              : <String, dynamic>{};
+          final createdStoreId = parseSafeInt(
+                  createRes['storeId'] ?? storeMap['id']) ??
+              0;
+          if (createdStoreId > 0) {
+            final sub = storeMap['subscription'] is Map
+                ? Map<String, dynamic>.from(storeMap['subscription'] as Map)
+                : <String, dynamic>{
+                    'status': 'trial',
+                    'plan': 'trial',
+                    'daysLeftInTrial': 90,
+                    'canDismissPopup': true,
+                  };
+            await StoreSubscriptionDialog.show(
+              context,
+              storeId: createdStoreId,
+              storeName: widget.storeName,
+              subscription: sub,
+            );
+            if (!mounted) return;
+          } else {
+            await context.push('/partner-account-settings');
+            if (!mounted) return;
+          }
         }
       }
 
@@ -941,7 +1113,7 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
             updatedKyc == 'approved') {
           if (mounted) {
             context.go('/partner-verification-pending',
-                extra: 'Store Partner');
+                extra: formatPartnerSubcategoryLabel(widget.storeCategory));
           }
         }
         return;
@@ -949,7 +1121,8 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
 
       await auth.refreshUser();
       if (mounted) {
-        context.go('/partner-verification-pending', extra: 'Store Partner');
+        context.go('/partner-verification-pending',
+            extra: formatPartnerSubcategoryLabel(widget.storeCategory));
       }
     } catch (e) {
       if (!mounted) return;
@@ -965,7 +1138,15 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isGarage = widget.storeCategory == 'garage';
     final catTitle = formatPartnerSubcategoryLabel(widget.storeCategory);
+    final vTypesLabel = (widget.garageVehicleTypes != null &&
+            widget.garageVehicleTypes!.isNotEmpty)
+        ? widget.garageVehicleTypes!
+            .map((e) => e.isEmpty ? '' : '${e[0].toUpperCase()}${e.substring(1)}')
+            .where((e) => e.isNotEmpty)
+            .join(', ')
+        : 'Bike, Scooty, Car';
 
     return Theme(
       data: OnboardingPalette.themeOverlay(context),
@@ -992,20 +1173,26 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
             title: FittedBox(
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerLeft,
-              child: Text('$catTitle Catalog', maxLines: 1, softWrap: false),
+              child: Text(
+                isGarage ? 'Services & Pricing' : '$catTitle Catalog',
+                maxLines: 1,
+                softWrap: false,
+              ),
             ),
-            actions: [
-            TextButton.icon(
-              onPressed: _addCustomItemDialog,
-              icon: const Icon(Icons.add_rounded,
-                  size: 18, color: OnboardingPalette.black),
-              label: const Text('Custom',
-                  style: TextStyle(
-                      color: OnboardingPalette.black,
-                      fontWeight: FontWeight.w800)),
-            ),
-          ],
-        ),
+            actions: isGarage
+                ? null
+                : [
+                    TextButton.icon(
+                      onPressed: _addCustomItemDialog,
+                      icon: const Icon(Icons.add_rounded,
+                          size: 18, color: OnboardingPalette.black),
+                      label: const Text('Custom',
+                          style: TextStyle(
+                              color: OnboardingPalette.black,
+                              fontWeight: FontWeight.w800)),
+                    ),
+                  ],
+          ),
         body: Column(
           children: [
             Container(
@@ -1018,9 +1205,11 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
                 border: Border.all(color: OnboardingPalette.black, width: 1.2),
               ),
               child: Text(
-                widget.gstEnabled
-                    ? 'Select items & set base prices. +${widget.gstRate.toStringAsFixed(0)}% GST (${widget.gstNumber}) applies at checkout.'
-                    : 'Select items available in your $catTitle and set your selling price.',
+                isGarage
+                    ? 'Services & fixed market rates you will provide as per Poster app ($vTypesLabel).'
+                    : widget.gstEnabled
+                        ? 'Select items & set base prices. +${widget.gstRate.toStringAsFixed(0)}% GST (${widget.gstNumber}) applies at checkout.'
+                        : 'Select items available in your $catTitle and set your selling price.',
                 style: const TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
@@ -1033,7 +1222,101 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
                   ? const Center(
                       child: CircularProgressIndicator(
                           color: OnboardingPalette.black))
-                  : Builder(
+                  : isGarage
+                      ? GridView.builder(
+                          padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
+                          gridDelegate:
+                              const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 2,
+                            mainAxisSpacing: 10,
+                            crossAxisSpacing: 10,
+                            childAspectRatio: 0.96,
+                          ),
+                          itemCount: _items.length,
+                          itemBuilder: (_, i) {
+                            final item = _items[i];
+                            final nm = item['name'].toString();
+                            final def = double.tryParse(
+                                    item['default_price']?.toString() ?? '0') ??
+                                0;
+                            final nmLow = nm.toLowerCase();
+                            final vBadge = nmLow.startsWith('bike ')
+                                ? 'Bike'
+                                : nmLow.startsWith('scooty ')
+                                    ? 'Scooty'
+                                    : nmLow.startsWith('car ')
+                                        ? 'Car'
+                                        : 'All';
+                            return Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: OnboardingPalette.card,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                    color: OnboardingPalette.border),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      StoreProductThumbnail(
+                                        storeCategory: 'garage',
+                                        item: item,
+                                        size: 46,
+                                        borderRadius: 10,
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 7, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFEFF6FF),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: Text(
+                                          vBadge,
+                                          style: const TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w800,
+                                            color: Color(0xFF1D4ED8),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const Spacer(),
+                                  Text(
+                                    nm,
+                                    maxLines: 3,
+                                    softWrap: true,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      height: 1.25,
+                                      fontWeight: FontWeight.w700,
+                                      color: OnboardingPalette.ink,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 5),
+                                  Text(
+                                    '₹${def.toStringAsFixed(0)}',
+                                    style: const TextStyle(
+                                      fontSize: 15.5,
+                                      fontWeight: FontWeight.w900,
+                                      color: OnboardingPalette.ink,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        )
+                      : Builder(
                       builder: (context) {
                         final cats = <String>{'All'};
                         for (final it in _items) {
@@ -1150,78 +1433,83 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
                                               width: checked ? 1.8 : 1.1,
                                             ),
                                           ),
-                                          child: Row(
-                                            children: [
-                                              Checkbox(
-                                                value: checked,
-                                                activeColor:
-                                                    OnboardingPalette.black,
-                                                onChanged: (v) => setState(() =>
-                                                    _selected[i] = v == true),
-                                              ),
-                                              StoreProductThumbnail(
-                                                storeCategory:
-                                                    widget.storeCategory,
-                                                item: item,
-                                                size: 46,
-                                                borderRadius: 10,
-                                              ),
-                                              const SizedBox(width: 10),
-                                              Expanded(
-                                                child: Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.start,
-                                                  children: [
-                                                    Text(
-                                                      item['name'].toString(),
-                                                      maxLines: 2,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: const TextStyle(
-                                                        fontSize: 13.5,
-                                                        fontWeight:
-                                                            FontWeight.w800,
-                                                        color: OnboardingPalette
-                                                            .ink,
-                                                      ),
-                                                    ),
-                                                    const SizedBox(height: 2),
-                                                    Text(
-                                                      'Unit: ${item['unit']}${widget.gstEnabled ? ' • Incl. GST: ₹${withGst.toStringAsFixed(2)}' : ''}',
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: const TextStyle(
-                                                        fontSize: 11.5,
-                                                        color: OnboardingPalette
-                                                            .subInk,
-                                                      ),
-                                                    ),
-                                                  ],
+                                            child: Row(
+                                              children: [
+                                                Checkbox(
+                                                  value: checked,
+                                                  visualDensity: VisualDensity.compact,
+                                                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                                  activeColor:
+                                                      OnboardingPalette.black,
+                                                  onChanged: (v) => setState(() =>
+                                                      _selected[i] = v == true),
                                                 ),
-                                              ),
-                                              const SizedBox(width: 8),
-                                              SizedBox(
-                                                width: 84,
-                                                child: TextField(
-                                                  controller: ctrl,
-                                                  keyboardType:
-                                                      TextInputType.number,
-                                                  onChanged: (_) =>
-                                                      setState(() {}),
-                                                  decoration:
-                                                      const InputDecoration(
-                                                    prefixText: '₹',
-                                                    isDense: true,
-                                                    contentPadding:
-                                                        EdgeInsets.symmetric(
-                                                            horizontal: 8,
-                                                            vertical: 8),
+                                                const SizedBox(width: 4),
+                                                StoreProductThumbnail(
+                                                  storeCategory:
+                                                      widget.storeCategory,
+                                                  item: item,
+                                                  size: 42,
+                                                  borderRadius: 10,
+                                                ),
+                                                const SizedBox(width: 10),
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment.start,
+                                                    children: [
+                                                      Text(
+                                                        item['name'].toString(),
+                                                        maxLines: 3,
+                                                        softWrap: true,
+                                                        overflow:
+                                                            TextOverflow.ellipsis,
+                                                        style: const TextStyle(
+                                                          fontSize: 13.5,
+                                                          fontWeight:
+                                                              FontWeight.w800,
+                                                          color: OnboardingPalette
+                                                              .ink,
+                                                        ),
+                                                      ),
+                                                      const SizedBox(height: 2),
+                                                      Text(
+                                                        'Unit: ${item['unit']}${widget.gstEnabled ? ' • Incl. GST: ₹${withGst.toStringAsFixed(2)}' : ''}',
+                                                        maxLines: 2,
+                                                        softWrap: true,
+                                                        overflow:
+                                                            TextOverflow.ellipsis,
+                                                        style: const TextStyle(
+                                                          fontSize: 11.5,
+                                                          color: OnboardingPalette
+                                                              .subInk,
+                                                        ),
+                                                      ),
+                                                    ],
                                                   ),
                                                 ),
-                                              ),
-                                            ],
-                                          ),
+                                                const SizedBox(width: 8),
+                                                SizedBox(
+                                                  width: 78,
+                                                  child: TextField(
+                                                    controller: ctrl,
+                                                    keyboardType:
+                                                        TextInputType.number,
+                                                    onChanged: (_) =>
+                                                        setState(() {}),
+                                                    decoration:
+                                                        const InputDecoration(
+                                                      prefixText: '₹',
+                                                      isDense: true,
+                                                      contentPadding:
+                                                          EdgeInsets.symmetric(
+                                                              horizontal: 8,
+                                                              vertical: 8),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
                                         );
                                       },
                                     ),
@@ -1270,7 +1558,9 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
                                     kycSt != 'approved' &&
                                     kycSt != 'pending')
                                 ? 'Continue to KYC Verification'
-                                : 'Submit Store & Catalog';
+                                : (isGarage
+                                    ? 'Submit Garage Account'
+                                    : 'Submit Store & Catalog');
                           })(),
                         ),
                 ),

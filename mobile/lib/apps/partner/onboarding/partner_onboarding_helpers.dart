@@ -279,9 +279,13 @@ const List<PartnerSubOption> kFreelancerServiceTypes = [
   ),
 ];
 
-String formatPartnerCategoryTitle(String? category) {
+String formatPartnerCategoryTitle(String? category, [String? subcategory]) {
   switch ((category ?? '').toLowerCase()) {
     case 'store':
+      final sub = (subcategory ?? '').trim();
+      if (sub.isNotEmpty) {
+        return formatPartnerSubcategoryLabel(sub);
+      }
       return 'Store Partner';
     case 'repair':
       return 'Repair Partner';
@@ -304,9 +308,19 @@ String? productAssetForStoreCategory(
   Map<String, dynamic>? item,
 ]) {
   final cat = (storeCategory ?? '').toLowerCase();
-  if (cat == 'garage') return null;
-
   final name = (item?['name'] ?? '').toString().toLowerCase();
+  if (cat == 'garage') {
+    if (name.contains('oil')) return 'assets/images/services/svc_oil_change.png';
+    if (name.contains('wash') || name.contains('general')) {
+      return 'assets/images/services/svc_general_service.png';
+    }
+    if (name.contains('chain')) return 'assets/images/services/svc_chain_clean.png';
+    if (name.contains('brake')) return 'assets/images/services/svc_brake_pad.png';
+    if (name.contains('battery')) return 'assets/images/services/svc_battery.png';
+    if (name.contains('clutch')) return 'assets/images/services/svc_clutch_cable.png';
+    if (name.contains('ac ')) return 'assets/images/services/svc_ac_service.png';
+    return 'assets/images/services/svc_tyre_puncture.png';
+  }
   if (name.contains('ketchup') || name.contains('sauce')) {
     return 'assets/images/items/item_ketchup.png';
   }
@@ -509,7 +523,61 @@ String storeProductCategoryLabel(
   Map<String, dynamic> item, [
   String? storeCategory,
 ]) {
+  final sc = (storeCategory ?? '').toLowerCase().trim();
   final name = (item['name'] ?? '').toString().toLowerCase();
+
+  // Strict per-store-category isolation so items from one category never mix into another.
+  if (sc == 'garage') {
+    if (name.startsWith('bike ') || name.contains('bike ')) return 'Bike Services';
+    if (name.startsWith('scooty ') || name.contains('scooty ')) return 'Scooty Services';
+    if (name.startsWith('car ') || name.contains('car ')) return 'Car Services';
+    return 'Tyre & General Services';
+  }
+  if (sc == 'clothing' || sc == 'shopping') {
+    if (name.contains('jeans') ||
+        name.contains('track') ||
+        name.contains('hoodie') ||
+        name.contains('winter')) {
+      return 'Bottoms & Winterwear';
+    }
+    if (name.contains('sock') ||
+        name.contains('dupatta') ||
+        name.contains('scarf') ||
+        name.contains('cable')) {
+      return 'Accessories';
+    }
+    return 'Men & Women Wear';
+  }
+  if (sc == 'dairy') {
+    if (name.contains('milk') || name.contains('curd') || name.contains('dahi')) {
+      return 'Milk & Curd';
+    }
+    if (name.contains('paneer') ||
+        name.contains('butter') ||
+        name.contains('ghee') ||
+        name.contains('cheese')) {
+      return 'Paneer, Butter & Ghee';
+    }
+    return 'Dairy & Beverages';
+  }
+  if (sc == 'vegetable_shop') {
+    if (name.contains('apple') ||
+        name.contains('banana') ||
+        name.contains('pomegranate') ||
+        name.contains('anar') ||
+        name.contains('orange') ||
+        name.contains('fruit')) {
+      return 'Fresh Fruits';
+    }
+    if (name.contains('spinach') ||
+        name.contains('palak') ||
+        name.contains('methi') ||
+        name.contains('coriander')) {
+      return 'Greens & Herbs';
+    }
+    return 'Fresh Vegetables';
+  }
+
   if (name.contains('tomato') ||
       name.contains('onion') ||
       name.contains('potato') ||
@@ -549,23 +617,6 @@ String storeProductCategoryLabel(
       name.contains('chilli') ||
       name.contains('masala')) {
     return 'Masala, Oil & Salt';
-  }
-  if (name.contains('shirt') ||
-      name.contains('kurti') ||
-      name.contains('dupatta') ||
-      name.contains('jeans') ||
-      name.contains('hoodie') ||
-      name.contains('track') ||
-      name.contains('sock')) {
-    return 'Clothing & Apparel';
-  }
-  if ((storeCategory ?? '').toLowerCase() == 'garage' ||
-      name.contains('service') ||
-      name.contains('tyre') ||
-      name.contains('brake') ||
-      name.contains('battery') ||
-      name.contains('wash')) {
-    return 'Auto Service';
   }
   return 'Other Items';
 }

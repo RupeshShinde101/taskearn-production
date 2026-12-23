@@ -14,6 +14,7 @@ import '../../widgets/map_location_picker.dart';
 import '../../widgets/saved_locations_sheet.dart';
 import 'category_price_breakdown_screen.dart';
 import 'repair_price_breakdown_screen.dart';
+import 'vehicle_service_flow_screens.dart';
 
 /// Step 1 of 2 for Repair, Home, on-site Professional, and Care Services categories:
 /// Live Map Preview with Adjust on Map / Use GPS pills + compact Address Form Card
@@ -760,6 +761,23 @@ class _RepairLocationScreenState extends State<RepairLocationScreen> {
               location: _location!,
               flat: flat,
               area: area,
+              initialTitle: widget.initialTitle,
+            ),
+          ),
+        );
+        return;
+      }
+
+      if (Task.normalizeCategoryKey(widget.category.id) == 'vehicle') {
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => VehicleServiceTypeScreen(
+              category: widget.category,
+              fullAddress: fullAddress,
+              rawAddress: typed,
+              flat: flat,
+              area: area,
+              location: _location!,
               initialTitle: widget.initialTitle,
             ),
           ),

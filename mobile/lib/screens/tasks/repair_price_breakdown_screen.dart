@@ -8,6 +8,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/task_validation.dart';
+import '../../widgets/confirm_post_task_dialog.dart';
 import '../../widgets/home_service_configurator.dart';
 import '../../widgets/profile_mode_switch_dialog.dart';
 import '../../widgets/task_posted_success_dialog.dart';
@@ -197,198 +198,32 @@ class _RepairPriceBreakdownScreenState
     const posterFee = Task.posterPlatformFeeFlat;
     final totalCost = visitPrice + posterFee;
 
-    final choice = await showDialog<String>(
-      context: context,
-      barrierDismissible: true,
-      barrierColor: Colors.black.withValues(alpha: 0.5),
-      builder: (ctx) => Dialog(
-        backgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Confirm Task',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF0F172A),
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Review your ${widget.category.label} booking before posting.',
-                style: const TextStyle(
-                  fontSize: 13,
-                  color: Color(0xFF64748B),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF8FAFC),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            _isHomeService
-                                ? _serviceVisitTitle()
-                                : '${widget.category.label} Visit',
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF0F172A),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '₹${totalCost.toInt()}',
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF2563EB),
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (_isHomeService && _selectedHomePackage != null) ...[
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          Icon(
-                              _isLaundry
-                                  ? Icons.scale_rounded
-                                  : Icons.schedule_rounded,
-                              size: 15,
-                              color: const Color(0xFF2563EB)),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              _isLaundry
-                                  ? 'Weight: $_homeHours kg'
-                                  : '${HomeServiceCatalog.computeTimeRange(_homeStartTime, _homeHours)} • ${HomeServiceCatalog.formatDuration(_homeHours, package: _selectedHomePackage)}',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF1E3A8A),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                    const SizedBox(height: 8),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Padding(
-                          padding: EdgeInsets.only(top: 1),
-                          child: Icon(Icons.location_on_outlined,
-                              size: 15, color: Color(0xFF64748B)),
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            widget.fullAddress,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: Color(0xFF475569),
-                              height: 1.35,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 10),
-              const Text(
-                'No upfront payment required. You pay only after completion.',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  color: Color(0xFF64748B),
-                ),
-              ),
-              const SizedBox(height: 18),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => Navigator.of(ctx).pop('edit'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF334155),
-                        side: const BorderSide(color: Color(0xFFCBD5E1)),
-                        minimumSize: const Size(0, 48),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 12),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                      child: const Text(
-                        'Edit',
-                        style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: ElevatedButton(
-                      onPressed: () => Navigator.of(ctx).pop('confirm'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF2563EB),
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        minimumSize: const Size(0, 48),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 12),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                      child: const Text(
-                        'Confirm',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
+    final confirmed = await ConfirmPostTaskDialog.show(
+      context,
+      totalText: '₹${totalCost.toInt()}',
+      rows: [
+        MapEntry(
+          'Service',
+          _isHomeService ? _serviceVisitTitle() : '${widget.category.label} Visit',
         ),
-      ),
+        if (_isHomeService && _selectedHomePackage != null)
+          MapEntry(
+            _isLaundry ? 'Weight' : 'Schedule',
+            _isLaundry
+                ? '$_homeHours kg'
+                : '${HomeServiceCatalog.computeTimeRange(_homeStartTime, _homeHours)} • ${HomeServiceCatalog.formatDuration(_homeHours, package: _selectedHomePackage)}',
+          ),
+        MapEntry('Location', widget.fullAddress),
+      ],
+      trustText: 'No upfront payment. Pay only after completion.',
     );
 
     if (!mounted) return;
-    if (choice == 'edit') {
-      // Redirect back to Location screen
+    if (confirmed == false) {
       Navigator.of(context).pop();
       return;
     }
-    if (choice == 'confirm') {
+    if (confirmed == true) {
       await _submitTask();
     }
   }

@@ -230,17 +230,25 @@ class _Workmate4uAppState extends State<Workmate4uApp>
             ),
             GoRoute(
               path: '/store-hub',
-              builder: (_, __) => Scaffold(
-                appBar: AppBar(title: const Text('Store Orders')),
-                body: const StorePartnerHubScreen(ordersOnly: true),
-              ),
+              builder: (context, __) {
+                final sub = (context.watch<AuthProvider>().user?.partnerSubcategory ?? '').toLowerCase();
+                final isGarage = sub == 'garage';
+                return Scaffold(
+                  appBar: AppBar(title: Text(isGarage ? 'Service Bookings' : 'Store Orders')),
+                  body: const StorePartnerHubScreen(ordersOnly: true),
+                );
+              },
             ),
             GoRoute(
               path: '/store-catalog',
-              builder: (_, __) => Scaffold(
-                appBar: AppBar(title: const Text('Store Catalog')),
-                body: const StorePartnerHubScreen(catalogOnly: true),
-              ),
+              builder: (context, __) {
+                final sub = (context.watch<AuthProvider>().user?.partnerSubcategory ?? '').toLowerCase();
+                final isGarage = sub == 'garage';
+                return Scaffold(
+                  appBar: AppBar(title: Text(isGarage ? 'Services & Pricing' : 'Store Catalog')),
+                  body: const StorePartnerHubScreen(catalogOnly: true),
+                );
+              },
             ),
             GoRoute(
               path: '/profile',

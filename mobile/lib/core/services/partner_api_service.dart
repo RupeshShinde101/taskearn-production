@@ -482,6 +482,7 @@ class PartnerApiService {
     String? storeOwnerPhoto,
     String? kycDocUrl,
     List<Map<String, dynamic>>? products,
+    List<String>? garageVehicleTypes,
   }) async {
     final fullAddress = (pincode != null && pincode.isNotEmpty && !address.contains(pincode))
         ? '$address, PIN $pincode'
@@ -506,6 +507,8 @@ class PartnerApiService {
               ? 'GSTIN:$gstNumber'
               : 'Owner:${ownerName ?? storeName}'),
       if (products != null && products.isNotEmpty) 'products': products,
+      if (garageVehicleTypes != null && garageVehicleTypes.isNotEmpty)
+        'garageVehicleTypes': garageVehicleTypes,
     });
     final map = Map<String, dynamic>.from(res as Map);
     final storeId = (map['store'] is Map) ? map['store']['id'] : null;
@@ -552,8 +555,58 @@ class PartnerApiService {
       final list = (res['products'] as List?) ?? const [];
       items = list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
     } catch (_) {}
-    if (items.isNotEmpty) return items;
+    if (items.isNotEmpty) {
+      if ((category ?? '').toLowerCase() == 'garage') {
+        final dbByName = {
+          for (final it in items)
+            it['name'].toString().toLowerCase().trim(): it,
+        };
+        return _fallbackMasterCatalog('garage').map((canon) {
+          final key = canon['name'].toString().toLowerCase().trim();
+          final matched = dbByName[key];
+          if (matched != null && matched['id'] != null) {
+            return {...canon, 'id': matched['id']};
+          }
+          return canon;
+        }).toList();
+      }
+      return items;
+    }
     return _fallbackMasterCatalog(category ?? 'grocery');
+  }
+
+  static Future<List<Map<String, dynamic>>> getPosterGarageCatalog(
+      {String? vehicleType}) async {
+    final vtype = (vehicleType ?? '').trim().toLowerCase();
+    List<Map<String, dynamic>> items = [];
+    try {
+      final res = await ApiService.get('/poster/garage-catalog', queryParams: {
+        if (vtype.isNotEmpty) 'vehicleType': vtype,
+      });
+      final list = (res['items'] as List?) ?? const [];
+      items = list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    } catch (_) {}
+    final dbByName = {
+      for (final it in items) it['name'].toString().toLowerCase().trim(): it,
+    };
+    return _fallbackMasterCatalog('garage').where((it) {
+      final nm = (it['name'] ?? '').toString().toLowerCase();
+      if (vtype == 'bike') {
+        return !nm.contains('scooty') && !nm.startsWith('car ');
+      } else if (vtype == 'scooty') {
+        return !nm.contains('bike') && !nm.startsWith('car ');
+      } else if (vtype == 'car') {
+        return !nm.contains('bike') && !nm.contains('scooty') && !nm.contains('chain ');
+      }
+      return true;
+    }).map((canon) {
+      final key = canon['name'].toString().toLowerCase().trim();
+      final matched = dbByName[key];
+      if (matched != null && matched['id'] != null) {
+        return {...canon, 'id': matched['id']};
+      }
+      return canon;
+    }).toList();
   }
 
   static List<Map<String, dynamic>> _fallbackMasterCatalog(String category) {
@@ -610,16 +663,24 @@ class PartnerApiService {
     }
     if (c == 'garage') {
       return [
-        {'id': null, 'name': '2-Wheeler Engine Oil Change (10W-30)', 'unit': '1 service', 'default_price': 450},
-        {'id': null, 'name': '2-Wheeler General Servicing & Wash', 'unit': '1 service', 'default_price': 699},
-        {'id': null, 'name': 'Tubeless Tyre Puncture Repair', 'unit': '1 service', 'default_price': 150},
-        {'id': null, 'name': 'Brake Pad Replacement (2-Wheeler)', 'unit': '1 pair', 'default_price': 380},
-        {'id': null, 'name': 'Chain Cleaning & Lubrication', 'unit': '1 service', 'default_price': 180},
-        {'id': null, 'name': 'Battery Jumpstart & Terminal Check', 'unit': '1 service', 'default_price': 250},
-        {'id': null, 'name': 'Car General Checkup & Oil Top-up', 'unit': '1 service', 'default_price': 1199},
-        {'id': null, 'name': 'Car Foam Wash & Interior Vacuum', 'unit': '1 service', 'default_price': 499},
-        {'id': null, 'name': 'Wheel Alignment & Balancing', 'unit': '1 service', 'default_price': 599},
-        {'id': null, 'name': 'Spark Plug & Air Filter Service', 'unit': '1 service', 'default_price': 320},
+        {'id': null, 'name': 'Bike Engine Oil Change (Service)', 'unit': '1 service', 'default_price': 149},
+        {'id': null, 'name': 'Bike General Servicing', 'unit': '1 service', 'default_price': 399},
+        {'id': null, 'name': 'Bike Chain Cleaning & Lubrication', 'unit': '1 service', 'default_price': 149},
+        {'id': null, 'name': 'Bike Brake Pad Replacement (Service)', 'unit': '1 service', 'default_price': 199},
+        {'id': null, 'name': 'Bike Battery Jumpstart / Check', 'unit': '1 service', 'default_price': 149},
+        {'id': null, 'name': 'Bike Clutch Cable & Tuning', 'unit': '1 service', 'default_price': 149},
+        {'id': null, 'name': 'Scooty Engine & Gear Oil Change (Service)', 'unit': '1 service', 'default_price': 149},
+        {'id': null, 'name': 'Scooty General Servicing', 'unit': '1 service', 'default_price': 349},
+        {'id': null, 'name': 'Scooty Belt & Roller Check', 'unit': '1 service', 'default_price': 199},
+        {'id': null, 'name': 'Scooty Brake Shoe Replacement (Service)', 'unit': '1 service', 'default_price': 199},
+        {'id': null, 'name': 'Scooty Battery Check & Jumpstart', 'unit': '1 service', 'default_price': 149},
+        {'id': null, 'name': 'Tyre Puncture Repair (Tubeless)', 'unit': '1 service', 'default_price': 120},
+        {'id': null, 'name': 'Car General Checkup & Inspection', 'unit': '1 service', 'default_price': 599},
+        {'id': null, 'name': 'Car Foam Wash & Interior Vacuum', 'unit': '1 service', 'default_price': 399},
+        {'id': null, 'name': 'Car AC Filter Clean & Checkup', 'unit': '1 service', 'default_price': 499},
+        {'id': null, 'name': 'Car Brake Pad & Disc Inspection', 'unit': '1 service', 'default_price': 349},
+        {'id': null, 'name': 'Car Battery Jumpstart / Check', 'unit': '1 service', 'default_price': 249},
+        {'id': null, 'name': 'Car Wheel Alignment & Balancing', 'unit': '1 service', 'default_price': 499},
       ];
     }
     return [
@@ -699,6 +760,23 @@ class PartnerApiService {
     final res = await ApiService.get('/partner/stores/$storeId/orders');
     final list = (res['orders'] as List?) ?? const [];
     return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
+  static Future<({List<Map<String, dynamic>> orders, List<Map<String, dynamic>> availableTasks})>
+      getStoreOrdersWithAvailable(int storeId) async {
+    final res = await ApiService.get('/partner/stores/$storeId/orders');
+    final ordersList = (res['orders'] as List?) ?? const [];
+    final availList = (res['availableTasks'] as List?) ?? const [];
+    return (
+      orders: ordersList.map((e) => Map<String, dynamic>.from(e as Map)).toList(),
+      availableTasks:
+          availList.map((e) => Map<String, dynamic>.from(e as Map)).toList(),
+    );
+  }
+
+  static Future<Map<String, dynamic>> acceptGarageServiceTask(int taskId) async {
+    final res = await ApiService.post('/partner/garage/tasks/$taskId/accept');
+    return Map<String, dynamic>.from(res as Map);
   }
 
   static Future<Map<String, dynamic>> respondStoreOrder(

@@ -756,12 +756,6 @@ class PartnerApiService {
     return Map<String, dynamic>.from(res as Map);
   }
 
-  static Future<List<Map<String, dynamic>>> getStoreOrders(int storeId) async {
-    final res = await ApiService.get('/partner/stores/$storeId/orders');
-    final list = (res['orders'] as List?) ?? const [];
-    return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
-  }
-
   static Future<({List<Map<String, dynamic>> orders, List<Map<String, dynamic>> availableTasks})>
       getStoreOrdersWithAvailable(
     int storeId, {

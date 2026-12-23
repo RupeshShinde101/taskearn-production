@@ -231,7 +231,7 @@ class _Workmate4uAppState extends State<Workmate4uApp>
             GoRoute(
               path: '/store-hub',
               builder: (context, __) {
-                final sub = (context.watch<AuthProvider>().user?.partnerSubcategory ?? '').toLowerCase();
+                final sub = (context.read<AuthProvider>().user?.partnerSubcategory ?? '').toLowerCase();
                 final isGarage = sub == 'garage';
                 return Scaffold(
                   appBar: AppBar(title: Text(isGarage ? 'Vehicle Tasks' : 'Store Orders')),
@@ -242,7 +242,7 @@ class _Workmate4uAppState extends State<Workmate4uApp>
             GoRoute(
               path: '/store-catalog',
               builder: (context, __) {
-                final sub = (context.watch<AuthProvider>().user?.partnerSubcategory ?? '').toLowerCase();
+                final sub = (context.read<AuthProvider>().user?.partnerSubcategory ?? '').toLowerCase();
                 final isGarage = sub == 'garage';
                 return Scaffold(
                   appBar: AppBar(title: Text(isGarage ? 'Services & Pricing' : 'Store Catalog')),
@@ -821,7 +821,8 @@ class _Workmate4uAppState extends State<Workmate4uApp>
       for (final st in stores) {
         final sid = int.tryParse((st['id'] ?? '').toString()) ?? 0;
         if (sid <= 0) continue;
-        final orders = await PartnerApiService.getStoreOrders(sid);
+        final res = await PartnerApiService.getStoreOrdersWithAvailable(sid);
+        final orders = res.orders;
         for (final ord in orders) {
           if (ord['status'] == 'pending_store_acceptance') {
             NotificationService.onNewStoreOrder.add(Map<String, dynamic>.from(ord));

@@ -41,6 +41,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
   List<Map<String, dynamic>> _orders = [];
   List<Map<String, dynamic>> _availableVehicleTasks = [];
   String _garageTasksTab = 'all'; // 'all' | 'available' | 'bookings'
+  bool _loadingOrders = false;
   Timer? _pollTimer;
   io.Socket? _socket;
   final Set<int> _shownAlarmOrderIds = {};
@@ -107,7 +108,13 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
         final sid = parseSafeInt(_activeStore!['id']) ?? 0;
         if (sid > 0) {
           _connectStoreSocket(sid);
-          await Future.wait([_loadProducts(), _loadOrders()]);
+          if (widget.catalogOnly) {
+            await _loadProducts();
+          } else if (widget.ordersOnly) {
+            await _loadOrders();
+          } else {
+            await Future.wait([_loadProducts(), _loadOrders()]);
+          }
           if (mounted) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted) _maybeShowSubscriptionDialog();
@@ -173,7 +180,10 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
         final prods = await PartnerApiService.getStoreProducts(storeId);
         if (mounted) setState(() => _products = prods);
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _loadingOrders = false;
+    }
   }
 
   Future<void> _toggleProductStock(Map<String, dynamic> p, bool nextStock) async {
@@ -425,9 +435,10 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
   }
 
   Future<void> _loadOrders({bool silent = false}) async {
-    if (_activeStore == null) return;
+    if (_activeStore == null || _loadingOrders) return;
     final storeId = parseSafeInt(_activeStore!['id']) ?? 0;
     if (storeId <= 0) return;
+    _loadingOrders = true;
     try {
       final isGarage =
           (_activeStore!['category'] ?? '').toString().toLowerCase() == 'garage';
@@ -477,7 +488,10 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
           }
         }
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _loadingOrders = false;
+    }
   }
 
   Future<void> _showAvailableGarageTaskPopup(Map<String, dynamic> task) async {
@@ -505,7 +519,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
       'itemsJson': itemsJson,
     });
     if (mounted) {
-      await _loadAll();
+      await _loadOrders(silent: true);
     }
   }
 
@@ -517,7 +531,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
     if (!mounted) return;
     await StoreOrderAlarmDialog.showOnceIfUnseen(context, data);
     if (mounted) {
-      await _loadAll();
+      await _loadOrders(silent: true);
     }
   }
 

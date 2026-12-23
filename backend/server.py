@@ -6154,6 +6154,12 @@ def request_task_revision(task_id):
             else:
                 conn.commit()
 
+        try:
+            from onboarding_api import sync_partner_onboarding_case
+            sync_partner_onboarding_case(uid, source_type='physical_onboarding', source_id=req_id, priority='HIGH')
+        except Exception as _sync_err:
+            print(f'[OnboardingSync] helper physical verification sync warning: {_sync_err}')
+
         return jsonify({'success': True, 'message': 'Revision request sent to partner'})
     except Exception as e:
         return jsonify({'success': False, 'message': str(e)}), 500
@@ -6289,6 +6295,12 @@ def apply_for_task(task_id):
                     pass
             else:
                 conn.commit()
+
+        try:
+            from onboarding_api import sync_partner_onboarding_case
+            sync_partner_onboarding_case(uid, source_type='physical_onboarding', source_id=req_id, priority='HIGH')
+        except Exception as _sync_err:
+            print(f'[OnboardingSync] helper physical verification sync warning: {_sync_err}')
 
         return jsonify({
             'success': True,
@@ -16864,6 +16876,12 @@ def request_helper_physical_verification():
 
             conn.commit()
 
+        try:
+            from onboarding_api import sync_partner_onboarding_case
+            sync_partner_onboarding_case(uid, source_type='physical_onboarding', source_id=req_id, priority='HIGH')
+        except Exception as _sync_err:
+            print(f'[OnboardingSync] helper physical verification sync warning: {_sync_err}')
+
         return jsonify({
             'success': True,
             'message': 'Onboarding verification request submitted! Verification review completes within 24 hours.',
@@ -17389,6 +17407,12 @@ def request_helper_vehicle_verification():
             )
 
             conn.commit()
+
+        try:
+            from onboarding_api import sync_partner_onboarding_case
+            sync_partner_onboarding_case(uid, source_type='physical_onboarding', source_id=req_id, priority='HIGH')
+        except Exception as _sync_err:
+            print(f'[OnboardingSync] helper physical verification sync warning: {_sync_err}')
 
         return jsonify({
             'success': True,

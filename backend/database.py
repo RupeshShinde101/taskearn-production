@@ -1260,15 +1260,25 @@ def init_postgres_db():
                 ('shopping', 'Women Cotton Kurti', '1 pc', 599.0),
                 ('shopping', 'Denim Jeans (Regular Fit)', '1 pc', 999.0),
                 ('shopping', 'Winter Hoodie / Sweatshirt', '1 pc', 899.0),
-                # Garage & Vehicle Services
-                ('garage', '2-Wheeler Engine Oil Change (10W-30)', '1 service', 450.0),
-                ('garage', '2-Wheeler General Servicing & Wash', '1 service', 699.0),
-                ('garage', 'Tubeless Tyre Puncture Repair', '1 service', 150.0),
-                ('garage', 'Brake Pad Replacement (2-Wheeler)', '1 pair', 380.0),
-                ('garage', 'Chain Cleaning & Lubrication', '1 service', 180.0),
-                ('garage', 'Battery Jumpstart & Terminal Check', '1 service', 250.0),
-                ('garage', 'Car General Checkup & Oil Top-up', '1 service', 1199.0),
-                ('garage', 'Car Foam Wash & Interior Vacuum', '1 service', 499.0),
+                # Garage & Vehicle Services (Service-only market rates)
+                ('garage', 'Bike Engine Oil Change (Service)', '1 service', 149.0),
+                ('garage', 'Bike General Servicing', '1 service', 399.0),
+                ('garage', 'Bike Chain Cleaning & Lubrication', '1 service', 149.0),
+                ('garage', 'Bike Brake Pad Replacement (Service)', '1 service', 199.0),
+                ('garage', 'Bike Battery Jumpstart / Check', '1 service', 149.0),
+                ('garage', 'Bike Clutch Cable & Tuning', '1 service', 149.0),
+                ('garage', 'Scooty Engine & Gear Oil Change (Service)', '1 service', 149.0),
+                ('garage', 'Scooty General Servicing', '1 service', 349.0),
+                ('garage', 'Scooty Belt & Roller Check', '1 service', 199.0),
+                ('garage', 'Scooty Brake Shoe Replacement (Service)', '1 service', 199.0),
+                ('garage', 'Scooty Battery Check & Jumpstart', '1 service', 149.0),
+                ('garage', 'Tyre Puncture Repair (Tubeless)', '1 service', 120.0),
+                ('garage', 'Car General Checkup & Inspection', '1 service', 599.0),
+                ('garage', 'Car Foam Wash & Interior Vacuum', '1 service', 399.0),
+                ('garage', 'Car AC Filter Clean & Checkup', '1 service', 499.0),
+                ('garage', 'Car Brake Pad & Disc Inspection', '1 service', 349.0),
+                ('garage', 'Car Battery Jumpstart / Check', '1 service', 249.0),
+                ('garage', 'Car Wheel Alignment & Balancing', '1 service', 499.0),
             ]
             cursor.execute("SELECT LOWER(category), LOWER(name), LOWER(COALESCE(unit, '')) FROM master_products")
             existing_triples = {(str(r[0]), str(r[1]), str(r[2])) for r in cursor.fetchall()} if cursor else set()
@@ -1283,9 +1293,16 @@ def init_postgres_db():
                     inserted += 1
                 else:
                     cursor.execute(
-                        "UPDATE master_products SET default_price = %s WHERE LOWER(category) = %s AND LOWER(name) = %s AND LOWER(COALESCE(unit, '')) = %s",
+                        "UPDATE master_products SET default_price = %s, is_active = TRUE WHERE LOWER(category) = %s AND LOWER(name) = %s AND LOWER(COALESCE(unit, '')) = %s",
                         (pr, cat.lower(), nm.lower(), unit.lower()),
                     )
+            garage_names = [nm.lower() for cat, nm, _, _ in seed_items if cat.lower() == 'garage']
+            if garage_names:
+                placeholders = ', '.join(['%s'] * len(garage_names))
+                cursor.execute(
+                    f"UPDATE master_products SET is_active = FALSE WHERE LOWER(category) = 'garage' AND LOWER(name) NOT IN ({placeholders})",
+                    tuple(garage_names),
+                )
             if inserted:
                 print(f"[DB] ✅ Seeded {inserted} master_products")
         except Exception as e:

@@ -275,7 +275,10 @@ class CareServiceConfigurator extends StatelessWidget {
           onSelect: (v) =>
               onElderConfigChanged(elderConfig.copyWith(assistanceLevel: v)),
         ),
-        const SizedBox(height: 12),
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 10),
+          child: Divider(height: 1, color: Color(0xFFF1F5F9)),
+        ),
 
         _toggleTile(
           icon: Icons.accessible_forward_rounded,
@@ -322,7 +325,10 @@ class CareServiceConfigurator extends StatelessWidget {
           onChanged: (v) =>
               onElderConfigChanged(elderConfig.copyWith(medicationReminders: v)),
         ),
-        const SizedBox(height: 10),
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 10),
+          child: Divider(height: 1, color: Color(0xFFF1F5F9)),
+        ),
 
         _sectionLabel('8. Service Duration'),
         _choiceWrap(
@@ -650,7 +656,8 @@ class CareServiceConfigurator extends StatelessWidget {
             style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
           ),
           value: value,
-          activeTrackColor: accent,
+          activeThumbColor: accent,
+          activeTrackColor: accent.withValues(alpha: 0.35),
           onChanged: onChanged,
         ),
       ),

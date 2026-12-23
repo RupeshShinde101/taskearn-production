@@ -351,10 +351,12 @@ void main() {
       expect(find.text('1. Care Type'), findsOneWidget);
       expect(find.text('8. Overnight Care'), findsOneWidget);
 
-      // Verify duration-based time slot updates when switching to Half-Day (5 hrs)
+      // Verify duration-based time slot updates when switching dropdown to Half-Day (5 hrs)
       expect(find.text('08:00 AM – 11:00 AM'), findsOneWidget);
-      await tester.ensureVisible(find.text('Half-Day (5 hrs)'));
-      await tester.tap(find.text('Half-Day (5 hrs)'));
+      await tester.ensureVisible(find.text('Visit (3 hrs)'));
+      await tester.tap(find.text('Visit (3 hrs)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Half-Day (5 hrs)').last);
       await tester.pumpAndSettle();
       expect(find.text('08:00 AM – 01:00 PM'), findsOneWidget);
     });

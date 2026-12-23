@@ -174,6 +174,7 @@ class CareServiceQuote {
   final double areaMultiplier;
   final double totalOffer;
   final String basisLabel;
+  final List<String> addonLabels;
   final List<String> summaryLines;
 
   const CareServiceQuote({
@@ -182,6 +183,7 @@ class CareServiceQuote {
     required this.areaMultiplier,
     required this.totalOffer,
     required this.basisLabel,
+    this.addonLabels = const [],
     required this.summaryLines,
   });
 }
@@ -239,8 +241,8 @@ class CareServiceCatalog {
     'Infant Care',
   ];
   static const List<String> childAgeGroups = [
-    'Infant (0–1 yr)',
     'Toddler (1–3 yrs)',
+    'Infant (0–1 yr)',
     'Preschool (3–6 yrs)',
     'School Age (6–12 yrs)',
   ];
@@ -403,19 +405,30 @@ class CareServiceCatalog {
         base += 150.0;
       }
       double addons = 0.0;
+      final addonLabels = <String>[];
       if (childConfig.numberOfChildren > 1) {
         addons += (base * 0.40 * (childConfig.numberOfChildren - 1)).roundToDouble();
+        addonLabels.add('${childConfig.numberOfChildren} Children');
       }
-      if (childConfig.foodAssistance) addons += 100.0;
-      if (childConfig.overnightCare) addons += 500.0;
+      if (childConfig.foodAssistance) {
+        addons += 100.0;
+        addonLabels.add('Food Assistance');
+      }
+      if (childConfig.overnightCare) {
+        addons += 500.0;
+        addonLabels.add('Overnight Care');
+      }
 
+      final scaledBase = (base * areaMultiplier).roundToDouble();
       final total = ((base + addons) * areaMultiplier).roundToDouble();
+      final scaledAddons = (total - scaledBase).clamp(0.0, total);
       return CareServiceQuote(
-        baseAmount: base,
-        addonsAmount: addons,
+        baseAmount: scaledBase,
+        addonsAmount: scaledAddons,
         areaMultiplier: areaMultiplier,
         totalOffer: total,
         basisLabel: childConfig.serviceDuration,
+        addonLabels: addonLabels,
         summaryLines: [
           '• Care Type: ${childConfig.careType} (${childConfig.childAgeGroup})',
           '• Children: ${childConfig.numberOfChildren}',
@@ -440,11 +453,23 @@ class CareServiceCatalog {
         base += 100.0;
       }
       double addons = 0.0;
-      if (elderConfig.mobilitySupport) addons += 150.0;
-      if (elderConfig.dailyActivityAssistance) addons += 150.0;
-      if (elderConfig.mealAssistance) addons += 100.0;
+      final addonLabels = <String>[];
+      if (elderConfig.mobilitySupport) {
+        addons += 150.0;
+        addonLabels.add('Mobility Support');
+      }
+      if (elderConfig.dailyActivityAssistance) {
+        addons += 150.0;
+        addonLabels.add('Daily Activity');
+      }
+      if (elderConfig.mealAssistance) {
+        addons += 100.0;
+        addonLabels.add('Meal Help');
+      }
 
+      final scaledBase = (base * areaMultiplier).roundToDouble();
       final total = ((base + addons) * areaMultiplier).roundToDouble();
+      final scaledAddons = (total - scaledBase).clamp(0.0, total);
       final inclusions = <String>[
         if (elderConfig.mobilitySupport) 'Mobility Support',
         if (elderConfig.companionship) 'Companionship',
@@ -453,11 +478,12 @@ class CareServiceCatalog {
         if (elderConfig.medicationReminders) 'Medication Reminders',
       ];
       return CareServiceQuote(
-        baseAmount: base,
-        addonsAmount: addons,
+        baseAmount: scaledBase,
+        addonsAmount: scaledAddons,
         areaMultiplier: areaMultiplier,
         totalOffer: total,
         basisLabel: elderConfig.serviceDuration,
+        addonLabels: addonLabels,
         summaryLines: [
           '• Elder Age Group: ${elderConfig.elderAgeGroup}',
           '• Assistance Level: ${elderConfig.assistanceLevel}',
@@ -480,20 +506,26 @@ class CareServiceCatalog {
         },
     };
     double addons = 0.0;
+    final addonLabels = <String>[];
     if (petConfig.petSize == 'Large (25+ kg)') {
       addons += 100.0;
+      addonLabels.add('Large Pet');
     }
     if (petConfig.numberOfPets > 1) {
       addons += (base * 0.50 * (petConfig.numberOfPets - 1)).roundToDouble();
+      addonLabels.add('${petConfig.numberOfPets} Pets');
     }
 
+    final scaledBase = (base * areaMultiplier).roundToDouble();
     final total = ((base + addons) * areaMultiplier).roundToDouble();
+    final scaledAddons = (total - scaledBase).clamp(0.0, total);
     return CareServiceQuote(
-      baseAmount: base,
-      addonsAmount: addons,
+      baseAmount: scaledBase,
+      addonsAmount: scaledAddons,
       areaMultiplier: areaMultiplier,
       totalOffer: total,
       basisLabel: petConfig.serviceDuration,
+      addonLabels: addonLabels,
       summaryLines: [
         '• Pet: ${petConfig.numberOfPets}x ${petConfig.petType} (${petConfig.petAge}, ${petConfig.petSize})',
         '• Service Type: ${petConfig.serviceType}',

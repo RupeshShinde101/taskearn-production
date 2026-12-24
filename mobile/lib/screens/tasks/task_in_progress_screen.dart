@@ -89,6 +89,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
   bool _localReachedStore = false;
   bool _localPickedUp = false;
   bool _localReachedDelivery = false;
+  bool _reachedServiceLocation = false;
+  bool get _hasReachedServiceLocation => _reachedServiceLocation;
   bool _verifyingDeliveryOtp = false;
   final TextEditingController _deliveryOtpCtrl = TextEditingController();
   bool _verifyingStage1Otp = false;
@@ -1453,12 +1455,14 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
       final rs = prefs.getBool('delivery_reached_pickup_${widget.taskId}') ?? false;
       final pu = prefs.getBool('delivery_picked_up_${widget.taskId}') ?? false;
       final rd = prefs.getBool('delivery_reached_drop_${widget.taskId}') ?? false;
+      final sr = prefs.getBool('service_reached_${widget.taskId}') ?? false;
       if (!mounted) return;
-      if (rs || pu || rd) {
+      if (rs || pu || rd || sr) {
         setState(() {
           if (rs) _localReachedStore = true;
           if (pu) _localPickedUp = true;
           if (rd) _localReachedDelivery = true;
+          if (sr) _reachedServiceLocation = true;
         });
       }
     } catch (_) {}
@@ -1929,13 +1933,30 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                               ),
                             ],
                           ] else if (task.isHomeOrRepair) ...[
-                            _buildBottomActionButton(
-                              onPressed: busy ? null : _markJobDone,
-                              icon: Icons.location_on_rounded,
-                              label: 'Reach to Location',
-                              color: const Color(0xFF16A34A),
-                              loading: _submitting,
-                            ),
+                            if (!_hasReachedServiceLocation)
+                              _buildBottomActionButton(
+                                onPressed: busy
+                                    ? null
+                                    : () async {
+                                        await _saveLocalDeliveryMilestone(
+                                            'service_reached');
+                                        if (mounted) {
+                                          setState(() =>
+                                              _reachedServiceLocation = true);
+                                        }
+                                      },
+                                icon: Icons.location_on_rounded,
+                                label: 'Reach to Location',
+                                color: const Color(0xFF2563EB),
+                              )
+                            else
+                              _buildBottomActionButton(
+                                onPressed: busy ? null : _markJobDone,
+                                icon: Icons.task_alt_rounded,
+                                label: 'Job Done',
+                                color: const Color(0xFF16A34A),
+                                loading: _submitting,
+                              ),
                           ] else if (Task.isFreelancerCategory(task.category)) ...[
                             Row(
                               children: [
@@ -3040,8 +3061,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                   ),
                                   const SizedBox(width: 8),
                                   _NavigatePillButton(
-                                    bgColor: const Color(0xFFE0E7FF),
-                                    fgColor: AppColors.primary,
+                                    bgColor: const Color(0xFF2563EB),
+                                    fgColor: Colors.white,
                                     onTap: _openNavigation,
                                   ),
                                 ],
@@ -3261,15 +3282,17 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(color: const Color(0xFFBBF7D0)),
                   ),
-                  child: const Row(
+                  child: Row(
                     children: [
-                      Icon(Icons.handyman_rounded,
+                      const Icon(Icons.handyman_rounded,
                           color: Color(0xFF15803D), size: 24),
-                      SizedBox(width: 12),
+                      const SizedBox(width: 12),
                       Expanded(
                         child: Text(
-                          'Reach the location and complete the service. Tap "Reach to Location" below to generate a unique OTP for the Poster.',
-                          style: TextStyle(
+                          _hasReachedServiceLocation
+                              ? 'Complete the service and tap "Job Done" below to generate a unique OTP for the Poster.'
+                              : 'Navigate to the customer location and tap "Reach to Location" below once you arrive.',
+                          style: const TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
                             color: Color(0xFF166534),

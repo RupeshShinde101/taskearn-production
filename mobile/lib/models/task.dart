@@ -125,7 +125,9 @@ class Task {
   }
 
   bool get isStoreDeliveryOrder =>
-      orderType == 'store_delivery' || storeOrderId != null || storeOrder != null;
+      orderType != 'vehicle_service' &&
+      Task.normalizeCategoryKey(category) != 'vehicle' &&
+      (orderType == 'store_delivery' || storeOrderId != null || storeOrder != null);
   String? get storeOrderStatus => storeOrder?['status']?.toString();
   bool get isStoreOrderPacked =>
       storeOrder?['packed_at'] != null ||

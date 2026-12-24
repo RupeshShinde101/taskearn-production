@@ -99,7 +99,6 @@ class BrowseCategoryConfig {
         'web_app_tech',
         'video_audio_editing',
         'photography',
-        'tutoring',
         'drawing',
         'event_help',
         'painting',

@@ -1618,7 +1618,6 @@ class _HomeScreenState extends State<HomeScreen> {
     if (c.contains('deliver')) return '\u{1F69B}';
     if (c.contains('clean')) return '\u{1F9F9}';
     if (c.contains('repair') || c.contains('fix')) return '\u{1F527}';
-    if (c.contains('tutor') || c.contains('teach')) return '\u{1F4DA}';
     if (c.contains('mov') || c.contains('shift')) return '\u{1F4E6}';
     if (c.contains('cook') || c.contains('food')) return '\u{1F373}';
     if (c.contains('electric')) return '\u26A1';
@@ -1691,7 +1690,6 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
     if (c.contains('freelanc') ||
-        c.contains('tutor') ||
         c.contains('tech') ||
         c.contains('data') ||
         c.contains('design') ||

@@ -220,8 +220,6 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
         return 'e.g., Edit 3 Instagram reels, Podcast audio cleanup';
       case 'photography':
         return 'e.g., Birthday event photography, Product shoot';
-      case 'tutoring':
-        return 'e.g., Class 10 Maths home tutor, Spoken English';
       case 'drawing':
         return 'e.g., Pencil portrait sketch, Wall doodle artwork';
       case 'event_help':
@@ -240,7 +238,7 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
     } else if (_isCare) {
       return 'e.g., Elder care, Child care, Pet care support';
     } else if (_isProfessional) {
-      return 'e.g., Event photography, Home tutoring, Portrait sketch';
+      return 'e.g., Event photography, Portrait sketch, Event coordination';
     } else if (_isShopping) {
       return 'e.g., Buy groceries, Electronics pickup, Shopping';
     }
@@ -253,7 +251,6 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
     }
     switch (Task.normalizeCategoryKey(_effectiveCategoryId)) {
       case 'photography':
-      case 'tutoring':
       case 'drawing':
       case 'event_help':
         return 'Task requirements, preferred timing, materials & special notes...';

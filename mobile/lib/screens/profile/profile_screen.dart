@@ -25,7 +25,7 @@ import '../../widgets/task_screen_watermark.dart';
 const _kAllSkills = [
   'Cleaning', 'Delivery', 'Driving', 'Cooking', 'Plumbing', 'Electrical',
   'Carpentry', 'Painting', 'Gardening', 'Moving & Packing', 'Shopping',
-  'Pet Care', 'Babysitting', 'Elder Care', 'Tutoring', 'Photography',
+  'Pet Care', 'Babysitting', 'Elder Care', 'Photography',
   'Video Editing', 'Graphic Design', 'Web Development',
   'Translation', 'Errands', 'Assembly', 'Event Help', 'Security',
 ];
@@ -3114,7 +3114,6 @@ const List<String> _kGeneralSkills = [
   'Painting',
   'Gardening',
   'Shopping',
-  'Tutoring',
   'Photography',
   'Video Editing',
   'Graphic Design',

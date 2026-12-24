@@ -1528,7 +1528,6 @@ class _PosterTaskInProgressScreenState
       }
 
       final budget = task.budget;
-      final charge = task.serviceCharge ?? 0;
       final posterFee = task.posterFee;
       final total = task.totalPosterCost;
       return Container(
@@ -1569,11 +1568,6 @@ class _PosterTaskInProgressScreenState
                 children: [
                   _payRow('Service / Task Amount',
                       '₹${budget.toStringAsFixed(budget % 1 == 0 ? 0 : 2)}'),
-                  if (charge > 0) ...[
-                    const SizedBox(height: 6),
-                    _payRow('Service Charge',
-                        '₹${charge.toStringAsFixed(charge % 1 == 0 ? 0 : 2)}'),
-                  ],
                   const SizedBox(height: 6),
                   _payRow('Platform Fee (incl. GST)',
                       '₹${posterFee.toStringAsFixed(posterFee % 1 == 0 ? 0 : 2)}'),
@@ -1674,9 +1668,8 @@ class _PosterTaskInProgressScreenState
                   .toStringAsFixed(2),
             )
           : task.budget;
-      final charge = isTwoStageStage2 ? 0.0 : (task.serviceCharge ?? 0);
       final posterFee = Task.posterPlatformFeeForCategory(task.category);
-      final totalPayable = fare + charge + posterFee;
+      final totalPayable = fare + posterFee;
       final fareLabel = task.isDeliveryCategory
           ? 'Task / Delivery Fare'
           : (isTwoStageStage2
@@ -1879,11 +1872,6 @@ class _PosterTaskInProgressScreenState
               if (!isPrepaidOrStore) ...[
                 _payRow(fareLabel,
                     '₹${fare.toStringAsFixed(fare % 1 == 0 ? 0 : 2)}'),
-                if (charge > 0) ...[
-                  const SizedBox(height: 6),
-                  _payRow('Service Charge',
-                      '₹${charge.toStringAsFixed(charge % 1 == 0 ? 0 : 2)}'),
-                ],
                 const SizedBox(height: 6),
                 _payRow(
                     'Platform Fee & GST',

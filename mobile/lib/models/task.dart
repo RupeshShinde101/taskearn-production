@@ -937,8 +937,8 @@ class Task {
   /// Poster's platform fee: flat ₹8 for Grocery & Shopping, flat ₹12 for other categories (inclusive of GST).
   double get posterFee => posterPlatformFeeForCategory(category);
 
-  /// Total base task value before helper commission: budget + service charge.
-  double get totalTaskValue => budget + (serviceCharge ?? 0);
+  /// Total base task value before helper commission.
+  double get totalTaskValue => budget;
 
   /// Total amount the poster pays: budget + distance service charge + ₹12 platform fee.
   double get totalPosterCost => totalTaskValue + posterFee;

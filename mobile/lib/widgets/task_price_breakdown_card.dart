@@ -223,10 +223,6 @@ class TaskPriceBreakdownCard extends StatelessWidget {
                     isMuted: item.isMuted,
                   ),
                 )),
-            if (serviceCharge > 0) ...[
-              _PriceRow('Service Charge', '₹${serviceCharge.toStringAsFixed(0)}'),
-              const SizedBox(height: 8),
-            ],
             if (posterFee > 0) ...[
               _PriceRowWithBadge(
                 label: 'Platform Fee & GST',
@@ -240,10 +236,6 @@ class TaskPriceBreakdownCard extends StatelessWidget {
             ),
           ] else ...[
             _PriceRow('Task Budget', '₹${budget.toStringAsFixed(0)}'),
-            if (serviceCharge > 0) ...[
-              const SizedBox(height: 10),
-              _PriceRow('Service Charge', '₹${serviceCharge.toStringAsFixed(0)}'),
-            ],
             if (posterFee > 0) ...[
               const SizedBox(height: 10),
               _PriceRowWithBadge(

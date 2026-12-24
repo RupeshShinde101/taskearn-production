@@ -1946,7 +1946,19 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                           try {
                                             await PartnerApiService
                                                 .markServiceReachedLocation(tid);
-                                          } catch (_) {}
+                                          } catch (e) {
+                                            if (mounted) {
+                                              messenger.showSnackBar(
+                                                SnackBar(
+                                                  content: Text(
+                                                      'Failed to notify poster: $e'),
+                                                  backgroundColor:
+                                                      Colors.red.shade600,
+                                                ),
+                                              );
+                                            }
+                                            return;
+                                          }
                                         }
                                         await _saveLocalDeliveryMilestone(
                                             'service_reached');

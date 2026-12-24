@@ -433,13 +433,15 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                           child: Text(
                             user?.isDeliveryPartner == true
                                 ? 'Live Delivery & Grocery Tasks'
-                                : user?.isHomePartner == true
-                                    ? 'Live ${subTitle.isNotEmpty ? subTitle : "Home Service"} Tasks'
-                                    : user?.isFreelancerPartner == true
-                                        ? 'Live ${subTitle.isNotEmpty ? subTitle : "Freelancer"} Tasks'
-                                        : 'Live ${subTitle.isNotEmpty ? subTitle : "Repair"} Requests',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
+                                : user?.isGaragePartner == true
+                                    ? 'Live Garage & Vehicle Requests'
+                                    : user?.isHomePartner == true
+                                        ? 'Live ${subTitle.isNotEmpty ? subTitle : "Home Service"} Tasks'
+                                        : user?.isFreelancerPartner == true
+                                            ? 'Live ${subTitle.isNotEmpty ? subTitle : "Freelancer"} Tasks'
+                                            : 'Live ${subTitle.isNotEmpty ? subTitle : "Repair"} Requests',
+                            maxLines: 3,
+                            softWrap: true,
                             style: const TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w800,
@@ -804,8 +806,8 @@ class _CategoryHeroBanner extends StatelessWidget {
                     children: [
                       Text(
                         'Hi $firstName, Ready to Ride',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        maxLines: 2,
+                        softWrap: true,
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 17,
@@ -817,8 +819,8 @@ class _CategoryHeroBanner extends StatelessWidget {
                         isTwoWheeler
                             ? '${veh.name} • Shopping, Grocery & Delivery'
                             : '${veh.name} • Moving, Commercial & Parcel',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                        maxLines: 3,
+                        softWrap: true,
                         style: const TextStyle(
                           color: Colors.white70,
                           fontSize: 12.5,
@@ -932,8 +934,8 @@ class _CategoryHeroBanner extends StatelessWidget {
                     children: [
                       Text(
                         'Hi $firstName • ${isFreelancer ? "Freelancer" : "Home Services"}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        maxLines: 2,
+                        softWrap: true,
                         style: const TextStyle(
                           fontSize: 16.5,
                           fontWeight: FontWeight.w900,
@@ -943,8 +945,8 @@ class _CategoryHeroBanner extends StatelessWidget {
                       const SizedBox(height: 2),
                       Text(
                         'Primary ${isFreelancer ? "Category" : "Service"}: ${subLabel.isNotEmpty ? subLabel : (isFreelancer ? "Freelancer" : "Home Service")}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        maxLines: 3,
+                        softWrap: true,
                         style: const TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w600,
@@ -1070,9 +1072,11 @@ class _CategoryHeroBanner extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Hi $firstName • Repair Specialist',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      tradeLabel.toLowerCase().contains('garage')
+                          ? 'Hi $firstName • Garage & Vehicle Partner'
+                          : 'Hi $firstName • Repair Specialist',
+                      maxLines: 2,
+                      softWrap: true,
                       style: const TextStyle(
                         fontSize: 16.5,
                         fontWeight: FontWeight.w900,
@@ -1082,8 +1086,8 @@ class _CategoryHeroBanner extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       'Verified Trade: ${tradeLabel.isNotEmpty ? tradeLabel : "Repair"}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      maxLines: 3,
+                      softWrap: true,
                       style: const TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,

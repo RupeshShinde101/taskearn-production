@@ -10,6 +10,7 @@ class GarageHomeDashboard extends StatefulWidget {
   final double earnings;
   final int tasksCount;
   final double rating;
+  final int unreadNotifications;
   final ValueChanged<bool>? onToggleOpen;
   final VoidCallback onNotificationsTap;
   final VoidCallback onVehicleTasksTap;
@@ -27,6 +28,7 @@ class GarageHomeDashboard extends StatefulWidget {
     required this.earnings,
     required this.tasksCount,
     required this.rating,
+    this.unreadNotifications = 0,
     this.onToggleOpen,
     required this.onNotificationsTap,
     required this.onVehicleTasksTap,
@@ -95,28 +97,64 @@ class _GarageHomeDashboardState extends State<GarageHomeDashboard>
                         ),
                       ),
                       const SizedBox(width: 10),
-                      Material(
-                        color: const Color(0xFF0F1E3D).withValues(alpha: 0.45),
-                        shape: const CircleBorder(),
-                        child: InkWell(
-                          onTap: widget.onNotificationsTap,
-                          customBorder: const CircleBorder(),
-                          child: Container(
-                            width: 42,
-                            height: 42,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.24),
+                      Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Material(
+                            color: const Color(0xFF0F1E3D).withValues(alpha: 0.45),
+                            shape: const CircleBorder(),
+                            child: InkWell(
+                              onTap: widget.onNotificationsTap,
+                              customBorder: const CircleBorder(),
+                              child: Container(
+                                width: 42,
+                                height: 42,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.24),
+                                  ),
+                                ),
+                                child: const Icon(
+                                  Icons.notifications_none_rounded,
+                                  color: Colors.white,
+                                  size: 20,
+                                ),
                               ),
                             ),
-                            child: const Icon(
-                              Icons.notifications_none_rounded,
-                              color: Colors.white,
-                              size: 20,
-                            ),
                           ),
-                        ),
+                          if (widget.unreadNotifications > 0)
+                            Positioned(
+                              top: -3,
+                              right: -3,
+                              child: IgnorePointer(
+                                child: Container(
+                                  constraints: const BoxConstraints(
+                                      minWidth: 18, minHeight: 18),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 5, vertical: 1),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFEF4444),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                        color: Colors.white, width: 1.5),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    widget.unreadNotifications > 99
+                                        ? '99+'
+                                        : '${widget.unreadNotifications}',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                      height: 1.1,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ],
                   ),
@@ -265,7 +303,7 @@ class _GarageHomeDashboardState extends State<GarageHomeDashboard>
                         Expanded(
                           child: _KpiItem(
                             value: '₹${widget.earnings.toStringAsFixed(0)}',
-                            label: 'Earnings',
+                            label: 'Net Earnings',
                           ),
                         ),
                         Expanded(

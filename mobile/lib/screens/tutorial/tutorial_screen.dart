@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/app_config.dart';
 import '../../theme/app_theme.dart';
 
 class TutorialScreen extends StatefulWidget {
@@ -79,6 +80,48 @@ class _TutorialScreenState extends State<TutorialScreen> {
     ),
   ];
 
+  static const _partnerSteps = [
+    _TutorialStep(
+      emoji: '🛠️',
+      title: 'Welcome, Workmate4u Partner',
+      description:
+          'Manage your Garage & Vehicle Services from one place. Toggle your shop Open/Closed anytime on the Garage Home screen.',
+    ),
+    _TutorialStep(
+      emoji: '🔔',
+      title: 'Live Service Alerts & Browse Tasks',
+      description:
+          'Receive instant popups for new Bike, Scooty, or Car requests matching your garage, or open the Tasks tab to browse and accept available jobs.',
+    ),
+    _TutorialStep(
+      emoji: '📍',
+      title: 'Navigate & Reach to Location',
+      description:
+          'Open your active job, tap Navigate to Location for GPS directions, and tap Reach to Location when you arrive to notify the customer.',
+    ),
+    _TutorialStep(
+      emoji: '🔐',
+      title: 'Job Done & OTP Verification',
+      description:
+          'Once the service is finished, tap Job Done to generate a 4-digit OTP. Ask the Poster to enter it on their screen to release payment.',
+    ),
+    _TutorialStep(
+      emoji: '💰',
+      title: 'Net Earnings & Wallet Payouts',
+      description:
+          'Your Home & Profile screens display Net Earnings after the 12% platform fee. Withdraw verified earnings anytime from Net Payouts & Wallet.',
+    ),
+    _TutorialStep(
+      emoji: '⏱️',
+      title: '48-Hour Job History & Support',
+      description:
+          'Completed job cards remain visible in My Jobs for 48 hours while your Net Earnings stay saved in your wallet. Need help? Reach us 24×7 in Help & Support.',
+    ),
+  ];
+
+  List<_TutorialStep> get _activeSteps =>
+      AppConfig.isPartnerApp ? _partnerSteps : _steps;
+
   @override
   void dispose() {
     _pageCtrl.dispose();
@@ -86,7 +129,7 @@ class _TutorialScreenState extends State<TutorialScreen> {
   }
 
   void _next() {
-    if (_currentPage < _steps.length - 1) {
+    if (_currentPage < _activeSteps.length - 1) {
       _pageCtrl.nextPage(
         duration: const Duration(milliseconds: 350),
         curve: Curves.easeInOut,
@@ -105,11 +148,11 @@ class _TutorialScreenState extends State<TutorialScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isLast = _currentPage == _steps.length - 1;
+    final isLast = _currentPage == _activeSteps.length - 1;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Tutorial'),
+        title: const Text('How to Use'),
         actions: [
           TextButton(
             onPressed: () => context.pop(),
@@ -124,7 +167,7 @@ class _TutorialScreenState extends State<TutorialScreen> {
             padding: const EdgeInsets.only(top: 8, bottom: 4),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
-              children: List.generate(_steps.length, (i) {
+              children: List.generate(_activeSteps.length, (i) {
                 final active = i == _currentPage;
                 return AnimatedContainer(
                   duration: const Duration(milliseconds: 300),
@@ -145,8 +188,8 @@ class _TutorialScreenState extends State<TutorialScreen> {
             child: PageView.builder(
               controller: _pageCtrl,
               onPageChanged: (i) => setState(() => _currentPage = i),
-              itemCount: _steps.length,
-              itemBuilder: (_, i) => _StepPage(step: _steps[i]),
+              itemCount: _activeSteps.length,
+              itemBuilder: (_, i) => _StepPage(step: _activeSteps[i]),
             ),
           ),
 

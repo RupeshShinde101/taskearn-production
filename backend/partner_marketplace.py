@@ -529,11 +529,19 @@ def partner_can_accept_category(cursor, partner_id: str, task_category: str, tas
     veh_status = (u.get('vehicle_verification_status') or 'none').lower()
     is_veh_verified = veh_status == 'verified' or (p_cat == 'delivery' and onb_status == 'verified')
 
-    if p_cat == 'store':
-        if p_sub == 'garage' and cat == 'vehicle':
+    if (p_cat == 'store' and p_sub == 'garage') or (
+        p_cat == 'repair' and p_sub in ('garage', 'vehicle', 'auto_repair')
+    ):
+        if cat == 'vehicle':
+            if onb_status in ('pending', 'rejected'):
+                return (
+                    False,
+                    'Your Partner verification is still under review (takes up to 24 hours). You can explore the app, but cannot accept tasks yet.',
+                    'ONBOARDING_PENDING',
+                )
             _ensure_garage_vehicle_types_column(cursor, cursor.connection)
             cursor.execute(
-                f"SELECT garage_vehicle_types FROM partner_stores WHERE owner_partner_id = {PH} AND LOWER(category) = 'garage' LIMIT 1",
+                f"SELECT garage_vehicle_types FROM partner_stores WHERE owner_partner_id = {PH} AND LOWER(category) IN ('garage', 'vehicle', 'auto_repair') LIMIT 1",
                 (str(partner_id),),
             )
             g_row = cursor.fetchone()
@@ -544,6 +552,9 @@ def partner_can_accept_category(cursor, partner_id: str, task_category: str, tas
                 allowed_lbl = ', '.join(t.title() for t in sorted(g_types))
                 return False, f'Your garage only accepts {allowed_lbl} tasks.', 'VEHICLE_TYPE_MISMATCH'
             return True, 'OK', None
+        if p_cat == 'store':
+            return False, 'Store Partners manage store orders and cannot accept delivery or service tasks.', 'STORE_PARTNER_ONLY'
+    elif p_cat == 'store':
         return False, 'Store Partners manage store orders and cannot accept delivery or service tasks.', 'STORE_PARTNER_ONLY'
 
     kyc_status = (u.get('kyc_status') or 'none').lower()
@@ -2981,7 +2992,7 @@ def _list_store_orders(store_id):
                        (SELECT so2.items_json FROM store_orders so2 WHERE so2.task_id = t.id ORDER BY so2.id DESC LIMIT 1) AS items_json
                 FROM tasks t
                 LEFT JOIN users u ON u.id = t.posted_by
-                WHERE LOWER(t.category) = 'vehicle'
+                WHERE LOWER(t.category) IN ('vehicle', 'vehicle_service', 'garage', 'auto_repair')
                   AND LOWER(COALESCE(t.order_type, '')) != 'store_delivery'
                   AND LOWER(t.status) IN ('active', 'open', 'posted')
                   AND t.posted_by != {PH}

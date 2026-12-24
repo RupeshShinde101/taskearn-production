@@ -796,7 +796,12 @@ class PartnerApiService {
           final st = (t['status'] ?? '').toString().toLowerCase();
           if (st != 'active' && st != 'open' && st != 'posted') continue;
           final cat = (t['category'] ?? '').toString().toLowerCase();
-          if (cat != 'vehicle') continue;
+          if (cat != 'vehicle' &&
+              cat != 'vehicle_service' &&
+              cat != 'garage' &&
+              cat != 'auto_repair') {
+            continue;
+          }
           final postedBy = (t['posted_by'] ?? t['postedBy'] ?? '').toString();
           if (ownerId != null && ownerId.isNotEmpty && postedBy == ownerId) {
             continue;

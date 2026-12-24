@@ -3214,7 +3214,42 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                       ),
                       const SizedBox(height: 12),
                     ],
-                    TaskStructuredInfoCard(task: task),
+                    if (!Task.isPhotographyCategory(task.category) &&
+                        !task.isDeliveryCategory) ...[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 11),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFECFDF5),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: const Color(0xFFA7F3D0)),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'Your Payout',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF065F46),
+                              ),
+                            ),
+                            Text(
+                              '₹${task.budget.toStringAsFixed(0)}',
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w900,
+                                color: Color(0xFF059669),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    TaskStructuredInfoCard(task: task, hideLocationRow: true),
                   ],
                 ),
 

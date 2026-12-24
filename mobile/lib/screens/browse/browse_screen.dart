@@ -363,6 +363,11 @@ class _BrowseScreenState extends State<BrowseScreen> {
     final authUser = context.watch<AuthProvider>().user;
     final pCat = (authUser?.partnerCategory ?? '').trim().toLowerCase();
     final pSub = (authUser?.partnerSubcategory ?? '').trim().toLowerCase();
+    final isGaragePartner = AppConfig.isPartnerApp &&
+        (authUser?.isGaragePartner == true ||
+            pSub == 'garage' ||
+            pSub == 'vehicle' ||
+            pSub == 'auto_repair');
 
     return PopScope(
       canPop: _selectedCategoryConfig == null,
@@ -378,6 +383,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
         child: Scaffold(
           backgroundColor: Colors.transparent,
           body: SafeArea(
+            top: !isGaragePartner,
             bottom: false,
             child: Consumer<TaskProvider>(
               builder: (_, tasks, __) {
@@ -398,11 +404,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
                 }
 
                 // Directly show Cobalt & White Garage & Vehicle tasks for Garage Partners
-                if (AppConfig.isPartnerApp &&
-                    pCat == 'repair' &&
-                    (pSub == 'garage' ||
-                        pSub == 'vehicle' ||
-                        pSub == 'auto_repair')) {
+                if (isGaragePartner) {
                   final vehicleTasks = tasks.browseTasks.where((t) {
                     final cat = t.category.trim().toLowerCase();
                     return Task.normalizeCategoryKey(cat) == 'vehicle' ||

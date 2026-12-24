@@ -163,8 +163,7 @@ class CareServiceConfigurator extends StatelessWidget {
 
   // ── 1) CHILD CARE (UNIFORM DROPDOWNS + STEPPER + DATE) ──────────────────────
   Widget _buildChildCareFields(BuildContext context, Color accent) {
-    const foodOptions = ['No', 'Yes (+₹100)'];
-    const overnightOptions = ['No', 'Yes (+₹500)'];
+    const yesNoOptions = ['No', 'Yes'];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -250,12 +249,12 @@ class CareServiceConfigurator extends StatelessWidget {
               child: _dropdownField(
                 label: '7. Food Assistance',
                 value: childConfig.foodAssistance
-                    ? foodOptions[1]
-                    : foodOptions[0],
-                options: foodOptions,
+                    ? yesNoOptions[1]
+                    : yesNoOptions[0],
+                options: yesNoOptions,
                 accent: accent,
                 onChanged: (v) => onChildConfigChanged(
-                  childConfig.copyWith(foodAssistance: v == foodOptions[1]),
+                  childConfig.copyWith(foodAssistance: v == yesNoOptions[1]),
                 ),
               ),
             ),
@@ -264,12 +263,12 @@ class CareServiceConfigurator extends StatelessWidget {
               child: _dropdownField(
                 label: '8. Overnight Care',
                 value: childConfig.overnightCare
-                    ? overnightOptions[1]
-                    : overnightOptions[0],
-                options: overnightOptions,
+                    ? yesNoOptions[1]
+                    : yesNoOptions[0],
+                options: yesNoOptions,
                 accent: accent,
                 onChanged: (v) => onChildConfigChanged(
-                  childConfig.copyWith(overnightCare: v == overnightOptions[1]),
+                  childConfig.copyWith(overnightCare: v == yesNoOptions[1]),
                 ),
               ),
             ),
@@ -279,13 +278,8 @@ class CareServiceConfigurator extends StatelessWidget {
     );
   }
 
-  // ── 2) ELDER CARE (ALL 10 FIELDS IN UNIFORM DROPDOWNS + DATE) ───────────────
+  // ── 2) ELDER CARE (REQUIRED FIELDS + FIXED SUPPORT BUTTONS) ─────────────────
   Widget _buildElderCareFields(BuildContext context, Color accent) {
-    const yesNo = ['Yes', 'No'];
-    const mobilityOpts = ['Yes (+₹150)', 'No'];
-    const dailyOpts = ['Yes (+₹150)', 'No'];
-    const mealOpts = ['Yes (+₹100)', 'No'];
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -315,106 +309,27 @@ class CareServiceConfigurator extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: _dropdownField(
-                label: '3. Mobility Support',
-                value: elderConfig.mobilitySupport
-                    ? mobilityOpts[0]
-                    : mobilityOpts[1],
-                options: mobilityOpts,
-                accent: accent,
-                onChanged: (v) => onElderConfigChanged(
-                  elderConfig.copyWith(mobilitySupport: v == mobilityOpts[0]),
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _dropdownField(
-                label: '4. Companionship',
-                value: elderConfig.companionship ? yesNo[0] : yesNo[1],
-                options: yesNo,
-                accent: accent,
-                onChanged: (v) => onElderConfigChanged(
-                  elderConfig.copyWith(companionship: v == yesNo[0]),
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: _dropdownField(
-                label: '5. Daily Activity Help',
-                value: elderConfig.dailyActivityAssistance
-                    ? dailyOpts[0]
-                    : dailyOpts[1],
-                options: dailyOpts,
-                accent: accent,
-                onChanged: (v) => onElderConfigChanged(
-                  elderConfig.copyWith(
-                      dailyActivityAssistance: v == dailyOpts[0]),
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _dropdownField(
-                label: '6. Meal Assistance',
-                value: elderConfig.mealAssistance ? mealOpts[0] : mealOpts[1],
-                options: mealOpts,
-                accent: accent,
-                onChanged: (v) => onElderConfigChanged(
-                  elderConfig.copyWith(mealAssistance: v == mealOpts[0]),
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: _dropdownField(
-                label: '7. Med Reminders',
-                value: elderConfig.medicationReminders ? yesNo[0] : yesNo[1],
-                options: yesNo,
-                accent: accent,
-                onChanged: (v) => onElderConfigChanged(
-                  elderConfig.copyWith(medicationReminders: v == yesNo[0]),
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _dropdownField(
-                label: '8. Service Duration',
-                value: elderConfig.serviceDuration,
-                options: CareServiceCatalog.elderDurations,
-                accent: accent,
-                onChanged: (dur) {
-                  final nextSlot = CareServiceCatalog.matchSlotForDuration(
-                    elderConfig.preferredTime,
-                    dur,
-                  );
-                  onElderConfigChanged(elderConfig.copyWith(
-                    serviceDuration: dur,
-                    preferredTime: nextSlot,
-                  ));
-                },
-              ),
-            ),
-          ],
+        _dropdownField(
+          label: '3. Service Duration',
+          value: elderConfig.serviceDuration,
+          options: CareServiceCatalog.elderDurations,
+          accent: accent,
+          onChanged: (dur) {
+            final nextSlot = CareServiceCatalog.matchSlotForDuration(
+              elderConfig.preferredTime,
+              dur,
+            );
+            onElderConfigChanged(elderConfig.copyWith(
+              serviceDuration: dur,
+              preferredTime: nextSlot,
+            ));
+          },
         ),
         const SizedBox(height: 10),
         _compactScheduleRow(
           context: context,
-          dateLabel: '9. Start Date',
-          timeLabel: '10. Time Slot',
+          dateLabel: '4. Start Date',
+          timeLabel: '5. Time Slot',
           duration: elderConfig.serviceDuration,
           date: elderConfig.startDate,
           time: elderConfig.preferredTime,
@@ -424,21 +339,93 @@ class CareServiceConfigurator extends StatelessWidget {
           onTimeChanged: (t) =>
               onElderConfigChanged(elderConfig.copyWith(preferredTime: t)),
         ),
+        const SizedBox(height: 10),
+        const Text(
+          'Support Required',
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            color: Color(0xFF475569),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Expanded(
+              child: _fixedToggleButton(
+                icon: Icons.accessible_forward_rounded,
+                label: 'Mobility Support',
+                selected: elderConfig.mobilitySupport,
+                accent: accent,
+                onTap: () => onElderConfigChanged(
+                  elderConfig.copyWith(
+                      mobilitySupport: !elderConfig.mobilitySupport),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _fixedToggleButton(
+                icon: Icons.forum_rounded,
+                label: 'Companionship',
+                selected: elderConfig.companionship,
+                accent: accent,
+                onTap: () => onElderConfigChanged(
+                  elderConfig.copyWith(
+                      companionship: !elderConfig.companionship),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: _fixedToggleButton(
+                icon: Icons.accessibility_new_rounded,
+                label: 'Daily Activity',
+                selected: elderConfig.dailyActivityAssistance,
+                accent: accent,
+                onTap: () => onElderConfigChanged(
+                  elderConfig.copyWith(
+                      dailyActivityAssistance:
+                          !elderConfig.dailyActivityAssistance),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _fixedToggleButton(
+                icon: Icons.soup_kitchen_rounded,
+                label: 'Meal Assistance',
+                selected: elderConfig.mealAssistance,
+                accent: accent,
+                onTap: () => onElderConfigChanged(
+                  elderConfig.copyWith(
+                      mealAssistance: !elderConfig.mealAssistance),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        _fixedToggleButton(
+          icon: Icons.medication_rounded,
+          label: 'Medication Reminders',
+          selected: elderConfig.medicationReminders,
+          accent: accent,
+          onTap: () => onElderConfigChanged(
+            elderConfig.copyWith(
+                medicationReminders: !elderConfig.medicationReminders),
+          ),
+        ),
       ],
     );
   }
 
-  // ── 3) PET CARE (ALL 8 FIELDS IN UNIFORM DROPDOWNS + DATE) ──────────────────
+  // ── 3) PET CARE (UNIFORM DROPDOWNS + STEPPER + DATE) ────────────────────────
   Widget _buildPetCareFields(BuildContext context, Color accent) {
-    const petCountOptions = [
-      '1 Pet',
-      '2 Pets (+50%)',
-      '3 Pets (+100%)',
-      '4 Pets (+150%)',
-    ];
-    final petCountVal = petCountOptions[
-        (petConfig.numberOfPets - 1).clamp(0, petCountOptions.length - 1)];
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -456,15 +443,14 @@ class CareServiceConfigurator extends StatelessWidget {
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: _dropdownField(
+              child: _compactStepper(
                 label: '2. Number of Pets',
-                value: petCountVal,
-                options: petCountOptions,
+                value: petConfig.numberOfPets,
+                min: 1,
+                max: 4,
                 accent: accent,
-                onChanged: (v) {
-                  final count = petCountOptions.indexOf(v) + 1;
-                  onPetConfigChanged(petConfig.copyWith(numberOfPets: count));
-                },
+                onChanged: (v) =>
+                    onPetConfigChanged(petConfig.copyWith(numberOfPets: v)),
               ),
             ),
           ],
@@ -633,6 +619,55 @@ class CareServiceConfigurator extends StatelessWidget {
           icon,
           size: 16,
           color: enabled ? accent : const Color(0xFFCBD5E1),
+        ),
+      ),
+    );
+  }
+
+  Widget _fixedToggleButton({
+    required IconData icon,
+    required String label,
+    required bool selected,
+    required Color accent,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        height: 38,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: selected
+              ? accent.withValues(alpha: 0.10)
+              : const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? accent : const Color(0xFFE2E8F0),
+            width: selected ? 1.3 : 1,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              selected ? Icons.check_circle_rounded : icon,
+              size: 15,
+              color: selected ? accent : const Color(0xFF64748B),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? accent : const Color(0xFF475569),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../models/care_service_option.dart';
 import '../models/home_service_option.dart';
 import '../models/photography_pricing_option.dart';
 import '../models/task.dart';
@@ -23,6 +24,7 @@ class TaskStructuredInfoCard extends StatelessWidget {
         ? PhotographyBookingDetails.tryParse(task.description)
         : null;
     final isRepair = Task.isRepairCategory(normCat);
+    final isCare = Task.isCareServiceCategory(normCat);
 
     if (homeDetails != null) {
       return _buildHomeSummaryCard(homeDetails, normCat);
@@ -44,6 +46,9 @@ class TaskStructuredInfoCard extends StatelessWidget {
     ).trim();
 
     final parsedRows = _parseStructuredRows(cleanText);
+    if (isCare) {
+      return _buildCareSummaryCard(normCat, parsedRows);
+    }
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -279,6 +284,92 @@ class TaskStructuredInfoCard extends StatelessWidget {
     );
   }
 
+  Widget _buildCareSummaryCard(String normCat, List<_ParsedInfoRow> parsedRows) {
+    final info = CareServiceCatalog.infoFor(normCat);
+    final accent = info.accentColor;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: accent.withValues(alpha: 0.25)),
+        boxShadow: [
+          BoxShadow(
+            color: accent.withValues(alpha: 0.05),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _HeaderBar(
+            icon: info.icon,
+            iconBg: accent.withValues(alpha: 0.12),
+            iconColor: accent,
+            title: '${info.title} Summary',
+            badge: info.subtitle,
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: Divider(height: 1, color: Color(0xFFE2E8F0)),
+          ),
+          if (parsedRows.isEmpty)
+            Text(
+              Task.unescapeHtml(task.title),
+              style: const TextStyle(
+                fontSize: 13.5,
+                color: Color(0xFF334155),
+                height: 1.45,
+              ),
+            )
+          else
+            ...parsedRows.asMap().entries.map((entry) {
+              final isLast = entry.key == parsedRows.length - 1;
+              final item = entry.value;
+              return Padding(
+                padding: EdgeInsets.only(bottom: isLast ? 0 : 10),
+                child: _InfoTileRow(
+                  icon: item.icon,
+                  label: item.label,
+                  value: item.value,
+                ),
+              );
+            }),
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: 0.06),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: accent.withValues(alpha: 0.20)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.verified_user_outlined, size: 15, color: accent),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    'Aadhaar + PCC Verified Caregiver • OTP Protected Visit',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: accent,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   List<_ParsedInfoRow> _parseStructuredRows(String text) {
     if (text.isEmpty) return const [];
     final rows = <_ParsedInfoRow>[];
@@ -307,6 +398,19 @@ class TaskStructuredInfoCard extends StatelessWidget {
 
   IconData _iconForKey(String key) {
     final k = key.toLowerCase();
+    if (k.contains('care type') || k.contains('children')) {
+      return Icons.child_care_rounded;
+    }
+    if (k.contains('elder') || k.contains('assistance') || k.contains('support')) {
+      return Icons.elderly_rounded;
+    }
+    if (k.contains('pet') || k.contains('service type')) {
+      return Icons.pets_rounded;
+    }
+    if (k.contains('duration')) return Icons.timer_outlined;
+    if (k.contains('schedule')) return Icons.event_available_rounded;
+    if (k.contains('food')) return Icons.restaurant_rounded;
+    if (k.contains('overnight')) return Icons.nightlight_round;
     if (k.contains('link') || k.contains('url') || k.contains('reference')) {
       return Icons.link_rounded;
     }

@@ -83,6 +83,9 @@ class Task {
   final double? stage2PartnerNet;
   final String? galleryLink;
   final String? gallerySubmittedAt;
+  final Map<String, dynamic>? careDetails;
+  final String? emergencyContact;
+  final List<Map<String, dynamic>> careLogs;
   final bool hasJobDoneOtp;
   final String? jobDoneOtp;
   final String? jobDoneAt;
@@ -119,6 +122,8 @@ class Task {
   bool get isStage2Released => escrowStage == 'stage2_released';
 
   static const double kPlatformFeeRate = 0.12;
+  bool get isCareService => isCareServiceCategory(category);
+
   double get partnerNetPayout {
     final comm = commissionAmountFor(category, budget);
     return double.parse((budget - comm).toStringAsFixed(2));
@@ -207,6 +212,9 @@ class Task {
     this.stage2PartnerNet,
     this.galleryLink,
     this.gallerySubmittedAt,
+    this.careDetails,
+    this.emergencyContact,
+    this.careLogs = const [],
     this.hasJobDoneOtp = false,
     this.jobDoneOtp,
     this.jobDoneAt,
@@ -500,6 +508,16 @@ class Task {
       stage2PartnerNet: double.tryParse((json['stage2_partner_net'] ?? json['stage2PartnerNet'] ?? '').toString()),
       galleryLink: (json['gallery_link'] ?? json['galleryLink'])?.toString(),
       gallerySubmittedAt: (json['gallery_submitted_at'] ?? json['gallerySubmittedAt'])?.toString(),
+      careDetails: json['care_details'] is Map
+          ? Map<String, dynamic>.from(json['care_details'] as Map)
+          : null,
+      emergencyContact: (json['emergency_contact'] ?? json['emergencyContact'])?.toString(),
+      careLogs: json['care_logs'] is List
+          ? (json['care_logs'] as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
+          : const [],
       hasJobDoneOtp: json['has_job_done_otp'] == true || json['hasJobDoneOtp'] == true,
       jobDoneOtp: (json['job_done_otp'] ?? json['jobDoneOtp'])?.toString(),
       jobDoneAt: (json['job_done_at'] ?? json['jobDoneAt'])?.toString(),

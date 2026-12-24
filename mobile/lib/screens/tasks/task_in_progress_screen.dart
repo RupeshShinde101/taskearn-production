@@ -21,6 +21,7 @@ import '../../services/api_service.dart';
 import '../../services/location_service.dart';
 import '../../services/notification_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/care_live_panel.dart';
 import '../../widgets/freelancer_clock_bento_tile.dart';
 import '../../widgets/gradient_button.dart';
 import '../../widgets/task_released_dialog.dart';
@@ -3215,6 +3216,10 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                       const SizedBox(height: 12),
                     ],
                     TaskStructuredInfoCard(task: task),
+                    if (task.isCareService) ...[
+                      const SizedBox(height: 12),
+                      CareLivePanel(task: task, isPartner: true),
+                    ],
                   ],
                 ),
 

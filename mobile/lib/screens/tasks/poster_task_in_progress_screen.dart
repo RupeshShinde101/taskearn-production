@@ -22,6 +22,7 @@ import '../../providers/wallet_provider.dart';
 import '../../services/api_service.dart';
 import '../../services/storage_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/care_live_panel.dart';
 import '../../widgets/freelancer_clock_bento_tile.dart';
 import '../../widgets/payment_completed_dialog.dart';
 
@@ -1696,6 +1697,10 @@ class _PosterTaskInProgressScreenState
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (task.isCareService) ...[
+              CareLivePanel(task: task, isPartner: false),
+              const SizedBox(height: 12),
+            ],
             if (task.isPhotographyTwoStageEscrow) ...[
               _buildPhotographyEscrowCard(task),
               const SizedBox(height: 12),

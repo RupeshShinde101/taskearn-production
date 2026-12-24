@@ -1032,6 +1032,63 @@ class TaskProvider extends ChangeNotifier {
     }
   }
 
+  /// Appends a Care Services milestone update (Partner or Poster) and refreshes task state.
+  Future<bool> addCareLog(
+    String taskId, {
+    required String label,
+    String? note,
+  }) async {
+    try {
+      final tid = int.tryParse(taskId);
+      if (tid == null) return false;
+      await ApiService.post(
+        '/tasks/$tid/care-log',
+        body: {
+          'label': label,
+          if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
+        },
+      );
+      _detailCache.remove(taskId);
+      await getTaskDetail(taskId, forceRefresh: true);
+      return true;
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Triggers an urgent Care Services SOS alert for the active task.
+  Future<Map<String, dynamic>?> triggerCareSos(
+    String taskId, {
+    String? reason,
+  }) async {
+    try {
+      final tid = int.tryParse(taskId);
+      if (tid == null) return null;
+      final res = await ApiService.post(
+        '/tasks/$tid/care-sos',
+        body: {
+          if (reason != null && reason.trim().isNotEmpty)
+            'reason': reason.trim(),
+        },
+      );
+      _detailCache.remove(taskId);
+      await getTaskDetail(taskId, forceRefresh: true);
+      return res is Map<String, dynamic>
+          ? res
+          : Map<String, dynamic>.from(res as Map);
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<bool> submitPhotographyGallery(
     String taskId, {
     required String galleryLink,

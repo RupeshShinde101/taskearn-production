@@ -729,6 +729,43 @@ def _is_photography_category(category):
     return c in ('photography', 'photo')
 
 
+_care_service_columns_ensured = False
+
+
+def _ensure_care_service_columns():
+    """Ensure Care Services metadata columns exist on tasks table."""
+    global _care_service_columns_ensured
+    if _care_service_columns_ensured:
+        return
+    try:
+        with get_db() as (cursor, conn):
+            _ensure_table_columns(cursor, conn, 'tasks', [
+                ('care_details', 'TEXT'),
+                ('emergency_contact', 'VARCHAR(32)' if PH == '%s' else 'TEXT'),
+                ('care_logs', 'TEXT'),
+            ])
+        _care_service_columns_ensured = True
+    except Exception as e:
+        print(f"⚠️ _ensure_care_service_columns error: {e}")
+
+
+def _parse_care_json(raw, default=None):
+    if raw is None or raw == '':
+        return default
+    if isinstance(raw, (dict, list)):
+        return raw
+    try:
+        import json as _cj
+        return _cj.loads(raw)
+    except Exception:
+        return default
+
+
+def _is_care_category(category):
+    c = str(category or '').strip().lower().replace('-', '_').replace(' ', '_')
+    return c in ('child_care', 'elder_care', 'pet_care', 'care_services', 'care')
+
+
 def calculate_helper_commission(category, total_task_value):
     """Return (effective_rate, commission_amount, tier_label) inclusive of GST.
 
@@ -757,6 +794,15 @@ def calculate_helper_commission(category, total_task_value):
         amt = round(min(raw, 1200.0), 2)
         eff_rate = amt / val
         label = '7% (capped ₹1,200)' if raw > 1200.0 else '7%'
+        return eff_rate, amt, label
+    if _is_care_category(cat_norm):
+        if val <= 1500.0:
+            amt = round(val * 0.12, 2)
+            return 0.12, amt, '12%'
+        raw = val * 0.10
+        amt = round(min(raw, 250.0), 2)
+        eff_rate = amt / val
+        label = '10% (capped ₹250)' if raw > 250.0 else '10%'
         return eff_rate, amt, label
     amt = round(val * 0.12, 2)
     return 0.12, amt, '12%'
@@ -3843,6 +3889,8 @@ def get_tasks():
                         'price': _norm_p,
                         'service_charge': float(task.get('service_charge') or 0),
                         'is_two_stage_escrow': _is_2s,
+                        'care_details': _parse_care_json(task.get('care_details')),
+                        'care_logs': _parse_care_json(task.get('care_logs'), []),
                         'postedBy': {
                             'id': task.get('posted_by'),
                             'name': task['poster_name'],
@@ -4157,6 +4205,26 @@ def create_task():
                     )
             except Exception as _pe_e:
                 print(f'⚠️ photography 2-stage init skipped: {_pe_e}')
+
+            # Persist structured Care Services metadata (care_details & emergency_contact)
+            try:
+                if _is_care_category(data.get('category')) or data.get('care_details'):
+                    _ensure_care_service_columns()
+                    import json as _care_json
+                    _raw_cd = data.get('care_details')
+                    _cd_str = _care_json.dumps(_raw_cd) if isinstance(_raw_cd, dict) else (str(_raw_cd) if _raw_cd else None)
+                    _ec = str(data.get('emergency_contact') or (_raw_cd.get('emergency_contact') if isinstance(_raw_cd, dict) else '') or '').strip() or None
+                    if _cd_str or _ec:
+                        cursor.execute(
+                            f'''
+                            UPDATE tasks
+                            SET care_details = {PH}, emergency_contact = {PH}
+                            WHERE id = {PH}
+                            ''',
+                            (_cd_str, _ec, task_id),
+                        )
+            except Exception as _ce_e:
+                print(f'⚠️ care_details persistence skipped: {_ce_e}')
             
             # Update user's tasks_posted count
             print('   Updating user tasks_posted count...')
@@ -5098,6 +5166,9 @@ def get_task(task_id):
                 'stage2_partner_net': float(task.get('stage2_partner_net')) if task.get('stage2_partner_net') is not None else None,
                 'gallery_link': task.get('gallery_link'),
                 'gallery_submitted_at': _iso(task.get('gallery_submitted_at')),
+                'care_details': _parse_care_json(task.get('care_details')),
+                'emergency_contact': task.get('emergency_contact'),
+                'care_logs': _parse_care_json(task.get('care_logs'), []),
                 'has_job_done_otp': bool(str(task.get('job_done_otp') or '').strip()),
                 'job_done_otp': str(task.get('job_done_otp') or '').strip() if show_poster_phone else None,
                 'job_done_at': _iso(task.get('job_done_at')),
@@ -5112,6 +5183,110 @@ def get_task(task_id):
         print(f"[GET /api/tasks/{task_id}] Error: {e}")
         import traceback; traceback.print_exc()
         return jsonify({'success': False, 'message': 'Failed to load task.'}), 500
+
+
+@app.route('/api/tasks/<int:task_id>/care-log', methods=['POST'])
+@require_auth
+def add_care_task_log(task_id):
+    """Append a timestamped Care Services milestone update and notify the poster."""
+    try:
+        _ensure_care_service_columns()
+        data = request.get_json() or {}
+        label = str(data.get('label') or '').strip()[:80]
+        note = str(data.get('note') or '').strip()[:240]
+        if not label:
+            return jsonify({'success': False, 'message': 'Milestone label is required.'}), 400
+
+        with get_db() as (cursor, conn):
+            cursor.execute(f'SELECT * FROM tasks WHERE id = {PH}', (task_id,))
+            task = cursor.fetchone()
+            if not task:
+                return jsonify({'success': False, 'message': 'Task not found'}), 404
+            task = dict(task)
+            if request.user_id not in (task.get('posted_by'), task.get('accepted_by')):
+                return jsonify({'success': False, 'message': 'Not authorized for this task.'}), 403
+
+            import datetime, json as _cj
+            now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            logs = _parse_care_json(task.get('care_logs'), [])
+            if not isinstance(logs, list):
+                logs = []
+            entry = {
+                'label': label,
+                'note': note,
+                'at': now_iso,
+                'by': request.user_id,
+            }
+            logs.append(entry)
+            cursor.execute(
+                f'UPDATE tasks SET care_logs = {PH} WHERE id = {PH}',
+                (_cj.dumps(logs), task_id),
+            )
+            target_uid = task.get('posted_by') if request.user_id == task.get('accepted_by') else task.get('accepted_by')
+            if target_uid:
+                cursor.execute(
+                    f'''INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, created_at)
+                        VALUES ({PH}, {PH}, 'care_log', {PH}, {PH}, 'unread', {PH})''',
+                    (
+                        target_uid,
+                        task_id,
+                        f'Care Update: {label}',
+                        note or f'{label} logged for "{task.get("title") or "Care Task"}".',
+                        now_iso,
+                    ),
+                )
+            conn.commit()
+
+        try:
+            socketio.emit('task_updated', {'task_id': task_id, 'care_logs': logs})
+        except Exception:
+            pass
+        return jsonify({'success': True, 'care_logs': logs}), 200
+    except Exception as e:
+        print(f'[POST /api/tasks/{task_id}/care-log] Error: {e}')
+        return jsonify({'success': False, 'message': 'Failed to save care update.'}), 500
+
+
+@app.route('/api/tasks/<int:task_id>/care-sos', methods=['POST'])
+@require_auth
+def trigger_care_sos(task_id):
+    """Trigger a high-priority Care Services SOS alert for the task participants."""
+    try:
+        _ensure_care_service_columns()
+        data = request.get_json() or {}
+        reason = str(data.get('reason') or 'Emergency assistance requested').strip()[:240]
+        with get_db() as (cursor, conn):
+            cursor.execute(f'SELECT * FROM tasks WHERE id = {PH}', (task_id,))
+            task = cursor.fetchone()
+            if not task:
+                return jsonify({'success': False, 'message': 'Task not found'}), 404
+            task = dict(task)
+            if request.user_id not in (task.get('posted_by'), task.get('accepted_by')):
+                return jsonify({'success': False, 'message': 'Not authorized for this task.'}), 403
+
+            import datetime, json as _cj
+            now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            logs = _parse_care_json(task.get('care_logs'), [])
+            if not isinstance(logs, list):
+                logs = []
+            logs.append({'label': 'SOS Alert Triggered', 'note': reason, 'at': now_iso, 'by': request.user_id})
+            cursor.execute(f'UPDATE tasks SET care_logs = {PH} WHERE id = {PH}', (_cj.dumps(logs), task_id))
+            other_uid = task.get('posted_by') if request.user_id == task.get('accepted_by') else task.get('accepted_by')
+            if other_uid:
+                cursor.execute(
+                    f'''INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, created_at)
+                        VALUES ({PH}, {PH}, 'care_sos', 'Care SOS Alert', {PH}, 'unread', {PH})''',
+                    (other_uid, task_id, reason, now_iso),
+                )
+            conn.commit()
+        return jsonify({
+            'success': True,
+            'emergency_contact': task.get('emergency_contact'),
+            'care_logs': logs,
+        }), 200
+    except Exception as e:
+        print(f'[POST /api/tasks/{task_id}/care-sos] Error: {e}')
+        return jsonify({'success': False, 'message': 'Failed to trigger SOS alert.'}), 500
 
 
 @app.route('/api/tasks/<int:task_id>', methods=['PUT'])

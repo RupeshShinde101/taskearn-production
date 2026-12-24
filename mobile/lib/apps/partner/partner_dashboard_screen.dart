@@ -13,6 +13,7 @@ import 'onboarding/partner_home_repair_onboarding_screen.dart';
 import 'onboarding/partner_onboarding_helpers.dart';
 import 'onboarding/partner_store_onboarding_screens.dart';
 import 'store_partner_hub_screen.dart';
+import 'widgets/garage_home_dashboard.dart';
 import '../../screens/profile/freelancer_portfolio_screen.dart';
 import '../../widgets/freelancer_apply_sheet.dart';
 
@@ -32,6 +33,7 @@ class PartnerDashboardScreen extends StatefulWidget {
 
 class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
   bool _loadingTasks = true;
+  bool _garageShopOpen = true;
   List<Map<String, dynamic>> _eligibleTasks = [];
 
   @override
@@ -328,15 +330,14 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
     final auth = context.watch<AuthProvider>();
     final user = auth.user;
     final isStore = user?.isStorePartner == true;
+    final isGarageHome = !isStore && user?.isGaragePartner == true;
     final catTitle = user?.hasSelectedPartnerCategory == true
         ? formatPartnerCategoryTitle(
             user!.partnerCategory, user.partnerSubcategory)
         : 'Workmate4u Partner';
     final subTitle = user?.hasSelectedPartnerCategory == true
-        ? (user!.partnerCategory == 'store'
-            ? (user.email.isNotEmpty
-                ? user.email
-                : formatPartnerSubcategoryLabel(user.partnerSubcategory))
+        ? (user!.name.isNotEmpty
+            ? user.name
             : formatPartnerSubcategoryLabel(user.partnerSubcategory))
         : '';
 
@@ -344,7 +345,9 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
       data: OnboardingPalette.themeOverlay(context),
       child: Scaffold(
         backgroundColor: OnboardingPalette.bg,
-        appBar: AppBar(
+        appBar: isGarageHome
+            ? null
+            : AppBar(
           backgroundColor: OnboardingPalette.card,
           elevation: 0,
           scrolledUnderElevation: 0,
@@ -356,10 +359,10 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                   children: [
                     Text(
                       catTitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      maxLines: 2,
+                      softWrap: true,
                       style: const TextStyle(
-                        fontSize: 17,
+                        fontSize: 16.5,
                         fontWeight: FontWeight.w900,
                         color: OnboardingPalette.ink,
                       ),
@@ -367,10 +370,10 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                     if (subTitle.isNotEmpty)
                       Text(
                         subTitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        maxLines: 2,
+                        softWrap: true,
                         style: const TextStyle(
-                          fontSize: 11.5,
+                          fontSize: 12,
                           fontWeight: FontWeight.w600,
                           color: OnboardingPalette.subInk,
                         ),
@@ -413,9 +416,35 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                   await _loadEligibleTasks();
                 },
                 child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+                  padding: isGarageHome
+                      ? const EdgeInsets.only(bottom: 100)
+                      : const EdgeInsets.fromLTRB(16, 12, 16, 100),
                   children: [
-                    if (user != null)
+                    if (user != null && isGarageHome)
+                      GarageHomeDashboard(
+                        garageName: user.name.isNotEmpty
+                            ? user.name
+                            : 'Garage Partner',
+                        ownerName: user.name.isNotEmpty
+                            ? user.name
+                            : 'Partner',
+                        vehicleTypesLabel: 'Bike, Scooty and Car',
+                        isVerified: _canPartnerAccept(user),
+                        isOpen: _garageShopOpen,
+                        earnings: 0,
+                        tasksCount: _eligibleTasks.length,
+                        rating: user.rating,
+                        onToggleOpen: (v) =>
+                            setState(() => _garageShopOpen = v),
+                        onNotificationsTap: () =>
+                            context.push('/notifications'),
+                        onVehicleTasksTap: () => context.go('/browse'),
+                        onMyJobsTap: () => context.go('/my-tasks'),
+                        onPayoutsTap: () => context.push('/wallet'),
+                        onSettingsTap: () =>
+                            context.push('/partner-account-settings'),
+                      )
+                    else if (user != null)
                       _CategoryHeroBanner(
                         user: user,
                         canAccept: _canPartnerAccept(user),
@@ -428,20 +457,23 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                           }
                         },
                       ),
+                    if (!isGarageHome) ...[
                     const SizedBox(height: 16),
                     Row(
-                      children: [
+                        children: [
                         Expanded(
                           child: Text(
                             user?.isDeliveryPartner == true
                                 ? 'Live Delivery & Grocery Tasks'
-                                : user?.isHomePartner == true
-                                    ? 'Live ${subTitle.isNotEmpty ? subTitle : "Home Service"} Tasks'
-                                    : user?.isFreelancerPartner == true
-                                        ? 'Live ${subTitle.isNotEmpty ? subTitle : "Freelancer"} Tasks'
-                                        : 'Live ${subTitle.isNotEmpty ? subTitle : "Repair"} Requests',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
+                                : user?.isGaragePartner == true
+                                    ? 'Live Garage & Vehicle Requests'
+                                    : user?.isHomePartner == true
+                                        ? 'Live ${subTitle.isNotEmpty ? subTitle : "Home Service"} Tasks'
+                                        : user?.isFreelancerPartner == true
+                                            ? 'Live ${subTitle.isNotEmpty ? subTitle : "Freelancer"} Tasks'
+                                            : 'Live ${subTitle.isNotEmpty ? subTitle : "Repair"} Requests',
+                            maxLines: 3,
+                            softWrap: true,
                             style: const TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w800,
@@ -552,8 +584,8 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                                   Expanded(
                                     child: Text(
                                       t['title']?.toString() ?? 'Task',
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
+                                      maxLines: 3,
+                                      softWrap: true,
                                       style: const TextStyle(
                                         fontSize: 15,
                                         fontWeight: FontWeight.w800,
@@ -575,8 +607,8 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                               const SizedBox(height: 4),
                               Text(
                                 '${t['category']}${isStoreOrder ? " • Prepaid Store Order" : ""}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                                maxLines: 2,
+                                softWrap: true,
                                 style: const TextStyle(
                                   fontSize: 12,
                                   color: OnboardingPalette.subInk,
@@ -588,8 +620,8 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                                   padding: const EdgeInsets.only(top: 6),
                                   child: Text(
                                     'Pickup: ${t['location_address'] ?? t['locationAddress'] ?? t['location']}',
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
+                                    maxLines: 3,
+                                    softWrap: true,
                                     style: const TextStyle(
                                       fontSize: 12.5,
                                       color: OnboardingPalette.subInk,
@@ -601,8 +633,8 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                                   padding: const EdgeInsets.only(top: 2),
                                   child: Text(
                                     'Drop: ${t['drop_location_address'] ?? t['dropLocationAddress']}',
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
+                                    maxLines: 3,
+                                    softWrap: true,
                                     style: const TextStyle(
                                       fontSize: 12.5,
                                       color: OnboardingPalette.subInk,
@@ -681,6 +713,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                           ),
                         );
                       }),
+                    ],
                   ],
                 ),
               ),
@@ -806,8 +839,8 @@ class _CategoryHeroBanner extends StatelessWidget {
                     children: [
                       Text(
                         'Hi $firstName, Ready to Ride',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        maxLines: 2,
+                        softWrap: true,
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 17,
@@ -819,8 +852,8 @@ class _CategoryHeroBanner extends StatelessWidget {
                         isTwoWheeler
                             ? '${veh.name} • Shopping, Grocery & Delivery'
                             : '${veh.name} • Moving, Commercial & Parcel',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                        maxLines: 3,
+                        softWrap: true,
                         style: const TextStyle(
                           color: Colors.white70,
                           fontSize: 12.5,
@@ -934,8 +967,8 @@ class _CategoryHeroBanner extends StatelessWidget {
                     children: [
                       Text(
                         'Hi $firstName • ${isFreelancer ? "Freelancer" : "Home Services"}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        maxLines: 2,
+                        softWrap: true,
                         style: const TextStyle(
                           fontSize: 16.5,
                           fontWeight: FontWeight.w900,
@@ -945,8 +978,8 @@ class _CategoryHeroBanner extends StatelessWidget {
                       const SizedBox(height: 2),
                       Text(
                         'Primary ${isFreelancer ? "Category" : "Service"}: ${subLabel.isNotEmpty ? subLabel : (isFreelancer ? "Freelancer" : "Home Service")}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        maxLines: 3,
+                        softWrap: true,
                         style: const TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w600,
@@ -1072,9 +1105,11 @@ class _CategoryHeroBanner extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Hi $firstName • Repair Specialist',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      tradeLabel.toLowerCase().contains('garage')
+                          ? 'Hi $firstName • Garage & Vehicle Partner'
+                          : 'Hi $firstName • Repair Specialist',
+                      maxLines: 2,
+                      softWrap: true,
                       style: const TextStyle(
                         fontSize: 16.5,
                         fontWeight: FontWeight.w900,
@@ -1084,8 +1119,8 @@ class _CategoryHeroBanner extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       'Verified Trade: ${tradeLabel.isNotEmpty ? tradeLabel : "Repair"}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      maxLines: 3,
+                      softWrap: true,
                       style: const TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,

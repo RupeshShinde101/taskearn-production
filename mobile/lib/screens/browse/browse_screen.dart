@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../core/app_config.dart';
+import '../../apps/partner/widgets/garage_browse_tasks_view.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
 import '../../models/task.dart';
@@ -250,9 +251,12 @@ class _BrowseScreenState extends State<BrowseScreen> {
     _searchCtrl.addListener(_onSearchChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
+      _applyFilters();
       await _fetchLocation();
       if (!mounted) return;
-      _applyFilters();
+      if (_userLat != null && _userLng != null) {
+        setState(() {});
+      }
     });
   }
 
@@ -296,8 +300,11 @@ class _BrowseScreenState extends State<BrowseScreen> {
 
   Future<void> _applyFilters({bool sortByExpiry = false}) async {
     final useExpiry = sortByExpiry || _sortByExpiry;
+    final user = context.read<AuthProvider>().user;
+    final isGaragePartner =
+        AppConfig.isPartnerApp && user?.isGaragePartner == true;
     await context.read<TaskProvider>().fetchBrowseTasks(
-          category: _selectedCategory,
+          category: isGaragePartner ? 'vehicle' : _selectedCategory,
           search: _searchCtrl.text.trim().isNotEmpty
               ? _searchCtrl.text.trim()
               : null,
@@ -356,6 +363,11 @@ class _BrowseScreenState extends State<BrowseScreen> {
     final authUser = context.watch<AuthProvider>().user;
     final pCat = (authUser?.partnerCategory ?? '').trim().toLowerCase();
     final pSub = (authUser?.partnerSubcategory ?? '').trim().toLowerCase();
+    final isGaragePartner = AppConfig.isPartnerApp &&
+        (authUser?.isGaragePartner == true ||
+            pSub == 'garage' ||
+            pSub == 'vehicle' ||
+            pSub == 'auto_repair');
 
     return PopScope(
       canPop: _selectedCategoryConfig == null,
@@ -371,6 +383,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
         child: Scaffold(
           backgroundColor: Colors.transparent,
           body: SafeArea(
+            top: !isGaragePartner,
             bottom: false,
             child: Consumer<TaskProvider>(
               builder: (_, tasks, __) {
@@ -388,6 +401,27 @@ class _BrowseScreenState extends State<BrowseScreen> {
                   }
                   final config = _findCategoryForTask(task);
                   categoryTasksMap[config]!.add(task);
+                }
+
+                // Directly show Cobalt & White Garage & Vehicle tasks for Garage Partners
+                if (isGaragePartner) {
+                  final vehicleTasks = tasks.browseTasks.where((t) {
+                    final cat = t.category.trim().toLowerCase();
+                    return Task.normalizeCategoryKey(cat) == 'vehicle' ||
+                        cat.contains('vehicle') ||
+                        cat.contains('garage');
+                  }).toList();
+                  return GarageBrowseTasksView(
+                    garageName: (authUser?.name ?? '').trim().isNotEmpty
+                        ? authUser!.name.trim()
+                        : 'Garage Partner',
+                    tasks: vehicleTasks,
+                    loading: tasks.isLoadingBrowse,
+                    userLat: _userLat,
+                    userLng: _userLng,
+                    searchController: _searchCtrl,
+                    onRefresh: () => _applyFilters(),
+                  );
                 }
 
                 // If user is inside a specific category view
@@ -811,6 +845,12 @@ class _BrowseScreenState extends State<BrowseScreen> {
             tCat == 'moving')) {
       return true;
     }
+    if (target == 'garage' &&
+        (tCat == 'vehicle' ||
+            tCat == 'vehicle_service' ||
+            tCat == 'auto_repair')) {
+      return true;
+    }
     if (tCat.contains(target) || target.contains(tCat)) {
       return true;
     }
@@ -830,7 +870,8 @@ class _BrowseScreenState extends State<BrowseScreen> {
   /// Detailed category view shown when user taps and enters into a category.
   /// Shows category title, subtitle, task count badge, and full task list.
   Widget _buildCategoryDetailView(
-      BrowseCategoryConfig config, List<Task> catTasks) {
+      BrowseCategoryConfig config, List<Task> catTasks,
+      {bool isGaragePartner = false}) {
     final isSubCatActive = _selectedSubCategory != null &&
         _selectedSubCategory != 'repair' &&
         _selectedSubCategory != 'all' &&
@@ -856,45 +897,49 @@ class _BrowseScreenState extends State<BrowseScreen> {
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
           child: Row(
             children: [
-              GestureDetector(
-                onTap: () => setState(() {
-                  _selectedCategoryConfig = null;
-                  _selectedSubCategory = null;
-                }),
-                child: Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: const Color(0xFFDCE7F5),
-                      width: 1.5,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color:
-                            const Color(0xFF2563EB).withValues(alpha: 0.06),
-                        blurRadius: 8,
-                        offset: const Offset(0, 2),
+              if (!isGaragePartner) ...[
+                GestureDetector(
+                  onTap: () => setState(() {
+                    _selectedCategoryConfig = null;
+                    _selectedSubCategory = null;
+                  }),
+                  child: Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: const Color(0xFFDCE7F5),
+                        width: 1.5,
                       ),
-                    ],
-                  ),
-                  child: const Center(
-                    child: Icon(
-                      Icons.arrow_back_ios_new_rounded,
-                      color: Color(0xFF0F172A),
-                      size: 18,
+                      boxShadow: [
+                        BoxShadow(
+                          color:
+                              const Color(0xFF2563EB).withValues(alpha: 0.06),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: const Center(
+                      child: Icon(
+                        Icons.arrow_back_ios_new_rounded,
+                        color: Color(0xFF0F172A),
+                        size: 18,
+                      ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 14),
+                const SizedBox(width: 14),
+              ],
               Expanded(
                 child: Text(
-                  isSubCatActive
-                      ? '${_formatSubCatName(_selectedSubCategory!)} Tasks'
-                      : config.label,
+                  isGaragePartner
+                      ? 'Garage & Vehicle Tasks'
+                      : (isSubCatActive
+                          ? '${_formatSubCatName(_selectedSubCategory!)} Tasks'
+                          : config.label),
                   style: const TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.w700,
@@ -902,8 +947,8 @@ class _BrowseScreenState extends State<BrowseScreen> {
                     letterSpacing: -0.3,
                     fontFamilyFallback: ['Roboto', 'Arial', 'sans-serif'],
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  maxLines: 2,
+                  softWrap: true,
                 ),
               ),
             ],

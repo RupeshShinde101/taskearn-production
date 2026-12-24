@@ -691,6 +691,7 @@ def _ensure_verify_columns():
                 ('job_done_otp', 'TEXT'),
                 ('job_done_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
                 ('job_otp_verified_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
+                ('service_reached_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
             ])
         _verify_columns_ensured = True
         print("✅ Verify flow columns verified")
@@ -1804,6 +1805,14 @@ def flag_task_content(title, description):
         except _re.error:
             continue
     return False, ''
+
+
+def get_poster_platform_fee(category):
+    """Flat poster platform fee: ₹8 for Grocery & Shopping, ₹12 otherwise."""
+    cat = str(category or '').strip().lower().replace('-', '_').replace(' ', '_')
+    if cat in ('grocery', 'groceries', 'shopping'):
+        return 8.0
+    return 12.0
 
 
 def get_service_charge(category):
@@ -4019,21 +4028,9 @@ def create_task():
         print(f"   Price: {data.get('price')}")
         print(f"   Location: {data.get('location')}")
         
-        # Service charge: prefer client-supplied value (distance-aware for
-        # ride/delivery/moving categories) when it is a sane number; otherwise
-        # fall back to the category-only default.
-        client_sc = data.get('serviceCharge', data.get('service_charge'))
-        try:
-            client_sc_val = float(client_sc) if client_sc is not None else None
-        except (TypeError, ValueError):
-            client_sc_val = None
-        if client_sc_val is not None and 0 <= client_sc_val <= 500:
-            service_charge = client_sc_val
-            print(f"   Service Charge (from client): ₹{service_charge}")
-        else:
-            service_charge = get_service_charge(data.get('category', 'other'))
-            print(f"   Service Charge (default): ₹{service_charge}")
-        print(f"   Total Display Value: ₹{float(data.get('price')) + service_charge}")
+        # Service charge removed completely (always 0.0; platform fee is handled separately)
+        service_charge = 0.0
+        print(f"   Total Display Value: ₹{float(data.get('price'))}")
         
         with get_db() as (cursor, conn):
             posted_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -5139,6 +5136,7 @@ def get_task(task_id):
                 'job_done_otp': str(task.get('job_done_otp') or '').strip() if show_poster_phone else None,
                 'job_done_at': _iso(task.get('job_done_at')),
                 'job_otp_verified_at': _iso(task.get('job_otp_verified_at')),
+                'service_reached_at': _iso(task.get('service_reached_at')),
                 'postedAt': _iso(task.get('posted_at')),
                 'expiresAt': _iso(task.get('expires_at')),
                 'accepted_at': _iso(task.get('accepted_at')),
@@ -5475,6 +5473,7 @@ def get_task_details(task_id):
                 'job_done_otp': str(task.get('job_done_otp') or '').strip() if str(task.get('accepted_by') or '') == str(request.user_id) else None,
                 'job_done_at': str(task.get('job_done_at')) if task.get('job_done_at') else None,
                 'job_otp_verified_at': str(task.get('job_otp_verified_at')) if task.get('job_otp_verified_at') else None,
+                'service_reached_at': str(task.get('service_reached_at')) if task.get('service_reached_at') else None,
                 'poster_phone': task.get('provider_phone') or '',
                 'postedAt': _iso(task.get('posted_at')),
                 'accepted_at': _iso(task.get('accepted_at')),
@@ -5665,11 +5664,10 @@ def complete_task(task_id):
                 }), 400
             
             # Calculate amounts for notification display
-            _is_grocery_cat = str(task.get('category') or '').strip().lower() in ('grocery', 'groceries', 'shopping')
             _commission_rate, helper_total_deduction, _comm_label = calculate_helper_commission(
                 task.get('category'), total_task_value
             )
-            poster_fee = 8.0 if _is_grocery_cat else 12.0
+            poster_fee = get_poster_platform_fee(task.get('category'))
             total_poster_cost = total_task_value + poster_fee
             helper_net_receives = round(total_task_value - helper_total_deduction, 2)
             
@@ -5876,11 +5874,10 @@ def verify_task(task_id):
             now = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
             # Calculate amounts for notification
-            _is_grocery_cat = str(task.get('category') or '').strip().lower() in ('grocery', 'groceries', 'shopping')
             _commission_rate, helper_total_deduction, _comm_label = calculate_helper_commission(
                 task.get('category'), total_task_value
             )
-            poster_fee = 8.0 if _is_grocery_cat else 12.0
+            poster_fee = get_poster_platform_fee(task.get('category'))
             total_poster_cost = total_task_value + poster_fee
             helper_net_receives = round(total_task_value - helper_total_deduction, 2)
 
@@ -5964,6 +5961,72 @@ def verify_task(task_id):
         import traceback
         traceback.print_exc()
         return jsonify({'success': False, 'message': f'Failed to verify task: {str(e)}'}), 500
+
+
+@app.route('/api/tasks/<int:task_id>/reach-location', methods=['POST'])
+@require_auth
+def mark_service_reached_location(task_id):
+    """Home & Repair / Garage flow: Partner clicks 'Reach to Location' to notify Poster."""
+    _ensure_verify_columns()
+    with get_db() as (cursor, conn):
+        cursor.execute(f'SELECT * FROM tasks WHERE id = {PH}', (task_id,))
+        row = cursor.fetchone()
+        if not row:
+            return jsonify({'success': False, 'message': 'Task not found'}), 404
+        task = dict_from_row(row)
+        if str(task.get('accepted_by') or '') != str(request.user_id):
+            return jsonify({'success': False, 'message': 'Only the assigned partner can mark reached'}), 403
+
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        reached_at = task.get('service_reached_at') or now
+        if not task.get('service_reached_at'):
+            cursor.execute(
+                f'UPDATE tasks SET service_reached_at = COALESCE(service_reached_at, {PH}) WHERE id = {PH}',
+                (now, task_id),
+            )
+            poster_id = task['posted_by']
+            cursor.execute(f'SELECT name FROM users WHERE id = {PH}', (request.user_id,))
+            helper_row = cursor.fetchone()
+            helper_name = (dict_from_row(helper_row) if helper_row else {}).get('name', 'Your partner')
+
+            import json
+            payload_json = json.dumps({'type': 'partner_reached_location', 'taskId': task_id})
+            cursor.execute(f'''
+                INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, data, created_at)
+                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+            ''', (
+                poster_id,
+                task_id,
+                'partner_reached_location',
+                'Partner Reached Location 📍',
+                f'{helper_name} has reached your location for "{task["title"]}".',
+                'unread',
+                payload_json,
+                now,
+            ))
+            conn.commit()
+            try:
+                send_fcm_to_user(
+                    poster_id,
+                    'Partner Reached Location 📍',
+                    f'{helper_name} has reached your location for "{task["title"]}".',
+                    data={'type': 'partner_reached_location', 'task_id': str(task_id)},
+                    channel='workmate4u_main',
+                    app_type='poster',
+                )
+            except Exception:
+                pass
+            try:
+                socketio.emit('task_updated', {'taskId': task_id, 'serviceReachedAt': str(reached_at)}, room=f'task_{task_id}')
+            except Exception:
+                pass
+
+        return jsonify({
+            'success': True,
+            'message': 'Poster notified that you reached the location.',
+            'taskId': task_id,
+            'serviceReachedAt': str(reached_at),
+        }), 200
 
 
 @app.route('/api/tasks/<int:task_id>/job-done', methods=['POST'])
@@ -6865,7 +6928,7 @@ def create_payment_order(task_id):
             _category = str(task.get('category', 'other')).lower()
             _raw_sc = float(task.get('service_charge', 0) or 0)
             service_charge = _raw_sc if _category in _DELIVERY_CATS else 0.0
-            poster_fee = 8.0 if _category in ('grocery', 'groceries', 'shopping') else 12.0
+            poster_fee = get_poster_platform_fee(_category)
             _total_val = task_amount + service_charge
             _is_two_stage_stage2 = (
                 _is_photography_category(_category)
@@ -7009,11 +7072,10 @@ def pay_helper(task_id):
             # Commission rates: Grocery & Shopping use 10% helper fee & ₹8 flat poster fee;
             # Photography uses sliding/capped commission (12% <= ₹3k, 9% ₹3k-₹10k, 7% cap ₹1.2k > ₹10k);
             # all other categories stay at 12% helper fee & flat ₹12 poster fee (incl. GST).
-            _is_grocery_cat = str(_category or '').strip().lower() in ('grocery', 'groceries', 'shopping')
             _commission_rate, helper_total_deduction, _comm_label = calculate_helper_commission(
                 _category, total_task_value
             )
-            poster_deduction = 8.0 if _is_grocery_cat else 12.0
+            poster_deduction = get_poster_platform_fee(_category)
 
             _is_two_stage_stage2 = (
                 _is_photography_category(_category)

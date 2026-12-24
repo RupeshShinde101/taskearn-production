@@ -303,13 +303,6 @@ class _ConfirmPaymentDialogState extends State<ConfirmPaymentDialog> {
                     ),
                     const SizedBox(height: 14),
                     _DetailRow('Task Budget', '₹${widget.budget.toStringAsFixed(0)}'),
-                    if (widget.serviceCharge > 0) ...[
-                      const SizedBox(height: 8),
-                      _DetailRow(
-                        'Service Charge',
-                        '₹${widget.serviceCharge.toStringAsFixed(0)}',
-                      ),
-                    ],
                     if (widget.posterFee > 0) ...[
                       const SizedBox(height: 8),
                       _DetailRow(

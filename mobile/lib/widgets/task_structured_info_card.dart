@@ -9,8 +9,13 @@ import '../models/task.dart';
 /// service options, hourly rates, duration, time slots, or repair details.
 class TaskStructuredInfoCard extends StatelessWidget {
   final Task task;
+  final bool hideLocationRow;
 
-  const TaskStructuredInfoCard({super.key, required this.task});
+  const TaskStructuredInfoCard({
+    super.key,
+    required this.task,
+    this.hideLocationRow = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -47,6 +52,7 @@ class TaskStructuredInfoCard extends StatelessWidget {
     ).trim();
 
     final parsedRows = _parseStructuredRows(cleanText);
+    final isVehicle = normCat == 'vehicle';
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -59,10 +65,12 @@ class TaskStructuredInfoCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _HeaderBar(
-            icon: Icons.fact_check_outlined,
+            icon: isVehicle
+                ? Icons.car_repair_rounded
+                : Icons.fact_check_outlined,
             iconBg: const Color(0xFFEEF2FF),
             iconColor: const Color(0xFF2563EB),
-            title: 'Task Overview',
+            title: isVehicle ? 'Vehicle Service Details' : 'Task Overview',
             badge: TaskCategory.labelFor(task.category),
           ),
           const Padding(
@@ -285,19 +293,28 @@ class TaskStructuredInfoCard extends StatelessWidget {
   List<_ParsedInfoRow> _parseStructuredRows(String text) {
     if (text.isEmpty) return const [];
     final rows = <_ParsedInfoRow>[];
+    final seen = <String>{};
     final lines = text.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty);
     for (final raw in lines) {
       final line = raw.replaceFirst(RegExp(r'^[-•*→]\s*'), '');
       final kv = RegExp(r'^([^:]{2,32}):\s*(.+)$').firstMatch(line);
       if (kv != null) {
         final key = kv.group(1)!.trim();
+        final keyLow = key.toLowerCase();
         final val = kv.group(2)!.trim();
+        if (hideLocationRow &&
+            (keyLow == 'location' || keyLow == 'address')) {
+          continue;
+        }
+        final sig = '$keyLow:$val';
+        if (!seen.add(sig)) continue;
         rows.add(_ParsedInfoRow(
           icon: _iconForKey(key),
           label: key,
           value: val,
         ));
       } else {
+        if (!seen.add(line.toLowerCase())) continue;
         rows.add(_ParsedInfoRow(
           icon: Icons.info_outline_rounded,
           label: 'Note',
@@ -313,7 +330,13 @@ class TaskStructuredInfoCard extends StatelessWidget {
     if (k.contains('link') || k.contains('url') || k.contains('reference')) {
       return Icons.link_rounded;
     }
-    if (k.contains('vehicle')) return Icons.local_shipping_outlined;
+    if (k.contains('vehicle')) return Icons.two_wheeler_rounded;
+    if (k.contains('brand')) return Icons.verified_outlined;
+    if (k.contains('material') || k.contains('part')) {
+      return Icons.build_outlined;
+    }
+    if (k.contains('urgent')) return Icons.flash_on_rounded;
+    if (k.contains('note')) return Icons.info_outline_rounded;
     if (k.contains('location') || k.contains('address')) {
       return Icons.location_on_outlined;
     }

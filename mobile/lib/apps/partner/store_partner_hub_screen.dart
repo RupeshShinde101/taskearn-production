@@ -9,6 +9,7 @@ import '../../theme/app_theme.dart';
 import 'onboarding/partner_onboarding_helpers.dart';
 import 'store_order_alarm_dialog.dart';
 import 'store_subscription_dialog.dart';
+import 'widgets/garage_home_dashboard.dart';
 
 /// Store Partner management screen inside Workmate4u Partner:
 /// - Register store (Grocery, Supermarket, Clothing, Pharmacy, Bakery)
@@ -917,9 +918,33 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
         SliverToBoxAdapter(
           child: Column(
             children: [
-              Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: Column(
+              if (isGarageCat)
+                GarageHomeDashboard(
+                  garageName: (store['store_name'] ?? 'Garage').toString(),
+                  ownerName: (store['owner_name'] ?? 'Partner').toString(),
+                  vehicleTypesLabel: garageTypesLabel,
+                  isVerified: isVerified,
+                  isOpen: isOpen,
+                  earnings: storeEarnings,
+                  tasksCount: _orders.length + _availableVehicleTasks.length,
+                  rating: ratingVal,
+                  onToggleOpen: (v) async {
+                    final sid = parseSafeInt(store['id']) ?? 0;
+                    if (sid <= 0) return;
+                    await PartnerApiService.toggleStoreOpen(sid, v);
+                    await _loadAll();
+                  },
+                  onNotificationsTap: () => context.push('/notifications'),
+                  onVehicleTasksTap: () => context.go('/store-hub'),
+                  onMyJobsTap: () => context.go('/my-tasks'),
+                  onPayoutsTap: () => context.push('/wallet'),
+                  onSettingsTap: () =>
+                      context.push('/partner-account-settings'),
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               // Store Name + Emerald OPEN/CLOSED Toggle Pill (Mockup 1 Header)
@@ -934,8 +959,8 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                             Flexible(
                               child: Text(
                                 store['store_name'].toString(),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                                maxLines: 2,
+                                softWrap: true,
                                 style: const TextStyle(
                                   fontSize: 19,
                                   fontWeight: FontWeight.w900,
@@ -1230,8 +1255,8 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                     Expanded(
                       child: Text(
                         label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        maxLines: 2,
+                        softWrap: true,
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
@@ -1883,8 +1908,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                 const Flexible(
                   child: Text(
                     'Available Vehicle Tasks',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    softWrap: true,
                     style: TextStyle(
                       fontSize: 16.5,
                       fontWeight: FontWeight.w900,
@@ -1989,8 +2013,8 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                     const SizedBox(height: 8),
                     Text(
                       (t['title'] ?? 'Vehicle Service').toString(),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+                      maxLines: 4,
+                      softWrap: true,
                       style: const TextStyle(
                         fontSize: 14.5,
                         fontWeight: FontWeight.w800,
@@ -2003,8 +2027,8 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                       const SizedBox(height: 4),
                       Text(
                         t['location_address'].toString(),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                        maxLines: 4,
+                        softWrap: true,
                         style: const TextStyle(
                           fontSize: 12,
                           color: Color(0xFF475569),
@@ -2046,8 +2070,8 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                   isGarage
                       ? 'Bookings (Accepted & Booked)'
                       : 'Incoming & Active Orders',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  maxLines: 2,
+                  softWrap: true,
                   style: const TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w900,
@@ -2729,20 +2753,22 @@ class _StoreStatCard extends StatelessWidget {
             child: Icon(icon, color: iconColor, size: 17),
           ),
           const SizedBox(height: 8),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w900,
-              color: Color(0xFF0F172A),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              value,
+              maxLines: 1,
+              style: const TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w900,
+                color: Color(0xFF0F172A),
+              ),
             ),
           ),
           Text(
             label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+            maxLines: 2,
+            softWrap: true,
             style: const TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w600,
@@ -2798,8 +2824,8 @@ class _StoreQuickActionTile extends StatelessWidget {
               Expanded(
                 child: Text(
                   label,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+                  maxLines: 3,
+                  softWrap: true,
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,

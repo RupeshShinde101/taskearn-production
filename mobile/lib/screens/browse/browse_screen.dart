@@ -414,7 +414,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
                         ? authUser!.name.trim()
                         : 'Garage Partner',
                     tasks: vehicleTasks,
-                    loading: tasks.loadingBrowse,
+                    loading: tasks.isLoadingBrowse,
                     userLat: _userLat,
                     userLng: _userLng,
                     searchController: _searchCtrl,

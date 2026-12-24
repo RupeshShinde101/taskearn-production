@@ -1806,6 +1806,16 @@ def flag_task_content(title, description):
     return False, ''
 
 
+def get_poster_platform_fee(category):
+    """Flat poster platform fee: ₹0 for Vehicle/Garage, ₹8 for Grocery & Shopping, ₹12 otherwise."""
+    cat = str(category or '').strip().lower().replace('-', '_').replace(' ', '_')
+    if cat in ('vehicle', 'vehicle_service', 'garage', 'auto_repair'):
+        return 0.0
+    if cat in ('grocery', 'groceries', 'shopping'):
+        return 8.0
+    return 12.0
+
+
 def get_service_charge(category):
     """Return service charge for the given category.
     Service charge ONLY applies to Delivery/Pick&Drop categories (delivery, pickup, transport, moving).
@@ -5665,11 +5675,10 @@ def complete_task(task_id):
                 }), 400
             
             # Calculate amounts for notification display
-            _is_grocery_cat = str(task.get('category') or '').strip().lower() in ('grocery', 'groceries', 'shopping')
             _commission_rate, helper_total_deduction, _comm_label = calculate_helper_commission(
                 task.get('category'), total_task_value
             )
-            poster_fee = 8.0 if _is_grocery_cat else 12.0
+            poster_fee = get_poster_platform_fee(task.get('category'))
             total_poster_cost = total_task_value + poster_fee
             helper_net_receives = round(total_task_value - helper_total_deduction, 2)
             
@@ -5876,11 +5885,10 @@ def verify_task(task_id):
             now = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
             # Calculate amounts for notification
-            _is_grocery_cat = str(task.get('category') or '').strip().lower() in ('grocery', 'groceries', 'shopping')
             _commission_rate, helper_total_deduction, _comm_label = calculate_helper_commission(
                 task.get('category'), total_task_value
             )
-            poster_fee = 8.0 if _is_grocery_cat else 12.0
+            poster_fee = get_poster_platform_fee(task.get('category'))
             total_poster_cost = total_task_value + poster_fee
             helper_net_receives = round(total_task_value - helper_total_deduction, 2)
 
@@ -6865,7 +6873,7 @@ def create_payment_order(task_id):
             _category = str(task.get('category', 'other')).lower()
             _raw_sc = float(task.get('service_charge', 0) or 0)
             service_charge = _raw_sc if _category in _DELIVERY_CATS else 0.0
-            poster_fee = 8.0 if _category in ('grocery', 'groceries', 'shopping') else 12.0
+            poster_fee = get_poster_platform_fee(_category)
             _total_val = task_amount + service_charge
             _is_two_stage_stage2 = (
                 _is_photography_category(_category)
@@ -7009,11 +7017,10 @@ def pay_helper(task_id):
             # Commission rates: Grocery & Shopping use 10% helper fee & ₹8 flat poster fee;
             # Photography uses sliding/capped commission (12% <= ₹3k, 9% ₹3k-₹10k, 7% cap ₹1.2k > ₹10k);
             # all other categories stay at 12% helper fee & flat ₹12 poster fee (incl. GST).
-            _is_grocery_cat = str(_category or '').strip().lower() in ('grocery', 'groceries', 'shopping')
             _commission_rate, helper_total_deduction, _comm_label = calculate_helper_commission(
                 _category, total_task_value
             )
-            poster_deduction = 8.0 if _is_grocery_cat else 12.0
+            poster_deduction = get_poster_platform_fee(_category)
 
             _is_two_stage_stage2 = (
                 _is_photography_category(_category)

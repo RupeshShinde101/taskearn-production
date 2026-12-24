@@ -70,7 +70,7 @@ class PrivacyScreen extends StatelessWidget {
                 '3.3 Tasks, Completion Proof, Wallet & Bank Withdrawal Details',
                 null,
                 bullets: [
-                  'Task Details & Structured Service Metadata: Task titles, structured overview fields, Home service configurations (selected package/BHK size, Home Cooking Family Size Selector & meal inclusions, hourly rate, hours, scheduled time slot stored via [HOME_BOOKING] tags), Repair & Care Services inspection/booking scope, Professional/Freelancer project briefs & timelines, Grocery & Shopping item manifests ([GROCERY_ITEMS]), vehicle selection, optional Task Value Boost amounts (+₹10–₹50), pickup/drop/service addresses, saved locations, budgets, and platform fee ledgers;',
+                  'Task Details & Structured Service Metadata: Task titles, structured overview fields, Home service configurations (selected package/BHK size, Home Cooking Family Size Selector & meal inclusions, hourly rate, hours, scheduled time slot stored via [HOME_BOOKING] tags), Garage & Vehicle Service details (Vehicle Type [Bike, Scooty, Car], Brand, Model, Service selection, Material/Parts preference, and Urgent/Scheduled arrival slot), Repair & Care Services inspection/booking scope, Professional/Freelancer project briefs & timelines, Grocery & Shopping item manifests ([GROCERY_ITEMS]), vehicle selection, optional Task Value Boost amounts (+₹10–₹50), pickup/drop/service addresses, saved locations, budgets, and platform fee ledgers;',
                   'Automated 59-Second Match Status Checks: After posting an eligible Delivery, Transport, or Moving task, the app schedules a single status check at 59 seconds to query whether a Helper has accepted the task and, if still open, prompts the Poster with an optional price-boost bottom sheet;',
                   'Completion Proof Photos, Freelancer Deliverables, Revisions & Work Duration: Live in-app camera-captured proof photos for physical/delivery tasks, Freelancer deliverable submissions (preview links, delivery notes, and preview images), up to 5 revision requests/history per Freelancer task, acceptance/completion timestamps used to display live work duration, ratings, reviews, rank badges, and task release/abandonment counts;',
                   'Wallet Top-Ups: Processed by Razorpay Software Pvt. Ltd. We receive payment confirmation status, transaction reference IDs, and masked instrument summaries — we do NOT store card numbers, CVV, or UPI PINs;',
@@ -159,7 +159,8 @@ class PrivacyScreen extends StatelessWidget {
               'In the unlikely event of a personal data breach, we will notify affected Users and the Data Protection Board of India promptly as mandated under Section 8(6) of the DPDP Act, 2023.',
             ]),
 
-            _section('8. Data Retention Schedule', null),
+            _section('8. Data Retention Schedule',
+                'Completed job cards remain visible in My Jobs / Completed History for 48 hours for quick reference, while Wallet, Net Earnings, KYC, and tax/audit records are retained strictly per statutory Indian accounting and DPDP Act, 2023 requirements.'),
             _retentionTable(),
 
             _section(

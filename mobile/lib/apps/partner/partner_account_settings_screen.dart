@@ -44,6 +44,10 @@ class _PartnerAccountSettingsScreenState
     _phoneCtrl = TextEditingController(text: user?.phone ?? '');
     _bioCtrl = TextEditingController(text: user?.bio ?? '');
     _storeProfile = widget.initialStoreProfile;
+    final sub = (user?.partnerSubcategory ?? '').toLowerCase();
+    if (sub == 'garage' || sub == 'vehicle') {
+      _showStoreInfo = true;
+    }
     _refreshStore();
   }
 
@@ -57,7 +61,10 @@ class _PartnerAccountSettingsScreenState
 
   Future<void> _refreshStore() async {
     final user = context.read<AuthProvider>().user;
-    if (user?.isStorePartner != true && _storeProfile == null) return;
+    final sub = (user?.partnerSubcategory ?? '').toLowerCase();
+    final isGarageOrStore =
+        user?.isStorePartner == true || sub == 'garage' || sub == 'vehicle';
+    if (!isGarageOrStore && _storeProfile == null) return;
     try {
       final stores = await PartnerApiService.getMyStores();
       if (mounted && stores.isNotEmpty) {
@@ -328,12 +335,21 @@ class _PartnerAccountSettingsScreenState
           ),
           if (_showStoreInfo) ...[
             const SizedBox(height: 12),
-            _infoRow('Store Name', (st['store_name'] ?? 'My Store').toString()),
+            _infoRow(
+              isGarage ? 'Garage Name' : 'Store Name',
+              (st['store_name'] ?? (isGarage ? 'My Garage' : 'My Store'))
+                  .toString(),
+            ),
             if ((st['owner_name'] ?? '').toString().isNotEmpty)
               _infoRow('Business Owner', st['owner_name'].toString()),
             _infoRow(
               'Category',
-              (st['category'] ?? '').toString().replaceAll('_', ' ').toUpperCase(),
+              isGarage
+                  ? 'Garage & Vehicle Services'
+                  : (st['category'] ?? '')
+                      .toString()
+                      .replaceAll('_', ' ')
+                      .toUpperCase(),
             ),
             if (isGarage) _infoRow('Vehicle Types', vehicleTypesText),
             _infoRow('Address', (st['address'] ?? '').toString()),
@@ -343,10 +359,11 @@ class _PartnerAccountSettingsScreenState
                   ? 'Enabled • ${st['gst_number'] ?? ''} (${st['gst_rate'] ?? 5}%)'
                   : 'Not Registered',
             ),
-            _infoRow(
-              'Order Performance',
-              'Accepted: ${st['accepted_count'] ?? 0} • Rejected: ${st['rejected_count'] ?? 0}',
-            ),
+            if (!isGarage)
+              _infoRow(
+                'Order Performance',
+                'Accepted: ${st['accepted_count'] ?? 0} • Rejected: ${st['rejected_count'] ?? 0}',
+              ),
           ],
         ],
       ),

@@ -10,8 +10,10 @@ import '../../core/app_config.dart';
 import '../../core/services/partner_api_service.dart';
 import '../../apps/partner/store_subscription_dialog.dart';
 import '../../apps/partner/partner_account_settings_screen.dart';
+import '../../models/task.dart';
 import '../../models/user.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/task_provider.dart';
 import '../../providers/wallet_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/image_utils.dart';
@@ -255,6 +257,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final vehStatus = user?.vehicleVerificationStatus;
     final phyRemaining = user?.physicalVerificationReapplyRemaining ?? Duration.zero;
     final vehRemaining = user?.vehicleVerificationReapplyRemaining ?? Duration.zero;
+
+    final isGaragePartner = AppConfig.isPartnerApp &&
+        user != null &&
+        ((user.partnerSubcategory ?? '').toLowerCase() == 'garage' ||
+            (user.partnerSubcategory ?? '').toLowerCase() == 'vehicle' ||
+            (_storeProfile?['category']?.toString().toLowerCase() == 'garage'));
+    if (isGaragePartner) {
+      return _buildGarageCobaltProfile(context, auth, user);
+    }
 
     return TaskScreenWatermark(
       child: Scaffold(
@@ -1674,6 +1685,480 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
       ),
     ),
+      ),
+    );
+  }
+
+  Widget _buildGarageCobaltProfile(
+    BuildContext context,
+    AuthProvider auth,
+    User user,
+  ) {
+    final storeMap = _storeProfile ?? const <String, dynamic>{};
+    final garageName = (storeMap['store_name'] ??
+            (user.name.isNotEmpty ? user.name : 'Garage Partner'))
+        .toString()
+        .trim();
+    final ownerName = user.name.isNotEmpty ? user.name : 'Partner';
+    final email = user.email.isNotEmpty ? user.email : '—';
+    final rawTypes =
+        storeMap['garageVehicleTypes'] ?? storeMap['garage_vehicle_types'];
+    final typesList = rawTypes is List && rawTypes.isNotEmpty
+        ? rawTypes
+            .map((e) {
+              final s = e.toString().trim();
+              return s.isEmpty
+                  ? ''
+                  : '${s[0].toUpperCase()}${s.substring(1)}';
+            })
+            .where((s) => s.isNotEmpty)
+            .toList()
+        : <String>['Bike', 'Scooty', 'Car'];
+
+    final wb = context.watch<WalletProvider>().balance;
+    final completedNet = context
+        .watch<TaskProvider>()
+        .myCompletedTasks
+        .where((t) => t.posterId != user.id)
+        .fold<double>(0, (sum, t) => sum + t.netEarning);
+    final walletNet =
+        wb.totalEarned * (1 - Task.commissionRateForCategory('vehicle'));
+    final netEarnings = completedNet > 0 ? completedNet : walletNet;
+
+    final isVerified = user.physicalVerificationStatus == 'verified' ||
+        user.kycStatus == 'verified';
+    final isPending = user.isPartnerOnboardingPending ||
+        user.physicalVerificationStatus == 'pending' ||
+        user.kycStatus == 'pending';
+
+    final initials = garageName
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .take(2)
+        .map((w) => w[0].toUpperCase())
+        .join();
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF8FAFC),
+      body: RefreshIndicator(
+        onRefresh: () async {
+          final walletProvider = context.read<WalletProvider>();
+          final taskProvider = context.read<TaskProvider>();
+          await auth.refreshUser();
+          await Future.wait([
+            _loadStoreProfile(),
+            walletProvider.fetchWallet(role: 'partner'),
+            taskProvider.fetchMyTasks(),
+          ]);
+        },
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          child: Column(
+            children: [
+              // ── Curved Cobalt Header ──────────────────────────────────
+              Container(
+                width: double.infinity,
+                padding: EdgeInsets.fromLTRB(
+                  18,
+                  MediaQuery.of(context).padding.top + 12,
+                  18,
+                  58,
+                ),
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0xFF2563EB), Color(0xFF1D4ED8)],
+                  ),
+                  borderRadius:
+                      BorderRadius.vertical(bottom: Radius.circular(28)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Garage & Vehicle Services',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFFDBEAFE),
+                          ),
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          'Partner Profile',
+                          style: TextStyle(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                            letterSpacing: -0.3,
+                          ),
+                        ),
+                      ],
+                    ),
+                    InkWell(
+                      onTap: () => context.push('/partner-verifications'),
+                      borderRadius: BorderRadius.circular(20),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: isVerified
+                              ? const Color(0xFF10B981)
+                              : (isPending
+                                  ? const Color(0xFFF59E0B)
+                                  : Colors.white.withValues(alpha: 0.2)),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.55),
+                            width: 1.2,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.14),
+                              blurRadius: 8,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              isVerified
+                                  ? Icons.verified_rounded
+                                  : (isPending
+                                      ? Icons.hourglass_top_rounded
+                                      : Icons.verified_user_outlined),
+                              color: Colors.white,
+                              size: 14,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              isVerified
+                                  ? 'KYC Verified'
+                                  : (isPending ? 'KYC Pending' : 'Verify KYC'),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // ── Overlapping Body ──────────────────────────────────────
+              Transform.translate(
+                offset: const Offset(0, -40),
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                      16, 0, 16, MediaQuery.of(context).viewPadding.bottom + 80),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // ── Identity Card ─────────────────────────────────
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(
+                              color: const Color(0xFFBFDBFE), width: 1.5),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFF0F172A)
+                                  .withValues(alpha: 0.07),
+                              blurRadius: 22,
+                              offset: const Offset(0, 8),
+                            ),
+                          ],
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                GestureDetector(
+                                  onTap: () => _showEditDialog(context, auth),
+                                  child: Builder(builder: (_) {
+                                    final imgProvider =
+                                        avatarImage(user.avatar);
+                                    return Container(
+                                      width: 56,
+                                      height: 56,
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF0F172A),
+                                        borderRadius: BorderRadius.circular(18),
+                                        image: imgProvider != null
+                                            ? DecorationImage(
+                                                image: imgProvider,
+                                                fit: BoxFit.cover,
+                                              )
+                                            : null,
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: imgProvider == null
+                                          ? Text(
+                                              initials.isEmpty
+                                                  ? 'BK'
+                                                  : initials,
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 20,
+                                                fontWeight: FontWeight.w800,
+                                              ),
+                                            )
+                                          : null,
+                                    );
+                                  }),
+                                ),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        garageName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 17.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFF0F172A),
+                                          letterSpacing: -0.2,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '$ownerName • ${user.rating.toStringAsFixed(1)} ★',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: Color(0xFF475569),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        email,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: Color(0xFF64748B),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: typesList
+                                  .map((vt) => Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 10, vertical: 5),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFEFF6FF),
+                                          borderRadius:
+                                              BorderRadius.circular(20),
+                                          border: Border.all(
+                                              color: const Color(0xFFDBEAFE)),
+                                        ),
+                                        child: Text(
+                                          vt,
+                                          style: const TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: Color(0xFF1D4ED8),
+                                          ),
+                                        ),
+                                      ))
+                                  .toList(),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+
+                      // ── 2-Column Bento (Net Payouts & My Jobs) ────────
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _GarageBentoCard(
+                              icon: Icons.account_balance_wallet_outlined,
+                              value: '₹${netEarnings.toStringAsFixed(0)}',
+                              label: 'Net Payouts & Wallet',
+                              onTap: () => context.push('/wallet?role=partner'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _GarageBentoCard(
+                              icon: Icons.work_history_outlined,
+                              value: 'My Jobs',
+                              label: 'Active & Completed',
+                              onTap: () => context.go('/my-tasks'),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+
+                      // ── Parent Card 1: Garage & Account ───────────────
+                      const Padding(
+                        padding: EdgeInsets.only(left: 4, bottom: 6),
+                        child: Text(
+                          'GARAGE & ACCOUNT',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.6,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                      ),
+                      _GarageMenuGroup(
+                        items: [
+                          _MenuItem(
+                            icon: Icons.tune_rounded,
+                            title: 'Garage & Account Settings',
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    const PartnerAccountSettingsScreen(),
+                              ),
+                            ),
+                          ),
+                          _MenuItem(
+                            icon: Icons.notifications_none_rounded,
+                            title: 'Notifications',
+                            onTap: () => context.push('/notifications'),
+                          ),
+                          _MenuItem(
+                            icon: Icons.card_giftcard_outlined,
+                            title: 'Referral & Rewards',
+                            badge: 'Coming Soon',
+                            onTap: () => context.push('/referral'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+
+                      // ── Parent Card 2: Security, Rules & Support ──────
+                      const Padding(
+                        padding: EdgeInsets.only(left: 4, bottom: 6),
+                        child: Text(
+                          'SECURITY, RULES & SUPPORT',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.6,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                      ),
+                      _GarageMenuGroup(
+                        items: [
+                          if (user.isGoogleUser != true)
+                            _MenuItem(
+                              icon: Icons.sync_lock_rounded,
+                              title: 'Change Password',
+                              onTap: () =>
+                                  _showChangePasswordDialog(context, auth),
+                            ),
+                          _MenuItem(
+                            icon: Icons.shield_outlined,
+                            title: 'Security',
+                            onTap: () => _launch('https://workmate4u.com/safety'),
+                          ),
+                          _MenuItem(
+                            icon: Icons.play_circle_outline_rounded,
+                            title: 'How to Use (Tutorial)',
+                            onTap: () => context.push('/tutorial'),
+                          ),
+                          _MenuItem(
+                            icon: Icons.help_outline_rounded,
+                            title: 'Help & Support',
+                            onTap: () => context.push('/help-support'),
+                          ),
+                          _MenuItem(
+                            icon: Icons.policy_outlined,
+                            title: 'Privacy Policy',
+                            onTap: () => context.push('/privacy'),
+                          ),
+                          _MenuItem(
+                            icon: Icons.description_outlined,
+                            title: 'Terms of Service',
+                            onTap: () => context.push('/terms'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+
+                      // ── Sign Out & Delete Account ─────────────────────
+                      SizedBox(
+                        width: double.infinity,
+                        height: 48,
+                        child: OutlinedButton.icon(
+                          onPressed: () => _confirmSignOut(context, auth),
+                          icon: const Icon(Icons.logout_rounded, size: 19),
+                          label: const Text(
+                            'Sign Out',
+                            style: TextStyle(
+                                fontSize: 14.5, fontWeight: FontWeight.w700),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFDC2626),
+                            backgroundColor: Colors.white,
+                            side: const BorderSide(
+                                color: Color(0xFFFECACA), width: 1.5),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Center(
+                        child: TextButton.icon(
+                          onPressed: () =>
+                              _showDeleteAccountDialog(context, auth),
+                          icon: const Icon(Icons.delete_outline_rounded,
+                              size: 17, color: Color(0xFF94A3B8)),
+                          label: const Text(
+                            'Delete Account',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -4498,6 +4983,102 @@ class _StoreProfileRow extends StatelessWidget {
               ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GarageBentoCard extends StatelessWidget {
+  final IconData icon;
+  final String value;
+  final String label;
+  final VoidCallback onTap;
+
+  const _GarageBentoCard({
+    required this.icon,
+    required this.value,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEFF6FF),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Icon(icon, color: const Color(0xFF2563EB), size: 20),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  color: Color(0xFF64748B),
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GarageMenuGroup extends StatelessWidget {
+  final List<Widget> items;
+
+  const _GarageMenuGroup({required this.items});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0)
+              const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+            items[i],
+          ],
         ],
       ),
     );

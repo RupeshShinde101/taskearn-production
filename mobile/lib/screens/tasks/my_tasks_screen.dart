@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/app_config.dart';
+import '../../apps/partner/widgets/garage_my_jobs_view.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
 import '../../providers/wallet_provider.dart';
@@ -37,6 +38,20 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
   @override
   Widget build(BuildContext context) {
     final isPartner = AppConfig.isPartnerApp;
+    final authUser = context.watch<AuthProvider>().user;
+    if (isPartner && authUser?.isGaragePartner == true) {
+      return Consumer<TaskProvider>(
+        builder: (_, tasks, __) => GarageMyJobsView(
+          garageName: (authUser?.name ?? '').trim().isNotEmpty
+              ? authUser!.name.trim()
+              : 'Garage Partner',
+          acceptedJobs: tasks.myAcceptedTasks,
+          completedJobs: tasks.myCompletedTasks,
+          loading: tasks.isLoadingMy && !tasks.hasMyTasksData,
+          onRefresh: () => tasks.fetchMyTasks(),
+        ),
+      );
+    }
 
     return DefaultTabController(
       key: ValueKey(isPartner),

@@ -79,7 +79,7 @@ class _GarageBrowseTasksViewState extends State<GarageBrowseTasksView> {
       if (ok) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Service accepted! Opening task workflow...'),
+            content: Text('Job accepted! Opening task workflow...'),
             backgroundColor: Color(0xFF059669),
           ),
         );
@@ -447,10 +447,14 @@ class _GarageBrowseTasksViewState extends State<GarageBrowseTasksView> {
                       Row(
                         children: [
                           Expanded(
+                            flex: 2,
                             child: OutlinedButton(
                               onPressed: () => context.push('/task/${t.id}'),
                               style: OutlinedButton.styleFrom(
-                                minimumSize: const Size.fromHeight(46),
+                                minimumSize: const Size(0, 46),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
                                 foregroundColor: const Color(0xFF0F172A),
                                 side: const BorderSide(
                                   color: Color(0xFFCBD5E1),
@@ -461,18 +465,23 @@ class _GarageBrowseTasksViewState extends State<GarageBrowseTasksView> {
                               ),
                               child: const Text(
                                 'Details',
+                                maxLines: 1,
+                                softWrap: false,
                                 style: TextStyle(fontWeight: FontWeight.w700),
                               ),
                             ),
                           ),
                           const SizedBox(width: 10),
                           Expanded(
-                            flex: 2,
+                            flex: 3,
                             child: ElevatedButton(
                               onPressed:
                                   isAccepting ? null : () => _acceptTask(t),
                               style: ElevatedButton.styleFrom(
-                                minimumSize: const Size.fromHeight(46),
+                                minimumSize: const Size(0, 46),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
                                 backgroundColor: const Color(0xFF2563EB),
                                 foregroundColor: Colors.white,
                                 elevation: 0,
@@ -490,7 +499,9 @@ class _GarageBrowseTasksViewState extends State<GarageBrowseTasksView> {
                                       ),
                                     )
                                   : const Text(
-                                      'Accept Service',
+                                      'Accept Job',
+                                      maxLines: 1,
+                                      softWrap: false,
                                       style: TextStyle(
                                         fontWeight: FontWeight.w800,
                                       ),

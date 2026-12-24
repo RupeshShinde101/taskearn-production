@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../core/app_config.dart';
+import '../../apps/partner/widgets/garage_browse_tasks_view.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
 import '../../models/task.dart';
@@ -250,9 +251,12 @@ class _BrowseScreenState extends State<BrowseScreen> {
     _searchCtrl.addListener(_onSearchChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
+      _applyFilters();
       await _fetchLocation();
       if (!mounted) return;
-      _applyFilters();
+      if (_userLat != null && _userLng != null) {
+        setState(() {});
+      }
     });
   }
 
@@ -296,8 +300,11 @@ class _BrowseScreenState extends State<BrowseScreen> {
 
   Future<void> _applyFilters({bool sortByExpiry = false}) async {
     final useExpiry = sortByExpiry || _sortByExpiry;
+    final user = context.read<AuthProvider>().user;
+    final isGaragePartner =
+        AppConfig.isPartnerApp && user?.isGaragePartner == true;
     await context.read<TaskProvider>().fetchBrowseTasks(
-          category: _selectedCategory,
+          category: isGaragePartner ? 'vehicle' : _selectedCategory,
           search: _searchCtrl.text.trim().isNotEmpty
               ? _searchCtrl.text.trim()
               : null,
@@ -390,26 +397,28 @@ class _BrowseScreenState extends State<BrowseScreen> {
                   categoryTasksMap[config]!.add(task);
                 }
 
-                // Directly show Garage & Vehicle tasks for Garage/Vehicle Repair Partners
+                // Directly show Cobalt & White Garage & Vehicle tasks for Garage Partners
                 if (AppConfig.isPartnerApp &&
                     pCat == 'repair' &&
                     (pSub == 'garage' ||
                         pSub == 'vehicle' ||
                         pSub == 'auto_repair')) {
-                  final repairConfig = BrowseCategoryConfig.all.firstWhere(
-                    (c) => c.label == 'Repair',
-                    orElse: () => BrowseCategoryConfig.all.first,
-                  );
                   final vehicleTasks = tasks.browseTasks.where((t) {
                     final cat = t.category.trim().toLowerCase();
                     return Task.normalizeCategoryKey(cat) == 'vehicle' ||
                         cat.contains('vehicle') ||
                         cat.contains('garage');
                   }).toList();
-                  return _buildCategoryDetailView(
-                    repairConfig,
-                    vehicleTasks,
-                    isGaragePartner: true,
+                  return GarageBrowseTasksView(
+                    garageName: (authUser?.name ?? '').trim().isNotEmpty
+                        ? authUser!.name.trim()
+                        : 'Garage Partner',
+                    tasks: vehicleTasks,
+                    loading: tasks.loadingBrowse,
+                    userLat: _userLat,
+                    userLng: _userLng,
+                    searchController: _searchCtrl,
+                    onRefresh: () => _applyFilters(),
                   );
                 }
 

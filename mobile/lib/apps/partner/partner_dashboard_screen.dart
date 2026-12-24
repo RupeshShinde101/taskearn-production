@@ -13,6 +13,7 @@ import 'onboarding/partner_home_repair_onboarding_screen.dart';
 import 'onboarding/partner_onboarding_helpers.dart';
 import 'onboarding/partner_store_onboarding_screens.dart';
 import 'store_partner_hub_screen.dart';
+import 'widgets/garage_home_dashboard.dart';
 import '../../screens/profile/freelancer_portfolio_screen.dart';
 import '../../widgets/freelancer_apply_sheet.dart';
 
@@ -32,6 +33,7 @@ class PartnerDashboardScreen extends StatefulWidget {
 
 class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
   bool _loadingTasks = true;
+  bool _garageShopOpen = true;
   List<Map<String, dynamic>> _eligibleTasks = [];
 
   @override
@@ -328,6 +330,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
     final auth = context.watch<AuthProvider>();
     final user = auth.user;
     final isStore = user?.isStorePartner == true;
+    final isGarageHome = !isStore && user?.isGaragePartner == true;
     final catTitle = user?.hasSelectedPartnerCategory == true
         ? formatPartnerCategoryTitle(
             user!.partnerCategory, user.partnerSubcategory)
@@ -342,7 +345,9 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
       data: OnboardingPalette.themeOverlay(context),
       child: Scaffold(
         backgroundColor: OnboardingPalette.bg,
-        appBar: AppBar(
+        appBar: isGarageHome
+            ? null
+            : AppBar(
           backgroundColor: OnboardingPalette.card,
           elevation: 0,
           scrolledUnderElevation: 0,
@@ -411,9 +416,35 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                   await _loadEligibleTasks();
                 },
                 child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+                  padding: isGarageHome
+                      ? const EdgeInsets.only(bottom: 100)
+                      : const EdgeInsets.fromLTRB(16, 12, 16, 100),
                   children: [
-                    if (user != null)
+                    if (user != null && isGarageHome)
+                      GarageHomeDashboard(
+                        garageName: user.name.isNotEmpty
+                            ? user.name
+                            : 'Garage Partner',
+                        ownerName: user.name.isNotEmpty
+                            ? user.name
+                            : 'Partner',
+                        vehicleTypesLabel: 'Bike, Scooty and Car',
+                        isVerified: _canPartnerAccept(user),
+                        isOpen: _garageShopOpen,
+                        earnings: 0,
+                        tasksCount: _eligibleTasks.length,
+                        rating: user.rating,
+                        onToggleOpen: (v) =>
+                            setState(() => _garageShopOpen = v),
+                        onNotificationsTap: () =>
+                            context.push('/notifications'),
+                        onVehicleTasksTap: () => context.go('/browse'),
+                        onMyJobsTap: () => context.go('/my-tasks'),
+                        onPayoutsTap: () => context.push('/wallet'),
+                        onSettingsTap: () =>
+                            context.push('/partner-account-settings'),
+                      )
+                    else if (user != null)
                       _CategoryHeroBanner(
                         user: user,
                         canAccept: _canPartnerAccept(user),
@@ -427,8 +458,12 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                         },
                       ),
                     const SizedBox(height: 16),
-                    Row(
-                      children: [
+                    Padding(
+                      padding: isGarageHome
+                          ? const EdgeInsets.symmetric(horizontal: 16)
+                          : EdgeInsets.zero,
+                      child: Row(
+                        children: [
                         Expanded(
                           child: Text(
                             user?.isDeliveryPartner == true
@@ -471,6 +506,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                           ),
                         ),
                       ],
+                    ),
                     ),
                     const SizedBox(height: 6),
                     if (_loadingTasks)

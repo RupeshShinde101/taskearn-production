@@ -1931,8 +1931,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                           ] else if (task.isHomeOrRepair) ...[
                             _buildBottomActionButton(
                               onPressed: busy ? null : _markJobDone,
-                              icon: Icons.task_alt_rounded,
-                              label: 'Job Done',
+                              icon: Icons.location_on_rounded,
+                              label: 'Reach to Location',
                               color: const Color(0xFF16A34A),
                               loading: _submitting,
                             ),
@@ -3214,41 +3214,6 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                       ),
                       const SizedBox(height: 12),
                     ],
-                    if (!Task.isPhotographyCategory(task.category) &&
-                        !task.isDeliveryCategory) ...[
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 11),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFECFDF5),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: const Color(0xFFA7F3D0)),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text(
-                              'Your Payout',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: Color(0xFF065F46),
-                              ),
-                            ),
-                            Text(
-                              '₹${task.budget.toStringAsFixed(0)}',
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w900,
-                                color: Color(0xFF059669),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                    ],
                     TaskStructuredInfoCard(task: task, hideLocationRow: true),
                   ],
                 ),
@@ -3303,7 +3268,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                       SizedBox(width: 12),
                       Expanded(
                         child: Text(
-                          'Reach the location and complete the service. Tap "Job Done" below to generate a unique OTP for the Poster.',
+                          'Reach the location and complete the service. Tap "Reach to Location" below to generate a unique OTP for the Poster.',
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w600,

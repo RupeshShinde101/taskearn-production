@@ -259,6 +259,7 @@ class _KycScreenState extends State<KycScreen> {
   }
 
   Future<void> _submit() async {
+    if (_loading) return;
     if (!_formKey.currentState!.validate()) return;
 
     final auth = context.read<AuthProvider>();
@@ -328,9 +329,16 @@ class _KycScreenState extends State<KycScreen> {
       );
       return;
     }
-    final scanOk = await _verifyFrontScan(showFeedback: true);
-    if (!scanOk || !mounted) return;
     setState(() => _loading = true);
+    // Validate format locally; only run remote scan if not already scanned cleanly
+    final alreadyScanned = _scanMessage != null && !_scanMismatch && !_scanningDoc;
+    if (!alreadyScanned) {
+      final scanOk = await _verifyFrontScan(showFeedback: true);
+      if (!scanOk || !mounted) {
+        if (mounted) setState(() => _loading = false);
+        return;
+      }
+    }
     final ok = await auth.submitKyc(
       docType: effectiveType,
       docNumber: _docNumberCtrl.text.trim(),

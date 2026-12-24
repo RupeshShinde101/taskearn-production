@@ -46,8 +46,11 @@ class _MainShellState extends State<MainShell> with TickerProviderStateMixin {
   Widget build(BuildContext context) {
     final location = GoRouterState.of(context).matchedLocation;
     final idx = _indexForPath(location);
-    final isStorePartner = AppConfig.isPartnerApp &&
-        (context.watch<AuthProvider>().user?.isStorePartner == true);
+    final authUser = context.watch<AuthProvider>().user;
+    final isStorePartner =
+        AppConfig.isPartnerApp && (authUser?.isStorePartner == true);
+    final partnerSubcategory =
+        (authUser?.partnerSubcategory ?? '').toLowerCase().trim();
 
     return PopScope(
       canPop: false,
@@ -61,6 +64,7 @@ class _MainShellState extends State<MainShell> with TickerProviderStateMixin {
         bottomNavigationBar: _FloatingNavBar(
           selectedIndex: idx,
           isStorePartner: isStorePartner,
+          partnerSubcategory: partnerSubcategory,
           onTabTap: _onTap,
           onPostTap: () async {
             if (!context.mounted) return;
@@ -85,12 +89,14 @@ class _MainShellState extends State<MainShell> with TickerProviderStateMixin {
 class _FloatingNavBar extends StatelessWidget {
   final int selectedIndex;
   final bool isStorePartner;
+  final String partnerSubcategory;
   final ValueChanged<int> onTabTap;
   final VoidCallback onPostTap;
 
   const _FloatingNavBar({
     required this.selectedIndex,
     this.isStorePartner = false,
+    this.partnerSubcategory = '',
     required this.onTabTap,
     required this.onPostTap,
   });
@@ -98,6 +104,22 @@ class _FloatingNavBar extends StatelessWidget {
   List<(IconData, String)> get _tabs {
     if (AppConfig.isPartnerApp) {
       if (isStorePartner) {
+        if (partnerSubcategory == 'garage') {
+          return const [
+            (Icons.car_repair_rounded, 'Garage'),
+            (Icons.assignment_rounded, 'Tasks'),
+            (Icons.build_circle_rounded, 'Services'),
+            (Icons.person_rounded, 'Profile'),
+          ];
+        }
+        if (partnerSubcategory == 'clothing' || partnerSubcategory == 'shopping') {
+          return const [
+            (Icons.shopping_bag_rounded, 'Shop'),
+            (Icons.receipt_long_rounded, 'Orders'),
+            (Icons.inventory_2_rounded, 'Catalog'),
+            (Icons.person_rounded, 'Profile'),
+          ];
+        }
         return const [
           (Icons.storefront_rounded, 'Store'),
           (Icons.receipt_long_rounded, 'Orders'),

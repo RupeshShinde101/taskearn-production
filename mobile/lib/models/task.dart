@@ -88,12 +88,14 @@ class Task {
   final String? jobDoneAt;
   final String? jobOtpVerifiedAt;
   final String? deliverableUrl;
+  final String? deliverableFileName;
   final String? deliverableNote;
   final String? revisionNote;
   final int revisionCount;
   final int maxRevisions;
   final int applicantsCount;
   final bool hasApplied;
+  final String? deliveryTimeline;
 
   bool get isJobOtpVerified =>
       jobOtpVerifiedAt != null && jobOtpVerifiedAt!.isNotEmpty;
@@ -210,12 +212,14 @@ class Task {
     this.jobDoneAt,
     this.jobOtpVerifiedAt,
     this.deliverableUrl,
+    this.deliverableFileName,
     this.deliverableNote,
     this.revisionNote,
     this.revisionCount = 0,
     this.maxRevisions = 5,
     this.applicantsCount = 0,
     this.hasApplied = false,
+    this.deliveryTimeline,
   });
 
   // ── Timestamp parsing ────────────────────────────────────────────────────
@@ -501,12 +505,18 @@ class Task {
       jobDoneAt: (json['job_done_at'] ?? json['jobDoneAt'])?.toString(),
       jobOtpVerifiedAt: (json['job_otp_verified_at'] ?? json['jobOtpVerifiedAt'])?.toString(),
       deliverableUrl: (json['deliverable_url'] ?? json['deliverableUrl'])?.toString(),
+      deliverableFileName: (json['deliverable_file_name'] ?? json['deliverableFileName'])?.toString(),
       deliverableNote: _unescapeNullable((json['deliverable_note'] ?? json['deliverableNote'])?.toString()),
       revisionNote: _unescapeNullable((json['revision_note'] ?? json['revisionNote'])?.toString()),
       revisionCount: int.tryParse((json['revision_count'] ?? json['revisionCount'] ?? 0).toString()) ?? 0,
       maxRevisions: int.tryParse((json['max_revisions'] ?? json['maxRevisions'] ?? 5).toString()) ?? 5,
       applicantsCount: int.tryParse((json['applicants_count'] ?? json['applicantsCount'] ?? 0).toString()) ?? 0,
       hasApplied: json['has_applied'] == true || json['hasApplied'] == true,
+      deliveryTimeline: (json['delivery_timeline'] ??
+              json['deliveryTimeline'] ??
+              json['hired_delivery_timeline'] ??
+              json['hiredDeliveryTimeline'])
+          ?.toString(),
       posterHasRatedHelper: json['poster_has_rated_helper'] == true,
       helperHasRatedPoster: json['helper_has_rated_poster'] == true,
       pickupAddress: _unescapeNullable((() {
@@ -576,6 +586,91 @@ class Task {
   int get revisionsRemaining =>
       (maxRevisions - revisionCount).clamp(0, maxRevisions);
   bool get canRequestRevision => revisionCount < maxRevisions;
+
+  /// Parses the freelancer's committed delivery timeline string (e.g., "Same Day",
+  /// "24 Hours", "2–3 Days", "1 Week", "Flexible") into a concrete [Duration].
+  static Duration? parseDeliveryDuration(String? timeline) {
+    final raw = (timeline ?? '').trim().toLowerCase();
+    if (raw.isEmpty) return null;
+    if (raw.contains('same day')) return const Duration(hours: 12);
+    if (raw.contains('24 hour')) return const Duration(hours: 24);
+    if (raw.contains('2–3 day') || raw.contains('2-3 day')) {
+      return const Duration(days: 3);
+    }
+    if (raw.contains('1 week')) return const Duration(days: 7);
+    if (raw.contains('flexible')) return const Duration(days: 7);
+
+    final match = RegExp(r'(\d+)\s*(min|minute|hr|hour|day|week)').firstMatch(raw);
+    if (match != null) {
+      final n = int.tryParse(match.group(1) ?? '') ?? 1;
+      final unit = match.group(2) ?? '';
+      if (unit.startsWith('min')) return Duration(minutes: n);
+      if (unit.startsWith('h')) return Duration(hours: n);
+      if (unit.startsWith('d')) return Duration(days: n);
+      if (unit.startsWith('w')) return Duration(days: n * 7);
+    }
+    return null;
+  }
+
+  /// Resolves a DateTime into local time safely even if a naive server timestamp
+  /// was marked UTC by [_parseDate].
+  static DateTime resolveLocalTimestamp(DateTime raw, {DateTime? reference}) {
+    final now = reference ?? DateTime.now();
+    if (!raw.isAfter(now)) return raw;
+    final wallLocal = DateTime(
+      raw.year,
+      raw.month,
+      raw.day,
+      raw.hour,
+      raw.minute,
+      raw.second,
+      raw.millisecond,
+    );
+    return wallLocal;
+  }
+
+  DateTime effectiveWorkStartLocal({DateTime? now}) {
+    return resolveLocalTimestamp(acceptedAt ?? createdAt, reference: now);
+  }
+
+  DateTime? deadlineAt({String? timelineOverride, DateTime? now}) {
+    final dur = parseDeliveryDuration(
+      (timelineOverride != null && timelineOverride.trim().isNotEmpty)
+          ? timelineOverride
+          : deliveryTimeline,
+    );
+    if (dur == null) return null;
+    return effectiveWorkStartLocal(now: now).add(dur);
+  }
+
+  bool isDeadlinePassed({String? timelineOverride, DateTime? now}) {
+    final dl = deadlineAt(timelineOverride: timelineOverride, now: now);
+    if (dl == null) return false;
+    final ref = now ?? DateTime.now();
+    final checkTime =
+        ((status == 'completed' || status == 'paid') && completedAt != null)
+            ? resolveLocalTimestamp(completedAt!, reference: ref)
+            : ref;
+    return checkTime.isAfter(dl);
+  }
+
+  /// Returns the effective agreed budget for freelancer tasks, applying a 5%
+  /// reduction if the partner's committed deadline has passed.
+  double effectiveFreelancerBudget({String? timelineOverride, DateTime? now}) {
+    if (Task.isFreelancerCategory(category) &&
+        isDeadlinePassed(timelineOverride: timelineOverride, now: now)) {
+      return double.parse((budget * 0.95).toStringAsFixed(2));
+    }
+    return budget;
+  }
+
+  double effectivePosterTotal({String? timelineOverride, DateTime? now}) {
+    final effBudget =
+        effectiveFreelancerBudget(timelineOverride: timelineOverride, now: now);
+    return effBudget +
+        (serviceCharge ?? 0.0) +
+        Task.posterPlatformFeeForCategory(category);
+  }
 
   /// True for task categories that involve a pickup-to-drop delivery route.
   bool get isDeliveryType =>
@@ -1083,11 +1178,24 @@ class Task {
     return c == 'freelancer' || TaskCategoryGroup.freelancerChildIds.contains(c);
   }
 
+  /// Returns true for all Care Services categories (Child Care, Elder Care, Pet Care).
+  static bool isCareCategory(String category) {
+    final c = _normalizeCategoryKey(category);
+    return const {
+      'care_services',
+      'care',
+      'child_care',
+      'elder_care',
+      'pet_care',
+    }.contains(c);
+  }
+
   /// Returns true for all Professional & Freelancer subcategories that open the dedicated brief & pricing flow.
   static bool isProfessionalCategory(String category) {
     final c = _normalizeCategoryKey(category);
     return isFreelancerCategory(c) ||
         const {
+          'professional',
           'data_entry',
           'photography',
           'tech_support',

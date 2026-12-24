@@ -490,7 +490,7 @@ def send_fcm_to_user(user_id, title, body, data=None, channel='workmate4u_main',
                 if not token:
                     try:
                         cursor.execute(
-                            f'SELECT fcm_token FROM push_subscriptions WHERE user_id = {PH} AND fcm_token IS NOT NULL AND fcm_token != \'\' ORDER BY updated_at DESC LIMIT 1',
+                            f'SELECT fcm_token FROM push_subscriptions WHERE user_id = {PH} AND fcm_token IS NOT NULL AND fcm_token != \'\' ORDER BY created_at DESC LIMIT 1',
                             (str(user_id),),
                         )
                         sub_fallback = cursor.fetchone()
@@ -810,6 +810,7 @@ def _ensure_completion_proof_column():
         with get_db() as (cursor, conn):
             _ensure_table_columns(cursor, conn, 'tasks', [
                 ('completion_proof', 'TEXT'),
+                ('deliverable_file_name', 'TEXT'),
                 ('deliverable_url', 'TEXT'),
                 ('deliverable_note', 'TEXT'),
                 ('revision_note', 'TEXT'),
@@ -906,7 +907,7 @@ def _get_applicants_meta(cursor, task_ids, user_id=None):
                    MAX(CASE WHEN CAST(partner_id AS VARCHAR) = {PH} THEN 1 ELSE 0 END) AS applied
             FROM task_applications
             WHERE task_id IN ({placeholders})
-              AND LOWER(COALESCE(status, 'pending')) != 'withdrawn'
+              AND LOWER(COALESCE(status, 'pending')) NOT IN ('withdrawn', 'rejected')
             GROUP BY task_id
         ''', [str(user_id or '')] + clean_ids)
         for r in (cursor.fetchall() or []):
@@ -3601,13 +3602,31 @@ def update_user_location():
                     (lat, lng, now_ts, request.user_id)
                 )
             except Exception as col_err:
-                # Fallback for deployments where the column doesn't exist yet
+                # Self-heal missing column on deployments where it wasn't migrated yet
                 if 'last_location_updated_at' in str(col_err):
                     conn.rollback()
-                    cursor.execute(
-                        f'UPDATE users SET last_lat = {PH}, last_lng = {PH} WHERE id = {PH}',
-                        (lat, lng, request.user_id)
-                    )
+                    try:
+                        if USE_POSTGRES:
+                            cursor.execute(
+                                'ALTER TABLE users ADD COLUMN IF NOT EXISTS last_location_updated_at TEXT'
+                            )
+                            conn.commit()
+                            cursor.execute(
+                                f'UPDATE users SET last_lat = {PH}, last_lng = {PH}, '
+                                f'last_location_updated_at = {PH} WHERE id = {PH}',
+                                (lat, lng, now_ts, request.user_id)
+                            )
+                        else:
+                            cursor.execute(
+                                f'UPDATE users SET last_lat = {PH}, last_lng = {PH} WHERE id = {PH}',
+                                (lat, lng, request.user_id)
+                            )
+                    except Exception:
+                        conn.rollback()
+                        cursor.execute(
+                            f'UPDATE users SET last_lat = {PH}, last_lng = {PH} WHERE id = {PH}',
+                            (lat, lng, request.user_id)
+                        )
                 else:
                     raise
             conn.commit()
@@ -4062,17 +4081,21 @@ def create_task():
             # Insert task and get its ID in one atomic operation (RETURNING avoids
             # lastval() race with other concurrent sequences on the same connection).
             print('   Executing INSERT query...')
+            _order_type_val = (data.get('orderType') or data.get('order_type') or '').strip() or (
+                'vehicle_service' if str(data.get('category') or '').strip().lower() == 'vehicle' else None
+            )
             if config.USE_POSTGRES:
                 cursor.execute(f'''
-                    INSERT INTO tasks (title, description, category, location_lat, location_lng,
+                    INSERT INTO tasks (title, description, category, order_type, location_lat, location_lng,
                                       location_address, drop_location_lat, drop_location_lng, drop_location_address,
                                       price, service_charge, posted_by, posted_at, expires_at, status, flag_reason)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'active', {PH})
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'active', {PH})
                     RETURNING id
                 ''', (
                     html_escape(data['title']),
                     html_escape(data['description']),
                     html_escape(data['category']),
+                    _order_type_val,
                     location.get('lat'),
                     location.get('lng'),
                     html_escape(final_loc_address or ''),
@@ -4090,14 +4113,15 @@ def create_task():
                 task_id = result['id'] if result else None
             else:
                 cursor.execute(f'''
-                    INSERT INTO tasks (title, description, category, location_lat, location_lng,
+                    INSERT INTO tasks (title, description, category, order_type, location_lat, location_lng,
                                       location_address, drop_location_lat, drop_location_lng, drop_location_address,
                                       price, service_charge, posted_by, posted_at, expires_at, status, flag_reason)
-                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'active', {PH})
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 'active', {PH})
                 ''', (
                     html_escape(data['title']),
                     html_escape(data['description']),
                     html_escape(data['category']),
+                    _order_type_val,
                     location.get('lat'),
                     location.get('lng'),
                     html_escape(final_loc_address or ''),
@@ -4186,11 +4210,43 @@ def create_task():
         import threading as _notify_thread
         _auto_task_id   = task_id
         _auto_poster_id = request.user_id
+        _auto_cat = str(data.get('category') or '').strip().lower()
+        _auto_title = str(data.get('title') or '')
+        _auto_desc = str(data.get('description') or '')
+        _auto_price = float(data.get('price') or 0)
+        _auto_lat = location.get('lat')
+        _auto_lng = location.get('lng')
+        _auto_vtype = str(data.get('vehicleType') or '')
+        _auto_brand = str(data.get('brand') or '')
+        _auto_slot = str(data.get('slotLabel') or '')
+        _auto_material = str(data.get('materialOption') or '')
+        _auto_services = data.get('garageServices') if isinstance(data.get('garageServices'), list) else None
+
+        def _run_notifications():
+            _do_notify_skill_matched(_auto_task_id, _auto_poster_id)
+            _do_notify_nearby(_auto_task_id, _auto_poster_id)
+            if _auto_cat == 'vehicle':
+                try:
+                    from partner_marketplace import notify_garage_partners_for_vehicle_task
+                    notify_garage_partners_for_vehicle_task(
+                        _auto_task_id,
+                        _auto_poster_id,
+                        _auto_title,
+                        _auto_desc,
+                        _auto_price,
+                        _auto_lat,
+                        _auto_lng,
+                        vehicle_type=_auto_vtype,
+                        brand=_auto_brand,
+                        slot_label=_auto_slot,
+                        services=_auto_services,
+                        material_option=_auto_material,
+                    )
+                except Exception as _ge:
+                    print(f'[GARAGE] notify error: {_ge}')
+
         _notify_thread.Thread(
-            target=lambda: (
-                _do_notify_skill_matched(_auto_task_id, _auto_poster_id),
-                _do_notify_nearby(_auto_task_id, _auto_poster_id),
-            ),
+            target=_run_notifications,
             daemon=True,
         ).start()
 
@@ -4885,6 +4941,17 @@ def poster_cancel_accepted_task(task_id):
         return jsonify({'success': False, 'message': f'Error cancelling task: {str(e)}'}), 500
 
 
+def _iso(v):
+    """Serialize a date/datetime value to UTC ISO-8601 string safely."""
+    if v is None:
+        return None
+    if hasattr(v, 'isoformat'):
+        if getattr(v, 'tzinfo', None) is None:
+            v = v.replace(tzinfo=datetime.timezone.utc)
+        return v.isoformat()
+    return str(v)
+
+
 def _fetch_store_order_dict(cursor, conn, task_id, task_row, user_id):
     """Fetch serialized store_order dict (including pickup_otp for assigned delivery partner)."""
     import datetime as _dt
@@ -5039,6 +5106,7 @@ def get_task(task_id):
                 'is_paid': task.get('is_paid', False),
                 'status': task.get('status', 'active'),
                 'completion_proof': task.get('completion_proof'),
+                'deliverable_file_name': task.get('deliverable_file_name'),
                 'deliverable_url': task.get('deliverable_url'),
                 'deliverable_note': task.get('deliverable_note'),
                 'revision_note': task.get('revision_note'),
@@ -5327,6 +5395,22 @@ def get_task_details(task_id):
         store_order_dict = _fetch_store_order_dict(cursor, conn, task_id, task, request.user_id)
         _app_meta_single = _get_applicants_meta(cursor, [task_id], request.user_id)
 
+        hired_delivery_timeline = ''
+        try:
+            cursor.execute(f'''
+                SELECT delivery_timeline FROM task_applications
+                WHERE task_id = {PH} AND status = 'accepted'
+                ORDER BY id DESC LIMIT 1
+            ''', (task_id,))
+            app_row = cursor.fetchone()
+            if app_row:
+                hired_delivery_timeline = (
+                    app_row[0] if isinstance(app_row, (list, tuple))
+                    else dict_from_row(app_row).get('delivery_timeline')
+                ) or ''
+        except Exception:
+            hired_delivery_timeline = ''
+
         # Check who has already rated for this task
         poster_has_rated_helper = False
         helper_has_rated_poster = False
@@ -5366,6 +5450,7 @@ def get_task_details(task_id):
                 'pickup_address': task.get('location_address') or '',
                 'status': task['status'],
                 'completion_proof': task.get('completion_proof'),
+                'deliverable_file_name': task.get('deliverable_file_name'),
                 'deliverable_url': task.get('deliverable_url'),
                 'deliverable_note': task.get('deliverable_note'),
                 'revision_note': task.get('revision_note'),
@@ -5373,6 +5458,7 @@ def get_task_details(task_id):
                 'max_revisions': int(task.get('max_revisions') or 5),
                 'applicants_count': _app_meta_single.get(str(task['id']), (0, False))[0],
                 'has_applied': _app_meta_single.get(str(task['id']), (0, False))[1],
+                'delivery_timeline': hired_delivery_timeline,
                 'reached_store_at': _iso(task.get('reached_store_at')) or (store_order_dict.get('reached_store_at') if store_order_dict else None),
                 'order_type': task.get('order_type') or ('store_delivery' if store_order_dict else None),
                 'is_prepaid': bool(task.get('is_prepaid')),
@@ -5388,9 +5474,9 @@ def get_task_details(task_id):
                 'job_done_at': str(task.get('job_done_at')) if task.get('job_done_at') else None,
                 'job_otp_verified_at': str(task.get('job_otp_verified_at')) if task.get('job_otp_verified_at') else None,
                 'poster_phone': task.get('provider_phone') or '',
-                'postedAt': task['posted_at'],
-                'accepted_at': task.get('accepted_at'),
-                'completed_at': task.get('completed_at'),
+                'postedAt': _iso(task.get('posted_at')),
+                'accepted_at': _iso(task.get('accepted_at')),
+                'completed_at': _iso(task.get('completed_at')),
                 'accepted_by': task.get('accepted_by'),
                 'helper_id': task.get('accepted_by'),
                 'helper_name': task.get('helper_name'),
@@ -5431,6 +5517,51 @@ def get_task_completion_proofs(task_id):
         return jsonify({'success': True, 'proofs': []})
 
 
+@app.route('/api/tasks/<int:task_id>/deliverable-file', methods=['GET'])
+def download_task_deliverable_file(task_id):
+    """Serve attached deliverable file (PDF, SVG, ZIP, image, etc.) for poster/partner."""
+    import base64 as _b64
+    from flask import Response
+    _ensure_completion_proof_column()
+    auth_header = request.headers.get('Authorization', '')
+    token = auth_header.split(' ', 1)[1].strip() if auth_header.startswith('Bearer ') else (request.args.get('token') or '').strip()
+    if not token:
+        return jsonify({'success': False, 'message': 'Authentication required'}), 401
+    try:
+        payload = verify_token(token)
+        uid = str(payload.get('user_id') or payload.get('sub') or '')
+    except Exception:
+        return jsonify({'success': False, 'message': 'Invalid token'}), 401
+
+    with get_db() as (cursor, _):
+        cursor.execute(
+            f'SELECT posted_by, accepted_by, completion_proof, deliverable_file_name FROM tasks WHERE id = {PH}',
+            (task_id,)
+        )
+        row = cursor.fetchone()
+    if not row:
+        return jsonify({'success': False, 'message': 'Task not found'}), 404
+    t = dict_from_row(row)
+    if uid not in (str(t.get('posted_by') or ''), str(t.get('accepted_by') or '')):
+        return jsonify({'success': False, 'message': 'Access denied'}), 403
+    proof = (t.get('completion_proof') or '').strip()
+    if not proof.startswith('data:') or ',' not in proof:
+        return jsonify({'success': False, 'message': 'No attached file found'}), 404
+    header, b64_data = proof.split(',', 1)
+    mime = header[5:].split(';')[0].strip() or 'application/octet-stream'
+    try:
+        raw_bytes = _b64.b64decode(b64_data)
+    except Exception:
+        return jsonify({'success': False, 'message': 'Corrupted file data'}), 500
+    fname = (t.get('deliverable_file_name') or f'deliverable_{task_id}').replace('"', '')
+    disp = 'inline' if mime in ('application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/svg+xml') else 'attachment'
+    return Response(
+        raw_bytes,
+        mimetype=mime,
+        headers={'Content-Disposition': f'{disp}; filename="{fname}"'},
+    )
+
+
 @app.route('/api/tasks/<int:task_id>/complete', methods=['POST'])
 @require_auth
 def complete_task(task_id):
@@ -5451,15 +5582,46 @@ def complete_task(task_id):
         # Accept proof image + optional photography gallery link / freelancer deliverable URL & note
         import base64 as _b64
         proof_data_uri = None
+        deliverable_file_name = None
         gallery_link = None
         deliverable_url = ''
         deliverable_note = ''
         content_type = request.content_type or ''
         if 'multipart/form-data' in content_type:
-            f = request.files.get('proofImage')
+            f = request.files.get('proofImage') or request.files.get('deliverableFile')
             if f:
                 raw = f.read()
-                mime = (f.content_type or 'image/jpeg').split(';')[0].strip()
+                if len(raw) > 15 * 1024 * 1024:
+                    return jsonify({'success': False, 'message': 'File too large (max 15 MB). Please share a Drive/cloud link for larger files.'}), 413
+                fname = (f.filename or '').strip()
+                deliverable_file_name = fname or None
+                ext = os.path.splitext(fname)[1].lower() if fname else ''
+                ext_mime_map = {
+                    '.jpg': 'image/jpeg',
+                    '.jpeg': 'image/jpeg',
+                    '.png': 'image/png',
+                    '.webp': 'image/webp',
+                    '.gif': 'image/gif',
+                    '.svg': 'image/svg+xml',
+                    '.pdf': 'application/pdf',
+                    '.zip': 'application/zip',
+                    '.rar': 'application/vnd.rar',
+                    '.ai': 'application/postscript',
+                    '.eps': 'application/postscript',
+                    '.psd': 'image/vnd.adobe.photoshop',
+                    '.fig': 'application/octet-stream',
+                    '.mp4': 'video/mp4',
+                    '.mov': 'video/quicktime',
+                    '.mp3': 'audio/mpeg',
+                    '.wav': 'audio/wav',
+                    '.doc': 'application/msword',
+                    '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                }
+                raw_mime = (f.content_type or '').split(';')[0].strip().lower()
+                if raw_mime and raw_mime != 'application/octet-stream':
+                    mime = raw_mime
+                else:
+                    mime = ext_mime_map.get(ext, 'application/octet-stream')
                 proof_data_uri = f'data:{mime};base64,{_b64.b64encode(raw).decode()}'
             gallery_link = (request.form.get('galleryLink') or request.form.get('gallery_link') or '').strip() or None
             deliverable_url = (request.form.get('deliverableUrl') or request.form.get('deliverable_url') or '').strip()
@@ -5467,6 +5629,7 @@ def complete_task(task_id):
         else:
             body = request.get_json(silent=True) or {}
             proof_data_uri = body.get('proofImage') or body.get('proof_image')
+            deliverable_file_name = (body.get('deliverableFileName') or body.get('deliverable_file_name') or '').strip() or None
             gallery_link = (body.get('galleryLink') or body.get('gallery_link') or '').strip() or None
             deliverable_url = str(body.get('deliverableUrl') or body.get('deliverable_url') or '').strip()
             deliverable_note = str(body.get('deliverableNote') or body.get('deliverable_note') or '').strip()
@@ -5521,24 +5684,26 @@ def complete_task(task_id):
                     SET status = 'completed',
                         completed_at = {PH},
                         completion_proof = COALESCE({PH}, completion_proof),
+                        deliverable_file_name = COALESCE({PH}, deliverable_file_name),
                         gallery_link = {PH},
                         gallery_submitted_at = {PH},
                         deliverable_url = NULLIF({PH}, ''),
                         deliverable_note = NULLIF({PH}, ''),
                         revision_note = NULL
                     WHERE id = {PH}
-                ''', (now, proof_data_uri, html_escape(gallery_link), now, deliverable_url, deliverable_note, task_id))
+                ''', (now, proof_data_uri, deliverable_file_name, html_escape(gallery_link), now, deliverable_url, deliverable_note, task_id))
             else:
                 cursor.execute(f'''
                     UPDATE tasks
                     SET status = 'completed',
                         completed_at = {PH},
                         completion_proof = COALESCE({PH}, completion_proof),
+                        deliverable_file_name = COALESCE({PH}, deliverable_file_name),
                         deliverable_url = NULLIF({PH}, ''),
                         deliverable_note = NULLIF({PH}, ''),
                         revision_note = NULL
                     WHERE id = {PH}
-                ''', (now, proof_data_uri, deliverable_url, deliverable_note, task_id))
+                ''', (now, proof_data_uri, deliverable_file_name, deliverable_url, deliverable_note, task_id))
 
             _cat_norm = str(task.get('category') or '').strip().lower()
             is_prepaid_store = (
@@ -6071,16 +6236,34 @@ def apply_for_task(task_id):
             if str(task.get('status') or '').lower() != 'active':
                 return jsonify({'success': False, 'message': 'This project is no longer accepting applications.'}), 409
 
+            # Enforce one active/pending/processing task at a time for freelancer partners
             cursor.execute(f'''
-                SELECT id FROM task_applications
+                SELECT id FROM tasks
+                WHERE CAST(accepted_by AS VARCHAR) = {PH}
+                  AND LOWER(COALESCE(status, '')) IN (
+                    'accepted', 'in_progress', 'submitted',
+                    'verify_pending', 'pending_verification',
+                    'revision_requested', 'completed'
+                  )
+                LIMIT 1
+            ''', (str(request.user_id),))
+            if cursor.fetchone():
+                return jsonify({
+                    'success': False,
+                    'message': 'You already have an active task in progress. Complete it before applying for another.',
+                }), 409
+
+            cursor.execute(f'''
+                SELECT id, status FROM task_applications
                 WHERE task_id = {PH} AND CAST(partner_id AS VARCHAR) = {PH}
+                  AND LOWER(COALESCE(status, 'pending')) NOT IN ('withdrawn', 'rejected')
             ''', (task_id, str(request.user_id)))
             if cursor.fetchone():
                 return jsonify({'success': False, 'message': 'You have already applied for this project.'}), 409
 
             cursor.execute(f'''
                 SELECT COUNT(*) AS cnt FROM task_applications
-                WHERE task_id = {PH} AND LOWER(COALESCE(status, 'pending')) != 'withdrawn'
+                WHERE task_id = {PH} AND LOWER(COALESCE(status, 'pending')) NOT IN ('withdrawn', 'rejected')
             ''', (task_id,))
             cnt_row = dict_from_row(cursor.fetchone() or {'cnt': 0})
             current_count = int(cnt_row.get('cnt') or 0)
@@ -6178,7 +6361,7 @@ def get_task_applications(task_id):
                 FROM task_applications ta
                 LEFT JOIN users u ON CAST(u.id AS VARCHAR) = CAST(ta.partner_id AS VARCHAR)
                 WHERE ta.task_id = {PH}
-                  AND LOWER(COALESCE(ta.status, 'pending')) != 'withdrawn'
+                  AND LOWER(COALESCE(ta.status, 'pending')) NOT IN ('withdrawn', 'rejected')
                 ORDER BY ta.created_at ASC
             ''', (task_id,))
             apps = []
@@ -6244,8 +6427,17 @@ def accept_task_applicant(task_id, app_id):
             app_rec = dict_from_row(a_row)
             partner_id = str(app_rec['partner_id'])
 
-            # Check if this partner already has an active accepted task
-            cursor.execute(f"SELECT id FROM tasks WHERE CAST(accepted_by AS VARCHAR) = {PH} AND status = 'accepted'", (partner_id,))
+            # Check if this partner already has an active/pending/processing task
+            cursor.execute(f'''
+                SELECT id FROM tasks
+                WHERE CAST(accepted_by AS VARCHAR) = {PH}
+                  AND LOWER(COALESCE(status, '')) IN (
+                    'accepted', 'in_progress', 'submitted',
+                    'verify_pending', 'pending_verification',
+                    'revision_requested', 'completed'
+                  )
+                LIMIT 1
+            ''', (partner_id,))
             if cursor.fetchone():
                 return jsonify({
                     'success': False,
@@ -6292,6 +6484,72 @@ def accept_task_applicant(task_id, app_id):
                 pass
 
         return jsonify({'success': True, 'message': 'Freelancer hired!', 'partnerId': partner_id})
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+
+@app.route('/api/tasks/<int:task_id>/applications/<int:app_id>/reject', methods=['POST'])
+@require_auth
+def reject_task_applicant(task_id, app_id):
+    """Poster rejects a pending applicant so a slot opens up for new applicants."""
+    import json as _aj
+    try:
+        _ensure_applications_tables()
+        with get_db() as (cursor, conn):
+            cursor.execute(f'SELECT id, title, posted_by, status FROM tasks WHERE id = {PH}', (task_id,))
+            t_row = cursor.fetchone()
+            if not t_row:
+                return jsonify({'success': False, 'message': 'Project not found'}), 404
+            task = dict_from_row(t_row)
+            if str(task.get('posted_by')) != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Only the project poster can reject an applicant.'}), 403
+            if str(task.get('status') or '').lower() != 'active':
+                return jsonify({'success': False, 'message': 'This project is no longer open for applications.'}), 409
+
+            cursor.execute(f'''
+                SELECT id, partner_id, status FROM task_applications
+                WHERE id = {PH} AND task_id = {PH}
+            ''', (app_id, task_id))
+            a_row = cursor.fetchone()
+            if not a_row:
+                return jsonify({'success': False, 'message': 'Application not found'}), 404
+            app_rec = dict_from_row(a_row)
+            partner_id = str(app_rec['partner_id'])
+
+            cursor.execute(f"UPDATE task_applications SET status = 'rejected' WHERE id = {PH}", (app_id,))
+            cursor.execute(f'''
+                SELECT COUNT(*) AS cnt FROM task_applications
+                WHERE task_id = {PH} AND LOWER(COALESCE(status, 'pending')) NOT IN ('withdrawn', 'rejected')
+            ''', (task_id,))
+            cnt_row = dict_from_row(cursor.fetchone() or {'cnt': 0})
+            remaining_count = int(cnt_row.get('cnt') or 0)
+
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            n_title = 'Application Update'
+            n_body = f'Your application for "{task.get("title", "project")}" was not selected by the poster.'
+            try:
+                cursor.execute(f'''
+                    INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, data, created_at)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+                ''', (partner_id, task_id, 'application_rejected', n_title, n_body, 'unread',
+                      _aj.dumps({'type': 'application_rejected', 'taskId': str(task_id)}), now))
+            except Exception:
+                pass
+            conn.commit()
+
+            try:
+                socketio.emit('task_updated', {
+                    'task_id': str(task_id),
+                    'applicants_count': remaining_count,
+                })
+            except Exception:
+                pass
+
+        return jsonify({
+            'success': True,
+            'message': 'Applicant rejected. A slot is now open for new applicants.',
+            'applicantsCount': remaining_count,
+        })
     except Exception as e:
         return jsonify({'success': False, 'message': str(e)}), 500
 
@@ -18144,6 +18402,14 @@ try:
     print("✅ Partner Marketplace & Escrow blueprint registered")
 except Exception as _bp_err:
     print(f"⚠️  Could not register partner_marketplace blueprint: {_bp_err}")
+
+# Register Workmate4U Onboarding App Blueprint
+try:
+    from onboarding_api import onboarding_bp
+    app.register_blueprint(onboarding_bp)
+    print("✅ Workmate4U Onboarding App blueprint registered")
+except Exception as _onb_err:
+    print(f"⚠️  Could not register onboarding_api blueprint: {_onb_err}")
 
 
 # Wrap Flask's wsgi_app with Socket.IO while keeping `app` a Flask instance so BOTH

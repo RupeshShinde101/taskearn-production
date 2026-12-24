@@ -6,6 +6,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/task_validation.dart';
+import '../../widgets/category_task_posting_dialog.dart';
 import '../../widgets/profile_mode_switch_dialog.dart';
 
 /// Dedicated Project Brief & Pricing screen for all Professional & Freelancer
@@ -266,26 +267,50 @@ class _FreelancerBookingScreenState extends State<FreelancerBookingScreen> {
     };
 
     setState(() => _submitting = true);
-    final ok = await context.read<TaskProvider>().postTask(taskData);
+    final taskProvider = context.read<TaskProvider>();
+    final parentGroup = TaskCategoryGroup.all.firstWhere(
+      (g) => g.containsCategory(widget.category.id),
+      orElse: () => const TaskCategoryGroup(
+        label: 'Professional',
+        icon: '💼',
+        categoryIds: ['freelancer'],
+      ),
+    );
+
+    final posterFee = Task.posterPlatformFeeForCategory(widget.category.id);
+    final postedOk = await CategoryTaskPostingDialog.show(
+      context: context,
+      parentGroup: parentGroup,
+      subCategory: widget.category,
+      category: widget.category.id,
+      budget: budget + posterFee,
+      address: _needsVenue && venue.isNotEmpty
+          ? venue
+          : 'Remote / Online Deliverable',
+      customTitle: title,
+      onPostTask: () => taskProvider.postTask(taskData),
+      onTrackInMyTasks: () {
+        if (mounted) context.go('/my-tasks');
+      },
+      onBackToHome: () {
+        if (mounted) context.go('/home');
+      },
+    );
     if (!mounted) return;
     setState(() => _submitting = false);
 
-    if (ok) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Project posted! Matching partners will be notified.'),
-          backgroundColor: AppColors.success,
-        ),
-      );
-      context.go('/home');
+    if (postedOk == true) {
+      if (mounted) context.go('/my-tasks');
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-              context.read<TaskProvider>().error ?? 'Could not post project'),
-          backgroundColor: AppColors.danger,
-        ),
-      );
+      final err = taskProvider.error;
+      if (err != null && err.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(err),
+            backgroundColor: AppColors.danger,
+          ),
+        );
+      }
     }
   }
 

@@ -117,19 +117,20 @@ void main() {
 
       expect(find.text('Add the service location for this task'), findsNothing);
       expect(find.byType(CategoryPriceBreakdownScreen), findsOneWidget);
-      expect(find.text('Freelancer Pricing Model'), findsOneWidget);
-      expect(find.byKey(const Key('freelancer_remote_badge')), findsOneWidget);
+      expect(find.text('Pricing Model'), findsOneWidget);
+      expect(find.text('Project Brief & Requirements'), findsOneWidget);
+      expect(find.text('Remote'), findsOneWidget);
       expect(find.text('Platform Fee & GST'), findsOneWidget);
       expect(find.text('Flat ₹12'), findsOneWidget);
-      expect(find.text(kPlatformFeeExclusionNote), findsOneWidget);
+      expect(find.text(kPlatformFeeExclusionNote), findsNothing);
 
       // Navigate back to PostTaskScreen and confirm inline pricing/budget/breakdown data is NOT shown below Other
       await tester.tap(find.byIcon(Icons.arrow_back_rounded).first);
       await tester.pumpAndSettle();
 
       expect(find.byType(PostTaskScreen), findsOneWidget);
-      expect(find.text('Freelancer Pricing Model'), findsNothing);
-      expect(find.byKey(const Key('freelancer_remote_badge')), findsNothing);
+      expect(find.text('Pricing Model'), findsNothing);
+      expect(find.text('Project Brief & Requirements'), findsNothing);
       expect(find.text('Price Breakdown'), findsNothing);
       expect(find.text('Budget (₹)'), findsNothing);
     });
@@ -341,10 +342,27 @@ void main() {
       expect(find.text('Flat ₹12'), findsOneWidget);
       expect(find.text(kPlatformFeeExclusionNote), findsOneWidget);
 
-      // Area suggestion for Child Care in Baner (1.25x of 300 = 375) + 12 = 387
+      // Area suggestion for Child Care Visit (650 * 1.25 = 813) + 12 = 825
       expect(find.text('Service Estimate (Baner)'), findsOneWidget);
-      expect(find.text('₹375'), findsOneWidget);
-      expect(find.text('₹387'), findsOneWidget);
+      expect(find.text('₹813'), findsOneWidget);
+      expect(find.text('₹825'), findsOneWidget);
+
+      // Verify ONLY Child Care card & details are shown (no repeated Elder/Pet cards or Task Details)
+      expect(find.text('Task Details'), findsNothing);
+      expect(find.text('Child Care Details'), findsOneWidget);
+      expect(find.text('Elder Care Details'), findsNothing);
+      expect(find.text('Pet Care Details'), findsNothing);
+      expect(find.text('1. Care Type'), findsOneWidget);
+      expect(find.text('8. Overnight Care'), findsOneWidget);
+
+      // Verify duration-based time slot updates when switching dropdown to Half-Day (5 hrs)
+      expect(find.text('08:00 AM – 11:00 AM'), findsOneWidget);
+      await tester.ensureVisible(find.text('Visit (3 hrs)'));
+      await tester.tap(find.text('Visit (3 hrs)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Half-Day (5 hrs)').last);
+      await tester.pumpAndSettle();
+      expect(find.text('08:00 AM – 01:00 PM'), findsOneWidget);
     });
   });
 }

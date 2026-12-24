@@ -90,6 +90,7 @@ SKILL_GATED_CATEGORIES = {
     'cleaning', 'cooking', 'laundry', 'household', 'plumbing', 'electrician',
     'electrical', 'carpentry', 'painting', 'repair', 'home', 'gardening',
     'pet_care', 'child_care', 'babysitting', 'elder_care', 'tech_support', 'beauty',
+    'vehicle', 'garage',
 }
 
 SKILL_ALIASES = {
@@ -112,12 +113,47 @@ SKILL_ALIASES = {
     'laundry': {'laundry'},
     'household': {'household'},
     'beauty': {'beauty'},
+    'vehicle': {'vehicle', 'garage', 'vehicle_repair', 'garage_&_vehicle_services'},
+    'garage': {'vehicle', 'garage', 'vehicle_repair', 'garage_&_vehicle_services'},
 }
 
 MAX_STORE_RADIUS_KM = 5.0
 STORE_OFFER_TIMEOUT_SECONDS = 120
 MAX_STORE_FALLBACK_ATTEMPTS = 3
 PARTNER_COMMISSION_RATE = 0.12
+
+GARAGE_VEHICLE_TYPES_VALID = ('bike', 'scooty', 'car')
+
+
+def _ensure_garage_vehicle_types_column(cursor, conn):
+    try:
+        cursor.execute(
+            "ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS garage_vehicle_types TEXT DEFAULT '[\"bike\", \"scooty\", \"car\"]'"
+        )
+        conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+
+
+def _parse_garage_vehicle_types(raw) -> list:
+    if raw is None:
+        return ['bike', 'scooty', 'car']
+    items = raw
+    if isinstance(raw, str):
+        s_raw = raw.strip()
+        if not s_raw:
+            return ['bike', 'scooty', 'car']
+        try:
+            items = json.loads(s_raw)
+        except Exception:
+            items = [x.strip() for x in s_raw.split(',') if x.strip()]
+    if not isinstance(items, list):
+        return ['bike', 'scooty', 'car']
+    cleaned = [str(x).strip().lower() for x in items if str(x).strip().lower() in GARAGE_VEHICLE_TYPES_VALID]
+    return cleaned or ['bike', 'scooty', 'car']
 POSTER_PLATFORM_FEE = 12.0
 # Grocery & Shopping reduced pricing (incl. GST). Other categories stay at 12% / ₹12 flat.
 GROCERY_PARTNER_COMMISSION_RATE = 0.10
@@ -494,6 +530,20 @@ def partner_can_accept_category(cursor, partner_id: str, task_category: str, tas
     is_veh_verified = veh_status == 'verified' or (p_cat == 'delivery' and onb_status == 'verified')
 
     if p_cat == 'store':
+        if p_sub == 'garage' and cat == 'vehicle':
+            _ensure_garage_vehicle_types_column(cursor, cursor.connection)
+            cursor.execute(
+                f"SELECT garage_vehicle_types FROM partner_stores WHERE owner_partner_id = {PH} AND LOWER(category) = 'garage' LIMIT 1",
+                (str(partner_id),),
+            )
+            g_row = cursor.fetchone()
+            g_types = set(_parse_garage_vehicle_types(s.dict_from_row(g_row).get('garage_vehicle_types') if g_row else None))
+            txt = f"{task_title or ''} {task_desc or ''}".lower()
+            vtype = next((c for c in ('scooty', 'bike', 'car') if c in txt), '')
+            if vtype and g_types and vtype not in g_types:
+                allowed_lbl = ', '.join(t.title() for t in sorted(g_types))
+                return False, f'Your garage only accepts {allowed_lbl} tasks.', 'VEHICLE_TYPE_MISMATCH'
+            return True, 'OK', None
         return False, 'Store Partners manage store orders and cannot accept delivery or service tasks.', 'STORE_PARTNER_ONLY'
 
     kyc_status = (u.get('kyc_status') or 'none').lower()
@@ -906,6 +956,12 @@ def _submit_home_repair_onboarding():
         )
         conn.commit()
 
+    try:
+        from onboarding_api import sync_partner_onboarding_case
+        sync_partner_onboarding_case(uid, source_type='home_repair', source_id=req_id, priority='HIGH')
+    except Exception as _sync_err:
+        print(f'[OnboardingSync] home_repair sync warning: {_sync_err}')
+
     return jsonify({
         'success': True,
         'requestId': req_id,
@@ -1091,6 +1147,12 @@ def _submit_partner_vehicle_verification():
              aadhaar_num, aadhaar_front, aadhaar_back, pan_num, pan_front, live_photo, next_kyc_status, uid),
         )
         conn.commit()
+
+    try:
+        from onboarding_api import sync_partner_onboarding_case
+        sync_partner_onboarding_case(uid, source_type='vehicle', source_id=req_id, priority='HIGH')
+    except Exception as _sync_err:
+        print(f'[OnboardingSync] vehicle sync warning: {_sync_err}')
 
     unlocked = sorted(VEHICLE_CATEGORY_MAP.get(v_cat, set()))
     return jsonify({
@@ -1284,6 +1346,12 @@ def _request_partner_skill_verification():
                 )
             created_or_updated.append({'skillSlug': slug, 'skillLabel': label, 'status': 'pending'})
         conn.commit()
+
+    try:
+        from onboarding_api import sync_partner_onboarding_case
+        sync_partner_onboarding_case(request.user_id, source_type='skill', priority='NORMAL')
+    except Exception as _sync_err:
+        print(f'[OnboardingSync] skill sync warning: {_sync_err}')
 
     return jsonify({
         'success': True,
@@ -1603,6 +1671,13 @@ def _create_or_update_store():
              aadhaar_num or None, aadhaar_front, aadhaar_back, pan_num or None, pan_front, uid),
         )
         conn.commit()
+
+    try:
+        from onboarding_api import sync_partner_onboarding_case
+        sync_partner_onboarding_case(uid, source_type='store', source_id=store_id, priority='HIGH')
+    except Exception as _sync_err:
+        print(f'[OnboardingSync] store sync warning: {_sync_err}')
+
     return jsonify({'success': True, 'store': store, 'productsCount': len(saved_products)}), 201
 
 
@@ -2393,7 +2468,7 @@ def _dispatch_store_order_to_delivery_partners(task_id: int):
         print(f'⚠️ _dispatch_store_order_to_delivery_partners({task_id}) error: {disp_err}')
 
 
-def _notify_store_new_order(store_owner_id: str, store_id: int, store_order_id: int, task_id: int, items: list, items_total: float, expires_at: str):
+def _notify_store_new_order(store_owner_id: str, store_id: int, store_order_id: int, task_id: int, items: list, items_total: float, expires_at: str, is_garage: bool = False):
     s = _srv()
     PH = s.PH
     payload = {
@@ -2733,18 +2808,143 @@ def list_store_orders(store_id):
     return s.require_auth(s.require_app('partner')(_list_store_orders))(store_id)
 
 
+def notify_garage_partners_for_vehicle_task(
+    task_id: int,
+    poster_id: str,
+    title: str,
+    description: str,
+    price: float,
+    lat,
+    lng,
+    vehicle_type: str = '',
+    brand: str = '',
+    slot_label: str = '',
+    services: list = None,
+    material_option: str = '',
+):
+    """Create store_order offers and ring StoreOrderAlarmDialog on matching Garage Partner devices."""
+    s = _srv()
+    PH = s.PH
+    vtype = (vehicle_type or '').strip().lower()
+    if not vtype:
+        txt = f'{title} {description}'.lower()
+        for cand in GARAGE_VEHICLE_TYPES_VALID:
+            if cand in txt:
+                vtype = cand
+                break
+
+    items_list = []
+    if isinstance(services, list) and services:
+        for sv in services:
+            if isinstance(sv, dict):
+                items_list.append({
+                    'name': sv.get('name') or 'Vehicle Service',
+                    'unit': sv.get('unit') or '1 service',
+                    'quantity': int(sv.get('quantity') or 1),
+                    'lineTotal': float(sv.get('lineTotal') or sv.get('price') or 0),
+                })
+    if not items_list:
+        items_list = [{
+            'name': title or 'Vehicle Service',
+            'unit': '1 service',
+            'quantity': 1,
+            'lineTotal': float(price or 0),
+        }]
+    items_list[0]['isGarageService'] = True
+    if vtype:
+        items_list[0]['vehicleType'] = vtype
+    if brand:
+        items_list[0]['brand'] = brand
+    if slot_label:
+        items_list[0]['slotLabel'] = slot_label
+    if material_option:
+        items_list[0]['materialOption'] = material_option
+
+    now_dt = datetime.datetime.now(datetime.timezone.utc)
+    now = now_dt.isoformat()
+    offer_expires_at = (now_dt + datetime.timedelta(seconds=STORE_OFFER_TIMEOUT_SECONDS)).isoformat()
+
+    try:
+        with s.get_db() as (cursor, conn):
+            _ensure_garage_vehicle_types_column(cursor, conn)
+            cursor.execute(
+                f"""
+                SELECT ps.id, ps.owner_partner_id, ps.store_name, ps.lat, ps.lng, ps.garage_vehicle_types
+                FROM partner_stores ps
+                LEFT JOIN users u ON u.id = ps.owner_partner_id
+                WHERE LOWER(ps.category) = 'garage'
+                  AND (ps.is_verified = TRUE OR LOWER(COALESCE(u.partner_onboarding_status, '')) = 'verified')
+                  AND COALESCE(ps.is_open, TRUE) = TRUE
+                  AND ps.owner_partner_id != {PH}
+                """,
+                (str(poster_id),),
+            )
+            garages = [s.dict_from_row(r) for r in cursor.fetchall()]
+
+            matched = []
+            for g in garages:
+                g_types = _parse_garage_vehicle_types(g.get('garage_vehicle_types'))
+                if vtype and vtype not in g_types:
+                    continue
+                if lat is not None and lng is not None and g.get('lat') is not None and g.get('lng') is not None:
+                    try:
+                        dist = haversine_km(float(lat), float(lng), float(g['lat']), float(g['lng']))
+                        if dist > 50.0:
+                            continue
+                    except Exception:
+                        pass
+                matched.append(g)
+
+            for g in matched:
+                sid = int(g['id'])
+                cursor.execute(
+                    f"""
+                    INSERT INTO store_orders
+                        (task_id, store_id, items_json, items_total, status, offer_expires_at,
+                         fallback_attempt, tried_store_ids_json, created_at, updated_at)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, 'pending_store_acceptance', {PH}, 0, {PH}, {PH}, {PH})
+                    RETURNING id
+                    """,
+                    (task_id, sid, json.dumps(items_list), float(price or 0), offer_expires_at, json.dumps([sid]), now, now),
+                )
+                so_id = s.dict_from_row(cursor.fetchone())['id']
+                g['_store_order_id'] = so_id
+            conn.commit()
+
+        for g in matched:
+            so_id = g.get('_store_order_id')
+            if not so_id:
+                continue
+            _notify_store_new_order(
+                str(g['owner_partner_id']),
+                int(g['id']),
+                int(so_id),
+                int(task_id),
+                items_list,
+                float(price or 0),
+                offer_expires_at,
+                is_garage=True,
+            )
+    except Exception as e:
+        print(f'[GARAGE] notify_garage_partners_for_vehicle_task error: {e}')
+
+
 def _list_store_orders(store_id):
     s = _srv()
     PH = s.PH
     process_expired_store_offers()
+    available_tasks = []
     with s.get_db() as (cursor, conn):
         ensure_store_order_milestone_cols(cursor, conn)
+        _ensure_garage_vehicle_types_column(cursor, conn)
         cursor.execute(
-            f'SELECT id FROM partner_stores WHERE id = {PH} AND owner_partner_id = {PH}',
+            f'SELECT id, category, garage_vehicle_types, lat, lng FROM partner_stores WHERE id = {PH} AND owner_partner_id = {PH}',
             (store_id, str(request.user_id)),
         )
-        if not cursor.fetchone():
+        store_row = cursor.fetchone()
+        if not store_row:
             return jsonify({'success': False, 'message': 'Store not owned by you'}), 403
+        store_info = s.dict_from_row(store_row)
         cursor.execute(
             f'''
             SELECT so.*, t.title, t.drop_location_address, t.accepted_by AS delivery_partner_id,
@@ -2770,7 +2970,178 @@ def _list_store_orders(store_id):
                 if isinstance(ord_dict.get(ts_col), datetime.datetime):
                     ord_dict[ts_col] = _format_utc_iso(ord_dict[ts_col])
             orders.append(ord_dict)
-    return jsonify({'success': True, 'orders': orders})
+
+        if (store_info.get('category') or '').lower() == 'garage':
+            g_types = set(_parse_garage_vehicle_types(store_info.get('garage_vehicle_types')))
+            filtered_orders = []
+            for o in orders:
+                o_vtype = ''
+                try:
+                    raw_o = o.get('items_json')
+                    parsed_o = json.loads(raw_o) if isinstance(raw_o, str) and raw_o else (raw_o if isinstance(raw_o, list) else [])
+                    if parsed_o and isinstance(parsed_o[0], dict):
+                        o_vtype = str(parsed_o[0].get('vehicleType') or '').strip().lower()
+                except Exception:
+                    pass
+                if not o_vtype:
+                    txt_o = str(o.get('title') or '').lower()
+                    for cand in ('scooty', 'bike', 'car'):
+                        if cand in txt_o:
+                            o_vtype = cand
+                            break
+                if o_vtype and g_types and o_vtype not in g_types:
+                    continue
+                filtered_orders.append(o)
+            orders = filtered_orders
+
+            existing_active_task_ids = {
+                int(o['task_id']) for o in orders
+                if o.get('task_id') is not None and (o.get('status') or '').lower() == 'pending_store_acceptance'
+            }
+            cursor.execute(
+                f'''
+                SELECT t.id, t.title, t.description, t.price, t.location_address,
+                       t.location_lat, t.location_lng, t.posted_at, t.posted_by,
+                       u.name AS poster_name,
+                       (SELECT so2.items_json FROM store_orders so2 WHERE so2.task_id = t.id ORDER BY so2.id DESC LIMIT 1) AS items_json
+                FROM tasks t
+                LEFT JOIN users u ON u.id = t.posted_by
+                WHERE LOWER(t.category) = 'vehicle'
+                  AND LOWER(COALESCE(t.order_type, '')) != 'store_delivery'
+                  AND LOWER(t.status) IN ('active', 'open', 'posted')
+                  AND t.posted_by != {PH}
+                ORDER BY t.posted_at DESC
+                LIMIT 30
+                ''',
+                (str(request.user_id),),
+            )
+            for r in cursor.fetchall():
+                t = s.dict_from_row(r)
+                if int(t['id']) in existing_active_task_ids:
+                    continue
+                vtype = ''
+                parsed = []
+                try:
+                    raw_items = t.get('items_json')
+                    parsed = json.loads(raw_items) if isinstance(raw_items, str) and raw_items else (raw_items if isinstance(raw_items, list) else [])
+                    if parsed and isinstance(parsed[0], dict):
+                        vtype = str(parsed[0].get('vehicleType') or '').strip().lower()
+                except Exception:
+                    pass
+                if not vtype:
+                    txt = f"{t.get('title') or ''} {t.get('description') or ''}".lower()
+                    for cand in ('scooty', 'bike', 'car'):
+                        if cand in txt:
+                            vtype = cand
+                            break
+                if vtype and g_types and vtype not in g_types:
+                    continue
+                if store_info.get('lat') and store_info.get('lng') and t.get('location_lat') and t.get('location_lng'):
+                    try:
+                        dist = haversine_km(float(store_info['lat']), float(store_info['lng']), float(t['location_lat']), float(t['location_lng']))
+                        if dist > 50.0:
+                            continue
+                        t['distanceKm'] = round(dist, 2)
+                    except Exception:
+                        pass
+                if not parsed:
+                    parsed = [{
+                        'isGarageService': True,
+                        'vehicleType': vtype,
+                        'name': t.get('title') or 'Vehicle Service',
+                        'unit': '1 service',
+                        'quantity': 1,
+                        'lineTotal': float(t.get('price') or 0),
+                    }]
+                    t['items_json'] = json.dumps(parsed)
+                t['vehicleType'] = vtype
+                available_tasks.append(t)
+
+    return jsonify({'success': True, 'orders': orders, 'availableTasks': available_tasks})
+
+
+@partner_bp.route('/api/partner/garage/tasks/<int:task_id>/accept', methods=['POST'])
+def accept_garage_service_task(task_id):
+    s = _srv()
+    return s.require_auth(s.require_app('partner')(_accept_garage_service_task))(task_id)
+
+
+def _accept_garage_service_task(task_id):
+    s = _srv()
+    PH = s.PH
+    now = _now_iso()
+    with s.get_db() as (cursor, conn):
+        _ensure_garage_vehicle_types_column(cursor, conn)
+        cursor.execute(
+            f"SELECT id, store_name, is_verified, garage_vehicle_types FROM partner_stores WHERE owner_partner_id = {PH} AND LOWER(category) = 'garage' LIMIT 1",
+            (str(request.user_id),),
+        )
+        st_row = cursor.fetchone()
+        if not st_row:
+            return jsonify({'success': False, 'message': 'Garage profile not found'}), 404
+        store = s.dict_from_row(st_row)
+        g_types = set(_parse_garage_vehicle_types(store.get('garage_vehicle_types')))
+        cursor.execute(
+            f"SELECT id, posted_by, status, price, category, title, description FROM tasks WHERE id = {PH} FOR UPDATE",
+            (task_id,),
+        )
+        t_row = cursor.fetchone()
+        if not t_row:
+            return jsonify({'success': False, 'message': 'Task not found'}), 404
+        task = s.dict_from_row(t_row)
+        if (task.get('category') or '').lower() != 'vehicle':
+            return jsonify({'success': False, 'message': 'Garage partners can only accept vehicle service tasks.'}), 403
+        txt = f"{task.get('title') or ''} {task.get('description') or ''}".lower()
+        vtype = next((c for c in ('scooty', 'bike', 'car') if c in txt), '')
+        if vtype and g_types and vtype not in g_types:
+            allowed_lbl = ', '.join(t.title() for t in sorted(g_types))
+            return jsonify({'success': False, 'message': f'Your garage only accepts {allowed_lbl} tasks.'}), 403
+        if (task.get('status') or '').lower() not in ('active', 'open', 'posted'):
+            return jsonify({'success': False, 'message': 'This service request was already accepted by another garage.'}), 409
+
+        cursor.execute(
+            f"UPDATE tasks SET status = 'accepted', accepted_by = {PH}, accepted_at = {PH} WHERE id = {PH}",
+            (str(request.user_id), now, task_id),
+        )
+        cursor.execute(
+            f"UPDATE store_orders SET status = 'taken_by_other', updated_at = {PH} WHERE task_id = {PH} AND store_id != {PH}",
+            (now, task_id, store['id']),
+        )
+        cursor.execute(
+            f"SELECT id FROM store_orders WHERE task_id = {PH} AND store_id = {PH} LIMIT 1",
+            (task_id, store['id']),
+        )
+        so_row = cursor.fetchone()
+        if so_row:
+            so_id = s.dict_from_row(so_row)['id']
+            cursor.execute(
+                f"UPDATE store_orders SET status = 'accepted_packing', accepted_at = {PH}, updated_at = {PH} WHERE id = {PH}",
+                (now, now, so_id),
+            )
+        else:
+            cursor.execute(
+                f"""
+                INSERT INTO store_orders
+                    (task_id, store_id, items_json, items_total, status, offer_expires_at,
+                     fallback_attempt, tried_store_ids_json, accepted_at, created_at, updated_at)
+                VALUES ({PH}, {PH}, '[]', {PH}, 'accepted_packing', {PH}, 0, {PH}, {PH}, {PH}, {PH})
+                """,
+                (task_id, store['id'], float(task.get('price') or 0), now, json.dumps([store['id']]), now, now, now),
+            )
+        _apply_store_score_event(cursor, int(store['id']), accepted=True)
+        conn.commit()
+    try:
+        s.socketio.emit('task_accepted', {'task_id': str(task_id), 'accepted_by': str(request.user_id)})
+    except Exception:
+        pass
+    s.send_fcm_to_user(
+        task['posted_by'],
+        'Garage Accepted Your Service! 🔧',
+        f'{store["store_name"]} accepted your vehicle service request.',
+        data={'type': 'task_accepted', 'task_id': str(task_id)},
+        app_type='poster',
+    )
+    return jsonify({'success': True, 'taskId': task_id})
 
 
 def _apply_store_score_event(cursor, store_id: int, accepted: bool, is_timeout: bool = False):

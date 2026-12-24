@@ -14,6 +14,7 @@ import '../../widgets/map_location_picker.dart';
 import '../../widgets/saved_locations_sheet.dart';
 import 'category_price_breakdown_screen.dart';
 import 'repair_price_breakdown_screen.dart';
+import 'vehicle_service_flow_screens.dart';
 
 /// Step 1 of 2 for Repair, Home, on-site Professional, and Care Services categories:
 /// Live Map Preview with Adjust on Map / Use GPS pills + compact Address Form Card
@@ -741,6 +742,48 @@ class _RepairLocationScreenState extends State<RepairLocationScreen> {
           : (_locationLabel ?? 'Pinned GPS Location');
 
       setState(() => _continuing = false);
+
+      if (Task.isCareCategory(widget.category.id)) {
+        final careGroup = TaskCategoryGroup.all.firstWhere(
+          (g) => g.label.toLowerCase().contains('care'),
+          orElse: () => const TaskCategoryGroup(
+            label: 'Care Services',
+            icon: '❤️',
+            categoryIds: ['child_care', 'elder_care', 'pet_care'],
+          ),
+        );
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => CategoryPriceBreakdownScreen(
+              parentGroup: careGroup,
+              subCategory: widget.category,
+              address: fullAddress,
+              location: _location!,
+              flat: flat,
+              area: area,
+              initialTitle: widget.initialTitle,
+            ),
+          ),
+        );
+        return;
+      }
+
+      if (Task.normalizeCategoryKey(widget.category.id) == 'vehicle') {
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => VehicleServiceTypeScreen(
+              category: widget.category,
+              fullAddress: fullAddress,
+              rawAddress: typed,
+              flat: flat,
+              area: area,
+              location: _location!,
+              initialTitle: widget.initialTitle,
+            ),
+          ),
+        );
+        return;
+      }
 
       final isRepairOrHome = Task.isRepairCategory(widget.category.id) ||
           Task.isHomeServiceCategory(widget.category.id);

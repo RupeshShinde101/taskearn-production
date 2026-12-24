@@ -4,11 +4,13 @@ import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import '../../apps/poster/partner_store_order_screen.dart';
+import '../../models/care_service_option.dart';
 import '../../models/photography_pricing_option.dart';
 import '../../models/task.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/task_provider.dart';
 import '../../utils/task_validation.dart';
+import '../../widgets/care_service_configurator.dart';
 import '../../widgets/category_task_posting_dialog.dart';
 import '../../widgets/photography_configurator.dart';
 import '../../widgets/profile_mode_switch_dialog.dart';
@@ -62,14 +64,26 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
   bool _separateChargesClientPaid = true;
   bool _freelancerManualScope = false;
   String? _freelancerDetailsReason;
+  final TextEditingController _referenceLinkCtrl = TextEditingController();
+  final Set<String> _selectedDeliverableFormats = <String>{};
+  String _freelancerTimeline = '2 Days';
+  int _freelancerMaxRevisions = 5;
 
   // Photography structured pricing state
   String _photoPackageId = 'portrait';
   int _photoUnits = 1;
   final Set<String> _selectedPhotoAddons = <String>{};
 
+  // Care Services structured booking state
+  String? _careSubCategoryOverride;
+  late ChildCareConfig _childCareConfig;
+  late ElderCareConfig _elderCareConfig;
+  late PetCareConfig _petCareConfig;
+
   String get _effectiveCategoryId =>
-      widget.subCategory?.id ?? widget.parentGroup.categoryIds.first;
+      _careSubCategoryOverride ??
+      widget.subCategory?.id ??
+      widget.parentGroup.categoryIds.first;
 
   String get _groupLabel => widget.parentGroup.label.toLowerCase();
 
@@ -136,7 +150,7 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
   Color get _primaryColor {
     if (_isRepair) return const Color(0xFF0284C7);
     if (_isHome) return const Color(0xFF059669);
-    if (_isCare) return const Color(0xFFDB2777);
+    if (_isCare) return CareServiceCatalog.infoFor(_effectiveCategoryId).accentColor;
     if (_isProfessional) return const Color(0xFF1D4ED8);
     if (_isShopping) return const Color(0xFF7C3AED);
     return const Color(0xFF4338CA); // Other
@@ -148,7 +162,11 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
     } else if (_isHome) {
       return const [Color(0xFF059669), Color(0xFF10B981)];
     } else if (_isCare) {
-      return const [Color(0xFFDB2777), Color(0xFFF43F5E)];
+      final accent = CareServiceCatalog.infoFor(_effectiveCategoryId).accentColor;
+      return [
+        accent.withValues(alpha: 0.88),
+        accent.withValues(alpha: 0.68),
+      ];
     } else if (_isProfessional) {
       return const [Color(0xFF1D4ED8), Color(0xFF4F46E5)];
     } else if (_isShopping) {
@@ -188,6 +206,9 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
   }
 
   String get _heroTitle {
+    if (_isFreelancer) {
+      return widget.subCategory?.label ?? 'Freelancer Task';
+    }
     if (widget.subCategory != null) {
       return '${widget.subCategory!.label} Task';
     }
@@ -199,7 +220,7 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
 
   String get _heroSubtitle {
     if (_isFreelancer) {
-      return 'Remote / Online • Choose Per Project or Hourly rate and post your task.';
+      return 'Remote • Verified Freelancers • Pay After Approval';
     } else if (_isCare) {
       return 'Confirm your task details, set your budget and post it to get a caregiver.';
     } else if (widget.parentGroup.label == 'Other') {
@@ -271,9 +292,28 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
     return 'Task details, preferred timing, and any special instructions...';
   }
 
+  CareServiceQuote? get _careQuote {
+    if (!_isCare) return null;
+    final baseNoArea =
+        Task.getBudgetSuggestion(_effectiveCategoryId).suggestedBudget;
+    final mult = baseNoArea > 0
+        ? (_budgetSuggestion.suggestedBudget / baseNoArea)
+        : 1.0;
+    return CareServiceCatalog.calculateQuote(
+      categoryId: _effectiveCategoryId,
+      childConfig: _childCareConfig,
+      elderConfig: _elderCareConfig,
+      petConfig: _petCareConfig,
+      areaMultiplier: mult,
+    );
+  }
+
   double get _currentOffer {
     if (_isPhotography) {
       return _photoBookingDetails.totalBudget;
+    }
+    if (_isCare && _careQuote != null) {
+      return _careQuote!.totalOffer;
     }
     if (_isFreelancer && _freelancerQuote != null) {
       return _freelancerQuote!.suggestedBudget;
@@ -308,6 +348,10 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
   @override
   void initState() {
     super.initState();
+    final today = DateTime.now();
+    _childCareConfig = ChildCareConfig(startDate: today);
+    _elderCareConfig = ElderCareConfig(startDate: today);
+    _petCareConfig = PetCareConfig(startDate: today);
 
     _titleCtrl = TextEditingController(
       text: (widget.initialTitle != null && widget.initialTitle!.trim().isNotEmpty)
@@ -328,8 +372,24 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
       _freelancerHours = det.hours;
       _freelancerHourlyRate = det.hourlyRate;
       _freelancerDetailsReason = det.reason;
+      final defaultFormats = _freelancerDeliverableOptions;
+      if (defaultFormats.isNotEmpty) {
+        _selectedDeliverableFormats.add(defaultFormats.first);
+      }
       _titleCtrl.addListener(_onFreelancerDetailsChanged);
       _instructionsCtrl.addListener(_onFreelancerDetailsChanged);
+    }
+  }
+
+  List<String> get _freelancerDeliverableOptions {
+    switch (Task.normalizeCategoryKey(_effectiveCategoryId)) {
+      case 'video_audio_editing':
+        return const ['MP4 / MOV', 'WAV / MP3', '4K Export', 'Project File'];
+      case 'web_app_tech':
+        return const ['GitHub Repo', 'Live URL', 'Figma / Docs', 'Source Zip'];
+      case 'graphic_design':
+      default:
+        return const ['PNG / JPG', 'PDF', 'SVG / Vector', 'Source File'];
     }
   }
 
@@ -341,6 +401,7 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
     }
     _titleCtrl.dispose();
     _instructionsCtrl.dispose();
+    _referenceLinkCtrl.dispose();
     super.dispose();
   }
 
@@ -348,13 +409,22 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
     final catId = _effectiveCategoryId;
-    final title = _titleCtrl.text.trim();
+    final quote = _freelancerQuote;
+    final careQuote = _careQuote;
+    final rawTitle = _titleCtrl.text.trim();
+    final title = rawTitle.isNotEmpty
+        ? rawTitle
+        : (_isFreelancer && quote != null
+            ? '${widget.subCategory?.label ?? 'Freelancer'} — ${quote.scopeSummary}'
+            : (_isCare && careQuote != null
+                ? '${widget.subCategory?.label ?? 'Care Service'} — ${careQuote.basisLabel}'
+                : (widget.subCategory?.label ?? widget.parentGroup.label)));
     final instructions = _instructionsCtrl.text.trim();
     final baseDesc = instructions.isNotEmpty
         ? instructions
         : '${widget.subCategory?.label ?? widget.parentGroup.label} task';
-    final quote = _freelancerQuote;
     final photoDetails = _isPhotography ? _photoBookingDetails : null;
+    final refLink = _referenceLinkCtrl.text.trim();
     final fullDescription = (_isPhotography && photoDetails != null)
         ? [
             baseDesc,
@@ -367,14 +437,19 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
               '• Escrow Protection: 50% released on Shoot OTP · 50% on Gallery Delivery',
             photoDetails.encodeTag(),
           ].join('\n')
-        : (_isFreelancer && quote != null)
+        : (_isCare && careQuote != null)
+            ? [
+                baseDesc,
+                ...careQuote.summaryLines,
+              ].join('\n')
+            : (_isFreelancer && quote != null)
             ? [
                 baseDesc,
                 '• Pricing Scope: ${quote.scopeSummary}',
-                if (catId == 'web_app_tech')
-                  '• Domain & Hosting: ${_separateChargesClientPaid ? "Paid directly by client (excluded from platform fee)" : "Already owned by client"}'
-                else
-                  '• Excluded Costs: ${quote.separateCostsTitle} (client-paid direct)',
+                if (_selectedDeliverableFormats.isNotEmpty)
+                  '• Deliverable Format: ${_selectedDeliverableFormats.join(', ')}',
+                '• Timeline: $_freelancerTimeline · Max Revisions: $_freelancerMaxRevisions',
+                if (refLink.isNotEmpty) '• Reference Link: $refLink',
               ].join('\n')
             : baseDesc;
 
@@ -478,6 +553,13 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
         'is_remote': true,
         'pricing_model': _freelancerPricingMode,
         'pricing_scope': quote?.scopeSummary,
+        'max_revisions': _freelancerMaxRevisions,
+        'maxRevisions': _freelancerMaxRevisions,
+        'timeline': _freelancerTimeline,
+        if (_selectedDeliverableFormats.isNotEmpty)
+          'deliverable_formats': _selectedDeliverableFormats.toList(),
+        if (_referenceLinkCtrl.text.trim().isNotEmpty)
+          'reference_link': _referenceLinkCtrl.text.trim(),
         if (_freelancerPricingMode == 'hourly') ...{
           'hourly_rate': _freelancerHourlyRate,
           'estimated_hours': _freelancerHours,
@@ -552,7 +634,11 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Text(
-          (widget.isStepTwo || _isFreelancer) ? 'Pricing' : 'Price Breakdown',
+          _isFreelancer
+              ? (widget.subCategory?.label ?? _heroTitle)
+              : (widget.isStepTwo ? 'Pricing' : 'Price Breakdown'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: const TextStyle(
             color: Color(0xFF0F172A),
             fontSize: 18,
@@ -561,7 +647,28 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
           ),
         ),
         actions: [
-          if (widget.isStepTwo)
+          if (_isFreelancer)
+            Padding(
+              padding: const EdgeInsets.only(right: 14),
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF10B981),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Text(
+                    'Remote',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+            )
+          else if (widget.isStepTwo)
             Padding(
               padding: const EdgeInsets.only(right: 14),
               child: Center(
@@ -583,7 +690,9 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
           children: [
             Expanded(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                padding: _isFreelancer
+                    ? const EdgeInsets.fromLTRB(12, 8, 12, 12)
+                    : const EdgeInsets.fromLTRB(16, 12, 16, 24),
                 child: Form(
                   key: _formKey,
                   child: Column(
@@ -591,13 +700,11 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
                     children: [
                       // 1. Hero Card with Gradient, 3D Graphic, Pill, and Title
                       _buildHeroCard(),
-                      const SizedBox(height: 14),
+                      SizedBox(height: _isFreelancer ? 9 : 14),
 
                       if (_isFreelancer) ...[
-                        _buildFreelancerRemoteBadge(),
-                        const SizedBox(height: 14),
                         _buildFreelancerPricingCard(),
-                        const SizedBox(height: 14),
+                        const SizedBox(height: 9),
                       ],
 
                       if (_isPhotography) ...[
@@ -622,16 +729,39 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
                         const SizedBox(height: 14),
                       ],
 
-                      // 2. Task Details Card
-                      _buildTaskDetailsCard(),
-                      const SizedBox(height: 14),
+                      if (_isCare) ...[
+                        CareServiceConfigurator(
+                          activeCategoryId: _effectiveCategoryId,
+                          childConfig: _childCareConfig,
+                          elderConfig: _elderCareConfig,
+                          petConfig: _petCareConfig,
+                          onCategorySelected: (id) =>
+                              setState(() => _careSubCategoryOverride = id),
+                          onChildConfigChanged: (cfg) =>
+                              setState(() => _childCareConfig = cfg),
+                          onElderConfigChanged: (cfg) =>
+                              setState(() => _elderCareConfig = cfg),
+                          onPetConfigChanged: (cfg) =>
+                              setState(() => _petCareConfig = cfg),
+                        ),
+                        const SizedBox(height: 14),
+                      ],
+
+                      // 2. Task Details / Freelancer Project Brief Card
+                      if (_isFreelancer)
+                        _buildFreelancerBriefCard()
+                      else if (!_isCare)
+                        _buildTaskDetailsCard(),
+                      SizedBox(height: _isFreelancer ? 9 : 14),
 
                       // 3. Price Breakdown Card
                       _buildPriceBreakdownCard(offer, fee, total),
-                      const SizedBox(height: 14),
+                      if (!_isFreelancer) ...[
+                        const SizedBox(height: 14),
 
-                      // 4. Trust / Safety Strip
-                      _buildTrustStrip(),
+                        // 4. Trust / Safety Strip
+                        _buildTrustStrip(),
+                      ],
                       const SizedBox(height: 8),
                     ],
                   ),
@@ -643,35 +773,6 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
             _buildBottomBar(total),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildFreelancerRemoteBadge() {
-    return Container(
-      key: const Key('freelancer_remote_badge'),
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFFEFF6FF),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFBFDBFE)),
-      ),
-      child: const Row(
-        children: [
-          Icon(Icons.public_rounded, size: 18, color: Color(0xFF2563EB)),
-          SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              'Remote Freelancer Service — No location needed. Price is suggested from your task scope & details.',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF1E3A8A),
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -722,10 +823,10 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(11),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: const Color(0xFFE5EDF7), width: 1.2),
         boxShadow: [
           BoxShadow(
@@ -741,43 +842,34 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
           Row(
             children: [
               Container(
-                width: 34,
-                height: 34,
+                width: 28,
+                height: 28,
                 decoration: BoxDecoration(
                   color: const Color(0xFFEAF2FF),
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(8),
                 ),
                 child: const Icon(
-                  Icons.calculate_rounded,
+                  Icons.account_balance_wallet_outlined,
                   color: Color(0xFF2563EB),
-                  size: 19,
+                  size: 16,
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Freelancer Pricing Model',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 13.5,
-                        color: Color(0xFF102A56),
-                      ),
-                    ),
-                    Text(
-                      'Choose Per Project / Unit or Hourly rate',
-                      style: TextStyle(fontSize: 11, color: Color(0xFF52627A)),
-                    ),
-                  ],
+                child: Text(
+                  'Pricing Model',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 14,
+                    color: Color(0xFF0F172A),
+                  ),
                 ),
               ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
                   color: const Color(0xFFEAF2FF),
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
                   isHourly
@@ -785,14 +877,14 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
                       : 'Suggested ₹${quote.suggestedBudget.toInt()}',
                   style: const TextStyle(
                     fontWeight: FontWeight.w700,
-                    fontSize: 11,
+                    fontSize: 10.5,
                     color: Color(0xFF2563EB),
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
 
           Container(
             padding: const EdgeInsets.all(4),
@@ -905,168 +997,159 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
               ],
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
 
           if (!isHourly) ...[
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: cfg.tiers.map((t) {
-                final selectedTier = t.id == tier.id;
-                return GestureDetector(
-                  onTap: () {
-                    if (t.id != _freelancerTierId) {
-                      updateQuoteAndSync(() {
-                        _freelancerTierId = t.id;
-                        _freelancerUnits = t.defaultUnits;
-                      });
-                    }
-                  },
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: selectedTier ? const Color(0xFFEAF2FF) : const Color(0xFFF8FAFC),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: selectedTier ? const Color(0xFF2563EB) : const Color(0xFFE2E8F0),
-                        width: selectedTier ? 1.4 : 1.0,
-                      ),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final cardWidth = (constraints.maxWidth - 8) / 2;
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 7,
+                  children: cfg.tiers.map((t) {
+                    final selectedTier = t.id == tier.id;
+                    return GestureDetector(
+                      onTap: () {
+                        if (t.id != _freelancerTierId) {
+                          updateQuoteAndSync(() {
+                            _freelancerTierId = t.id;
+                            _freelancerUnits = t.defaultUnits;
+                          });
+                        }
+                      },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 150),
+                        width: cardWidth,
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: selectedTier ? const Color(0xFFEFF6FF) : Colors.white,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: selectedTier ? const Color(0xFF2563EB) : const Color(0xFFE2E8F0),
+                            width: selectedTier ? 1.5 : 1.0,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            if (t.tierLevel.isNotEmpty) ...[
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                                decoration: BoxDecoration(
-                                  color: selectedTier
-                                      ? const Color(0xFF2563EB)
-                                      : const Color(0xFFE2E8F0),
-                                  borderRadius: BorderRadius.circular(5),
-                                ),
-                                child: Text(
-                                  t.tierLevel,
-                                  style: TextStyle(
-                                    fontSize: 9.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: selectedTier ? Colors.white : const Color(0xFF475569),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    t.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: selectedTier ? FontWeight.w800 : FontWeight.w700,
+                                      color: const Color(0xFF0F172A),
+                                    ),
                                   ),
                                 ),
-                              ),
-                              const SizedBox(width: 5),
-                            ],
-                            Text(
-                              t.label,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: selectedTier ? FontWeight.w700 : FontWeight.w600,
-                                color: selectedTier ? const Color(0xFF1D4ED8) : const Color(0xFF334155),
-                              ),
+                                if (t.tierLevel.toLowerCase() == 'quick') ...[
+                                  const SizedBox(width: 4),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF10B981),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      t.tierLevel,
+                                      style: const TextStyle(
+                                        fontSize: 9,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 3),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    t.benchmarkRange.isNotEmpty
+                                        ? t.benchmarkRange
+                                        : '₹${t.baseSuggested.toInt()}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: selectedTier
+                                          ? const Color(0xFF1D4ED8)
+                                          : const Color(0xFF334155),
+                                    ),
+                                  ),
+                                ),
+                                if (selectedTier)
+                                  const Icon(
+                                    Icons.check_circle_rounded,
+                                    size: 14,
+                                    color: Color(0xFF2563EB),
+                                  ),
+                              ],
                             ),
                           ],
                         ),
-                        if (t.benchmarkRange.isNotEmpty) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            t.benchmarkRange,
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w600,
-                              color: selectedTier
-                                  ? const Color(0xFF2563EB)
-                                  : const Color(0xFF64748B),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
+                      ),
+                    );
+                  }).toList(),
                 );
-              }).toList(),
+              },
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             if (tier.usesUnits) ...[
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(
                   color: const Color(0xFFF8FAFC),
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: const Color(0xFFE2E8F0)),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                child: Row(
                   children: [
+                    Expanded(
+                      child: Text(
+                        'Number of ${tier.unitPlural}',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF102A56),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
                     Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Number of ${tier.unitPlural}',
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFF102A56),
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                tier.baseMin > 0
-                                    ? 'Base ₹${tier.baseSuggested.toInt()} + ₹${tier.perUnitSuggested.toInt()}/${tier.unitLabel}'
-                                    : '₹${tier.perUnitSuggested.toInt()} / ${tier.unitLabel}',
-                                style: const TextStyle(
-                                  fontSize: 10.5,
-                                  color: Color(0xFF52627A),
-                                ),
-                              ),
-                            ],
+                        _buildStepperButton(
+                          key: const Key('freelancer_unit_dec'),
+                          icon: Icons.remove_rounded,
+                          enabled: _freelancerUnits > tier.minUnits,
+                          onTap: () => updateQuoteAndSync(() => _freelancerUnits--),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          child: Text(
+                            '$_freelancerUnits',
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF102A56),
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _buildStepperButton(
-                              key: const Key('freelancer_unit_dec'),
-                              icon: Icons.remove_rounded,
-                              enabled: _freelancerUnits > tier.minUnits,
-                              onTap: () => updateQuoteAndSync(() => _freelancerUnits--),
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 10),
-                              child: Text(
-                                '$_freelancerUnits',
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w800,
-                                  color: Color(0xFF102A56),
-                                ),
-                              ),
-                            ),
-                            _buildStepperButton(
-                              key: const Key('freelancer_unit_inc'),
-                              icon: Icons.add_rounded,
-                              enabled: _freelancerUnits < tier.maxUnits,
-                              onTap: () => updateQuoteAndSync(() => _freelancerUnits++),
-                            ),
-                          ],
+                        _buildStepperButton(
+                          key: const Key('freelancer_unit_inc'),
+                          icon: Icons.add_rounded,
+                          enabled: _freelancerUnits < tier.maxUnits,
+                          onTap: () => updateQuoteAndSync(() => _freelancerUnits++),
                         ),
                       ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '${tier.summaryHint} · ${tier.revisionsIncluded} free revisions · Source files on payout',
-                      style: const TextStyle(
-                        fontSize: 10.5,
-                        color: Color(0xFF475569),
-                        fontWeight: FontWeight.w500,
-                      ),
                     ),
                   ],
                 ),
@@ -1387,7 +1470,9 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(18, 18, 14, 18),
+            padding: _isFreelancer
+                ? const EdgeInsets.fromLTRB(14, 11, 12, 11)
+                : const EdgeInsets.fromLTRB(18, 18, 14, 18),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
@@ -1396,70 +1481,72 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Breadcrumb Pill
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.22),
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.35),
-                            width: 0.8,
+                      if (!_isFreelancer) ...[
+                        // Breadcrumb Pill
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.22),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.35),
+                              width: 0.8,
+                            ),
                           ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(_breadcrumbIcon, size: 14, color: Colors.white),
-                            const SizedBox(width: 5),
-                            Flexible(
-                              child: Text(
-                                _breadcrumbText,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(_breadcrumbIcon, size: 14, color: Colors.white),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Text(
+                                  _breadcrumbText,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 10),
+                        const SizedBox(height: 10),
+                      ],
 
                       // Title
                       Text(
                         _heroTitle,
-                        style: const TextStyle(
+                        style: TextStyle(
                           color: Colors.white,
-                          fontSize: 21,
+                          fontSize: _isFreelancer ? 17 : 20,
                           fontWeight: FontWeight.w800,
                           letterSpacing: -0.3,
                         ),
                       ),
-                      const SizedBox(height: 6),
+                      SizedBox(height: _isFreelancer ? 3 : 6),
 
                       // Subtitle
                       Text(
                         _heroSubtitle,
                         style: TextStyle(
                           color: Colors.white.withValues(alpha: 0.92),
-                          fontSize: 12.5,
-                          height: 1.35,
+                          fontSize: _isFreelancer ? 11 : 12.5,
+                          height: 1.3,
                           fontWeight: FontWeight.w500,
                         ),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 10),
 
                 // Right Column: 3D Illustration
                 SizedBox(
-                  width: 95,
-                  height: 95,
+                  width: _isFreelancer ? 56 : 95,
+                  height: _isFreelancer ? 56 : 95,
                   child: Image.asset(
                     _heroIllustration,
                     fit: BoxFit.contain,
@@ -1478,13 +1565,316 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
     );
   }
 
+  // ── 2A. Freelancer Project Brief & Requirements Card ─────────
+  Widget _buildFreelancerBriefCard() {
+    final formats = _freelancerDeliverableOptions;
+    const timelines = ['24 Hours', '2 Days', '3–5 Days', '1 Week'];
+
+    return Container(
+      padding: const EdgeInsets.all(11),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE5EDF7), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF102A56).withValues(alpha: 0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEAF2FF),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(
+                  Icons.description_outlined,
+                  size: 16,
+                  color: Color(0xFF2563EB),
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Project Brief & Requirements',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 9),
+
+          const Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(text: 'Project Brief '),
+                TextSpan(
+                  text: '*',
+                  style: TextStyle(color: Color(0xFFEF4444), fontWeight: FontWeight.w800),
+                ),
+              ],
+            ),
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF1E293B),
+            ),
+          ),
+          const SizedBox(height: 4),
+          TextFormField(
+            controller: _instructionsCtrl,
+            minLines: 1,
+            maxLines: 2,
+            style: const TextStyle(fontSize: 13, color: Color(0xFF0F172A)),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: 'Describe brand name, style, colors & goal...',
+              hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+              filled: true,
+              fillColor: const Color(0xFFF8FAFC),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: const BorderSide(color: Color(0xFF2563EB), width: 1.5),
+              ),
+            ),
+            validator: (v) {
+              if (v == null || v.trim().isEmpty) {
+                return 'Please describe what you need designed';
+              }
+              return null;
+            },
+          ),
+          const SizedBox(height: 9),
+
+          const Text(
+            'Deliverable Format',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF1E293B),
+            ),
+          ),
+          const SizedBox(height: 5),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: formats.asMap().entries.map((entry) {
+                final idx = entry.key;
+                final fmt = entry.value;
+                final selected = _selectedDeliverableFormats.contains(fmt);
+                return Padding(
+                  padding: EdgeInsets.only(right: idx == formats.length - 1 ? 0 : 6),
+                  child: GestureDetector(
+                    onTap: () {
+                      setState(() {
+                        if (selected && _selectedDeliverableFormats.length > 1) {
+                          _selectedDeliverableFormats.remove(fmt);
+                        } else {
+                          _selectedDeliverableFormats.add(fmt);
+                        }
+                      });
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 140),
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4.5),
+                      decoration: BoxDecoration(
+                        color: selected ? const Color(0xFF2563EB) : const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: selected ? const Color(0xFF2563EB) : const Color(0xFFE2E8F0),
+                        ),
+                      ),
+                      child: Text(
+                        fmt,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: selected ? Colors.white : const Color(0xFF334155),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 9),
+
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Timeline',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF1E293B),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Container(
+                      height: 36,
+                      padding: const EdgeInsets.symmetric(horizontal: 9),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          value: _freelancerTimeline,
+                          isExpanded: true,
+                          icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 17, color: Color(0xFF64748B)),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF0F172A),
+                          ),
+                          items: timelines
+                              .map((t) => DropdownMenuItem(
+                                    value: t,
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.calendar_today_outlined, size: 13, color: Color(0xFF64748B)),
+                                        const SizedBox(width: 5),
+                                        Flexible(child: Text(t, overflow: TextOverflow.ellipsis)),
+                                      ],
+                                    ),
+                                  ))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) setState(() => _freelancerTimeline = v);
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Max Revisions',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF1E293B),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Container(
+                      height: 36,
+                      padding: const EdgeInsets.symmetric(horizontal: 5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          _buildStepperButton(
+                            icon: Icons.remove_rounded,
+                            enabled: _freelancerMaxRevisions > 1,
+                            onTap: () => setState(() => _freelancerMaxRevisions--),
+                          ),
+                          Text(
+                            '$_freelancerMaxRevisions Max',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                          _buildStepperButton(
+                            icon: Icons.add_rounded,
+                            enabled: _freelancerMaxRevisions < 5,
+                            onTap: () => setState(() => _freelancerMaxRevisions++),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 9),
+
+          const Text(
+            'Reference Link (Drive / Moodboard)',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF1E293B),
+            ),
+          ),
+          const SizedBox(height: 4),
+          TextFormField(
+            controller: _referenceLinkCtrl,
+            keyboardType: TextInputType.url,
+            style: const TextStyle(fontSize: 12.5, color: Color(0xFF0F172A)),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: 'Add link to examples, references...',
+              hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+              filled: true,
+              fillColor: const Color(0xFFF8FAFC),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: const BorderSide(color: Color(0xFF2563EB), width: 1.5),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   // ── 2. Task Details Card ─────────────────────────────────────
   Widget _buildTaskDetailsCard() {
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.all(_isFreelancer ? 11 : 16),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(_isFreelancer ? 16 : 18),
         border: Border.all(color: const Color(0xFFF1F5F9), width: 1.2),
         boxShadow: [
           BoxShadow(
@@ -1613,6 +2003,7 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
   Widget _buildPriceBreakdownCard(double offer, double fee, double total) {
     final quote = _freelancerQuote;
     final photoDetails = _isPhotography ? _photoBookingDetails : null;
+    final careQuote = _careQuote;
     final serviceLabel = (_isPhotography && photoDetails != null)
         ? '${photoDetails.packageName} (${photoDetails.unitSummary})'
         : (_isFreelancer && quote != null)
@@ -1620,12 +2011,14 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
             : 'Service Estimate (${_budgetSuggestion.localityName})';
     final primaryLineAmount = (_isPhotography && photoDetails != null)
         ? photoDetails.packagePrice
-        : offer;
+        : (careQuote != null)
+            ? careQuote.baseAmount
+            : offer;
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.all(_isFreelancer ? 11 : 16),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(_isFreelancer ? 16 : 18),
         border: Border.all(color: const Color(0xFFF1F5F9), width: 1.2),
         boxShadow: [
           BoxShadow(
@@ -1654,40 +2047,34 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
                 child: Text(
                   'Price Breakdown',
                   style: TextStyle(
-                    fontSize: 16,
+                    fontSize: 15,
                     fontWeight: FontWeight.w800,
                     color: Color(0xFF0F172A),
                   ),
-                  overflow: TextOverflow.ellipsis,
                 ),
               ),
               const SizedBox(width: 8),
               // Green Badge: Pay on Verification
-              Flexible(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFDCFCE7),
-                      borderRadius: BorderRadius.circular(20),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFDCFCE7),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.check_circle_rounded, size: 13, color: Color(0xFF15803D)),
+                    SizedBox(width: 4),
+                    Text(
+                      'Pay on Verification',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF15803D),
+                      ),
                     ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.check_circle_rounded, size: 14, color: Color(0xFF15803D)),
-                        SizedBox(width: 4),
-                        Text(
-                          'Pay on Verification',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF15803D),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                  ],
                 ),
               ),
             ],
@@ -1699,11 +2086,29 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Expanded(
-                child: Text(
-                  serviceLabel,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      serviceLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+                    ),
+                    if (careQuote != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        '${CareServiceCatalog.infoFor(_effectiveCategoryId).title} · ${careQuote.basisLabel}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: _primaryColor,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
               const SizedBox(width: 8),
@@ -1734,7 +2139,28 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
               ],
             ),
           ],
-          const SizedBox(height: 9),
+          if (careQuote != null && careQuote.addonsAmount > 0) ...[
+            const SizedBox(height: 9),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Text(
+                    'Add-Ons (${careQuote.addonLabels.join(', ')})',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '+₹${careQuote.addonsAmount.toInt()}',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: _primaryColor),
+                ),
+              ],
+            ),
+          ],
+          SizedBox(height: _isFreelancer ? 6 : 9),
 
           // Line 2: Platform Fee & GST (Flat ₹8 for Grocery & Shopping, ₹12 otherwise)
           Row(
@@ -1744,11 +2170,15 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Flexible(
+                    Flexible(
                       child: Text(
                         'Platform Fee & GST',
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+                        style: TextStyle(
+                          fontSize: _isFreelancer ? 12.5 : 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFF475569),
+                        ),
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -1770,19 +2200,31 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
               const SizedBox(width: 8),
               Text(
                 '₹${fee.toInt()}',
-                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
+                style: TextStyle(
+                  fontSize: _isFreelancer ? 13 : 14,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF0F172A),
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          SizedBox(height: _isFreelancer ? 9 : 14),
 
           // Highlight Total Box
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            padding: _isFreelancer
+                ? const EdgeInsets.symmetric(horizontal: 11, vertical: 8)
+                : const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
+              color: careQuote != null
+                  ? _primaryColor.withValues(alpha: 0.06)
+                  : const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(_isFreelancer ? 11 : 14),
+              border: Border.all(
+                color: careQuote != null
+                    ? _primaryColor.withValues(alpha: 0.25)
+                    : const Color(0xFFE2E8F0),
+              ),
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1791,23 +2233,25 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Total Amount to Pay',
+                      Text(
+                        _isFreelancer ? 'Total to Pay' : 'Total Amount to Pay',
                         style: TextStyle(
-                          fontSize: 14.5,
+                          fontSize: _isFreelancer ? 13.5 : 14.5,
                           fontWeight: FontWeight.w800,
-                          color: Color(0xFF0F172A),
+                          color: const Color(0xFF0F172A),
                         ),
                       ),
-                      const SizedBox(height: 2),
+                      const SizedBox(height: 1),
                       Text(
                         (_isPhotography && offer >= 2000)
                             ? '50% on Shoot OTP · 50% on Gallery'
-                            : 'Pay only after work completion',
-                        style: const TextStyle(
-                          fontSize: 11.5,
+                            : (_isFreelancer
+                                ? 'Pay only after work approval'
+                                : 'Pay only after work completion'),
+                        style: TextStyle(
+                          fontSize: _isFreelancer ? 10.5 : 11.5,
                           fontWeight: FontWeight.w500,
-                          color: Color(0xFF64748B),
+                          color: const Color(0xFF64748B),
                         ),
                       ),
                     ],
@@ -1817,7 +2261,7 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
                 Text(
                   '₹${total.toInt()}',
                   style: TextStyle(
-                    fontSize: 23,
+                    fontSize: _isFreelancer ? 19 : 23,
                     fontWeight: FontWeight.w900,
                     color: _primaryColor,
                   ),
@@ -1866,55 +2310,46 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
               ),
             ),
           ],
-          const SizedBox(height: 8),
-          const Text(
-            kPlatformFeeExclusionNote,
-            style: TextStyle(
-              fontSize: 10.5,
-              color: Color(0xFF64748B),
-              fontWeight: FontWeight.w500,
-              height: 1.35,
-            ),
-          ),
-          if (_isFreelancer && _freelancerQuote != null) ...[
-            const SizedBox(height: 6),
-            Text(
-              'Excluded from platform fee: ${_freelancerQuote!.separateCostsTitle} (client-paid direct).',
-              style: const TextStyle(
-                fontSize: 11,
+          if (!_isFreelancer) ...[
+            const SizedBox(height: 8),
+            const Text(
+              kPlatformFeeExclusionNote,
+              style: TextStyle(
+                fontSize: 10.5,
                 color: Color(0xFF64748B),
-                fontWeight: FontWeight.w600,
+                fontWeight: FontWeight.w500,
+                height: 1.35,
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // Security Notice Box
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF1F5F9).withValues(alpha: 0.65),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.lock_outline_rounded, size: 16, color: Color(0xFF475569)),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'No payment needed upfront. Funds are released only after you verify the completed task.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.35,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFF475569),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
-          const SizedBox(height: 12),
-
-          // Security Notice Box
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF1F5F9).withValues(alpha: 0.65),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(Icons.lock_outline_rounded, size: 16, color: Color(0xFF475569)),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'No payment needed upfront. Funds are released only after you verify the completed task.',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      height: 1.35,
-                      fontWeight: FontWeight.w500,
-                      color: Color(0xFF475569),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
         ],
       ),
     );
@@ -1953,7 +2388,9 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
   // ── 6. Bottom Sticky Post Task Bar ───────────────────────────
   Widget _buildBottomBar(double total) {
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+      padding: _isFreelancer
+          ? const EdgeInsets.fromLTRB(12, 8, 12, 10)
+          : const EdgeInsets.fromLTRB(16, 12, 16, 14),
       decoration: BoxDecoration(
         color: Colors.white,
         boxShadow: [
@@ -1966,7 +2403,7 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
       ),
       child: SizedBox(
         width: double.infinity,
-        height: 52,
+        height: _isFreelancer ? 46 : 52,
         child: ElevatedButton(
           onPressed: _submitting ? null : _onPostTask,
           style: ElevatedButton.styleFrom(

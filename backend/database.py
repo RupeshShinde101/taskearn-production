@@ -1260,15 +1260,25 @@ def init_postgres_db():
                 ('shopping', 'Women Cotton Kurti', '1 pc', 599.0),
                 ('shopping', 'Denim Jeans (Regular Fit)', '1 pc', 999.0),
                 ('shopping', 'Winter Hoodie / Sweatshirt', '1 pc', 899.0),
-                # Garage & Vehicle Services
-                ('garage', '2-Wheeler Engine Oil Change (10W-30)', '1 service', 450.0),
-                ('garage', '2-Wheeler General Servicing & Wash', '1 service', 699.0),
-                ('garage', 'Tubeless Tyre Puncture Repair', '1 service', 150.0),
-                ('garage', 'Brake Pad Replacement (2-Wheeler)', '1 pair', 380.0),
-                ('garage', 'Chain Cleaning & Lubrication', '1 service', 180.0),
-                ('garage', 'Battery Jumpstart & Terminal Check', '1 service', 250.0),
-                ('garage', 'Car General Checkup & Oil Top-up', '1 service', 1199.0),
-                ('garage', 'Car Foam Wash & Interior Vacuum', '1 service', 499.0),
+                # Garage & Vehicle Services (Service-only market rates)
+                ('garage', 'Bike Engine Oil Change (Service)', '1 service', 149.0),
+                ('garage', 'Bike General Servicing', '1 service', 399.0),
+                ('garage', 'Bike Chain Cleaning & Lubrication', '1 service', 149.0),
+                ('garage', 'Bike Brake Pad Replacement (Service)', '1 service', 199.0),
+                ('garage', 'Bike Battery Jumpstart / Check', '1 service', 149.0),
+                ('garage', 'Bike Clutch Cable & Tuning', '1 service', 149.0),
+                ('garage', 'Scooty Engine & Gear Oil Change (Service)', '1 service', 149.0),
+                ('garage', 'Scooty General Servicing', '1 service', 349.0),
+                ('garage', 'Scooty Belt & Roller Check', '1 service', 199.0),
+                ('garage', 'Scooty Brake Shoe Replacement (Service)', '1 service', 199.0),
+                ('garage', 'Scooty Battery Check & Jumpstart', '1 service', 149.0),
+                ('garage', 'Tyre Puncture Repair (Tubeless)', '1 service', 120.0),
+                ('garage', 'Car General Checkup & Inspection', '1 service', 599.0),
+                ('garage', 'Car Foam Wash & Interior Vacuum', '1 service', 399.0),
+                ('garage', 'Car AC Filter Clean & Checkup', '1 service', 499.0),
+                ('garage', 'Car Brake Pad & Disc Inspection', '1 service', 349.0),
+                ('garage', 'Car Battery Jumpstart / Check', '1 service', 249.0),
+                ('garage', 'Car Wheel Alignment & Balancing', '1 service', 499.0),
             ]
             cursor.execute("SELECT LOWER(category), LOWER(name), LOWER(COALESCE(unit, '')) FROM master_products")
             existing_triples = {(str(r[0]), str(r[1]), str(r[2])) for r in cursor.fetchall()} if cursor else set()
@@ -1283,9 +1293,16 @@ def init_postgres_db():
                     inserted += 1
                 else:
                     cursor.execute(
-                        "UPDATE master_products SET default_price = %s WHERE LOWER(category) = %s AND LOWER(name) = %s AND LOWER(COALESCE(unit, '')) = %s",
+                        "UPDATE master_products SET default_price = %s, is_active = TRUE WHERE LOWER(category) = %s AND LOWER(name) = %s AND LOWER(COALESCE(unit, '')) = %s",
                         (pr, cat.lower(), nm.lower(), unit.lower()),
                     )
+            garage_names = [nm.lower() for cat, nm, _, _ in seed_items if cat.lower() == 'garage']
+            if garage_names:
+                placeholders = ', '.join(['%s'] * len(garage_names))
+                cursor.execute(
+                    f"UPDATE master_products SET is_active = FALSE WHERE LOWER(category) = 'garage' AND LOWER(name) NOT IN ({placeholders})",
+                    tuple(garage_names),
+                )
             if inserted:
                 print(f"[DB] ✅ Seeded {inserted} master_products")
         except Exception as e:
@@ -1350,6 +1367,210 @@ def init_postgres_db():
             except Exception as e:
                 conn.rollback()
                 print(f"[DB] ⚠️  Support table migration skipped: {e}")
+
+        # ========================================
+        # WORKMATE4U ONBOARDING APP TABLES
+        # ========================================
+        for onb_sql in [
+            """CREATE TABLE IF NOT EXISTS onboarding_employees (
+                id VARCHAR(64) PRIMARY KEY,
+                employee_id VARCHAR(64) UNIQUE NOT NULL,
+                full_name VARCHAR(200) NOT NULL,
+                official_email VARCHAR(255) UNIQUE NOT NULL,
+                mobile_number VARCHAR(30),
+                password_hash TEXT NOT NULL,
+                designation VARCHAR(120) DEFAULT 'Field Verification Executive',
+                role VARCHAR(64) NOT NULL DEFAULT 'FIELD_VERIFICATION_AGENT',
+                assigned_team VARCHAR(120) DEFAULT 'Partner Onboarding Ops',
+                reporting_manager VARCHAR(150) DEFAULT 'Onboarding Team Lead',
+                assigned_region VARCHAR(120) DEFAULT 'All India',
+                employment_start_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                account_status VARCHAR(32) DEFAULT 'ACTIVE',
+                must_change_password BOOLEAN DEFAULT FALSE,
+                device_pin_hash TEXT,
+                biometric_enabled BOOLEAN DEFAULT FALSE,
+                device_verified BOOLEAN DEFAULT FALSE,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+            """CREATE TABLE IF NOT EXISTS onboarding_employee_otps (
+                id VARCHAR(64) PRIMARY KEY,
+                employee_id VARCHAR(64),
+                identifier VARCHAR(255) NOT NULL,
+                otp_code VARCHAR(16) NOT NULL,
+                purpose VARCHAR(32) DEFAULT 'LOGIN',
+                challenge_id VARCHAR(64),
+                expires_at TIMESTAMP NOT NULL,
+                verified BOOLEAN DEFAULT FALSE,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+            """CREATE TABLE IF NOT EXISTS onboarding_verification_cases (
+                id VARCHAR(64) PRIMARY KEY,
+                case_code VARCHAR(64) UNIQUE NOT NULL,
+                partner_id VARCHAR(100) NOT NULL,
+                source_type VARCHAR(40) DEFAULT 'partner_onboarding',
+                source_id VARCHAR(100),
+                status VARCHAR(40) NOT NULL DEFAULT 'ASSIGNED',
+                priority VARCHAR(24) NOT NULL DEFAULT 'NORMAL',
+                visit_mode VARCHAR(32) NOT NULL DEFAULT 'HOME_VISIT',
+                assigned_area VARCHAR(120) DEFAULT 'All India',
+                assigned_employee_id VARCHAR(64),
+                team_name VARCHAR(120) DEFAULT 'Partner Onboarding Ops',
+                appointment_id VARCHAR(64),
+                scheduled_at TIMESTAMP,
+                selected_time_slot VARCHAR(120),
+                partner_notified BOOLEAN DEFAULT FALSE,
+                partner_notified_at TIMESTAMP,
+                return_reason TEXT,
+                recommendation VARCHAR(40),
+                aadhaar_verified BOOLEAN DEFAULT FALSE,
+                pan_verified BOOLEAN DEFAULT FALSE,
+                driving_licence_verified BOOLEAN DEFAULT FALSE,
+                physical_identity_verified BOOLEAN DEFAULT FALSE,
+                realtime_photo_path TEXT,
+                verified_by_employee_id VARCHAR(64),
+                verified_by_employee_name VARCHAR(200),
+                published_to_admin_workspace BOOLEAN DEFAULT FALSE,
+                draft_payload TEXT,
+                sla_due_at TIMESTAMP DEFAULT (CURRENT_TIMESTAMP + INTERVAL '24 hours'),
+                assigned_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                submitted_at TIMESTAMP,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+            """CREATE TABLE IF NOT EXISTS onboarding_verification_documents (
+                id VARCHAR(64) PRIMARY KEY,
+                case_id VARCHAR(64) NOT NULL,
+                document_type VARCHAR(40) NOT NULL,
+                document_label VARCHAR(150),
+                raw_number VARCHAR(120),
+                is_mandatory BOOLEAN DEFAULT TRUE,
+                result VARCHAR(32) NOT NULL DEFAULT 'PENDING',
+                mismatch_remarks TEXT,
+                file_url TEXT,
+                file_name VARCHAR(255),
+                mime_type VARCHAR(80) DEFAULT 'image/jpeg',
+                uploaded_source VARCHAR(40) DEFAULT 'PARTNER_APP',
+                expiry_date TIMESTAMP,
+                uploaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                reviewed_by VARCHAR(64),
+                reviewed_at TIMESTAMP
+            )""",
+            """CREATE TABLE IF NOT EXISTS onboarding_appointments (
+                id VARCHAR(64) PRIMARY KEY,
+                case_id VARCHAR(64) NOT NULL,
+                case_code VARCHAR(64),
+                partner_id VARCHAR(100),
+                partner_name VARCHAR(200),
+                category_name VARCHAR(120),
+                visit_mode VARCHAR(32) DEFAULT 'HOME_VISIT',
+                scheduled_at TIMESTAMP NOT NULL,
+                slot_label VARCHAR(120),
+                location_address TEXT,
+                status VARCHAR(32) NOT NULL DEFAULT 'CONFIRMED',
+                partner_phone VARCHAR(40),
+                assigned_area VARCHAR(120) DEFAULT 'All India',
+                assigned_employee_id VARCHAR(64),
+                partner_notified BOOLEAN DEFAULT FALSE,
+                notes TEXT,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+            """CREATE TABLE IF NOT EXISTS onboarding_employee_notifications (
+                id VARCHAR(64) PRIMARY KEY,
+                employee_id VARCHAR(64),
+                title VARCHAR(255) NOT NULL,
+                body TEXT NOT NULL,
+                category VARCHAR(40) DEFAULT 'SYSTEM',
+                case_id VARCHAR(64),
+                is_read BOOLEAN DEFAULT FALSE,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+            """CREATE TABLE IF NOT EXISTS onboarding_admin_workspace_records (
+                id VARCHAR(64) PRIMARY KEY,
+                case_id VARCHAR(64) UNIQUE NOT NULL,
+                case_code VARCHAR(64),
+                partner_id VARCHAR(100) NOT NULL,
+                partner_name VARCHAR(200),
+                category_name VARCHAR(120),
+                assigned_area VARCHAR(120),
+                phone_number VARCHAR(40),
+                aadhaar_verified BOOLEAN DEFAULT FALSE,
+                pan_verified BOOLEAN DEFAULT FALSE,
+                driving_licence_verified BOOLEAN DEFAULT FALSE,
+                physical_identity_verified BOOLEAN DEFAULT FALSE,
+                realtime_photo_path TEXT,
+                verified_by_employee_id VARCHAR(64),
+                verified_by_employee_name VARCHAR(200),
+                workspace_status VARCHAR(64) DEFAULT 'VERIFIED_BY_ONBOARDING',
+                verified_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""",
+            "CREATE INDEX IF NOT EXISTS idx_onb_cases_partner ON onboarding_verification_cases (partner_id)",
+            "CREATE INDEX IF NOT EXISTS idx_onb_cases_status ON onboarding_verification_cases (status)",
+            "CREATE INDEX IF NOT EXISTS idx_onb_docs_case ON onboarding_verification_documents (case_id)",
+            "CREATE INDEX IF NOT EXISTS idx_onb_appts_case ON onboarding_appointments (case_id)",
+            "CREATE INDEX IF NOT EXISTS idx_onb_notif_emp ON onboarding_employee_notifications (employee_id, is_read)",
+            "ALTER TABLE onboarding_verification_cases ADD COLUMN IF NOT EXISTS assigned_employee_name VARCHAR(200)",
+            "ALTER TABLE onboarding_verification_cases ADD COLUMN IF NOT EXISTS accepted_at TIMESTAMP",
+        ]:
+            try:
+                cursor.execute(onb_sql)
+                conn.commit()
+            except Exception as e:
+                conn.rollback()
+                print(f"[DB] ⚠️  Onboarding table migration skipped: {e}")
+
+        # Seed default operational onboarding agents if table is empty
+        try:
+            cursor.execute("SELECT COUNT(*) AS cnt FROM onboarding_employees")
+            emp_cnt_row = cursor.fetchone()
+            emp_cnt = emp_cnt_row['cnt'] if isinstance(emp_cnt_row, dict) else emp_cnt_row[0]
+            if emp_cnt == 0:
+                from werkzeug.security import generate_password_hash as _gen_pw
+                default_pw_hash = _gen_pw('Workmate@2026', method='pbkdf2:sha256')
+                for emp in [
+                    (
+                        'emp-field-001',
+                        'EMP-1001',
+                        'Aarav Kulkarni',
+                        'field.agent@workmate4u.com',
+                        '9800001001',
+                        default_pw_hash,
+                        'Field Verification Executive',
+                        'FIELD_VERIFICATION_AGENT',
+                        'Partner Onboarding Field Ops',
+                        'Vikram Sharma',
+                        'All India',
+                    ),
+                    (
+                        'emp-office-001',
+                        'EMP-1002',
+                        'Priya Nair',
+                        'office.agent@workmate4u.com',
+                        '9800001002',
+                        default_pw_hash,
+                        'Office Verification Specialist',
+                        'OFFICE_VERIFICATION_AGENT',
+                        'Partner Onboarding Central Desk',
+                        'Vikram Sharma',
+                        'All India',
+                    ),
+                ]:
+                    cursor.execute(
+                        """INSERT INTO onboarding_employees
+                           (id, employee_id, full_name, official_email, mobile_number, password_hash,
+                            designation, role, assigned_team, reporting_manager, assigned_region,
+                            account_status, must_change_password)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'ACTIVE', FALSE)
+                           ON CONFLICT (employee_id) DO NOTHING""",
+                        emp,
+                    )
+                conn.commit()
+                print("[DB] ✅ Seeded default onboarding_employees (EMP-1001, EMP-1002)")
+        except Exception as e:
+            conn.rollback()
+            print(f"[DB] ⚠️  onboarding_employees seed warning: {e}")
 
         # ========================================
         # CREATE SYSTEM/COMPANY USER
@@ -1433,16 +1654,27 @@ def _harden_postgres_security():
             except Exception as ex:
                 print(f"[Security] ℹ️  idle_in_transaction_session_timeout not set: {ex}")
 
-            # Revoke file-system access from public
-            for fn in [
-                "pg_read_server_files(text)",
-                "pg_ls_dir(text)",
-            ]:
+            # Revoke file-system access from public (only for functions that exist in pg_proc)
+            for fn_name in ("pg_read_file", "pg_read_server_files", "pg_ls_dir"):
                 try:
-                    cur.execute(f"REVOKE EXECUTE ON FUNCTION {fn} FROM PUBLIC")
-                    print(f"[Security] ✅ Revoked PUBLIC execute on {fn}")
+                    cur.execute(
+                        "SELECT oid::regprocedure::text FROM pg_proc WHERE proname = %s",
+                        (fn_name,),
+                    )
+                    for row in (cur.fetchall() or []):
+                        sig = row[0] if isinstance(row, (list, tuple)) else row.get('oid')
+                        if not sig:
+                            continue
+                        cur.execute("SAVEPOINT sp_revoke_fn")
+                        try:
+                            cur.execute(f"REVOKE EXECUTE ON FUNCTION {sig} FROM PUBLIC")
+                            cur.execute("RELEASE SAVEPOINT sp_revoke_fn")
+                            print(f"[Security] ✅ Revoked PUBLIC execute on {sig}")
+                        except Exception:
+                            cur.execute("ROLLBACK TO SAVEPOINT sp_revoke_fn")
+                            cur.execute("RELEASE SAVEPOINT sp_revoke_fn")
                 except Exception:
-                    pass  # Function may not exist in this PG version
+                    pass
 
         conn.commit()
         conn.close()

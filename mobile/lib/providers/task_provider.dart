@@ -78,8 +78,13 @@ class TaskProvider extends ChangeNotifier {
   /// yet fully completed. Used to enforce one-task-at-a-time rule.
   bool get hasActiveAcceptedTask {
     const activeStatuses = {
-      'accepted', 'in_progress', 'verify_pending',
-      'completed', 'payment_released',
+      'accepted',
+      'in_progress',
+      'submitted',
+      'verify_pending',
+      'pending_verification',
+      'revision_requested',
+      'completed',
     };
     return _myAcceptedTasks.any((t) => activeStatuses.contains(t.status));
   }
@@ -87,8 +92,13 @@ class TaskProvider extends ChangeNotifier {
   /// Returns the first active accepted task, or null.
   Task? get activeAcceptedTask {
     const activeStatuses = {
-      'accepted', 'in_progress', 'verify_pending',
-      'completed', 'payment_released',
+      'accepted',
+      'in_progress',
+      'submitted',
+      'verify_pending',
+      'pending_verification',
+      'revision_requested',
+      'completed',
     };
     try {
       return _myAcceptedTasks.firstWhere((t) => activeStatuses.contains(t.status));
@@ -786,6 +796,24 @@ class TaskProvider extends ChangeNotifier {
   Future<bool> acceptTaskApplicant(String taskId, int applicationId) async {
     try {
       await ApiService.post('/tasks/$taskId/applications/$applicationId/accept');
+      _detailCache.remove(taskId);
+      await fetchMyTasks();
+      return true;
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      _error = 'Network error. Please check your connection and try again.';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Poster rejects a pending Freelancer applicant so a slot opens up.
+  Future<bool> rejectTaskApplicant(String taskId, int applicationId) async {
+    try {
+      await ApiService.post('/tasks/$taskId/applications/$applicationId/reject');
       _detailCache.remove(taskId);
       await fetchMyTasks();
       return true;

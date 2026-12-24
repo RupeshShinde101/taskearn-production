@@ -176,6 +176,11 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
         user.isFreelancerPartner) {
       final sub = (user.partnerSubcategory ?? '').trim().toLowerCase();
       if (sub.isEmpty) return true;
+      if (sub == 'garage' || sub == 'vehicle') {
+        return norm == 'vehicle' ||
+            rawLower.contains('vehicle') ||
+            rawLower.contains('garage');
+      }
       return norm == sub ||
           norm.contains(sub) ||
           user.skills.any((s) => s.toLowerCase().contains(norm));
@@ -203,7 +208,8 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
     if ((user.isHomePartner ||
             user.isRepairPartner ||
             user.isFreelancerPartner) &&
-        !phyVerified) {
+        !phyVerified &&
+        !(user.isGaragePartner && user.isPartnerOnboardingVerified)) {
       return false;
     }
     return true;
@@ -323,10 +329,15 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
     final user = auth.user;
     final isStore = user?.isStorePartner == true;
     final catTitle = user?.hasSelectedPartnerCategory == true
-        ? formatPartnerCategoryTitle(user!.partnerCategory)
+        ? formatPartnerCategoryTitle(
+            user!.partnerCategory, user.partnerSubcategory)
         : 'Workmate4u Partner';
     final subTitle = user?.hasSelectedPartnerCategory == true
-        ? formatPartnerSubcategoryLabel(user!.partnerSubcategory)
+        ? (user!.partnerCategory == 'store'
+            ? (user.email.isNotEmpty
+                ? user.email
+                : formatPartnerSubcategoryLabel(user.partnerSubcategory))
+            : formatPartnerSubcategoryLabel(user.partnerSubcategory))
         : '';
 
     return Theme(

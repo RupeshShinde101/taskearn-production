@@ -90,6 +90,7 @@ SKILL_GATED_CATEGORIES = {
     'cleaning', 'cooking', 'laundry', 'household', 'plumbing', 'electrician',
     'electrical', 'carpentry', 'painting', 'repair', 'home', 'gardening',
     'pet_care', 'child_care', 'babysitting', 'elder_care', 'tech_support', 'beauty',
+    'vehicle', 'garage',
 }
 
 SKILL_ALIASES = {
@@ -112,6 +113,8 @@ SKILL_ALIASES = {
     'laundry': {'laundry'},
     'household': {'household'},
     'beauty': {'beauty'},
+    'vehicle': {'vehicle', 'garage', 'vehicle_repair', 'garage_&_vehicle_services'},
+    'garage': {'vehicle', 'garage', 'vehicle_repair', 'garage_&_vehicle_services'},
 }
 
 MAX_STORE_RADIUS_KM = 5.0

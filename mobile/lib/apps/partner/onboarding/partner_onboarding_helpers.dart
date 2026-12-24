@@ -166,12 +166,6 @@ const List<PartnerSubOption> kStoreBusinessTypes = [
     subtitle: 'Men, women & kids garments',
     icon: Icons.checkroom_outlined,
   ),
-  PartnerSubOption(
-    id: 'garage',
-    label: 'Garage & Vehicle Services',
-    subtitle: '2W/4W servicing, oil change & repairs',
-    icon: Icons.car_repair_outlined,
-  ),
 ];
 
 const List<PartnerSubOption> kHomeServiceTypes = [
@@ -233,10 +227,10 @@ const List<PartnerSubOption> kRepairServiceTypes = [
     icon: Icons.format_paint_outlined,
   ),
   PartnerSubOption(
-    id: 'vehicle',
-    label: 'Vehicle Repair',
-    subtitle: 'On-spot 2-wheeler & car repair',
-    icon: Icons.build_circle_outlined,
+    id: 'garage',
+    label: 'Garage & Vehicle Services',
+    subtitle: '2W/4W servicing, oil change & repairs',
+    icon: Icons.car_repair_outlined,
   ),
 ];
 
@@ -288,6 +282,9 @@ String formatPartnerCategoryTitle(String? category, [String? subcategory]) {
       }
       return 'Store Partner';
     case 'repair':
+      if ((subcategory ?? '').trim().toLowerCase() == 'garage') {
+        return 'Garage & Vehicle Services';
+      }
       return 'Repair Partner';
     case 'home':
       return 'Home Service Partner';

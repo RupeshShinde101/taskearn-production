@@ -281,6 +281,25 @@ class _StoreOrderAlarmDialogState extends State<StoreOrderAlarmDialog> {
                     ),
                   ),
                 ),
+                if (isGarage) ...[
+                  const SizedBox(width: 4),
+                  IconButton(
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                    tooltip: 'Close',
+                    icon: const Icon(Icons.close_rounded,
+                        color: Color(0xFF64748B), size: 22),
+                    onPressed: _submitting
+                        ? null
+                        : () async {
+                            _timer?.cancel();
+                            await AlarmSoundService.stopAlarm();
+                            if (context.mounted) {
+                              Navigator.of(context).pop({'dismissed': true});
+                            }
+                          },
+                  ),
+                ],
               ],
             ),
             const SizedBox(height: 12),

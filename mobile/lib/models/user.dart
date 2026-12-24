@@ -93,14 +93,21 @@ class User {
       (authProvider ?? '').trim().toLowerCase() == 'google';
   bool get hasSelectedPartnerCategory =>
       partnerCategory != null && partnerCategory!.trim().isNotEmpty;
+  bool get isGaragePartner {
+    final sub = (partnerSubcategory ?? '').trim().toLowerCase();
+    return sub == 'garage' || sub == 'vehicle';
+  }
   bool get isStorePartner =>
-      (partnerCategory ?? '').trim().toLowerCase() == 'store';
+      (partnerCategory ?? '').trim().toLowerCase() == 'store' &&
+      !isGaragePartner;
   bool get isDeliveryPartner =>
       (partnerCategory ?? '').trim().toLowerCase() == 'delivery';
   bool get isHomePartner =>
       (partnerCategory ?? '').trim().toLowerCase() == 'home';
   bool get isRepairPartner =>
-      (partnerCategory ?? '').trim().toLowerCase() == 'repair';
+      (partnerCategory ?? '').trim().toLowerCase() == 'repair' ||
+      ((partnerCategory ?? '').trim().toLowerCase() == 'store' &&
+          isGaragePartner);
   bool get isFreelancerPartner =>
       (partnerCategory ?? '').trim().toLowerCase() == 'freelancer';
   bool get isPartnerOnboardingVerified {

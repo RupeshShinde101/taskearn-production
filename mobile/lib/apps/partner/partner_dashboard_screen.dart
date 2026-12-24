@@ -6,12 +6,15 @@ import '../../core/services/partner_api_service.dart';
 import '../../models/task.dart';
 import '../../models/user.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/notification_provider.dart';
 import '../../providers/task_provider.dart';
+import '../../providers/wallet_provider.dart';
 import '../../services/storage_service.dart';
 import 'onboarding/partner_delivery_flow_screens.dart';
 import 'onboarding/partner_home_repair_onboarding_screen.dart';
 import 'onboarding/partner_onboarding_helpers.dart';
 import 'onboarding/partner_store_onboarding_screens.dart';
+import 'partner_account_settings_screen.dart';
 import 'store_partner_hub_screen.dart';
 import 'widgets/garage_home_dashboard.dart';
 import '../../screens/profile/freelancer_portfolio_screen.dart';
@@ -45,7 +48,12 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
         await context.read<AuthProvider>().refreshUser();
       } catch (_) {}
       if (mounted) {
-        await _loadEligibleTasks();
+        await Future.wait([
+          _loadEligibleTasks(),
+          context.read<WalletProvider>().fetchWallet(role: 'partner'),
+          context.read<TaskProvider>().fetchMyTasks(),
+          context.read<NotificationProvider>().fetchNotifications(),
+        ]);
       }
     });
   }
@@ -412,8 +420,16 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
             : RefreshIndicator(
                 color: OnboardingPalette.black,
                 onRefresh: () async {
+                  final walletProvider = context.read<WalletProvider>();
+                  final taskProvider = context.read<TaskProvider>();
+                  final notifProvider = context.read<NotificationProvider>();
                   await auth.refreshUser();
-                  await _loadEligibleTasks();
+                  await Future.wait([
+                    _loadEligibleTasks(),
+                    walletProvider.fetchWallet(role: 'partner'),
+                    taskProvider.fetchMyTasks(),
+                    notifProvider.fetchNotifications(),
+                  ]);
                 },
                 child: ListView(
                   padding: isGarageHome
@@ -421,29 +437,57 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                       : const EdgeInsets.fromLTRB(16, 12, 16, 100),
                   children: [
                     if (user != null && isGarageHome)
-                      GarageHomeDashboard(
-                        garageName: user.name.isNotEmpty
-                            ? user.name
-                            : 'Garage Partner',
-                        ownerName: user.name.isNotEmpty
-                            ? user.name
-                            : 'Partner',
-                        vehicleTypesLabel: 'Bike, Scooty and Car',
-                        isVerified: _canPartnerAccept(user),
-                        isOpen: _garageShopOpen,
-                        earnings: 0,
-                        tasksCount: _eligibleTasks.length,
-                        rating: user.rating,
-                        onToggleOpen: (v) =>
-                            setState(() => _garageShopOpen = v),
-                        onNotificationsTap: () =>
-                            context.push('/notifications'),
-                        onVehicleTasksTap: () => context.go('/browse'),
-                        onMyJobsTap: () => context.go('/my-tasks'),
-                        onPayoutsTap: () => context.push('/wallet'),
-                        onSettingsTap: () =>
-                            context.push('/partner-account-settings'),
-                      )
+                      Builder(builder: (context) {
+                        final wb = context.watch<WalletProvider>().balance;
+                        final taskProvider = context.watch<TaskProvider>();
+                        final unreadNotifs =
+                            context.watch<NotificationProvider>().unreadCount;
+                        final completedPartner = taskProvider.myCompletedTasks
+                            .where((t) => t.posterId != user.id)
+                            .toList();
+                        final activePartnerCount = taskProvider.myAcceptedTasks
+                            .where((t) => t.posterId != user.id)
+                            .length;
+                        final completedNet = completedPartner.fold<double>(
+                            0, (sum, t) => sum + t.netEarning);
+                        final walletNet = wb.totalEarned *
+                            (1 - Task.commissionRateForCategory('vehicle'));
+                        final garageEarnings =
+                            completedNet > 0 ? completedNet : walletNet;
+                        final doneOrActiveCount =
+                            completedPartner.length + activePartnerCount;
+                        final tasksCount = doneOrActiveCount > 0
+                            ? doneOrActiveCount
+                            : _eligibleTasks.length;
+                        return GarageHomeDashboard(
+                          garageName: user.name.isNotEmpty
+                              ? user.name
+                              : 'Garage Partner',
+                          ownerName: user.name.isNotEmpty
+                              ? user.name
+                              : 'Partner',
+                          vehicleTypesLabel: 'Bike, Scooty and Car',
+                          isVerified: _canPartnerAccept(user),
+                          isOpen: _garageShopOpen,
+                          earnings: garageEarnings,
+                          tasksCount: tasksCount,
+                          rating: user.rating,
+                          unreadNotifications: unreadNotifs,
+                          onToggleOpen: (v) =>
+                              setState(() => _garageShopOpen = v),
+                          onNotificationsTap: () =>
+                              context.push('/notifications'),
+                          onVehicleTasksTap: () => context.go('/browse'),
+                          onMyJobsTap: () => context.go('/my-tasks'),
+                          onPayoutsTap: () => context.push('/wallet'),
+                          onSettingsTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  const PartnerAccountSettingsScreen(),
+                            ),
+                          ),
+                        );
+                      })
                     else if (user != null)
                       _CategoryHeroBanner(
                         user: user,

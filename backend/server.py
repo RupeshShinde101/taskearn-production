@@ -1807,10 +1807,8 @@ def flag_task_content(title, description):
 
 
 def get_poster_platform_fee(category):
-    """Flat poster platform fee: ₹0 for Vehicle/Garage, ₹8 for Grocery & Shopping, ₹12 otherwise."""
+    """Flat poster platform fee: ₹8 for Grocery & Shopping, ₹12 otherwise."""
     cat = str(category or '').strip().lower().replace('-', '_').replace(' ', '_')
-    if cat in ('vehicle', 'vehicle_service', 'garage', 'auto_repair'):
-        return 0.0
     if cat in ('grocery', 'groceries', 'shopping'):
         return 8.0
     return 12.0
@@ -4029,21 +4027,9 @@ def create_task():
         print(f"   Price: {data.get('price')}")
         print(f"   Location: {data.get('location')}")
         
-        # Service charge: prefer client-supplied value (distance-aware for
-        # ride/delivery/moving categories) when it is a sane number; otherwise
-        # fall back to the category-only default.
-        client_sc = data.get('serviceCharge', data.get('service_charge'))
-        try:
-            client_sc_val = float(client_sc) if client_sc is not None else None
-        except (TypeError, ValueError):
-            client_sc_val = None
-        if client_sc_val is not None and 0 <= client_sc_val <= 500:
-            service_charge = client_sc_val
-            print(f"   Service Charge (from client): ₹{service_charge}")
-        else:
-            service_charge = get_service_charge(data.get('category', 'other'))
-            print(f"   Service Charge (default): ₹{service_charge}")
-        print(f"   Total Display Value: ₹{float(data.get('price')) + service_charge}")
+        # Service charge removed completely (always 0.0; platform fee is handled separately)
+        service_charge = 0.0
+        print(f"   Total Display Value: ₹{float(data.get('price'))}")
         
         with get_db() as (cursor, conn):
             posted_at = datetime.datetime.now(datetime.timezone.utc).isoformat()

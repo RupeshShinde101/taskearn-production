@@ -921,19 +921,9 @@ class Task {
   static double commissionRateForCategory(String categoryId) =>
       isGroceryOrShoppingCategory(categoryId) ? groceryPlatformCommission : platformCommission;
 
-  /// Category-aware flat poster platform fee (₹0 for Vehicle, ₹8 for Grocery & Shopping, ₹12 otherwise).
-  static double posterPlatformFeeForCategory(String categoryId) {
-    final norm = normalizeCategoryKey(categoryId);
-    if (norm == 'vehicle' ||
-        norm == 'vehicle_service' ||
-        norm == 'garage' ||
-        norm == 'auto_repair') {
-      return 0.0;
-    }
-    return isGroceryOrShoppingCategory(categoryId)
-        ? groceryPosterPlatformFeeFlat
-        : posterPlatformFeeFlat;
-  }
+  /// Category-aware flat poster platform fee (₹8 for Grocery & Shopping, ₹12 otherwise).
+  static double posterPlatformFeeForCategory(String categoryId) =>
+      isGroceryOrShoppingCategory(categoryId) ? groceryPosterPlatformFeeFlat : posterPlatformFeeFlat;
 
   /// Per-task helper platform fee rate (sliding/capped for Photography, 10% for Grocery & Shopping, 12% otherwise).
   double get commissionRate => commissionRateForAmount(category, totalTaskValue);

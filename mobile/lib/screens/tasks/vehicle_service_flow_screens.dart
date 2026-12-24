@@ -1188,7 +1188,7 @@ class _VehicleBookSlotScreenState extends State<VehicleBookSlotScreen> {
       .fold(0, (s, it) => s + ((it['price'] as num?)?.toDouble() ?? 0));
   double get _urgentFee => _slotType == 'urgent' ? _urgentFeeVal : 0;
   double get _budget => _sub + _urgentFee;
-  double get _total => _budget;
+  double get _total => _budget + Task.posterPlatformFeeFlat;
   String get _vLabel => _cap(widget.vehicleType);
   String get _slotLabel => _slotType == 'urgent'
       ? 'Urgent (Priority 45 min)'
@@ -1681,6 +1681,9 @@ class _VehicleBookSlotScreenState extends State<VehicleBookSlotScreen> {
                           _row('Urgent Dispatch Fee',
                               '₹${_urgentFee.toStringAsFixed(0)}'),
                         ],
+                        const SizedBox(height: 6),
+                        _row('Platform Fee',
+                            '₹${Task.posterPlatformFeeFlat.toStringAsFixed(0)}'),
                         const Divider(height: 24),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,

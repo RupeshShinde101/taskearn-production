@@ -90,7 +90,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
   bool _localPickedUp = false;
   bool _localReachedDelivery = false;
   bool _reachedServiceLocation = false;
-  bool get _hasReachedServiceLocation => _reachedServiceLocation;
+  bool get _hasReachedServiceLocation =>
+      _reachedServiceLocation || (_task?.hasPartnerReachedLocation == true);
   bool _verifyingDeliveryOtp = false;
   final TextEditingController _deliveryOtpCtrl = TextEditingController();
   bool _verifyingStage1Otp = false;
@@ -1938,11 +1939,28 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                 onPressed: busy
                                     ? null
                                     : () async {
+                                        final messenger =
+                                            ScaffoldMessenger.of(context);
+                                        final tid = int.tryParse(task.id) ?? 0;
+                                        if (tid > 0) {
+                                          try {
+                                            await PartnerApiService
+                                                .markServiceReachedLocation(tid);
+                                          } catch (_) {}
+                                        }
                                         await _saveLocalDeliveryMilestone(
                                             'service_reached');
                                         if (mounted) {
                                           setState(() =>
                                               _reachedServiceLocation = true);
+                                          messenger.showSnackBar(
+                                            const SnackBar(
+                                              content: Text(
+                                                  'Notified poster that you reached the location!'),
+                                              backgroundColor:
+                                                  Color(0xFF059669),
+                                            ),
+                                          );
                                         }
                                       },
                                 icon: Icons.location_on_rounded,

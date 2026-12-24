@@ -87,6 +87,7 @@ class Task {
   final String? jobDoneOtp;
   final String? jobDoneAt;
   final String? jobOtpVerifiedAt;
+  final String? serviceReachedAt;
   final String? deliverableUrl;
   final String? deliverableFileName;
   final String? deliverableNote;
@@ -104,6 +105,8 @@ class Task {
       (reachedDeliveryAt != null && reachedDeliveryAt!.isNotEmpty) ||
       (storeOrder?['reached_delivery_at'] != null) ||
       isDeliveryOtpVerified;
+  bool get hasPartnerReachedLocation =>
+      serviceReachedAt != null && serviceReachedAt!.trim().isNotEmpty;
   bool get isDeliveryOtpVerified =>
       (deliveryOtpVerifiedAt != null && deliveryOtpVerifiedAt!.isNotEmpty) ||
       (storeOrder?['delivery_otp_verified_at'] != null);
@@ -213,6 +216,7 @@ class Task {
     this.jobDoneOtp,
     this.jobDoneAt,
     this.jobOtpVerifiedAt,
+    this.serviceReachedAt,
     this.deliverableUrl,
     this.deliverableFileName,
     this.deliverableNote,
@@ -506,6 +510,7 @@ class Task {
       jobDoneOtp: (json['job_done_otp'] ?? json['jobDoneOtp'])?.toString(),
       jobDoneAt: (json['job_done_at'] ?? json['jobDoneAt'])?.toString(),
       jobOtpVerifiedAt: (json['job_otp_verified_at'] ?? json['jobOtpVerifiedAt'])?.toString(),
+      serviceReachedAt: (json['service_reached_at'] ?? json['serviceReachedAt'])?.toString(),
       deliverableUrl: (json['deliverable_url'] ?? json['deliverableUrl'])?.toString(),
       deliverableFileName: (json['deliverable_file_name'] ?? json['deliverableFileName'])?.toString(),
       deliverableNote: _unescapeNullable((json['deliverable_note'] ?? json['deliverableNote'])?.toString()),

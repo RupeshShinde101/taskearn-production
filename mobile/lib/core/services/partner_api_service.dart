@@ -854,6 +854,10 @@ class PartnerApiService {
     }
   }
 
+  static Future<void> markServiceReachedLocation(int taskId) async {
+    await ApiService.post('/tasks/$taskId/reach-location');
+  }
+
   static Future<Map<String, dynamic>> respondStoreOrder(
       int orderId, String action) async {
     final res = await ApiService.post('/partner/store-orders/$orderId/respond',

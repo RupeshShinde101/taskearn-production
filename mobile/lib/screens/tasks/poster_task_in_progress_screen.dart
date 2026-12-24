@@ -364,13 +364,15 @@ class _PosterTaskInProgressScreenState
     final jobOtpChanged =
         _task?.hasJobDoneOtp != fresh.hasJobDoneOtp ||
         _task?.jobOtpVerifiedAt != fresh.jobOtpVerifiedAt;
+    final serviceReachedChanged =
+        _task?.serviceReachedAt != fresh.serviceReachedAt;
     final nameChanged = _isPlaceholderName(_helperName) &&
         !_isPlaceholderName(fresh.helperName);
     final phoneChanged = (_helperPhone == null || _helperPhone!.isEmpty) &&
         fresh.helperPhone != null &&
         fresh.helperPhone!.trim().isNotEmpty;
 
-    if (statusChanged || proofChanged || storeOrderChanged || jobOtpChanged || nameChanged || phoneChanged) {
+    if (statusChanged || proofChanged || storeOrderChanged || jobOtpChanged || serviceReachedChanged || nameChanged || phoneChanged) {
       final wasPaidOrDone = _isPaidOrDone;
       final prevStatus = _task?.status;
       setState(() {
@@ -2081,43 +2083,8 @@ class _PosterTaskInProgressScreenState
     if (!task.isHomeOrRepair) {
       return const SizedBox.shrink();
     }
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
-      child: Column(
-        children: [
-          const Icon(Icons.hourglass_top_rounded,
-              color: Color(0xFF0D9488), size: 36),
-          const SizedBox(height: 10),
-          Text(
-            task.isHomeOrRepair
-                ? 'Waiting for Partner to Mark Job Done'
-                : 'Waiting for Completion Proof',
-            style: const TextStyle(
-              fontWeight: FontWeight.w800,
-              fontSize: 15,
-              color: Color(0xFF0F172A),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            task.isHomeOrRepair
-                ? 'Once your partner finishes the job and taps Job Done, enter the 4-digit OTP here to verify and pay via Razorpay.'
-                : 'Once your helper finishes and captures a proof photo, it will appear right here so you can verify and release payment.',
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: Color(0xFF64748B),
-              fontSize: 12.5,
-              height: 1.45,
-            ),
-          ),
-        ],
-      ),
+    return _AnimatedWaitingJobDoneCard(
+      hasPartnerReached: task.hasPartnerReachedLocation,
     );
   }
 
@@ -4355,6 +4322,156 @@ class _EscrowStageChip extends StatelessWidget {
               fontSize: 10.5,
               fontWeight: FontWeight.w600,
               color: done ? const Color(0xFF16A34A) : const Color(0xFF64748B),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AnimatedWaitingJobDoneCard extends StatefulWidget {
+  final bool hasPartnerReached;
+  const _AnimatedWaitingJobDoneCard({required this.hasPartnerReached});
+
+  @override
+  State<_AnimatedWaitingJobDoneCard> createState() =>
+      _AnimatedWaitingJobDoneCardState();
+}
+
+class _AnimatedWaitingJobDoneCardState
+    extends State<_AnimatedWaitingJobDoneCard>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1600),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reached = widget.hasPartnerReached;
+    final accent = reached ? const Color(0xFF059669) : const Color(0xFF2563EB);
+    final softBg = reached ? const Color(0xFFECFDF5) : const Color(0xFFEFF6FF);
+    final border = reached ? const Color(0xFFA7F3D0) : const Color(0xFFBFDBFE);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: border, width: 1.3),
+        boxShadow: [
+          BoxShadow(
+            color: accent.withValues(alpha: 0.08),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          AnimatedBuilder(
+            animation: _ctrl,
+            builder: (_, __) {
+              final scale = 1.0 + (_ctrl.value * 0.14);
+              final ringAlpha = 0.25 - (_ctrl.value * 0.15);
+              return Stack(
+                alignment: Alignment.center,
+                children: [
+                  Transform.scale(
+                    scale: scale,
+                    child: Container(
+                      width: 68,
+                      height: 68,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: accent.withValues(alpha: ringAlpha),
+                      ),
+                    ),
+                  ),
+                  Container(
+                    width: 52,
+                    height: 52,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: softBg,
+                      border: Border.all(color: border, width: 1.5),
+                    ),
+                    child: Icon(
+                      reached
+                          ? Icons.build_circle_rounded
+                          : Icons.directions_bike_rounded,
+                      color: accent,
+                      size: 26,
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: softBg,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: border),
+            ),
+            child: Text(
+              reached
+                  ? 'Partner Reached Your Location'
+                  : 'Partner On The Way',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                color: accent,
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            reached
+                ? 'Waiting for Partner to Mark Job Done'
+                : 'Partner Heading to Your Location',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontWeight: FontWeight.w800,
+              fontSize: 15.5,
+              color: Color(0xFF0F172A),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            reached
+                ? 'Your partner is at your location. Once they finish the service and tap Job Done, a 4-digit OTP box will appear here.'
+                : 'You will be notified as soon as your partner reaches your location.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: Color(0xFF64748B),
+              fontSize: 12.5,
+              height: 1.45,
+            ),
+          ),
+          const SizedBox(height: 14),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              minHeight: 5,
+              backgroundColor: softBg,
+              valueColor: AlwaysStoppedAnimation<Color>(accent),
             ),
           ),
         ],

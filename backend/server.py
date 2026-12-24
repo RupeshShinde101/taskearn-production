@@ -691,6 +691,7 @@ def _ensure_verify_columns():
                 ('job_done_otp', 'TEXT'),
                 ('job_done_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
                 ('job_otp_verified_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
+                ('service_reached_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
             ])
         _verify_columns_ensured = True
         print("✅ Verify flow columns verified")
@@ -5135,6 +5136,7 @@ def get_task(task_id):
                 'job_done_otp': str(task.get('job_done_otp') or '').strip() if show_poster_phone else None,
                 'job_done_at': _iso(task.get('job_done_at')),
                 'job_otp_verified_at': _iso(task.get('job_otp_verified_at')),
+                'service_reached_at': _iso(task.get('service_reached_at')),
                 'postedAt': _iso(task.get('posted_at')),
                 'expiresAt': _iso(task.get('expires_at')),
                 'accepted_at': _iso(task.get('accepted_at')),
@@ -5471,6 +5473,7 @@ def get_task_details(task_id):
                 'job_done_otp': str(task.get('job_done_otp') or '').strip() if str(task.get('accepted_by') or '') == str(request.user_id) else None,
                 'job_done_at': str(task.get('job_done_at')) if task.get('job_done_at') else None,
                 'job_otp_verified_at': str(task.get('job_otp_verified_at')) if task.get('job_otp_verified_at') else None,
+                'service_reached_at': str(task.get('service_reached_at')) if task.get('service_reached_at') else None,
                 'poster_phone': task.get('provider_phone') or '',
                 'postedAt': _iso(task.get('posted_at')),
                 'accepted_at': _iso(task.get('accepted_at')),
@@ -5958,6 +5961,72 @@ def verify_task(task_id):
         import traceback
         traceback.print_exc()
         return jsonify({'success': False, 'message': f'Failed to verify task: {str(e)}'}), 500
+
+
+@app.route('/api/tasks/<int:task_id>/reach-location', methods=['POST'])
+@require_auth
+def mark_service_reached_location(task_id):
+    """Home & Repair / Garage flow: Partner clicks 'Reach to Location' to notify Poster."""
+    _ensure_verify_columns()
+    with get_db() as (cursor, conn):
+        cursor.execute(f'SELECT * FROM tasks WHERE id = {PH}', (task_id,))
+        row = cursor.fetchone()
+        if not row:
+            return jsonify({'success': False, 'message': 'Task not found'}), 404
+        task = dict_from_row(row)
+        if str(task.get('accepted_by') or '') != str(request.user_id):
+            return jsonify({'success': False, 'message': 'Only the assigned partner can mark reached'}), 403
+
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        reached_at = task.get('service_reached_at') or now
+        if not task.get('service_reached_at'):
+            cursor.execute(
+                f'UPDATE tasks SET service_reached_at = COALESCE(service_reached_at, {PH}) WHERE id = {PH}',
+                (now, task_id),
+            )
+            poster_id = task['posted_by']
+            cursor.execute(f'SELECT name FROM users WHERE id = {PH}', (request.user_id,))
+            helper_row = cursor.fetchone()
+            helper_name = (dict_from_row(helper_row) if helper_row else {}).get('name', 'Your partner')
+
+            import json
+            payload_json = json.dumps({'type': 'partner_reached_location', 'taskId': task_id})
+            cursor.execute(f'''
+                INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, data, created_at)
+                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+            ''', (
+                poster_id,
+                task_id,
+                'partner_reached_location',
+                'Partner Reached Location 📍',
+                f'{helper_name} has reached your location for "{task["title"]}".',
+                'unread',
+                payload_json,
+                now,
+            ))
+            conn.commit()
+            try:
+                send_fcm_to_user(
+                    poster_id,
+                    'Partner Reached Location 📍',
+                    f'{helper_name} has reached your location for "{task["title"]}".',
+                    data={'type': 'partner_reached_location', 'task_id': str(task_id)},
+                    channel='workmate4u_main',
+                    app_type='poster',
+                )
+            except Exception:
+                pass
+            try:
+                socketio.emit('task_updated', {'taskId': task_id, 'serviceReachedAt': str(reached_at)}, room=f'task_{task_id}')
+            except Exception:
+                pass
+
+        return jsonify({
+            'success': True,
+            'message': 'Poster notified that you reached the location.',
+            'taskId': task_id,
+            'serviceReachedAt': str(reached_at),
+        }), 200
 
 
 @app.route('/api/tasks/<int:task_id>/job-done', methods=['POST'])

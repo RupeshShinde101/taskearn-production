@@ -176,25 +176,21 @@ class _GarageHomeDashboardState extends State<GarageHomeDashboard>
               ),
             ),
 
-            // 2. Overlapping Fresh Midnight Navy Status & KPI Card
+            // 2. Overlapping Crisp White Status & KPI Card
             Padding(
               padding: EdgeInsets.fromLTRB(16, topPad + 160, 16, 0),
               child: Container(
                 padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [Color(0xFF0F1E3D), Color(0xFF172D59)],
-                  ),
+                  color: Colors.white,
                   borderRadius: BorderRadius.circular(22),
                   border: Border.all(
-                    color: const Color(0xFF284680),
-                    width: 1,
+                    color: const Color(0xFFDBEAFE),
+                    width: 1.2,
                   ),
                   boxShadow: [
                     BoxShadow(
-                      color: const Color(0xFF0F1E3D).withValues(alpha: 0.24),
+                      color: const Color(0xFF2563EB).withValues(alpha: 0.12),
                       blurRadius: 22,
                       offset: const Offset(0, 10),
                     ),
@@ -241,7 +237,7 @@ class _GarageHomeDashboardState extends State<GarageHomeDashboard>
                               style: const TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w800,
-                                color: Colors.white,
+                                color: Color(0xFF0F172A),
                               ),
                             ),
                           ],
@@ -251,7 +247,7 @@ class _GarageHomeDashboardState extends State<GarageHomeDashboard>
                           activeThumbColor: Colors.white,
                           activeTrackColor: const Color(0xFF10B981),
                           inactiveThumbColor: Colors.white,
-                          inactiveTrackColor: const Color(0xFF334155),
+                          inactiveTrackColor: const Color(0xFFCBD5E1),
                           materialTapTargetSize:
                               MaterialTapTargetSize.shrinkWrap,
                           onChanged: widget.onToggleOpen,
@@ -259,9 +255,9 @@ class _GarageHomeDashboardState extends State<GarageHomeDashboard>
                       ],
                     ),
                     const SizedBox(height: 12),
-                    Divider(
+                    const Divider(
                       height: 1,
-                      color: Colors.white.withValues(alpha: 0.12),
+                      color: Color(0xFFE2E8F0),
                     ),
                     const SizedBox(height: 14),
                     Row(
@@ -367,7 +363,7 @@ class _KpiItem extends StatelessWidget {
             style: const TextStyle(
               fontSize: 20,
               fontWeight: FontWeight.w900,
-              color: Colors.white,
+              color: Color(0xFF0F172A),
               letterSpacing: -0.3,
             ),
           ),
@@ -378,7 +374,7 @@ class _KpiItem extends StatelessWidget {
           style: const TextStyle(
             fontSize: 11.5,
             fontWeight: FontWeight.w600,
-            color: Color(0xFF93C5FD),
+            color: Color(0xFF64748B),
           ),
         ),
       ],
@@ -416,22 +412,23 @@ class _GarageActionTile extends StatelessWidget {
                 ? const LinearGradient(
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
-                    colors: [Color(0xFF0F1E3D), Color(0xFF172D59)],
+                    colors: [Color(0xFFEFF6FF), Color(0xFFDBEAFE)],
                   )
                 : null,
             color: isPrimary ? null : Colors.white,
             borderRadius: BorderRadius.circular(20),
             border: Border.all(
               color: isPrimary
-                  ? const Color(0xFF284680)
+                  ? const Color(0xFF93C5FD)
                   : const Color(0xFFE2E8F0),
+              width: isPrimary ? 1.3 : 1.0,
             ),
             boxShadow: [
               BoxShadow(
                 color: (isPrimary
-                        ? const Color(0xFF0F1E3D)
+                        ? const Color(0xFF2563EB)
                         : const Color(0xFF0F172A))
-                    .withValues(alpha: isPrimary ? 0.16 : 0.04),
+                    .withValues(alpha: isPrimary ? 0.10 : 0.04),
                 blurRadius: 14,
                 offset: const Offset(0, 6),
               ),
@@ -445,15 +442,13 @@ class _GarageActionTile extends StatelessWidget {
                 height: 38,
                 decoration: BoxDecoration(
                   color: isPrimary
-                      ? const Color(0xFF3B82F6).withValues(alpha: 0.2)
+                      ? const Color(0xFF2563EB)
                       : const Color(0xFFEFF6FF),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Icon(
                   icon,
-                  color: isPrimary
-                      ? const Color(0xFF60A5FA)
-                      : const Color(0xFF2563EB),
+                  color: isPrimary ? Colors.white : const Color(0xFF2563EB),
                   size: 20,
                 ),
               ),
@@ -464,7 +459,7 @@ class _GarageActionTile extends StatelessWidget {
                   fontSize: 15,
                   fontWeight: FontWeight.w800,
                   color: isPrimary
-                      ? const Color(0xFF60A5FA)
+                      ? const Color(0xFF1E3A8A)
                       : const Color(0xFF0F172A),
                 ),
               ),
@@ -475,7 +470,7 @@ class _GarageActionTile extends StatelessWidget {
                   fontSize: 11.5,
                   fontWeight: FontWeight.w500,
                   color: isPrimary
-                      ? const Color(0xFFCBD5E1)
+                      ? const Color(0xFF1D4ED8)
                       : const Color(0xFF64748B),
                 ),
               ),

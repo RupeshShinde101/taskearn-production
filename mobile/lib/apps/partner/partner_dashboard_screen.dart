@@ -457,12 +457,9 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                           }
                         },
                       ),
+                    if (!isGarageHome) ...[
                     const SizedBox(height: 16),
-                    Padding(
-                      padding: isGarageHome
-                          ? const EdgeInsets.symmetric(horizontal: 16)
-                          : EdgeInsets.zero,
-                      child: Row(
+                    Row(
                         children: [
                         Expanded(
                           child: Text(
@@ -506,7 +503,6 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                           ),
                         ),
                       ],
-                    ),
                     ),
                     const SizedBox(height: 6),
                     if (_loadingTasks)
@@ -717,6 +713,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                           ),
                         );
                       }),
+                    ],
                   ],
                 ),
               ),

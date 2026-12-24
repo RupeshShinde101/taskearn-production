@@ -47,6 +47,10 @@ class _PartnerHomeRepairOnboardingScreenState
   bool _scanningDoc = false;
   String? _scanStatusMessage;
   bool _scanMismatch = false;
+  final Set<String> _garageVehicleTypes = {'bike', 'scooty', 'car'};
+
+  bool get _isGarage =>
+      widget.serviceOption.id == 'garage' || widget.serviceOption.id == 'vehicle';
 
   @override
   void initState() {
@@ -209,6 +213,25 @@ class _PartnerHomeRepairOnboardingScreenState
     );
 
     try {
+      if (_isGarage && _garageVehicleTypes.isEmpty) {
+        Navigator.of(context, rootNavigator: true).pop();
+        setState(() => _submitting = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Select at least one vehicle type (Bike, Scooty, or Car).'),
+            backgroundColor: OnboardingPalette.danger,
+          ),
+        );
+        return;
+      }
+      final vTypesStr = _garageVehicleTypes
+          .map((e) => e.isEmpty ? '' : '${e[0].toUpperCase()}${e.substring(1)}')
+          .where((e) => e.isNotEmpty)
+          .join(', ');
+      final extraNote = _notesCtrl.text.trim();
+      final combinedNotes = _isGarage
+          ? 'Vehicle Types: $vTypesStr${extraNote.isNotEmpty ? ' • $extraNote' : ''}'
+          : (extraNote.isNotEmpty ? extraNote : null);
       final aadhaarVal = _aadhaarCtrl.text.trim().replaceAll(RegExp(r'\s+'), '');
       final panVal = _panCtrl.text.trim().toUpperCase().replaceAll(RegExp(r'\s+'), '');
       await PartnerApiService.submitHomeRepairOnboarding(
@@ -234,8 +257,15 @@ class _PartnerHomeRepairOnboardingScreenState
         docFrontImage: _aadhaarFront!.dataUri,
         docBackImage: _aadhaarBack!.dataUri,
         livePhoto: _livePhoto!.dataUri,
-        notes: _notesCtrl.text.trim().isNotEmpty ? _notesCtrl.text.trim() : null,
+        notes: combinedNotes,
       );
+
+      if (_isGarage) {
+        await StorageService.setString(
+          'garage_vehicle_types',
+          _garageVehicleTypes.join(','),
+        );
+      }
 
       await PartnerApiService.saveLocalPartnerState(
         category: widget.partnerCategory,
@@ -361,7 +391,75 @@ class _PartnerHomeRepairOnboardingScreenState
                             _phoneCtrl.text.trim().length >= 10,
                         initiallyExpanded: true,
                         child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            if (_isGarage) ...[
+                              const Text(
+                                'Vehicle Types Served *',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: OnboardingPalette.ink,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  for (final opt in const [
+                                    ('bike', 'Bike'),
+                                    ('scooty', 'Scooty'),
+                                    ('car', 'Car'),
+                                  ])
+                                    FilterChip(
+                                      label: Text(
+                                        opt.$2,
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: _garageVehicleTypes.contains(opt.$1)
+                                              ? Colors.white
+                                              : OnboardingPalette.ink,
+                                        ),
+                                      ),
+                                      selected: _garageVehicleTypes.contains(opt.$1),
+                                      selectedColor: OnboardingPalette.black,
+                                      checkmarkColor: Colors.white,
+                                      onSelected: (v) => setState(() {
+                                        if (v) {
+                                          _garageVehicleTypes.add(opt.$1);
+                                        } else {
+                                          _garageVehicleTypes.remove(opt.$1);
+                                        }
+                                      }),
+                                    ),
+                                  ActionChip(
+                                    label: Text(
+                                      'All of Above',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        color: _garageVehicleTypes.length == 3
+                                            ? Colors.white
+                                            : OnboardingPalette.ink,
+                                      ),
+                                    ),
+                                    backgroundColor: _garageVehicleTypes.length == 3
+                                        ? OnboardingPalette.black
+                                        : OnboardingPalette.card,
+                                    onPressed: () => setState(() {
+                                      if (_garageVehicleTypes.length == 3) {
+                                        _garageVehicleTypes.clear();
+                                      } else {
+                                        _garageVehicleTypes
+                                          ..clear()
+                                          ..addAll(const ['bike', 'scooty', 'car']);
+                                      }
+                                    }),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 14),
+                            ],
                             TextFormField(
                               controller: _nameCtrl,
                               decoration: const InputDecoration(

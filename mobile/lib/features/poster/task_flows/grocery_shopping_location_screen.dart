@@ -16,6 +16,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../shared/widgets/location_suggestions_dropdown.dart';
 import '../../../shared/widgets/map_location_picker.dart';
 import '../../../shared/widgets/saved_locations_sheet.dart';
+import 'task_flow_widgets.dart';
 
 /// Enter Location + 5 km Partner Store Selection screen for Grocery & Shopping:
 /// - Delivery Address (Saved Locations, Autocomplete, GPS, Map Picker, Save Location)
@@ -1288,41 +1289,10 @@ class _GroceryShoppingLocationScreenState
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.white,
-        elevation: 0,
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(1),
-          child: Container(height: 1, color: const Color(0xFFE2E8F0)),
-        ),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF0F172A)),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        title: const Text(
-          'Enter Location',
-          style: TextStyle(
-            fontSize: 17.5,
-            fontWeight: FontWeight.w700,
-            color: Color(0xFF0F172A),
-          ),
-        ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 14),
-            child: Center(
-              child: Text(
-                '5 km Radius',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.grey.shade600,
-                ),
-              ),
-            ),
-          ),
-        ],
+      appBar: buildTaskFlowAppBar(
+        context,
+        title: 'Enter Location',
+        trailingText: '5 km Radius',
       ),
       body: Column(
         children: [
@@ -2109,53 +2079,10 @@ class _GroceryShoppingLocationScreenState
             ),
           ),
 
-          // Fixed Bottom Bar with "Next" Button
-          Container(
-            padding: EdgeInsets.fromLTRB(
-                16, 12, 16, MediaQuery.of(context).padding.bottom + 12),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
-            ),
-            child: SizedBox(
-              width: double.infinity,
-              height: 50,
-              child: ElevatedButton(
-                onPressed: _nextLoading ? null : _onNext,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF2563EB),
-                  foregroundColor: Colors.white,
-                  disabledBackgroundColor: const Color(0xFF94A3B8),
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                child: _nextLoading
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                          color: Colors.white,
-                          strokeWidth: 2.5,
-                        ),
-                      )
-                    : const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            'Next',
-                            style: TextStyle(
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          SizedBox(width: 8),
-                          Icon(Icons.arrow_forward_rounded, size: 19),
-                        ],
-                      ),
-              ),
-            ),
+          TaskFlowBottomButtonBar(
+            label: 'Next',
+            loading: _nextLoading,
+            onPressed: _onNext,
           ),
         ],
       ),

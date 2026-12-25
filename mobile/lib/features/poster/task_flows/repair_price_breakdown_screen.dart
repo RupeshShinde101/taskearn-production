@@ -14,6 +14,7 @@ import '../../../shared/widgets/app_dialogs.dart';
 import '../../../shared/widgets/profile_mode_switch_dialog.dart';
 import '../widgets/task_posted_success_dialog.dart';
 import '../../../shared/widgets/wallet_balance_guard.dart';
+import 'task_flow_widgets.dart';
 
 /// Step 2 of 2 for all Repair child categories:
 /// Simple Pricing screen showing service pricing, short included points,
@@ -800,41 +801,10 @@ class _RepairPriceBreakdownScreenState
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.white,
-        elevation: 0,
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(1),
-          child: Container(height: 1, color: const Color(0xFFE2E8F0)),
-        ),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF0F172A)),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        title: const Text(
-          'Pricing',
-          style: TextStyle(
-            fontSize: 17.5,
-            fontWeight: FontWeight.w700,
-            color: Color(0xFF0F172A),
-          ),
-        ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 14),
-            child: Center(
-              child: Text(
-                'Step 2 of 2',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.grey.shade600,
-                ),
-              ),
-            ),
-          ),
-        ],
+      appBar: buildTaskFlowAppBar(
+        context,
+        title: 'Pricing',
+        trailingText: 'Step 2 of 2',
       ),
       body: Column(
         children: [
@@ -961,46 +931,11 @@ class _RepairPriceBreakdownScreenState
             ),
           ),
 
-          // Plain solid bottom bar with Post Task button
-          Container(
-            padding: EdgeInsets.fromLTRB(
-                16, 12, 16, MediaQuery.of(context).padding.bottom + 12),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
-            ),
-            child: SizedBox(
-              width: double.infinity,
-              height: 50,
-              child: ElevatedButton(
-                onPressed: _submitting ? null : _onPostTaskPressed,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF2563EB),
-                  foregroundColor: Colors.white,
-                  disabledBackgroundColor: const Color(0xFF94A3B8),
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                child: _submitting
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Text(
-                        'Post Task',
-                        style: TextStyle(
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-              ),
-            ),
+          TaskFlowBottomButtonBar(
+            label: 'Post Task',
+            loading: _submitting,
+            onPressed: _onPostTaskPressed,
+            showArrow: false,
           ),
         ],
       ),

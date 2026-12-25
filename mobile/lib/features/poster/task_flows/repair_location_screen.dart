@@ -14,6 +14,7 @@ import '../../../shared/widgets/map_location_picker.dart';
 import '../../../shared/widgets/saved_locations_sheet.dart';
 import 'category_price_breakdown_screen.dart';
 import 'repair_price_breakdown_screen.dart';
+import 'task_flow_widgets.dart';
 import 'vehicle_service_flow_screens.dart';
 
 /// Step 1 of 2 for Repair, Home, on-site Professional, and Care Services categories:
@@ -1181,41 +1182,10 @@ class _RepairLocationScreenState extends State<RepairLocationScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.white,
-        elevation: 0,
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(1),
-          child: Container(height: 1, color: const Color(0xFFE2E8F0)),
-        ),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF0F172A)),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        title: const Text(
-          'Enter Location',
-          style: TextStyle(
-            fontSize: 17.5,
-            fontWeight: FontWeight.w700,
-            color: Color(0xFF0F172A),
-          ),
-        ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 14),
-            child: Center(
-              child: Text(
-                'Step 1 of 2',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.grey.shade600,
-                ),
-              ),
-            ),
-          ),
-        ],
+      appBar: buildTaskFlowAppBar(
+        context,
+        title: 'Enter Location',
+        trailingText: 'Step 1 of 2',
       ),
       body: Column(
         children: [
@@ -1354,51 +1324,11 @@ class _RepairLocationScreenState extends State<RepairLocationScreen> {
             ),
           ),
 
-          // Fixed plain white bottom bar with solid Continue button
-          Container(
-            padding: EdgeInsets.fromLTRB(
-                16, 12, 16, MediaQuery.of(context).padding.bottom + 12),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
-            ),
-            child: SizedBox(
-              width: double.infinity,
-              height: 50,
-              child: ElevatedButton(
-                onPressed: _continuing ? null : _onContinue,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF2563EB),
-                  foregroundColor: Colors.white,
-                  disabledBackgroundColor: const Color(0xFF94A3B8),
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(25),
-                  ),
-                ),
-                child: _continuing
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                            color: Colors.white, strokeWidth: 2.5),
-                      )
-                    : const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            'Continue',
-                            style: TextStyle(
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          SizedBox(width: 8),
-                          Icon(Icons.arrow_forward_rounded, size: 19),
-                        ],
-                      ),
-              ),
-            ),
+          TaskFlowBottomButtonBar(
+            label: 'Continue',
+            loading: _continuing,
+            onPressed: _onContinue,
+            borderRadius: 25,
           ),
         ],
       ),

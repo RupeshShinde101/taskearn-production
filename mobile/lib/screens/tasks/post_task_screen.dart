@@ -1,5 +1,3 @@
-// ignore_for_file: unused_element, unused_field, unnecessary_null_comparison
-
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -18,6 +16,7 @@ import '../../services/delivery_acceptance_monitor.dart';
 import '../../services/location_service.dart';
 import '../../services/storage_service.dart';
 import '../../theme/app_theme.dart';
+import '../../theme/stitch_theme.dart';
 import '../../services/location_search_service.dart';
 import '../../widgets/hero_map_background.dart';
 import '../../widgets/location_suggestions_dropdown.dart';
@@ -143,8 +142,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
   Timer? _storeSearchDebounce;
   List<Map<String, dynamic>> _storeSearchResults = [];
   bool _searchingStoresByName = false;
-  bool _hasFetchedNearbyStores = false;
-  bool _showCustomStoreInput = false;
   bool _isStoreDropdownOpen = false;
   List<Map<String, dynamic>> _suggestedGroceryStoresList = [];
 
@@ -171,8 +168,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
   String? _freelancerDetailsReason;
 
   bool get _isFreelancer => Task.isFreelancerCategory(_selectedCategory);
-  FreelancerPricingConfig? get _freelancerConfig =>
-      Task.freelancerPricingConfigFor(_selectedCategory);
   FreelancerPriceQuote? get _freelancerQuote => !_isFreelancer
       ? null
       : Task.calculateFreelancerQuote(
@@ -366,7 +361,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     'plumbing':    ['What plumbing issue?', 'Room affected?', 'Urgent?'],
     'repair':      ['What to repair?', 'Brand/model?', 'How long broken?'],
     'vehicle':     ['Vehicle type?', 'Service needed?', 'Make/model?', 'At-home or garage?'],
-    'tutoring':    ['Which subject?', 'Grade/level?', 'Hours needed?', 'Online or in-person?'],
     'freelancer':  ['What service do you need?', 'Skill level required?', 'Expected hours or deliverables?', 'Tools/software needed?', 'Deadline?'],
     'graphic_design':      ['Type of design needed?', 'Number of designs / pages?', 'Brand style / colours?', 'Dimensions / format?', 'Deadline?'],
     'web_app_tech':        ['Project type (website/app/bug fix)?', 'Number of pages / features?', 'Tech stack / platform?', 'Timeline / deadline?'],
@@ -383,28 +377,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     'event_help':  ['Event type?', 'No. of guests?', 'Duration?', 'What help needed?'],
     'other':       ['Describe the task clearly?', 'Skills needed?', 'Expected duration?'],
   };
-
-  /// Quick-tap suggestion chips for common question patterns.
-  static const Map<String, List<String>> _quickChips = {
-    'urgent': ['Yes, urgent', 'Within 2 hours', 'Flexible today'],
-    'time constraint': ['Urgent', 'Morning', 'Evening', 'Flexible'],
-    'time slot': ['Morning (9am-12pm)', 'Afternoon (12pm-4pm)', 'Evening (4pm-8pm)', 'Flexible'],
-    'time needed': ['Morning', 'Lunch time', 'Evening / Dinner', 'Flexible'],
-    'fragile': ['Yes, fragile', 'No, not fragile'],
-    'need packing help': ['Yes, need packing', 'No, already packed'],
-    'pets at home': ['No pets', 'Dog', 'Cat', 'Other pet'],
-    'dietary restrictions': ['Pure Veg', 'Non-Veg', 'Jain', 'No restrictions'],
-    'wash + fold': ['Wash + Fold', 'Wash + Iron', 'Only Fold'],
-    'pick up from home': ['Yes, pick up from home', 'I will drop off'],
-    'at-home or garage': ['At my home', 'Take to garage / workshop'],
-    'online or in-person': ['In-person', 'Online', 'Either'],
-    'remote or in-person': ['Remote / Online', 'In-person'],
-    'vaccinated': ['Yes, vaccinated', 'Not vaccinated'],
-    'supplies provided': ['Supplies provided', 'Helper bring supplies'],
-    'tools needed': ['Have own tools', 'Helper bring tools'],
-    'gender preference': ['No preference', 'Female helper', 'Male helper'],
-  };
-
 
   static const Map<String, LatLng> _knownLocalityCoords = {
     'hinjewadi': LatLng(18.5913, 73.7389),
@@ -754,8 +726,8 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       return (
         bgAsset: 'assets/images/cat_professional.jpg',
         badgeAsset: 'assets/images/cat_3d_professional.png',
-        c1: const Color(0xFF1D4ED8),
-        c2: const Color(0xFF2563EB),
+        c1: StitchColors.primary,
+        c2: StitchColors.secondary,
         footerNote: 'Remote / Online • Configure scope & pricing on next screen',
       );
     }
@@ -764,99 +736,254 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       case 'Delivery & Moving':
         return (
           bgAsset: 'assets/images/cat_delivery.jpg',
-          badgeAsset: 'assets/images/cat_3d_delivery.png',
-          c1: const Color(0xFF1E40AF),
-          c2: const Color(0xFF2563EB),
+          badgeAsset: 'assets/images/stitch/cat_delivery_moto.png',
+          c1: StitchColors.primary,
+          c2: StitchColors.secondary,
           footerNote: 'Live distance-based fair pricing • Verified helpers',
         );
       case 'Repair':
         return (
           bgAsset: 'assets/images/cat_repair.jpg',
-          badgeAsset: 'assets/images/cat_3d_repair.png',
-          c1: const Color(0xFF1D4ED8),
-          c2: const Color(0xFF3B82F6),
+          badgeAsset: 'assets/images/stitch/cat_repair_tools.png',
+          c1: StitchColors.primary,
+          c2: StitchColors.secondary,
           footerNote: 'Skilled technicians nearby • Pay only after completion',
         );
       case 'Home':
       case 'Home & Lifestyle':
         return (
           bgAsset: 'assets/images/cat_home.jpg',
-          badgeAsset: 'assets/images/cat_3d_home.png',
-          c1: const Color(0xFF0F766E),
-          c2: const Color(0xFF0EA5E9),
+          badgeAsset: 'assets/images/stitch/cat_home_house.png',
+          c1: StitchColors.primary,
+          c2: StitchColors.secondary,
           footerNote: 'Trusted home helpers • Flexible time slots',
         );
       case 'Grocery & Shopping':
         return (
           bgAsset: 'assets/images/cat_shopping.jpg',
-          badgeAsset: 'assets/images/cat_3d_shopping.png',
-          c1: const Color(0xFF4338CA),
-          c2: const Color(0xFF6366F1),
+          badgeAsset: 'assets/images/stitch/cat_grocery_cart.png',
+          c1: StitchColors.primary,
+          c2: StitchColors.secondary,
           footerNote: 'Fast local grocery & shopping deliveries around you',
         );
       case 'Professional':
         return (
           bgAsset: 'assets/images/cat_professional.jpg',
-          badgeAsset: 'assets/images/cat_3d_professional.png',
-          c1: const Color(0xFF1D4ED8),
-          c2: const Color(0xFF4F46E5),
+          badgeAsset: 'assets/images/stitch/cat_professional_briefcase.png',
+          c1: StitchColors.primary,
+          c2: StitchColors.secondary,
           footerNote: 'Verified pros & remote freelance specialists',
         );
       case 'Care Services':
         return (
           bgAsset: 'assets/images/cat_care.jpg',
-          badgeAsset: 'assets/images/cat_3d_care.png',
-          c1: const Color(0xFFBE185D),
-          c2: const Color(0xFFEC4899),
+          badgeAsset: 'assets/images/stitch/cat_care_heart.png',
+          c1: StitchColors.primary,
+          c2: StitchColors.secondary,
           footerNote: 'KYC-verified & background-checked caregivers',
         );
       default:
         return (
           bgAsset: 'assets/images/cat_other.jpg',
-          badgeAsset: 'assets/images/cat_3d_other_skyline.png',
-          c1: const Color(0xFF1E3A8A),
-          c2: const Color(0xFF2563EB),
+          badgeAsset: 'assets/images/stitch/cat_other_city.png',
+          c1: StitchColors.primary,
+          c2: StitchColors.secondary,
           footerNote: 'Post custom tasks & receive offers quickly',
         );
     }
   }
 
-  List<Color> _squircleGradientFor(String categoryId) {
-    switch (categoryId) {
-      case 'graphic_design':
-      case 'drawing':
-      case 'painting':
-      case 'beauty':
-        return const [Color(0xFFA855F7), Color(0xFFEC4899)];
-      case 'web_app_tech':
-      case 'electrician':
-        return const [Color(0xFF2563EB), Color(0xFF06B6D4)];
-      case 'video_audio_editing':
-      case 'cooking':
-      case 'photography':
-        return const [Color(0xFFF97316), Color(0xFFEF4444)];
-      case 'event_help':
-      case 'shopping':
-        return const [Color(0xFF6366F1), Color(0xFF8B5CF6)];
-      case 'cleaning':
-      case 'gardening':
-        return const [Color(0xFF10B981), Color(0xFF06B6D4)];
-      case 'delivery':
-      case 'moving':
-      case 'vehicle':
-      case 'repair':
-        return const [Color(0xFF0EA5E9), Color(0xFF2563EB)];
-      case 'plumbing':
-      case 'carpentry':
-      case 'laundry':
-      case 'household':
-        return const [Color(0xFF14B8A6), Color(0xFF3B82F6)];
-      case 'child_care':
-      case 'elder_care':
-      case 'pet_care':
-        return const [Color(0xFFEC4899), Color(0xFFF43F5E)];
+  IconData _popupHeaderIcon(String groupLabel) {
+    switch (groupLabel) {
+      case 'Repair':
+        return Icons.build_rounded;
+      case 'Care Services':
+        return Icons.favorite_rounded;
+      case 'Grocery & Shopping':
+        return Icons.shopping_cart_rounded;
+      case 'Professional':
+        return Icons.work_rounded;
+      case 'Freelancer':
+        return Icons.laptop_mac_rounded;
+      case 'Home':
+      case 'Home & Lifestyle':
+        return Icons.home_rounded;
       default:
-        return const [Color(0xFF3B82F6), Color(0xFF6366F1)];
+        return Icons.assignment_rounded;
+    }
+  }
+
+  ({IconData icon, Color bg, Color fg, String? subtitle}) _subCategoryVisualMeta(
+      String id) {
+    switch (id) {
+      case 'electrician':
+        return (
+          icon: Icons.bolt_rounded,
+          bg: StitchColors.secondaryContainer,
+          fg: StitchColors.primary,
+          subtitle: 'Wiring, switches, fans & appliances',
+        );
+      case 'plumbing':
+        return (
+          icon: Icons.plumbing_rounded,
+          bg: StitchColors.accentCyan,
+          fg: StitchColors.accentCyanInk,
+          subtitle: 'Leaks, taps, pipes & bathroom fittings',
+        );
+      case 'carpentry':
+        return (
+          icon: Icons.handyman_rounded,
+          bg: StitchColors.accentPeach,
+          fg: StitchColors.accentPeachInk,
+          subtitle: 'Furniture assembly, doors & shelves',
+        );
+      case 'painting':
+        return (
+          icon: Icons.format_paint_rounded,
+          bg: StitchColors.accentLavender,
+          fg: StitchColors.accentLavenderInk,
+          subtitle: 'Interior walls, touch-ups & waterproofing',
+        );
+      case 'vehicle':
+        return (
+          icon: Icons.directions_car_rounded,
+          bg: StitchColors.accentMint,
+          fg: StitchColors.accentMintInk,
+          subtitle: 'Bike & car servicing, puncture & wash',
+        );
+      case 'child_care':
+        return (
+          icon: Icons.child_care_rounded,
+          bg: StitchColors.accentPeach,
+          fg: StitchColors.accentPeachInk,
+          subtitle: 'Trusted babysitting & after-school care',
+        );
+      case 'elder_care':
+        return (
+          icon: Icons.elderly_rounded,
+          bg: StitchColors.accentPink,
+          fg: StitchColors.accentPinkInk,
+          subtitle: 'Companionship, mobility & daily support',
+        );
+      case 'pet_care':
+        return (
+          icon: Icons.pets_rounded,
+          bg: StitchColors.accentMint,
+          fg: StitchColors.accentMintInk,
+          subtitle: 'Dog walking, feeding & grooming visits',
+        );
+      case 'shopping':
+        return (
+          icon: Icons.shopping_bag_rounded,
+          bg: StitchColors.accentLavender,
+          fg: StitchColors.accentLavenderInk,
+          subtitle: 'Retail store runs, gifts & essentials',
+        );
+      case 'groceries':
+        return (
+          icon: Icons.local_grocery_store_rounded,
+          bg: StitchColors.accentMint,
+          fg: StitchColors.accentMintInk,
+          subtitle: 'Fresh vegetables, dairy & daily staples',
+        );
+      case 'freelancer':
+        return (
+          icon: Icons.laptop_mac_rounded,
+          bg: StitchColors.secondaryContainer,
+          fg: StitchColors.primary,
+          subtitle: null,
+        );
+      case 'photography':
+        return (
+          icon: Icons.photo_camera_rounded,
+          bg: StitchColors.accentPink,
+          fg: StitchColors.accentPinkInk,
+          subtitle: null,
+        );
+      case 'drawing':
+        return (
+          icon: Icons.brush_rounded,
+          bg: StitchColors.accentPeach,
+          fg: StitchColors.accentPeachInk,
+          subtitle: null,
+        );
+      case 'event_help':
+        return (
+          icon: Icons.celebration_rounded,
+          bg: StitchColors.accentLavender,
+          fg: StitchColors.accentLavenderInk,
+          subtitle: null,
+        );
+      case 'graphic_design':
+        return (
+          icon: Icons.palette_rounded,
+          bg: StitchColors.accentPink,
+          fg: StitchColors.accentPinkInk,
+          subtitle: 'Logos, banners, social & print designs',
+        );
+      case 'web_app_tech':
+        return (
+          icon: Icons.code_rounded,
+          bg: StitchColors.accentCyan,
+          fg: StitchColors.accentCyanInk,
+          subtitle: 'Websites, apps, scripts & fixes',
+        );
+      case 'video_audio_editing':
+        return (
+          icon: Icons.movie_creation_rounded,
+          bg: StitchColors.accentPeach,
+          fg: StitchColors.accentPeachInk,
+          subtitle: 'Reels, cuts, captions & audio cleanup',
+        );
+      case 'cleaning':
+        return (
+          icon: Icons.cleaning_services_rounded,
+          bg: StitchColors.accentCyan,
+          fg: StitchColors.accentCyanInk,
+          subtitle: 'Home deep cleaning, kitchen & bathroom',
+        );
+      case 'cooking':
+        return (
+          icon: Icons.restaurant_rounded,
+          bg: StitchColors.accentPeach,
+          fg: StitchColors.accentPeachInk,
+          subtitle: 'Home-style meals & kitchen prep',
+        );
+      case 'laundry':
+        return (
+          icon: Icons.local_laundry_service_rounded,
+          bg: StitchColors.accentLavender,
+          fg: StitchColors.accentLavenderInk,
+          subtitle: 'Washing, ironing & folding assistance',
+        );
+      case 'gardening':
+        return (
+          icon: Icons.yard_rounded,
+          bg: StitchColors.accentMint,
+          fg: StitchColors.accentMintInk,
+          subtitle: 'Plant care, pruning & balcony upkeep',
+        );
+      case 'errands':
+        return (
+          icon: Icons.run_circle_rounded,
+          bg: StitchColors.secondaryContainer,
+          fg: StitchColors.primary,
+          subtitle: 'Document runs & everyday pickups',
+        );
+      case 'queue_standing':
+        return (
+          icon: Icons.schedule_rounded,
+          bg: StitchColors.accentPeach,
+          fg: StitchColors.accentPeachInk,
+          subtitle: 'Line holding at banks, offices & counters',
+        );
+      default:
+        return (
+          icon: Icons.grid_view_rounded,
+          bg: StitchColors.surfaceLow,
+          fg: StitchColors.primary,
+          subtitle: null,
+        );
     }
   }
 
@@ -898,16 +1025,24 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       context: context,
       barrierDismissible: true,
       barrierLabel: 'Dismiss',
-      barrierColor: Colors.black.withValues(alpha: 0.55),
-      transitionDuration: const Duration(milliseconds: 230),
+      barrierColor: Colors.black.withValues(alpha: 0.45),
+      transitionDuration: const Duration(milliseconds: 240),
       transitionBuilder: (ctx, anim, _, child) {
-        final curved =
-            CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+        final curved = CurvedAnimation(
+          parent: anim,
+          curve: const Cubic(0.16, 1.0, 0.3, 1.0),
+        );
         return FadeTransition(
           opacity: curved,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.90, end: 1.0).animate(curved),
-            child: child,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.04),
+              end: Offset.zero,
+            ).animate(curved),
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+              child: child,
+            ),
           ),
         );
       },
@@ -915,26 +1050,20 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         final maxH = MediaQuery.of(ctx).size.height - 48;
         return Center(
           child: Container(
-            margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 24),
+            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
             constraints: BoxConstraints(maxWidth: 440, maxHeight: maxH),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(26),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.22),
-                  blurRadius: 36,
-                  offset: const Offset(0, 14),
-                ),
-              ],
+              boxShadow: StitchColors.sheetShadow,
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(26),
               child: Material(
-                color: Colors.white,
+                color: StitchColors.surfaceLowest,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    // ── Illustrated Banner Header with Category Background ──
+                    // ── Refined Cobalt Gradient Hero Header ──
                     Stack(
                       children: [
                         Positioned.fill(
@@ -951,23 +1080,23 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                                 begin: Alignment.topLeft,
                                 end: Alignment.bottomRight,
                                 colors: [
-                                  theme.c1.withValues(alpha: 0.88),
-                                  theme.c2.withValues(alpha: 0.82),
+                                  theme.c1.withValues(alpha: 0.94),
+                                  theme.c2.withValues(alpha: 0.92),
                                 ],
                               ),
                             ),
                           ),
                         ),
                         Positioned(
-                          right: 14,
-                          bottom: 6,
+                          right: 6,
+                          bottom: 4,
                           child: IgnorePointer(
                             child: Opacity(
-                              opacity: 0.24,
+                              opacity: 0.28,
                               child: Image.asset(
                                 theme.badgeAsset,
-                                width: 88,
-                                height: 88,
+                                width: 108,
+                                height: 108,
                                 fit: BoxFit.contain,
                                 errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                               ),
@@ -975,7 +1104,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                           ),
                         ),
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 26),
+                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -988,10 +1117,14 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                                         _showSubCategorySheet(parentGroup);
                                       },
                                       child: Container(
-                                        padding: const EdgeInsets.all(7),
+                                        width: 38,
+                                        height: 38,
                                         decoration: BoxDecoration(
                                           color: Colors.white.withValues(alpha: 0.20),
                                           shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: Colors.white.withValues(alpha: 0.26),
+                                          ),
                                         ),
                                         child: const Icon(
                                           Icons.arrow_back_rounded,
@@ -1002,25 +1135,34 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                                     )
                                   else
                                     Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 10, vertical: 5),
+                                      width: 40,
+                                      height: 40,
+                                      alignment: Alignment.center,
                                       decoration: BoxDecoration(
                                         color: Colors.white.withValues(alpha: 0.20),
-                                        borderRadius: BorderRadius.circular(20),
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: Colors.white.withValues(alpha: 0.26),
+                                        ),
                                       ),
-                                      child: Text(
-                                        group.icon,
-                                        style: const TextStyle(fontSize: 16),
+                                      child: Icon(
+                                        _popupHeaderIcon(group.label),
+                                        color: Colors.white,
+                                        size: 20,
                                       ),
                                     ),
                                   const Spacer(),
                                   GestureDetector(
                                     onTap: () => Navigator.pop(ctx, null),
                                     child: Container(
-                                      padding: const EdgeInsets.all(7),
+                                      width: 36,
+                                      height: 36,
                                       decoration: BoxDecoration(
                                         color: Colors.white.withValues(alpha: 0.20),
                                         shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: Colors.white.withValues(alpha: 0.26),
+                                        ),
                                       ),
                                       child: const Icon(
                                         Icons.close_rounded,
@@ -1031,42 +1173,46 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 10),
+                              const SizedBox(height: 12),
                               Container(
                                 padding: const EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 4),
+                                    horizontal: 11, vertical: 5),
                                 decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.18),
+                                  color: Colors.white,
                                   borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(
-                                    color: Colors.white.withValues(alpha: 0.24),
-                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(alpha: 0.10),
+                                      blurRadius: 6,
+                                      offset: const Offset(0, 2),
+                                    ),
+                                  ],
                                 ),
                                 child: Text(
                                   breadcrumb,
                                   style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
+                                    color: StitchColors.primary,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
                               ),
-                              const SizedBox(height: 8),
+                              const SizedBox(height: 10),
                               Text(
                                 group.label,
                                 style: const TextStyle(
-                                  fontSize: 21,
+                                  fontSize: 25,
                                   fontWeight: FontWeight.w800,
                                   color: Colors.white,
-                                  letterSpacing: -0.3,
+                                  letterSpacing: -0.4,
                                 ),
                               ),
-                              const SizedBox(height: 2),
+                              const SizedBox(height: 3),
                               Text(
                                 subtitle,
                                 style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: Colors.white.withValues(alpha: 0.88),
+                                  fontSize: 13,
+                                  color: Colors.white.withValues(alpha: 0.90),
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
@@ -1078,10 +1224,10 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                           right: 0,
                           bottom: 0,
                           child: SizedBox(
-                            height: 14,
+                            height: 16,
                             child: DecoratedBox(
                               decoration: BoxDecoration(
-                                color: Colors.white,
+                                color: StitchColors.surfaceLowest,
                                 borderRadius: BorderRadius.vertical(
                                     top: Radius.circular(22)),
                               ),
@@ -1103,14 +1249,12 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                                 child: ListView.separated(
                                   shrinkWrap: true,
                                   padding: const EdgeInsets.symmetric(
-                                      horizontal: 12, vertical: 4),
+                                      horizontal: 14, vertical: 6),
                                   itemCount: group.subCategories.length,
                                   separatorBuilder: (_, __) => const Divider(
                                     height: 1,
                                     thickness: 1,
-                                    color: Color(0xFFF1F5F9),
-                                    indent: 62,
-                                    endIndent: 12,
+                                    color: StitchColors.outlineVariant,
                                   ),
                                   itemBuilder: (_, i) {
                                     final c = group.subCategories[i];
@@ -1121,11 +1265,9 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                                                 .contains(_selectedCategory))
                                         : _selectedCategory == c.id;
                                     final sel = highlightSelected && isItemMatched;
-                                    final grad = _squircleGradientFor(c.id);
-                                    final iconAsset =
-                                        TaskCategory.subcatAssetFor(c.id);
+                                    final visual = _subCategoryVisualMeta(c.id);
                                     return InkWell(
-                                      borderRadius: BorderRadius.circular(14),
+                                      borderRadius: BorderRadius.circular(12),
                                       onTap: () {
                                         if (isFreelancerEntry) {
                                           Navigator.pop(ctx, null);
@@ -1139,147 +1281,100 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                                       },
                                       child: Container(
                                         padding: const EdgeInsets.symmetric(
-                                            horizontal: 8, vertical: 10),
+                                            horizontal: 6, vertical: 13),
                                         decoration: BoxDecoration(
                                           color: sel
-                                              ? const Color(0xFFEEF2FF)
+                                              ? StitchColors.surfaceLow
                                               : Colors.transparent,
                                           borderRadius:
-                                              BorderRadius.circular(14),
+                                              BorderRadius.circular(12),
                                         ),
                                         child: Row(
                                           children: [
                                             Container(
                                               width: 44,
                                               height: 44,
+                                              alignment: Alignment.center,
                                               decoration: BoxDecoration(
+                                                color: visual.bg,
                                                 borderRadius:
                                                     BorderRadius.circular(12),
-                                                boxShadow: [
-                                                  BoxShadow(
-                                                    color: grad.first
-                                                        .withValues(alpha: 0.24),
-                                                    blurRadius: 8,
-                                                    offset: const Offset(0, 3),
-                                                  ),
-                                                ],
                                               ),
-                                              child: iconAsset != null
-                                                  ? ClipRRect(
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                              11),
-                                                      child: Image.asset(
-                                                        iconAsset,
-                                                        width: 44,
-                                                        height: 44,
-                                                        fit: BoxFit.cover,
-                                                        errorBuilder: (_, __,
-                                                                ___) =>
-                                                            Container(
-                                                          alignment:
-                                                              Alignment.center,
-                                                          decoration:
-                                                              BoxDecoration(
-                                                            gradient:
-                                                                LinearGradient(
-                                                              begin: Alignment
-                                                                  .topLeft,
-                                                              end: Alignment
-                                                                  .bottomRight,
-                                                              colors: grad,
-                                                            ),
-                                                            borderRadius:
-                                                                BorderRadius
-                                                                    .circular(
-                                                                        11),
-                                                          ),
-                                                          child: Text(
-                                                            c.icon,
-                                                            style:
-                                                                const TextStyle(
-                                                                    fontSize:
-                                                                        20),
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    )
-                                                  : Container(
-                                                      alignment:
-                                                          Alignment.center,
-                                                      decoration: BoxDecoration(
-                                                        gradient:
-                                                            LinearGradient(
-                                                          begin:
-                                                              Alignment.topLeft,
-                                                          end: Alignment
-                                                              .bottomRight,
-                                                          colors: grad,
-                                                        ),
-                                                        borderRadius:
-                                                            BorderRadius
-                                                                .circular(11),
-                                                      ),
-                                                      child: Text(
-                                                        c.icon,
-                                                        style: const TextStyle(
-                                                            fontSize: 20),
-                                                      ),
-                                                    ),
+                                              child: Icon(
+                                                visual.icon,
+                                                size: 22,
+                                                color: visual.fg,
+                                              ),
                                             ),
                                             const SizedBox(width: 14),
                                             Expanded(
-                                              child: Align(
-                                                alignment: Alignment.centerLeft,
-                                                child: FittedBox(
-                                                  fit: BoxFit.scaleDown,
-                                                  alignment:
-                                                      Alignment.centerLeft,
-                                                  child: Text(
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Text(
                                                     c.label,
                                                     style: TextStyle(
-                                                      fontSize: 14.2,
+                                                      fontSize: 15.5,
                                                       fontWeight: sel
                                                           ? FontWeight.w700
                                                           : FontWeight.w600,
                                                       color: sel
-                                                          ? AppColors.primaryDark
-                                                          : const Color(
-                                                              0xFF0F172A),
+                                                          ? StitchColors.primary
+                                                          : StitchColors.onSurface,
                                                       letterSpacing: -0.2,
-                                                      height: 1.15,
+                                                      height: 1.2,
                                                     ),
                                                     maxLines: 1,
-                                                    softWrap: false,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
                                                   ),
-                                                ),
+                                                  if (visual.subtitle != null) ...[
+                                                    const SizedBox(height: 2),
+                                                    Text(
+                                                      visual.subtitle!,
+                                                      style: const TextStyle(
+                                                        fontSize: 13,
+                                                        fontWeight:
+                                                            FontWeight.w400,
+                                                        color: StitchColors
+                                                            .onSurfaceVariant,
+                                                        height: 1.3,
+                                                      ),
+                                                      maxLines: 2,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                    ),
+                                                  ],
+                                                ],
                                               ),
                                             ),
-                                            const SizedBox(width: 8),
+                                            const SizedBox(width: 10),
                                             if (sel && !isFreelancerEntry)
                                               const Icon(
                                                 Icons.check_circle_rounded,
                                                 size: 22,
-                                                color: AppColors.primary,
+                                                color: StitchColors.primary,
                                               )
                                             else
                                               Container(
-                                                width: 28,
-                                                height: 28,
+                                                width: 32,
+                                                height: 32,
                                                 decoration: BoxDecoration(
                                                   color: sel
-                                                      ? AppColors.primary
-                                                          .withValues(
-                                                              alpha: 0.14)
-                                                      : const Color(0xFFF1F5F9),
+                                                      ? StitchColors
+                                                          .secondaryContainer
+                                                      : StitchColors.surfaceLow,
                                                   shape: BoxShape.circle,
                                                 ),
                                                 child: Icon(
                                                   Icons.chevron_right_rounded,
                                                   size: 18,
                                                   color: sel
-                                                      ? AppColors.primary
-                                                      : const Color(0xFF64748B),
+                                                      ? StitchColors.primary
+                                                      : StitchColors
+                                                          .onSurfaceVariant,
                                                 ),
                                               ),
                                           ],
@@ -1290,14 +1385,17 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                                 ),
                               ),
                               Padding(
-                                padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
+                                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                                 child: Container(
                                   width: double.infinity,
                                   padding: const EdgeInsets.symmetric(
-                                      horizontal: 12, vertical: 8),
+                                      horizontal: 12, vertical: 10),
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFFF1F5F9),
-                                    borderRadius: BorderRadius.circular(12),
+                                    color: StitchColors.surfaceLow,
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: StitchColors.outlineVariant,
+                                    ),
                                   ),
                                   child: Row(
                                     mainAxisAlignment: MainAxisAlignment.center,
@@ -1307,17 +1405,17 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                                                 group.label == 'Freelancer')
                                             ? Icons.public_rounded
                                             : Icons.verified_user_outlined,
-                                        size: 14,
-                                        color: const Color(0xFF475569),
+                                        size: 15,
+                                        color: StitchColors.primary,
                                       ),
-                                      const SizedBox(width: 6),
+                                      const SizedBox(width: 7),
                                       Flexible(
                                         child: Text(
                                           theme.footerNote,
                                           style: const TextStyle(
-                                            fontSize: 11.5,
+                                            fontSize: 12,
                                             fontWeight: FontWeight.w500,
-                                            color: Color(0xFF475569),
+                                            color: StitchColors.onSurfaceVariant,
                                           ),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
@@ -3818,58 +3916,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
   final _additionalNotesCtrl = TextEditingController();
   final _additionalNotesFocus = FocusNode();
 
-  TextEditingController _getDescQuestionCtrl(String question) {
-    return _descFormControllers.putIfAbsent(
-      question,
-      () => TextEditingController()
-        ..addListener(() {
-          _compileDescriptionFromForm();
-          _onFreelancerDetailsChanged();
-        }),
-    );
-  }
-
-  FocusNode _getDescQuestionFocus(String question) {
-    return _descFormFocusNodes.putIfAbsent(question, () => FocusNode());
-  }
-
-  List<String> _getChipsForQuestion(String q) {
-    final cleanQ = q.toLowerCase().replaceAll('?', '').trim();
-    for (final entry in _quickChips.entries) {
-      if (cleanQ.contains(entry.key)) {
-        return entry.value;
-      }
-    }
-    return const [];
-  }
-
-  String _getHintForQuestion(String q) {
-    final lower = q.toLowerCase();
-    if (lower.contains('what') && lower.contains('deliver')) return 'e.g. Documents, food tiffin, small parcel';
-    if (lower.contains('pickup point')) return 'e.g. 3rd floor, Flat 301, near elevator';
-    if (lower.contains('drop point')) return 'e.g. Office reception, security desk';
-    if (lower.contains('item size') || lower.contains('weight')) return 'e.g. Fits in backpack, ~2 kg';
-    if (lower.contains('urgent')) return 'e.g. Yes within 1 hour / flexible';
-    if (lower.contains('electrical')) return 'e.g. Ceiling fan installation, switchboard sparking';
-    if (lower.contains('plumbing')) return 'e.g. Kitchen tap leaking, bathroom drain blocked';
-    if (lower.contains('repair')) return 'e.g. Washing machine not draining, AC cooling low';
-    if (lower.contains('how many rooms')) return 'e.g. 2 BHK, 1 kitchen, 2 bathrooms';
-    if (lower.contains('cuisine') || lower.contains('dishes')) return 'e.g. North Indian: 4 Rotis, Dal, Sabzi';
-    if (lower.contains('how many people')) return 'e.g. 2 adults, 1 child';
-    if (lower.contains('how many clothes')) return 'e.g. Around 15-20 clothes (daily wear)';
-    if (lower.contains('subject')) return 'e.g. Mathematics, Class 10 CBSE';
-    if (lower.contains('service do you need')) return 'e.g. WordPress website customization, logo design';
-    if (lower.contains('design needed')) return 'e.g. Logo, Instagram post pack, brochure, menu';
-    if (lower.contains('project type') || lower.contains('tech stack')) return 'e.g. WordPress site, React landing page, Flutter/bug fix';
-    if (lower.contains('video/audio edit')) return 'e.g. Instagram Reel edit, YouTube video, podcast cleanup';
-    if (lower.contains('seo/ads/social media')) return 'e.g. Meta/Google Ads setup, Google Business SEO, social posts';
-    if (lower.contains('deck/excel/admin')) return 'e.g. Pitch deck, Excel dashboard, resume formatting';
-    if (lower.contains('materials needed')) return 'e.g. Plywood provided / helper to bring screws';
-    if (lower.contains('colour')) return 'e.g. Off-white emulsion, 1 bedroom wall';
-    if (lower.contains('garden')) return 'e.g. Lawn mowing, trimming bushes, watering';
-    return 'Type your answer here...';
-  }
-
   void _compileDescriptionFromForm() {
     final prompts = _prompts[_selectedCategory] ?? _prompts['other']!;
     final lines = <String>[];
@@ -3962,109 +4008,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     return const {};
   }
 
-  Widget _buildVehicleCapacityBanner() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: const Color(0xFFEFF6FF),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFBFDBFE), width: 1.2),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.scale_rounded, size: 20, color: Color(0xFF2563EB)),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  '${_currentVehicleCapacity['vehicle']} Capacity Limits',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 16,
-                    color: Color(0xFF1E3A8A),
-                    letterSpacing: -0.2,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: const Color(0xFFDBEAFE)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Max Weight',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
-                      ),
-                      const SizedBox(height: 2),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          _currentVehicleCapacity['maxWeight'] ?? '',
-                          maxLines: 1,
-                          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: Color(0xFF1E293B)),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: const Color(0xFFDBEAFE)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Max Size',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
-                      ),
-                      const SizedBox(height: 2),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          _currentVehicleCapacity['maxSize'] ?? '',
-                          maxLines: 1,
-                          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: Color(0xFF1E293B)),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
   void _safeScrollTo(double offset) {
     if (!mounted) return;
     Future.delayed(const Duration(milliseconds: 300), () {
@@ -4126,615 +4069,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     }
   }
 
-  Widget _buildGroceryItemsSelectionSection() {
-    final hasItems = _selectedGroceryItems.isNotEmpty;
-    final totalWeight = GroceryCatalog.calculateTotalWeightKg(_selectedGroceryItems);
-    final isOverWeight = totalWeight > GroceryCatalog.maxTwoWheelerWeightKg;
-    double totalEstCost = 0;
-    for (final item in _selectedGroceryItems) {
-      final r = double.tryParse(item.rupee.trim());
-      if (r != null) {
-        final q = double.tryParse(item.qty.trim()) ?? 1.0;
-        totalEstCost += r * (q > 0 ? q : 1.0);
-      }
-    }
-
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE5EDF7), width: 1.2),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF102A56).withValues(alpha: 0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Header Bar
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: const BoxDecoration(
-              color: Color(0xFFF6F9FF),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(15)),
-              border: Border(bottom: BorderSide(color: Color(0xFFE5EDF7))),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFDCFCE7),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(Icons.shopping_basket_rounded,
-                      size: 20, color: Color(0xFF15803D)),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Flexible(
-                            child: Text(
-                              'Grocery Items',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 18.5,
-                                color: Color(0xFF102A56),
-                                letterSpacing: -0.2,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: hasItems ? const Color(0xFFDCFCE7) : const Color(0xFFEAF2FF),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Text(
-                              hasItems ? '${_selectedGroceryItems.length} Added' : 'Required',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: hasItems ? const Color(0xFF166534) : const Color(0xFF2563EB),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (!hasItems) ...[
-                  // Empty state banner
-                  InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: _openGroceryItemPicker,
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
-                      ),
-                      child: Column(
-                        children: [
-                          Container(
-                            width: 52,
-                            height: 52,
-                            decoration: const BoxDecoration(
-                              color: Color(0xFFEFF6FF),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(Icons.add_shopping_cart_rounded, size: 28, color: Color(0xFF2563EB)),
-                          ),
-                          const SizedBox(height: 12),
-                          const Text(
-                            'No grocery items selected',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF1E293B),
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          const Text(
-                            'Browse complete market items with images and specify your quantity, weights, and brand preferences.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Color(0xFF64748B),
-                              height: 1.35,
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          SizedBox(
-                            width: double.infinity,
-                            height: 46,
-                            child: ElevatedButton.icon(
-                              onPressed: _openGroceryItemPicker,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF2563EB),
-                                foregroundColor: Colors.white,
-                                elevation: 0,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                              ),
-                              icon: const Icon(Icons.playlist_add_rounded, size: 20),
-                              label: const Text(
-                                'Select Items from Catalog',
-                                style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ] else ...[
-                  // List of selected items
-                  ..._selectedGroceryItems.asMap().entries.map((entry) {
-                    final index = entry.key;
-                    final item = entry.value;
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 10),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
-                      ),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: _openGroceryItemPicker,
-                        child: Padding(
-                          padding: const EdgeInsets.all(10),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 44,
-                                height: 44,
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                                ),
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(9),
-                                  child: item.imageUrl.isNotEmpty
-                                      ? Image.network(
-                                          item.imageUrl,
-                                          fit: BoxFit.cover,
-                                          errorBuilder: (_, __, ___) => Center(
-                                            child: Text(item.emoji, style: const TextStyle(fontSize: 20)),
-                                          ),
-                                        )
-                                      : Center(
-                                          child: Text(item.emoji, style: const TextStyle(fontSize: 20)),
-                                        ),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      item.name,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 14,
-                                        color: Color(0xFF102A56),
-                                      ),
-                                      maxLines: 2,
-                                      softWrap: true,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      item.requirementSummary,
-                                      style: const TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: Color(0xFF2563EB),
-                                      ),
-                                      maxLines: 2,
-                                      softWrap: true,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  IconButton(
-                                    icon: const Icon(Icons.edit_outlined, size: 18, color: Color(0xFF2563EB)),
-                                    tooltip: 'Edit item',
-                                    onPressed: _openGroceryItemPicker,
-                                  ),
-                                  IconButton(
-                                    icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Color(0xFFDC2626)),
-                                    tooltip: 'Remove item',
-                                    onPressed: () {
-                                      setState(() {
-                                        _selectedGroceryItems.removeAt(index);
-                                      });
-                                      _compileDescriptionFromForm();
-                                    },
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                  }),
-
-                  const SizedBox(height: 6),
-
-                  // Total estimated cost if any
-                  if (totalEstCost > 0)
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF0FDF4),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: const Color(0xFFBBF7D0)),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text(
-                            'Estimated Items Total (Approx):',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF166534),
-                            ),
-                          ),
-                          Text(
-                            '₹${totalEstCost.toStringAsFixed(0)}',
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF15803D),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-
-                  // Two-Wheeler Vehicle Weight Capacity Banner
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: isOverWeight ? const Color(0xFFFEF2F2) : const Color(0xFFF0FDF4),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: isOverWeight ? const Color(0xFFFCA5A5) : const Color(0xFFBBF7D0),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Row(
-                            children: [
-                              Text(isOverWeight ? '⚠️' : '🛵', style: const TextStyle(fontSize: 14)),
-                              const SizedBox(width: 6),
-                              Flexible(
-                                child: Text(
-                                  isOverWeight ? 'Weight Exceeds 20 kg Limit!' : 'Two-Wheeler Capacity:',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: isOverWeight ? const Color(0xFF991B1B) : const Color(0xFF166534),
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '${totalWeight.toStringAsFixed(1)} / 20.0 kg',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800,
-                            color: isOverWeight ? const Color(0xFFDC2626) : const Color(0xFF15803D),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  // Add more / Edit items button
-                  SizedBox(
-                    width: double.infinity,
-                    height: 44,
-                    child: OutlinedButton.icon(
-                      onPressed: _openGroceryItemPicker,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF2563EB),
-                        side: const BorderSide(color: Color(0xFFBFDBFE), width: 1.2),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
-                      icon: const Icon(Icons.add_rounded, size: 18),
-                      label: const Text(
-                        'Add More / Edit Grocery Items',
-                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDescriptionFormSection() {
-    // Guided Task Detail Form content removed per streamlined flow.
-    return const SizedBox.shrink();
-  }
-
-  Widget _unusedLegacyDescriptionFormSection() {
-
-    final prompts = _prompts[_selectedCategory] ?? _prompts['other']!;
-    final categoryLabel = TaskCategory.all
-        .firstWhere((c) => c.id == _selectedCategory,
-            orElse: () => TaskCategory(id: _selectedCategory, label: _selectedCategory, icon: '📋'))
-        .label;
-
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE5EDF7), width: 1.2),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF102A56).withValues(alpha: 0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Header bar
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: const BoxDecoration(
-              color: Color(0xFFF6F9FF),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(15)),
-              border: Border(bottom: BorderSide(color: Color(0xFFE5EDF7))),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFEAF2FF),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(Icons.assignment_outlined,
-                      size: 19, color: Color(0xFF2563EB)),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              categoryLabel,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 17,
-                                color: Color(0xFF102A56),
-                                letterSpacing: -0.2,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFDCEBFF),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: const Text(
-                                'Guided',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFF2563EB),
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      const Text(
-                        'Answer these questions so helpers understand your task',
-                        style: TextStyle(fontSize: 12, color: Color(0xFF52627A), fontWeight: FontWeight.w500),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          // Form Body (Form only)
-          Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Render each question field
-                ...prompts.asMap().entries.map((entry) {
-                  final idx = entry.key;
-                  final q = entry.value;
-                  final ctrl = _getDescQuestionCtrl(q);
-                  final fn = _getDescQuestionFocus(q);
-                  final chips = _getChipsForQuestion(q);
-
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // Question Label with index badge
-                        Row(
-                          children: [
-                            Container(
-                              width: 18,
-                              height: 18,
-                              alignment: Alignment.center,
-                              decoration: const BoxDecoration(
-                                color: Color(0xFFE2E8F0),
-                                shape: BoxShape.circle,
-                              ),
-                              child: Text(
-                                '${idx + 1}',
-                                style: const TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.dark,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                q,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 14.5,
-                                  color: AppColors.dark,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        // Question Input
-                        TextFormField(
-                          controller: ctrl,
-                          focusNode: fn,
-                          decoration: InputDecoration(
-                            hintText: _getHintForQuestion(q),
-                            hintStyle: const TextStyle(fontSize: 12, color: AppColors.grayLight),
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                            filled: true,
-                            fillColor: const Color(0xFFF8FAFC),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                            ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
-                            ),
-                          ),
-                        ),
-                        // Quick suggestion chips if available
-                        if (chips.isNotEmpty) ...[
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 4,
-                            children: chips.map((chipText) {
-                              final isSelected = ctrl.text == chipText;
-                              return InkWell(
-                                onTap: () {
-                                  setState(() {
-                                    if (ctrl.text == chipText) {
-                                      ctrl.clear();
-                                    } else {
-                                      ctrl.text = chipText;
-                                    }
-                                    _compileDescriptionFromForm();
-                                  });
-                                },
-                                borderRadius: BorderRadius.circular(14),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: isSelected
-                                        ? AppColors.primary
-                                        : const Color(0xFFF1F5F9),
-                                    borderRadius: BorderRadius.circular(14),
-                                    border: Border.all(
-                                      color: isSelected
-                                          ? AppColors.primary
-                                          : const Color(0xFFE2E8F0),
-                                    ),
-                                  ),
-                                  child: Text(
-                                    chipText,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                                      color: isSelected ? Colors.white : const Color(0xFF475569),
-                                    ),
-                                  ),
-                                ),
-                              );
-                            }).toList(),
-                          ),
-                        ],
-                      ],
-                    ),
-                  );
-                }),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   void _onLocationAreaChanged() {
     if (_isDelivery) {
       _checkAndEstimateDistance();
@@ -4744,233 +4078,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     if (mounted) setState(() {});
   }
 
-  Widget _buildDeliveryVehicleSelector() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: const Color(0xFFEAF2FF),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Icon(Icons.two_wheeler_rounded, color: Color(0xFF2563EB), size: 18),
-            ),
-            const SizedBox(width: 10),
-            const Flexible(
-              child: Text(
-                'Delivery Vehicle Option',
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 16.5,
-                  color: Color(0xFF102A56),
-                  letterSpacing: -0.2,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: _buildVehicleTile(
-                title: 'Bike',
-                imageAsset: 'assets/images/popup_delivery_scooter_3d.png',
-                isSelected: _deliveryVehicle == 'bike',
-                onTap: () {
-                  if (_deliveryVehicle != 'bike') {
-                    setState(() => _deliveryVehicle = 'bike');
-                    _compileDescriptionFromForm();
-                    _checkAndEstimateDistance();
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (_budgetCtrl.text.trim().isNotEmpty) _budgetFieldKey.currentState?.validate();
-                    });
-                  }
-                },
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _buildVehicleTile(
-                title: 'Rikshaw',
-                imageAsset: 'assets/images/popup_rikshaw_3d.png',
-                isSelected: _deliveryVehicle == 'rikshaw',
-                onTap: () {
-                  if (_deliveryVehicle != 'rikshaw') {
-                    setState(() => _deliveryVehicle = 'rikshaw');
-                    _compileDescriptionFromForm();
-                    _checkAndEstimateDistance();
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (_budgetCtrl.text.trim().isNotEmpty) _budgetFieldKey.currentState?.validate();
-                    });
-                  }
-                },
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildMovingVehicleSelector() {
-    final isTruck = _deliveryVehicle == 'truck';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: const Color(0xFFEAF2FF),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Icon(Icons.local_shipping_rounded, color: Color(0xFF2563EB), size: 18),
-            ),
-            const SizedBox(width: 10),
-            const Flexible(
-              child: Text(
-                'Moving Vehicle Option',
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 16.5,
-                  color: Color(0xFF102A56),
-                  letterSpacing: -0.2,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: _buildVehicleTile(
-                title: 'Tempo',
-                imageAsset: 'assets/images/popup_delivery_tempo_3d.png',
-                isSelected: !isTruck,
-                onTap: () {
-                  if (_deliveryVehicle != 'tempo') {
-                    setState(() => _deliveryVehicle = 'tempo');
-                    _compileDescriptionFromForm();
-                    _checkAndEstimateDistance();
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (_budgetCtrl.text.trim().isNotEmpty) _budgetFieldKey.currentState?.validate();
-                    });
-                  }
-                },
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _buildVehicleTile(
-                title: 'Truck',
-                imageAsset: 'assets/images/popup_moving_truck_3d.png',
-                isSelected: isTruck,
-                onTap: () {
-                  if (_deliveryVehicle != 'truck') {
-                    setState(() => _deliveryVehicle = 'truck');
-                    _compileDescriptionFromForm();
-                    _checkAndEstimateDistance();
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (_budgetCtrl.text.trim().isNotEmpty) _budgetFieldKey.currentState?.validate();
-                    });
-                  }
-                },
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildVehicleTile({
-    required String title,
-    required String imageAsset,
-    required bool isSelected,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-        decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFFEFF6FF) : Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: isSelected ? const Color(0xFF2563EB) : const Color(0xFFE5EDF7),
-            width: isSelected ? 1.8 : 1.2,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: isSelected
-                  ? const Color(0xFF2563EB).withValues(alpha: 0.10)
-                  : const Color(0xFF102A56).withValues(alpha: 0.03),
-              blurRadius: 6,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Stack(
-          children: [
-            Positioned(
-              top: 0,
-              right: 0,
-              child: isSelected
-                  ? const Icon(Icons.check_circle_rounded, size: 18, color: Color(0xFF2563EB))
-                  : Container(
-                      width: 16,
-                      height: 16,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(color: const Color(0xFFCBD5E1), width: 1.4),
-                      ),
-                    ),
-            ),
-            Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Image.asset(
-                    imageAsset,
-                    width: 76,
-                    height: 72,
-                    fit: BoxFit.contain,
-                    errorBuilder: (_, __, ___) => const Icon(Icons.directions_car_rounded, size: 48, color: Color(0xFF2563EB)),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 13.5,
-                      color: isSelected ? const Color(0xFF1D4ED8) : const Color(0xFF102A56),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-    bool get _isLocationSet {
+  bool get _isLocationSet {
     if (_isDelivery) {
       if (_calculatedDistanceKm != null && _calculatedDistanceKm! > 0) {
         return true;
@@ -5140,8 +4248,13 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       children: [
         const Positioned.fill(
           child: IgnorePointer(
-            child: CustomPaint(
-              painter: HeroMapBackgroundPainter(),
+            child: StitchAnimatedHeroMap(
+              fadeBottom: true,
+              showDashedRoute: false,
+              beaconTop: 52,
+              beaconRightOffset: 148,
+              beaconLeftMinFactor: 0.54,
+              mapCenterYFactor: 0.48,
             ),
           ),
         ),
@@ -5165,15 +4278,17 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                           }
                         },
                         child: Container(
-                          width: 38,
-                          height: 38,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFFEAF2FF),
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: StitchColors.surfaceLowest,
                             shape: BoxShape.circle,
+                            border: Border.all(color: StitchColors.outlineVariant),
+                            boxShadow: StitchColors.softCardShadow,
                           ),
                           child: const Icon(
                             Icons.arrow_back,
-                            color: Color(0xFF2563EB),
+                            color: StitchColors.primary,
                             size: 20,
                           ),
                         ),
@@ -5185,9 +4300,9 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                         child: Text(
                           'Post a Task',
                           style: TextStyle(
-                            fontSize: 32,
+                            fontSize: 30,
                             fontWeight: FontWeight.w800,
-                            color: Color(0xFF102A56),
+                            color: StitchColors.onSurface,
                             letterSpacing: -0.6,
                           ),
                           maxLines: 1,
@@ -5198,7 +4313,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                         'Tell us what you need. We\'ll help you find the right person.',
                         style: TextStyle(
                           fontSize: 13.5,
-                          color: Color(0xFF52627A),
+                          color: StitchColors.onSurfaceVariant,
                           height: 1.35,
                           fontWeight: FontWeight.w500,
                         ),
@@ -5208,15 +4323,18 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                 ),
               ),
               const SizedBox(width: 6),
-              SizedBox(
-                width: 146,
-                height: 152,
-                child: Image.asset(
-                  avatarAsset,
-                  fit: BoxFit.contain,
-                  alignment: Alignment.bottomCenter,
-                  errorBuilder: (_, __, ___) =>
-                      const SizedBox(width: 146, height: 152),
+              StitchHeroBob(
+                offset: 4,
+                child: SizedBox(
+                  width: 152,
+                  height: 156,
+                  child: Image.asset(
+                    avatarAsset,
+                    fit: BoxFit.contain,
+                    alignment: Alignment.bottomCenter,
+                    errorBuilder: (_, __, ___) =>
+                        const SizedBox(width: 152, height: 156),
+                  ),
                 ),
               ),
             ],
@@ -5293,31 +4411,26 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         }
       },
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
+        duration: const Duration(milliseconds: 180),
         constraints: const BoxConstraints(minHeight: 82),
-        padding: const EdgeInsets.fromLTRB(8, 8, 6, 8),
+        padding: const EdgeInsets.fromLTRB(10, 10, 8, 10),
         decoration: BoxDecoration(
-          gradient: isSelected
-              ? const LinearGradient(
-                  colors: [Color(0xFF347BFA), Color(0xFF0B63F6)],
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
-                )
-              : null,
-          color: isSelected ? null : Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: isSelected
-              ? null
-              : Border.all(color: const Color(0xFFE5EDF7), width: 1.2),
-          boxShadow: [
-            BoxShadow(
-              color: isSelected
-                  ? const Color(0xFF0B63F6).withValues(alpha: 0.28)
-                  : const Color(0xFF102A56).withValues(alpha: 0.03),
-              blurRadius: isSelected ? 10 : 6,
-              offset: const Offset(0, 3),
-            ),
-          ],
+          gradient: isSelected ? StitchColors.cobaltGradient : null,
+          color: isSelected ? null : StitchColors.surfaceLowest,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isSelected ? StitchColors.primary : StitchColors.outlineVariant,
+            width: 1.2,
+          ),
+          boxShadow: isSelected
+              ? [
+                  BoxShadow(
+                    color: StitchColors.brandCobalt.withValues(alpha: 0.28),
+                    blurRadius: 14,
+                    offset: const Offset(0, 5),
+                  ),
+                ]
+              : StitchColors.softCardShadow,
         ),
         child: Row(
           children: [
@@ -5340,7 +4453,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                     style: TextStyle(
                       fontSize: 12.0,
                       fontWeight: FontWeight.w700,
-                      color: isSelected ? Colors.white : const Color(0xFF102A56),
+                      color: isSelected ? Colors.white : StitchColors.onSurface,
                       letterSpacing: -0.2,
                       height: 1.15,
                     ),
@@ -5390,7 +4503,11 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                 ),
               )
             else
-              const Icon(Icons.chevron_right_rounded, size: 18, color: Color(0xFF94A3B8)),
+              const Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: StitchColors.onSurfaceVariant,
+              ),
           ],
         ),
       ),
@@ -5403,37 +4520,37 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         label: 'Delivery and Transport',
         groupName: 'Delivery and Transport',
         defaultId: 'delivery',
-        image: 'assets/images/cat_3d_delivery.png',
+        image: 'assets/images/stitch/cat_delivery_moto.png',
       ),
       (
         label: 'Repair',
         groupName: 'Repair',
         defaultId: 'repair',
-        image: 'assets/images/cat_3d_repair.png',
+        image: 'assets/images/stitch/cat_repair_tools.png',
       ),
       (
         label: 'Home',
         groupName: 'Home',
         defaultId: 'cleaning',
-        image: 'assets/images/cat_3d_home.png',
+        image: 'assets/images/stitch/cat_home_house.png',
       ),
       (
         label: 'Grocery & Shopping',
         groupName: 'Grocery & Shopping',
         defaultId: 'shopping',
-        image: 'assets/images/cat_3d_shopping.png',
+        image: 'assets/images/stitch/cat_grocery_cart.png',
       ),
       (
         label: 'Professional',
         groupName: 'Professional',
         defaultId: 'freelancer',
-        image: 'assets/images/cat_3d_professional.png',
+        image: 'assets/images/stitch/cat_professional_briefcase.png',
       ),
       (
         label: 'Care Services',
         groupName: 'Care Services',
         defaultId: 'child_care',
-        image: 'assets/images/cat_3d_care.png',
+        image: 'assets/images/stitch/cat_care_heart.png',
       ),
     ];
 
@@ -5452,10 +4569,16 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
               width: 36,
               height: 36,
               decoration: BoxDecoration(
-                color: const Color(0xFFEAF2FF),
-                borderRadius: BorderRadius.circular(10),
+                color: StitchColors.surfaceLowest,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: StitchColors.outlineVariant),
+                boxShadow: StitchColors.softCardShadow,
               ),
-              child: const Icon(Icons.grid_view_rounded, color: Color(0xFF2563EB), size: 20),
+              child: const Icon(
+                Icons.grid_view_rounded,
+                color: StitchColors.primary,
+                size: 20,
+              ),
             ),
             const SizedBox(width: 10),
             const Expanded(
@@ -5464,7 +4587,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                 style: TextStyle(
                   fontSize: 18.5,
                   fontWeight: FontWeight.w800,
-                  color: Color(0xFF102A56),
+                  color: StitchColors.onSurface,
                   letterSpacing: -0.2,
                 ),
               ),
@@ -5543,92 +4666,57 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         ),
         const SizedBox(height: 10),
         GestureDetector(
-          onTap: () async {
-            setState(() {
-              _applySelectedCategory('other');
-            });
-            _checkAndEstimateDistance();
-            final locData = await CategoryLocationSheet.show(
-              context,
-              parentGroup: otherGroup,
-              initialAddress: _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
-              initialLocation: _dropLocation ?? _location,
-              initialTitle: null,
-              onLocationConfirmed: (data) {
-                setState(() {
-                  final addr = data['address'] as String? ?? '';
-                  final loc = data['location'] as LatLng?;
-                  if (addr.isNotEmpty) {
-                    _dropAddrCtrl.text = addr;
-                    _addressCtrl.text = addr;
-                  }
-                  if (loc != null) {
-                    _dropLocation = loc;
-                    _location = loc;
-                  }
-                });
-                _checkAndEstimateDistance();
-              },
-            );
-            if (locData != null && mounted) {
-              await _navigateToCategoryPriceBreakdown(
-                parentGroup: otherGroup,
-                subCategory: otherGroup.subCategories.isNotEmpty ? otherGroup.subCategories.first : null,
-                locationData: locData,
-              );
-            }
-          },
+          onTap: () => _openOtherFlow(),
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            constraints: const BoxConstraints(minHeight: 76),
-            padding: const EdgeInsets.symmetric(horizontal: 14),
+            duration: const Duration(milliseconds: 180),
+            constraints: const BoxConstraints(minHeight: 82),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
-              gradient: isOtherSelected
-                  ? const LinearGradient(
-                      colors: [Color(0xFF347BFA), Color(0xFF0B63F6)],
-                      begin: Alignment.centerLeft,
-                      end: Alignment.centerRight,
-                    )
-                  : null,
-              color: isOtherSelected ? null : Colors.white,
-              borderRadius: BorderRadius.circular(16),
-              border: isOtherSelected
-                  ? null
-                  : Border.all(color: const Color(0xFFE5EDF7), width: 1.2),
-              boxShadow: [
-                BoxShadow(
-                  color: isOtherSelected
-                      ? const Color(0xFF0B63F6).withValues(alpha: 0.28)
-                      : const Color(0xFF102A56).withValues(alpha: 0.03),
-                  blurRadius: isOtherSelected ? 10 : 6,
-                  offset: const Offset(0, 3),
-                ),
-              ],
+              gradient: isOtherSelected ? StitchColors.cobaltGradient : null,
+              color: isOtherSelected ? null : StitchColors.surfaceLowest,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: isOtherSelected
+                    ? StitchColors.primary
+                    : StitchColors.outlineVariant,
+                width: 1.2,
+              ),
+              boxShadow: isOtherSelected
+                  ? [
+                      BoxShadow(
+                        color: StitchColors.brandCobalt.withValues(alpha: 0.28),
+                        blurRadius: 14,
+                        offset: const Offset(0, 5),
+                      ),
+                    ]
+                  : StitchColors.softCardShadow,
             ),
             child: Row(
               children: [
                 Container(
-                  width: 42,
-                  height: 42,
+                  width: 40,
+                  height: 40,
                   decoration: BoxDecoration(
                     color: isOtherSelected
-                        ? Colors.white.withValues(alpha: 0.2)
-                        : const Color(0xFFEAF2FF),
-                    borderRadius: BorderRadius.circular(10),
+                        ? Colors.white.withValues(alpha: 0.20)
+                        : StitchColors.surfaceLow,
+                    borderRadius: BorderRadius.circular(12),
                   ),
                   child: Icon(
                     Icons.more_horiz_rounded,
-                    color: isOtherSelected ? Colors.white : const Color(0xFF2563EB),
-                    size: 24,
+                    color: isOtherSelected ? Colors.white : StitchColors.primary,
+                    size: 22,
                   ),
                 ),
                 const SizedBox(width: 12),
                 Text(
                   'Other',
                   style: TextStyle(
-                    fontSize: 14,
+                    fontSize: 15,
                     fontWeight: FontWeight.w700,
-                    color: isOtherSelected ? Colors.white : const Color(0xFF102A56),
+                    color: isOtherSelected
+                        ? Colors.white
+                        : StitchColors.onSurface,
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -5636,11 +4724,15 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                   child: Align(
                     alignment: Alignment.bottomRight,
                     child: Image.asset(
-                      'assets/images/cat_3d_other_skyline.png',
-                      height: 58,
+                      'assets/images/stitch/cat_other_city.png',
+                      height: 68,
                       fit: BoxFit.contain,
                       alignment: Alignment.bottomRight,
-                      errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                      errorBuilder: (_, __, ___) => Image.asset(
+                        'assets/images/cat_3d_other_skyline.png',
+                        height: 60,
+                        fit: BoxFit.contain,
+                      ),
                     ),
                   ),
                 ),
@@ -5648,7 +4740,9 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                 Icon(
                   Icons.chevron_right_rounded,
                   size: 20,
-                  color: isOtherSelected ? Colors.white : const Color(0xFF94A3B8),
+                  color: isOtherSelected
+                      ? Colors.white
+                      : StitchColors.onSurfaceVariant,
                 ),
               ],
             ),
@@ -5809,7 +4903,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       if (mounted) {
         setState(() {
           _loadingNearbyStores = false;
-          _hasFetchedNearbyStores = false;
           if (!_userPickedStoreManually) {
             _suggestedGroceryStoresList = [];
             _selectedGroceryStoreName = null;
@@ -5843,7 +4936,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       if (!mounted || seq != _storeFetchSeq) return;
       setState(() {
         _loadingNearbyStores = false;
-        _hasFetchedNearbyStores = true;
         _suggestedGroceryStoresList = partnerStores.where((s) {
           final d = parseSafeDouble(s['distanceKm'] ?? s['straightKm']) ?? 0.0;
           return d <= 5.0;
@@ -5856,7 +4948,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       if (mounted && seq == _storeFetchSeq) {
         setState(() {
           _loadingNearbyStores = false;
-          _hasFetchedNearbyStores = true;
         });
       }
     });
@@ -6018,7 +5109,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     );
     if (matches.isNotEmpty) {
       _selectGroceryStore(matches.first);
-      if (mounted) setState(() => _showCustomStoreInput = false);
       return;
     }
 
@@ -7948,620 +7038,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     );
   }
 
-  Widget _buildFreelancerPricingCard() {
-    final cfg = _freelancerConfig;
-    final quote = _freelancerQuote;
-    if (cfg == null || quote == null) return const SizedBox.shrink();
-
-    final isHourly = _freelancerPricingMode == 'hourly';
-    final tier = cfg.tierById(_freelancerTierId);
-
-    void updateQuoteAndSync(VoidCallback mutate) {
-      setState(() {
-        _freelancerManualScope = true;
-        mutate();
-        final updated = _freelancerQuote!;
-        _syncAutoBudget(updated.suggestedBudget);
-        _compileDescriptionFromForm();
-      });
-    }
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE5EDF7), width: 1.2),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF102A56).withValues(alpha: 0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Header
-          Row(
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEAF2FF),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Icon(
-                  Icons.calculate_rounded,
-                  color: Color(0xFF2563EB),
-                  size: 19,
-                ),
-              ),
-              const SizedBox(width: 10),
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Freelancer Pricing Model',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 13.5,
-                        color: Color(0xFF102A56),
-                      ),
-                    ),
-                    Text(
-                      'Choose Per Project / Unit or Hourly rate',
-                      style: TextStyle(fontSize: 11, color: Color(0xFF52627A)),
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEAF2FF),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  isHourly
-                      ? '₹${_freelancerHourlyRate.toInt()}/hr'
-                      : 'Min ₹${quote.minBudget.toInt()}',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 11,
-                    color: Color(0xFF2563EB),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-
-          // Dual Mode Segmented Switcher
-          Container(
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF1F5F9),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: GestureDetector(
-                    key: const Key('freelancer_mode_package'),
-                    onTap: () {
-                      if (_freelancerPricingMode != 'package') {
-                        updateQuoteAndSync(() => _freelancerPricingMode = 'package');
-                      }
-                    },
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 160),
-                      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
-                      decoration: BoxDecoration(
-                        color: !isHourly ? Colors.white : Colors.transparent,
-                        borderRadius: BorderRadius.circular(9),
-                        boxShadow: !isHourly
-                            ? [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.06),
-                                  blurRadius: 4,
-                                  offset: const Offset(0, 1),
-                                ),
-                              ]
-                            : null,
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.layers_outlined,
-                            size: 15,
-                            color: !isHourly ? const Color(0xFF2563EB) : const Color(0xFF64748B),
-                          ),
-                          const SizedBox(width: 5),
-                          Flexible(
-                            child: Text(
-                              'Per Project',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: !isHourly ? FontWeight.w700 : FontWeight.w600,
-                                color: !isHourly ? const Color(0xFF102A56) : const Color(0xFF64748B),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: GestureDetector(
-                    key: const Key('freelancer_mode_hourly'),
-                    onTap: () {
-                      if (_freelancerPricingMode != 'hourly') {
-                        updateQuoteAndSync(() => _freelancerPricingMode = 'hourly');
-                      }
-                    },
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 160),
-                      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
-                      decoration: BoxDecoration(
-                        color: isHourly ? Colors.white : Colors.transparent,
-                        borderRadius: BorderRadius.circular(9),
-                        boxShadow: isHourly
-                            ? [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.06),
-                                  blurRadius: 4,
-                                  offset: const Offset(0, 1),
-                                ),
-                              ]
-                            : null,
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.schedule_rounded,
-                            size: 15,
-                            color: isHourly ? const Color(0xFF2563EB) : const Color(0xFF64748B),
-                          ),
-                          const SizedBox(width: 5),
-                          Flexible(
-                            child: Text(
-                              'Hourly Rate',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: isHourly ? FontWeight.w700 : FontWeight.w600,
-                                color: isHourly ? const Color(0xFF102A56) : const Color(0xFF64748B),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-
-          if (!isHourly) ...[
-            // Package / Unit Tiers
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: cfg.tiers.map((t) {
-                final selectedTier = t.id == tier.id;
-                return GestureDetector(
-                  onTap: () {
-                    if (t.id != _freelancerTierId) {
-                      updateQuoteAndSync(() {
-                        _freelancerTierId = t.id;
-                        _freelancerUnits = t.defaultUnits;
-                      });
-                    }
-                  },
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: selectedTier ? const Color(0xFFEAF2FF) : const Color(0xFFF8FAFC),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: selectedTier ? const Color(0xFF2563EB) : const Color(0xFFE2E8F0),
-                        width: selectedTier ? 1.4 : 1.0,
-                      ),
-                    ),
-                    child: Text(
-                      t.label,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: selectedTier ? FontWeight.w700 : FontWeight.w600,
-                        color: selectedTier ? const Color(0xFF1D4ED8) : const Color(0xFF334155),
-                      ),
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 10),
-            if (tier.usesUnits) ...[
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF8FAFC),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Number of ${tier.unitPlural}',
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF102A56),
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            tier.baseMin > 0
-                                ? 'Base ₹${tier.baseSuggested.toInt()} + ₹${tier.perUnitSuggested.toInt()}/${tier.unitLabel}'
-                                : '₹${tier.perUnitSuggested.toInt()} suggested / ${tier.unitLabel} (min ₹${tier.perUnitMin.toInt()})',
-                            style: const TextStyle(
-                              fontSize: 10.5,
-                              color: Color(0xFF52627A),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _buildStepperButton(
-                          key: const Key('freelancer_unit_dec'),
-                          icon: Icons.remove_rounded,
-                          enabled: _freelancerUnits > tier.minUnits,
-                          onTap: () => updateQuoteAndSync(() => _freelancerUnits--),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          child: Text(
-                            '$_freelancerUnits',
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF102A56),
-                            ),
-                          ),
-                        ),
-                        _buildStepperButton(
-                          key: const Key('freelancer_unit_inc'),
-                          icon: Icons.add_rounded,
-                          enabled: _freelancerUnits < tier.maxUnits,
-                          onTap: () => updateQuoteAndSync(() => _freelancerUnits++),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ] else ...[
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF8FAFC),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      tier.summaryHint,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF334155),
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      'Market suggested: ₹${quote.suggestedBudget.toInt()} (Min ₹${quote.minBudget.toInt()})',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF2563EB),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ] else ...[
-            // Hourly Rate & Estimated Hours Steppers
-            Row(
-              children: [
-                Expanded(
-                  child: Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF8FAFC),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Hourly Rate',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF52627A),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            _buildStepperButton(
-                              key: const Key('freelancer_rate_dec'),
-                              icon: Icons.remove_rounded,
-                              enabled: _freelancerHourlyRate - 50 >= cfg.minHourlyRate,
-                              onTap: () => updateQuoteAndSync(
-                                () => _freelancerHourlyRate = (_freelancerHourlyRate - 50)
-                                    .clamp(cfg.minHourlyRate, 10000.0),
-                              ),
-                            ),
-                            Flexible(
-                              child: Text(
-                                '₹${_freelancerHourlyRate.toInt()}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: Color(0xFF102A56),
-                                ),
-                              ),
-                            ),
-                            _buildStepperButton(
-                              key: const Key('freelancer_rate_inc'),
-                              icon: Icons.add_rounded,
-                              enabled: true,
-                              onTap: () => updateQuoteAndSync(
-                                () => _freelancerHourlyRate += 50,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Min ₹${cfg.minHourlyRate.toInt()}/hr',
-                          style: const TextStyle(fontSize: 10, color: Color(0xFF64748B)),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF8FAFC),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Estimated Hours',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF52627A),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            _buildStepperButton(
-                              key: const Key('freelancer_hours_dec'),
-                              icon: Icons.remove_rounded,
-                              enabled: _freelancerHours > cfg.minHours,
-                              onTap: () => updateQuoteAndSync(() => _freelancerHours--),
-                            ),
-                            Flexible(
-                              child: Text(
-                                '$_freelancerHours ${_freelancerHours == 1 ? 'hr' : 'hrs'}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: Color(0xFF102A56),
-                                ),
-                              ),
-                            ),
-                            _buildStepperButton(
-                              key: const Key('freelancer_hours_inc'),
-                              icon: Icons.add_rounded,
-                              enabled: _freelancerHours < cfg.maxHours,
-                              onTap: () => updateQuoteAndSync(() => _freelancerHours++),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Calc ₹${quote.suggestedBudget.toInt()}',
-                          style: const TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF2563EB),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-
-          const SizedBox(height: 10),
-
-          // Separate Pass-Through Charges Disclosure / Toggle
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: const Color(0xFFFFFBEB),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFFDE68A)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(Icons.info_outline_rounded, size: 15, color: Color(0xFFB45309)),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        cfg.separateCostsTitle,
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF92400E),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  cfg.separateCostsDescription,
-                  style: const TextStyle(
-                    fontSize: 10.5,
-                    color: Color(0xFF78350F),
-                    height: 1.3,
-                  ),
-                ),
-                if (_selectedCategory == 'web_app_tech') ...[
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: [
-                      GestureDetector(
-                        onTap: () {
-                          setState(() {
-                            _separateChargesClientPaid = true;
-                            _compileDescriptionFromForm();
-                          });
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: _separateChargesClientPaid ? const Color(0xFFD97706) : Colors.white,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: const Color(0xFFF59E0B)),
-                          ),
-                          child: Text(
-                            'I pay Domain/Hosting directly',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: _separateChargesClientPaid ? Colors.white : const Color(0xFF92400E),
-                            ),
-                          ),
-                        ),
-                      ),
-                      GestureDetector(
-                        onTap: () {
-                          setState(() {
-                            _separateChargesClientPaid = false;
-                            _compileDescriptionFromForm();
-                          });
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: !_separateChargesClientPaid ? const Color(0xFFD97706) : Colors.white,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: const Color(0xFFF59E0B)),
-                          ),
-                          child: Text(
-                            'Already own Domain & Hosting',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: !_separateChargesClientPaid ? Colors.white : const Color(0xFF92400E),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildStepperButton({
-    Key? key,
-    required IconData icon,
-    required bool enabled,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      key: key,
-      onTap: enabled ? onTap : null,
-      child: Container(
-        width: 28,
-        height: 28,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: enabled ? Colors.white : const Color(0xFFF1F5F9),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: enabled ? const Color(0xFFCBD5E1) : const Color(0xFFE2E8F0),
-          ),
-        ),
-        child: Icon(
-          icon,
-          size: 16,
-          color: enabled ? const Color(0xFF102A56) : const Color(0xFFCBD5E1),
-        ),
-      ),
-    );
-  }
-
   Widget _buildPriceBreakdownSection() {
     return ValueListenableBuilder<TextEditingValue>(
       valueListenable: _budgetCtrl,
@@ -8611,64 +7087,6 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
           ],
         );
       },
-    );
-  }
-
-  Widget _buildGroceryItemsBanner() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF0FDF4),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFBBF7D0), width: 1.2),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF16A34A).withValues(alpha: 0.05),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: const BoxDecoration(
-              color: Color(0xFFDCFCE7),
-              borderRadius: BorderRadius.all(Radius.circular(10)),
-            ),
-            child: const Icon(Icons.shopping_basket_rounded, color: Color(0xFF16A34A), size: 20),
-          ),
-          const SizedBox(width: 12),
-          const Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Grocery Items Policy',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13.5,
-                    color: Color(0xFF15803D),
-                  ),
-                ),
-                SizedBox(height: 3),
-                Text(
-                  'Cost of grocery items is paid separately by the task poster directly to the helper/store and is NOT included in this delivery budget value.',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: Color(0xFF166534),
-                    height: 1.35,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
     );
   }
 
@@ -8775,24 +7193,66 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
     );
   }
 
+  Future<void> _openOtherFlow() async {
+    final otherGroup = TaskCategoryGroup.all.firstWhere(
+      (g) => g.label == 'Other',
+      orElse: () => const TaskCategoryGroup(
+        label: 'Other',
+        icon: '📋',
+        categoryIds: ['other'],
+      ),
+    );
+    setState(() {
+      _applySelectedCategory('other');
+    });
+    _checkAndEstimateDistance();
+    final locData = await CategoryLocationSheet.show(
+      context,
+      parentGroup: otherGroup,
+      initialAddress: _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
+      initialLocation: _dropLocation ?? _location,
+      initialTitle: null,
+      onLocationConfirmed: (data) {
+        setState(() {
+          final addr = data['address'] as String? ?? '';
+          final loc = data['location'] as LatLng?;
+          if (addr.isNotEmpty) {
+            _dropAddrCtrl.text = addr;
+            _addressCtrl.text = addr;
+          }
+          if (loc != null) {
+            _dropLocation = loc;
+            _location = loc;
+          }
+        });
+        _checkAndEstimateDistance();
+      },
+    );
+    if (locData != null && mounted) {
+      await _navigateToCategoryPriceBreakdown(
+        parentGroup: otherGroup,
+        subCategory: otherGroup.subCategories.isNotEmpty
+            ? otherGroup.subCategories.first
+            : null,
+        locationData: locData,
+      );
+    }
+  }
+
   Widget _buildBottomContinueButton() {
     return Column(
       children: [
         Container(
           width: double.infinity,
-          height: 52,
+          height: 54,
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [Color(0xFF347BFA), Color(0xFF0B63F6)],
-              begin: Alignment.centerLeft,
-              end: Alignment.centerRight,
-            ),
-            borderRadius: BorderRadius.circular(16),
+            gradient: StitchColors.cobaltGradient,
+            borderRadius: BorderRadius.circular(999),
             boxShadow: [
               BoxShadow(
-                color: const Color(0xFF0B63F6).withValues(alpha: 0.35),
-                blurRadius: 14,
-                offset: const Offset(0, 4),
+                color: StitchColors.brandCobalt.withValues(alpha: 0.30),
+                blurRadius: 16,
+                offset: const Offset(0, 6),
               ),
             ],
           ),
@@ -8853,6 +7313,8 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                       ),
                     );
                     _openGroceryShoppingFlow(cat);
+                  } else if (_selectedCategory == 'other') {
+                    _openOtherFlow();
                   } else {
                     _submit();
                   }
@@ -8861,7 +7323,8 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
               backgroundColor: Colors.transparent,
               foregroundColor: Colors.white,
               shadowColor: Colors.transparent,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(999)),
             ),
             child: _loading
                 ? const SizedBox(
@@ -8893,9 +7356,10 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
-      body: SafeArea(
-        child: SingleChildScrollView(
+      backgroundColor: StitchColors.canvas,
+      body: StitchMapCanvasBackground(
+        child: SafeArea(
+          child: SingleChildScrollView(
           controller: _scrollCtrl,
           padding: const EdgeInsets.only(bottom: 24),
           child: Form(
@@ -8921,44 +7385,55 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                         const SizedBox(height: 16),
                         _buildDistanceCategoryRateBanner(),
                       ],
-                      const SizedBox(height: 16),
-                      _buildDescriptionFormSection(),
                       if (Task.usesLocationScreenFlow(_selectedCategory) ||
                           _isFreelancer ||
                           _selectedCategory == 'delivery' ||
                           _selectedCategory == 'moving' ||
+                          _selectedCategory == 'other' ||
                           Task.isGroceryOrShoppingCategory(_selectedCategory)) ...[
                         const SizedBox(height: 16),
                         Container(
                           width: double.infinity,
                           padding: const EdgeInsets.all(14),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFEFF6FF),
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: const Color(0xFFBFDBFE)),
+                            color: StitchColors.surfaceLow,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: StitchColors.outlineVariant),
                           ),
                           child: Row(
                             children: [
-                              Icon(
-                                _isFreelancer ? Icons.public_rounded : Icons.route_rounded,
-                                size: 20,
-                                color: const Color(0xFF2563EB),
+                              Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: StitchColors.surfaceLowest,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: StitchColors.outlineVariant),
+                                ),
+                                child: Icon(
+                                  _isFreelancer ? Icons.public_rounded : Icons.route_rounded,
+                                  size: 18,
+                                  color: StitchColors.primary,
+                                ),
                               ),
-                              const SizedBox(width: 10),
+                              const SizedBox(width: 12),
                               Expanded(
                                 child: Text(
                                   (_selectedCategory == 'delivery' ||
                                           _selectedCategory == 'moving')
                                       ? 'Tap Continue to set pickup & drop locations, choose a vehicle & review pricing.'
-                                      : Task.isGroceryOrShoppingCategory(_selectedCategory)
-                                          ? 'Tap Continue to set your ${TaskCategory.labelFor(_selectedCategory)} location, select items & review pricing.'
-                                          : _isFreelancer
-                                              ? 'Tap Continue to configure your ${TaskCategory.labelFor(_selectedCategory)} scope & review pricing.'
-                                              : 'Tap Continue to set your ${TaskCategory.labelFor(_selectedCategory)} service location & review pricing.',
+                                      : _selectedCategory == 'other'
+                                          ? 'Tap Continue to describe your custom task & set your budget.'
+                                          : Task.isGroceryOrShoppingCategory(_selectedCategory)
+                                              ? 'Tap Continue to set your ${TaskCategory.labelFor(_selectedCategory)} location, select items & review pricing.'
+                                              : _isFreelancer
+                                                  ? 'Tap Continue to configure your ${TaskCategory.labelFor(_selectedCategory)} scope & review pricing.'
+                                                  : 'Tap Continue to set your ${TaskCategory.labelFor(_selectedCategory)} service location & review pricing.',
                                   style: const TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: Color(0xFF1E3A8A),
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                    color: StitchColors.onSurfaceVariant,
+                                    height: 1.35,
                                   ),
                                 ),
                               ),
@@ -8986,6 +7461,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
             ),
           ),
         ),
+      ),
       ),
     );
   }

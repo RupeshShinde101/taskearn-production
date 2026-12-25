@@ -883,7 +883,6 @@ _FREELANCER_APPLY_CATS = {
     'drawing',
     'event_help',
     'data_entry',
-    'tutoring',
     'tech_support',
 }
 
@@ -1867,7 +1866,6 @@ CATEGORY_MIN_PRICES = {
     # Professional, Creative & Digital
     'data_entry': 150.0,
     'data-entry': 150.0,
-    'tutoring': 250.0,
     'beauty': 250.0,
     'freelancer': 300.0,
     'freelance': 300.0,
@@ -14632,7 +14630,6 @@ def _do_notify_skill_matched(task_id, poster_user_id):
         'painting':       {'painting', 'painter'},
         'repair':         {'repair', 'tech support'},
         'vehicle':        {'vehicle', 'driving'},
-        'tutoring':       {'tutoring', 'teaching'},
         'freelancer':     {'freelancer', 'graphic design', 'graphic design and branding',
                            'video editing', 'video and audio editing',
                            'web development', 'web, app and tech projects', 'web app tech',
@@ -15784,7 +15781,6 @@ def get_categories():
                 defaults = [
                     {'slug': 'household', 'name': 'Household Chores', 'icon': 'fas fa-home', 'service_charge_percent': 10},
                     {'slug': 'delivery', 'name': 'Delivery Services', 'icon': 'fas fa-truck', 'service_charge_percent': 8},
-                    {'slug': 'tutoring', 'name': 'Online Tutoring', 'icon': 'fas fa-graduation-cap', 'service_charge_percent': 12},
                     {'slug': 'cleaning', 'name': 'Cleaning Services', 'icon': 'fas fa-broom', 'service_charge_percent': 10},
                     {'slug': 'shopping', 'name': 'Shopping & Errands', 'icon': 'fas fa-shopping-bag', 'service_charge_percent': 8},
                     {'slug': 'repair', 'name': 'Repair & Maintenance', 'icon': 'fas fa-wrench', 'service_charge_percent': 12},

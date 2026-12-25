@@ -19,15 +19,16 @@ void main() {
       await StorageService.init();
     });
 
-    test('Data Entry, Tech Support, Digital Marketing, and Business Admin are removed', () {
+    test('Data Entry, Tech Support, Tutoring, Digital Marketing, and Business Admin are removed', () {
       final proGroup =
           TaskCategoryGroup.all.firstWhere((g) => g.label == 'Professional');
       expect(
         proGroup.categoryIds,
-        equals(['freelancer', 'photography', 'tutoring', 'drawing', 'event_help']),
+        equals(['freelancer', 'photography', 'drawing', 'event_help']),
       );
       expect(proGroup.categoryIds, isNot(contains('data_entry')));
       expect(proGroup.categoryIds, isNot(contains('tech_support')));
+      expect(proGroup.categoryIds, isNot(contains('tutoring')));
 
       expect(
         TaskCategoryGroup.freelancerChildIds,
@@ -45,8 +46,12 @@ void main() {
       final allIds = TaskCategory.all.map((c) => c.id).toSet();
       expect(allIds, isNot(contains('data_entry')));
       expect(allIds, isNot(contains('tech_support')));
+      expect(allIds, isNot(contains('tutoring')));
       expect(allIds, isNot(contains('digital_marketing')));
       expect(allIds, isNot(contains('business_admin')));
+      expect(Task.isProfessionalOnSiteCategory('tutoring'), isFalse);
+      expect(Task.isProfessionalCategory('tutoring'), isFalse);
+      expect(Task.usesLocationScreenFlow('tutoring'), isFalse);
 
       // Remaining Professional children & Care Services use Home-style location screen
       expect(Task.isFreelancerCategory('web_app_tech'), isTrue);
@@ -56,7 +61,6 @@ void main() {
 
       for (final id in [
         'photography',
-        'tutoring',
         'drawing',
         'event_help',
         'child_care',
@@ -84,16 +88,16 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Open Professional popup and verify Data Entry & Tech Support are absent
+      // Open Professional popup and verify Data Entry, Tech Support & Tutoring are absent
       await tester.ensureVisible(find.text('Professional'));
       await tester.tap(find.text('Professional'));
       await tester.pumpAndSettle();
 
       expect(find.text('Freelancer'), findsOneWidget);
       expect(find.text('Photography'), findsOneWidget);
-      expect(find.text('Tutoring'), findsOneWidget);
       expect(find.text('Drawing & Sketching'), findsOneWidget);
       expect(find.text('Event Help'), findsOneWidget);
+      expect(find.text('Tutoring'), findsNothing);
       expect(find.text('Data Entry'), findsNothing);
       expect(find.text('Tech Support'), findsNothing);
 

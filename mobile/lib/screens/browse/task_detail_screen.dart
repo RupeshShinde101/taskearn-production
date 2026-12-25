@@ -1458,7 +1458,6 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     if (cat.contains('paint')) return Icons.format_paint_outlined;
     if (cat.contains('garden')) return Icons.yard_outlined;
     if (cat.contains('pet')) return Icons.pets_outlined;
-    if (cat.contains('tutor')) return Icons.school_outlined;
     if (cat.contains('photo') || cat.contains('video')) return Icons.camera_alt_outlined;
     if (cat.contains('move') || cat.contains('pack')) return Icons.inventory_2_outlined;
     return Icons.work_outline_rounded;

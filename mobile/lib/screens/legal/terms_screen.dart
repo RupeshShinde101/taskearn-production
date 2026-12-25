@@ -107,7 +107,7 @@ class TermsScreen extends StatelessWidget {
                   'Grocery & Shopping: WORKMATE4U PRIVATE LIMITED is not a retailer, grocer, or merchant. The Company is NOT liable for damaged, expired, defective, rotten, or incorrect goods, store pricing variances, receipt mismatches, or cash-handling errors. Helpers act as independent shoppers;',
                   'Repair (Electrician, Plumbing, Carpentry, Painting, Vehicle Repair): WORKMATE4U PRIVATE LIMITED does not perform or inspect trade work. The Company is NOT liable for property damage, short circuits, electrical fires, appliance breakdowns, water leaks, structural damage, substandard workmanship, or use of defective spare parts. Posters must verify technician competence before authorizing repairs beyond the inspection visit;',
                   'Home (Cleaning, Cooking, Laundry, Gardening, Beauty): Hourly estimates reflect user-selected scope and time windows; actual job duration depends on site conditions. The Company is NOT liable for theft, loss of domestic items, stain/shrinkage of fabrics/clothes, allergic reactions or food-borne illness from cooked meals, cosmetic reactions, or domestic accidents;',
-                  'Professional, Creative & Care (Freelancer, Tech Support, Photography, Tutoring, Drawing, Event Help, Care Services): The Company is NOT liable for IP disputes, event mishaps, animal bites/escapes, personal injuries, or emergency care outcomes.',
+                  'Professional, Creative & Care (Freelancer, Photography, Drawing, Event Help, Care Services): The Company is NOT liable for IP disputes, event mishaps, animal bites/escapes, personal injuries, or emergency care outcomes.',
                 ],
               ),
               const _SubSection(

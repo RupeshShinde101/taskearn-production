@@ -10,6 +10,7 @@ import '../../providers/auth_provider.dart';
 import '../../models/wallet.dart';
 import '../../services/storage_service.dart';
 import '../../theme/app_theme.dart';
+import '../../theme/stitch_theme.dart';
 import '../../widgets/payment_completed_dialog.dart';
 
 class WalletScreen extends StatefulWidget {
@@ -715,161 +716,302 @@ class _WalletScreenState extends State<WalletScreen> with WidgetsBindingObserver
   Widget build(BuildContext context) {
     final sw = MediaQuery.of(context).size.width;
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
-      body: Consumer<WalletProvider>(
-        builder: (_, wallet, __) {
-          if (!_initialLoadComplete) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          final b = wallet.balance;
-          final totalEarned = b.totalEarned > 0
-              ? b.totalEarned
-              : wallet.transactions
-                  .where((t) => t.isCredit)
-                  .fold<double>(0, (sum, t) => sum + t.amount);
-          final totalSpent = b.totalSpent > 0
-              ? b.totalSpent
-              : wallet.transactions
-                  .where((t) => t.isDebit)
-                  .fold<double>(0, (sum, t) => sum + t.amount);
-          // Responsive sizing
-          final logoH = sw * 0.18;
-          final logoW = sw * 0.22;
-          final balFS = (sw * 0.09).clamp(28.0, 44.0);
-          final illW = sw * 0.40;
-          final illH = sw * 0.40;
+      backgroundColor: StitchColors.canvas,
+      body: StitchMapCanvasBackground(
+        child: Consumer<WalletProvider>(
+          builder: (_, wallet, __) {
+            if (!_initialLoadComplete) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            final b = wallet.balance;
+            final totalEarned = b.totalEarned > 0
+                ? b.totalEarned
+                : wallet.transactions
+                    .where((t) => t.isCredit)
+                    .fold<double>(0, (sum, t) => sum + t.amount);
+            final totalSpent = b.totalSpent > 0
+                ? b.totalSpent
+                : wallet.transactions
+                    .where((t) => t.isDebit)
+                    .fold<double>(0, (sum, t) => sum + t.amount);
+            final balFS = (sw * 0.088).clamp(28.0, 38.0);
+            final illW = (sw * 0.34).clamp(110.0, 148.0);
+            final illH = (sw * 0.28).clamp(96.0, 126.0);
 
-          return CustomScrollView(
-            slivers: [
-              SliverToBoxAdapter(
-                child: Column(
-                  children: [
-                    // ── Dark gradient header ──────────────────────────────────
-                    Container(
-                      decoration: const BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [Color(0xFF0B1630), Color(0xFF1A3870)],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
+            return SafeArea(
+              child: CustomScrollView(
+                slivers: [
+                  // ── Clean Refined Cobalt Top App Bar ──────────────────
+                  SliverToBoxAdapter(
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                      decoration: BoxDecoration(
+                        color: StitchColors.surfaceLowest.withValues(alpha: 0.94),
+                        border: const Border(
+                          bottom: BorderSide(color: StitchColors.outlineVariant),
                         ),
                       ),
-                      child: SafeArea(
-                        bottom: false,
-                        child: Stack(
-                          children: [
-                            Positioned(
-                              right: 0,
-                              bottom: 0,
-                              child: Image.asset(
-                                'assets/images/wallet_illustration.png',
-                                width: illW,
-                                height: illH,
-                                fit: BoxFit.contain,
+                      child: Row(
+                        children: [
+                          InkWell(
+                            onTap: () {
+                              if (Navigator.of(context).canPop()) {
+                                Navigator.of(context).pop();
+                              } else {
+                                context.go('/home');
+                              }
+                            },
+                            borderRadius: BorderRadius.circular(20),
+                            child: Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color: StitchColors.surfaceLowest,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                    color: StitchColors.outlineVariant),
+                                boxShadow: StitchColors.softCardShadow,
+                              ),
+                              child: const Icon(
+                                Icons.arrow_back_rounded,
+                                color: StitchColors.primary,
+                                size: 20,
                               ),
                             ),
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                    crossAxisAlignment: CrossAxisAlignment.center,
-                                    children: [
-                                      SizedBox(
-                                        width: logoW,
-                                        height: logoH,
-                                        child: Image.asset(
-                                          'assets/images/logo_light.png',
-                                          fit: BoxFit.contain,
-                                          alignment: Alignment.centerLeft,
+                          ),
+                          const SizedBox(width: 10),
+                          SizedBox(
+                            height: 30,
+                            child: Image.asset(
+                              'assets/images/stitch/w4u_logo.png',
+                              fit: BoxFit.contain,
+                              errorBuilder: (_, __, ___) => const Text(
+                                'W4U',
+                                style: TextStyle(
+                                  color: StitchColors.brandCobalt,
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: 20,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const Spacer(),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 11, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: StitchColors.accentMint,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: StitchColors.accentMintInk
+                                    .withValues(alpha: 0.25),
+                              ),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.verified_outlined,
+                                  color: StitchColors.accentMintInk,
+                                  size: 14,
+                                ),
+                                SizedBox(width: 5),
+                                Text(
+                                  'Secure Wallet',
+                                  style: TextStyle(
+                                    color: StitchColors.accentMintInk,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 440),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              // ── Floating Available Balance Hero Card ──
+                              StitchFadeSlideIn(
+                                child: Container(
+                                  width: double.infinity,
+                                  decoration: BoxDecoration(
+                                    gradient: const LinearGradient(
+                                      colors: [
+                                        StitchColors.surfaceLowest,
+                                        StitchColors.surfaceLow,
+                                        StitchColors.surfaceContainer,
+                                      ],
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                    ),
+                                    borderRadius: BorderRadius.circular(22),
+                                    border: Border.all(
+                                        color: StitchColors.primaryContainer
+                                            .withValues(alpha: 0.30)),
+                                    boxShadow: StitchColors.softCardShadow,
+                                  ),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(21),
+                                    child: Stack(
+                                      children: [
+                                        Positioned.fill(
+                                          child: IgnorePointer(
+                                            child: CustomPaint(
+                                              painter:
+                                                  _WalletHeroMapLinePainter(),
+                                            ),
+                                          ),
+                                        ),
+                                        Padding(
+                                          padding: const EdgeInsets.fromLTRB(
+                                              18, 18, 12, 18),
+                                          child: Row(
+                                            children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              _selectedRole == 'store'
+                                                  ? 'Store Wallet Balance'
+                                                  : AppConfig.isPartnerApp
+                                                      ? 'Partner Wallet Balance'
+                                                      : 'Available Balance',
+                                              style: const TextStyle(
+                                                color: StitchColors
+                                                    .onSurfaceVariant,
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 6),
+                                            FittedBox(
+                                              fit: BoxFit.scaleDown,
+                                              alignment: Alignment.centerLeft,
+                                              child: Text(
+                                                '₹${b.balance.toStringAsFixed(2)}',
+                                                style: TextStyle(
+                                                  color: StitchColors.onSurface,
+                                                  fontSize: balFS,
+                                                  fontWeight: FontWeight.w800,
+                                                  letterSpacing: -0.8,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(height: 8),
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 10,
+                                                      vertical: 4),
+                                              decoration: BoxDecoration(
+                                                color: StitchColors.surfaceLowest,
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
+                                                border: Border.all(
+                                                  color: StitchColors
+                                                      .outlineVariant,
+                                                ),
+                                              ),
+                                              child: const Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(
+                                                    Icons.shield_outlined,
+                                                    size: 13,
+                                                    color: StitchColors.primary,
+                                                  ),
+                                                  SizedBox(width: 4),
+                                                  Flexible(
+                                                    child: Text(
+                                                      'Protected Pay',
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 11,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color: StitchColors
+                                                            .primary,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 10, vertical: 5),
-                                        decoration: BoxDecoration(
-                                          color: const Color(0xFF059669),
-                                          borderRadius: BorderRadius.circular(20),
-                                        ),
-                                        child: const Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Icon(Icons.verified_rounded,
-                                                color: Colors.white, size: 13),
-                                            SizedBox(width: 4),
-                                            Text('Secure Wallet',
-                                                style: TextStyle(
-                                                    color: Colors.white,
-                                                    fontSize: 11,
-                                                    fontWeight: FontWeight.w600)),
-                                          ],
+                                      const SizedBox(width: 8),
+                                      StitchHeroBob(
+                                        offset: 4,
+                                        duration:
+                                            const Duration(milliseconds: 4800),
+                                        child: Image.asset(
+                                          'assets/images/stitch/cobalt_wallet.png',
+                                          width: illW,
+                                          height: illH,
+                                          fit: BoxFit.contain,
+                                          errorBuilder: (_, __, ___) =>
+                                              Image.asset(
+                                            'assets/images/wallet_illustration.png',
+                                            width: illW,
+                                            height: illH,
+                                            fit: BoxFit.contain,
+                                          ),
                                         ),
                                       ),
                                     ],
                                   ),
-                                  const SizedBox(height: 14),
-                                  Text(
-                                    _selectedRole == 'store'
-                                        ? 'Store Wallet Balance'
-                                        : AppConfig.isPartnerApp
-                                            ? 'Partner Wallet Balance'
-                                            : 'Available Balance',
-                                    style: const TextStyle(
-                                        color: Colors.white70, fontSize: 13),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    alignment: Alignment.centerLeft,
-                                    child: Text(
-                                      '₹${b.balance.toStringAsFixed(2)}',
-                                      style: TextStyle(
-                                          color: Colors.white,
-                                          fontSize: balFS,
-                                          fontWeight: FontWeight.w900,
-                                          letterSpacing: -1),
+                                ),
+                                      ],
                                     ),
                                   ),
-                                ],
+                                ),
                               ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
-                      child: Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 420),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (wallet.error != null && wallet.error!.isNotEmpty)
+
+                              const SizedBox(height: 14),
+
+                              if (wallet.error != null &&
+                                  wallet.error!.isNotEmpty)
                                 Container(
                                   width: double.infinity,
-                                  margin: const EdgeInsets.only(bottom: 12),
+                                  margin: const EdgeInsets.only(bottom: 14),
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 14, vertical: 10),
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFFFEF2F2),
-                                    borderRadius: BorderRadius.circular(14),
+                                    color: StitchColors.errorContainer,
+                                    borderRadius: BorderRadius.circular(16),
                                     border: Border.all(
-                                        color: const Color(0xFFFCA5A5)),
+                                      color: StitchColors.error
+                                          .withValues(alpha: 0.35),
+                                    ),
                                   ),
                                   child: Row(
                                     children: [
                                       const Icon(Icons.error_outline_rounded,
-                                          color: Color(0xFFDC2626), size: 20),
+                                          color: StitchColors.error, size: 20),
                                       const SizedBox(width: 10),
                                       Expanded(
                                         child: Text(
                                           wallet.error!,
                                           style: const TextStyle(
                                             fontSize: 12.5,
-                                            color: Color(0xFF991B1B),
+                                            color:
+                                                StitchColors.onErrorContainer,
                                             fontWeight: FontWeight.w600,
                                           ),
                                         ),
@@ -877,136 +1019,257 @@ class _WalletScreenState extends State<WalletScreen> with WidgetsBindingObserver
                                       TextButton(
                                         onPressed: () {
                                           wallet.clearError();
-                                          wallet.fetchWallet(role: _selectedRole);
-                                          wallet.fetchTransactions(role: _selectedRole);
+                                          wallet.fetchWallet(
+                                              role: _selectedRole);
+                                          wallet.fetchTransactions(
+                                              role: _selectedRole);
                                         },
                                         child: const Text('Retry'),
                                       ),
                                     ],
                                   ),
                                 ),
-                              // ── White action buttons card ─────────────────────
-                              Container(
-                                width: double.infinity,
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(20),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: Colors.black.withValues(alpha: 0.08),
-                                      blurRadius: 16,
-                                      offset: const Offset(0, 4),
-                                    ),
-                                  ],
-                                ),
-                                padding: const EdgeInsets.symmetric(
-                                    vertical: 18, horizontal: 8),
-                                child: LayoutBuilder(
-                                  builder: (context, constraints) {
-                                    final itemWidth = (constraints.maxWidth - 16) / 3;
 
-                                    return Wrap(
-                                      alignment: WrapAlignment.center,
-                                      runAlignment: WrapAlignment.center,
-                                      spacing: 8,
-                                      runSpacing: 16,
-                                      children: [
-                                        SizedBox(
-                                          width: itemWidth,
-                                          child: _ActionBtn(
-                                            icon: Icons.add_rounded,
-                                            label: 'Add Money',
-                                            color: const Color(0xFF3B82F6),
-                                            onTap: _showAddMoney,
+                              // ── Quick Actions Card (3-up pill tiles) ──
+                              StitchFadeSlideIn(
+                                delay: const Duration(milliseconds: 60),
+                                child: Container(
+                                  width: double.infinity,
+                                  decoration: BoxDecoration(
+                                    color: StitchColors.surfaceLowest,
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(
+                                        color: StitchColors.outlineVariant),
+                                    boxShadow: StitchColors.softCardShadow,
+                                  ),
+                                  padding: const EdgeInsets.all(16),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              'Quick Actions',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.w700,
+                                                color: StitchColors.onSurface,
+                                              ),
+                                            ),
                                           ),
-                                        ),
-                                        SizedBox(
-                                          width: itemWidth,
-                                          child: _ActionBtn(
-                                            icon: Icons.arrow_upward_rounded,
-                                            label: 'Withdraw',
-                                            color: const Color(0xFF7C3AED),
-                                            onTap: _showWithdraw,
+                                          SizedBox(width: 8),
+                                          Flexible(
+                                            child: Text(
+                                              'Instant UPI & Bank',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: StitchColors
+                                                    .onSurfaceVariant,
+                                              ),
+                                            ),
                                           ),
-                                        ),
-                                        SizedBox(
-                                          width: itemWidth,
-                                          child: _ActionBtn(
-                                            icon: Icons.receipt_long_rounded,
-                                            label: 'History',
-                                            color: const Color(0xFF0EA5E9),
-                                            onTap: () => _openWalletPage(const _HistoryPage()),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 14),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: _ActionBtn(
+                                              icon: Icons.add_rounded,
+                                              label: 'Add Money',
+                                              color: Colors.white,
+                                              circleBg:
+                                                  StitchColors.brandCobalt,
+                                              onTap: _showAddMoney,
+                                            ),
                                           ),
-                                        ),
-                                        SizedBox(
-                                          width: itemWidth,
-                                          child: _ActionBtn(
-                                            icon: Icons.swap_horiz_rounded,
-                                            label: 'Transactions',
-                                            color: const Color(0xFF059669),
-                                            onTap: () => _openWalletPage(const _TransactionsPage()),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: _ActionBtn(
+                                              icon: Icons.arrow_upward_rounded,
+                                              label: 'Withdraw',
+                                              color:
+                                                  StitchColors.accentLavenderInk,
+                                              circleBg:
+                                                  StitchColors.accentLavender,
+                                              onTap: _showWithdraw,
+                                            ),
                                           ),
-                                        ),
-                                        SizedBox(
-                                          width: itemWidth,
-                                          child: _ActionBtn(
-                                            icon: Icons.account_balance_wallet_rounded,
-                                            label: 'Withdrawals',
-                                            color: const Color(0xFFF59E0B),
-                                            onTap: () => _openWalletPage(const _WithdrawalsPage()),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: _ActionBtn(
+                                              icon: Icons.receipt_long_rounded,
+                                              label: 'History',
+                                              color: StitchColors.accentCyanInk,
+                                              circleBg: StitchColors.accentCyan,
+                                              onTap: () => _openWalletPage(
+                                                  const _HistoryPage()),
+                                            ),
                                           ),
-                                        ),
-                                        SizedBox(
-                                          width: itemWidth,
-                                          child: _ActionBtn(
-                                            icon: Icons.trending_up_rounded,
-                                            label: 'Earnings',
-                                            color: const Color(0xFF10B981),
-                                            onTap: () => _openWalletPage(const _EarningsPage()),
-                                          ),
-                                        ),
-                                        SizedBox(
-                                          width: itemWidth,
-                                          child: _ActionBtn(
-                                            icon: Icons.trending_down_rounded,
-                                            label: 'Spent',
-                                            color: const Color(0xFFEF4444),
-                                            onTap: () => _openWalletPage(const _SpentPage()),
-                                          ),
-                                        ),
-                                      ],
-                                    );
-                                  },
+                                        ],
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
+
                               const SizedBox(height: 14),
-                              // ── Blue stats bar ────────────────────────────────
-                              Container(
-                                width: double.infinity,
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF1D4ED8),
-                                  borderRadius: BorderRadius.circular(16),
+
+                              // ── Wallet Activity Card (2x2 Balanced Grid) ──
+                              StitchFadeSlideIn(
+                                delay: const Duration(milliseconds: 110),
+                                child: Container(
+                                  width: double.infinity,
+                                  decoration: BoxDecoration(
+                                    color: StitchColors.surfaceLowest,
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(
+                                        color: StitchColors.outlineVariant),
+                                    boxShadow: StitchColors.softCardShadow,
+                                  ),
+                                  padding: const EdgeInsets.all(16),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              'Wallet Activity',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.w700,
+                                                color: StitchColors.onSurface,
+                                              ),
+                                            ),
+                                          ),
+                                          SizedBox(width: 8),
+                                          Flexible(
+                                            child: Text(
+                                              'Statements',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                                color: StitchColors.primary,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 14),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: _WalletActivityTile(
+                                              icon: Icons.swap_horiz_rounded,
+                                              title: 'Transactions',
+                                              subtitle: 'All activity',
+                                              iconColor:
+                                                  StitchColors.accentMintInk,
+                                              iconBg: StitchColors.accentMint,
+                                              onTap: () => _openWalletPage(
+                                                  const _TransactionsPage()),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: _WalletActivityTile(
+                                              icon: Icons
+                                                  .account_balance_wallet_rounded,
+                                              title: 'Withdrawals',
+                                              subtitle: 'Payouts',
+                                              iconColor:
+                                                  StitchColors.accentPeachInk,
+                                              iconBg: StitchColors.accentPeach,
+                                              onTap: () => _openWalletPage(
+                                                  const _WithdrawalsPage()),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 10),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: _WalletActivityTile(
+                                              icon: Icons.trending_up_rounded,
+                                              title: 'Earnings',
+                                              subtitle: 'Tasks done',
+                                              iconColor:
+                                                  StitchColors.accentMintInk,
+                                              iconBg: StitchColors.accentMint,
+                                              onTap: () => _openWalletPage(
+                                                  const _EarningsPage()),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: _WalletActivityTile(
+                                              icon: Icons.trending_down_rounded,
+                                              title: 'Spent',
+                                              subtitle: 'Posted',
+                                              iconColor:
+                                                  StitchColors.accentPinkInk,
+                                              iconBg: StitchColors.accentPink,
+                                              onTap: () => _openWalletPage(
+                                                  const _SpentPage()),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                                padding: const EdgeInsets.symmetric(
-                                    vertical: 14, horizontal: 8),
-                                child: Row(
-                                  children: [
-                                    _StatItem(
-                                      icon: Icons.account_balance_wallet_outlined,
-                                      label: 'Earned',
-                                      value: '₹${totalEarned.toStringAsFixed(0)}',
-                                    ),
-                                    Container(
-                                      width: 1,
-                                      height: 34,
-                                      color: Colors.white.withValues(alpha: 0.3),
-                                    ),
-                                    _StatItem(
-                                      icon: Icons.trending_up_rounded,
-                                      label: 'Spent',
-                                      value: '₹${totalSpent.toStringAsFixed(0)}',
-                                    ),
-                                  ],
+                              ),
+
+                              const SizedBox(height: 14),
+
+                              // ── Earned vs Spent Cobalt Summary Banner ──
+                              StitchFadeSlideIn(
+                                delay: const Duration(milliseconds: 160),
+                                child: Container(
+                                  width: double.infinity,
+                                  decoration: BoxDecoration(
+                                    gradient: StitchColors.cobaltGradient,
+                                    borderRadius: BorderRadius.circular(20),
+                                    boxShadow: StitchColors.softCardShadow,
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                      vertical: 20, horizontal: 12),
+                                  child: Row(
+                                    children: [
+                                      _StatItem(
+                                        icon: Icons
+                                            .account_balance_wallet_outlined,
+                                        label: 'Earned',
+                                        value:
+                                            '₹${totalEarned.toStringAsFixed(0)}',
+                                      ),
+                                      Container(
+                                        width: 1,
+                                        height: 44,
+                                        color:
+                                            Colors.white.withValues(alpha: 0.22),
+                                      ),
+                                      _StatItem(
+                                        icon: Icons.trending_up_rounded,
+                                        label: 'Spent',
+                                        value:
+                                            '₹${totalSpent.toStringAsFixed(0)}',
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ],
@@ -1014,12 +1277,12 @@ class _WalletScreenState extends State<WalletScreen> with WidgetsBindingObserver
                         ),
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
@@ -1029,46 +1292,129 @@ class _ActionBtn extends StatelessWidget {
   final IconData icon;
   final String label;
   final Color color;
+  final Color circleBg;
   final VoidCallback onTap;
 
   const _ActionBtn({
     required this.icon,
     required this.label,
     required this.color,
+    required this.circleBg,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return InkWell(
       onTap: onTap,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 52,
-            height: 52,
-            decoration: BoxDecoration(
-              color: color,
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: color.withValues(alpha: 0.35),
-                  blurRadius: 10,
-                  offset: const Offset(0, 4),
-                ),
-              ],
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
+        decoration: BoxDecoration(
+          color: StitchColors.surfaceLow,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: StitchColors.outlineVariant),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: circleBg,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, color: color, size: 22),
             ),
-            child: Icon(icon, color: Colors.white, size: 24),
-          ),
-          const SizedBox(height: 8),
-          Text(label,
+            const SizedBox(height: 8),
+            Text(
+              label,
               textAlign: TextAlign.center,
-              style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: color)),
-        ],
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: StitchColors.onSurface,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _WalletActivityTile extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Color iconColor;
+  final Color iconBg;
+  final VoidCallback onTap;
+
+  const _WalletActivityTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.iconColor,
+    required this.iconBg,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        decoration: BoxDecoration(
+          color: StitchColors.surfaceLowest,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: StitchColors.outlineVariant),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: iconBg,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, color: iconColor, size: 18),
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: StitchColors.onSurface,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: StitchColors.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1708,3 +2054,29 @@ class _HistoryListState extends State<_HistoryList> {
 }
 
 String _fmtDate(DateTime dt) => '${dt.day}/${dt.month}/${dt.year}';
+
+class _WalletHeroMapLinePainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sx = size.width / 360.0;
+    final sy = size.height / 170.0;
+    final road = Paint()
+      ..color = Colors.white.withValues(alpha: 0.42)
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(
+        Offset(-10 * sx, 40 * sy),
+        Offset(370 * sx, -10 * sy),
+        road..strokeWidth = 8 * sx);
+    canvas.drawLine(
+        Offset(-10 * sx, 130 * sy),
+        Offset(370 * sx, 70 * sy),
+        road..strokeWidth = 10 * sx);
+    canvas.drawLine(
+        Offset(210 * sx, -10 * sy),
+        Offset(290 * sx, 180 * sy),
+        road..strokeWidth = 8 * sx);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}

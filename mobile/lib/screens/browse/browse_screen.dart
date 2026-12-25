@@ -386,6 +386,16 @@ class _BrowseScreenState extends State<BrowseScreen> {
                       !_matchesFreelancerSubcategory(task.category, pSub)) {
                     continue;
                   }
+                  if (AppConfig.isPartnerApp && pCat == 'care') {
+                    final taskNorm = Task.normalizeCategoryKey(task.category);
+                    final subNorm = Task.normalizeCategoryKey(pSub);
+                    if (!Task.isCareCategory(task.category)) {
+                      continue;
+                    }
+                    if (subNorm.isNotEmpty && taskNorm != subNorm) {
+                      continue;
+                    }
+                  }
                   final config = _findCategoryForTask(task);
                   categoryTasksMap[config]!.add(task);
                 }
@@ -439,6 +449,10 @@ class _BrowseScreenState extends State<BrowseScreen> {
           }
         } else if (pCat == 'freelancer') {
           if (config.label != 'Professional') {
+            continue;
+          }
+        } else if (pCat == 'care') {
+          if (config.label != 'Care Services') {
             continue;
           }
         }

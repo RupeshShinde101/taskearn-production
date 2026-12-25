@@ -93,16 +93,16 @@ class ElderCareConfig {
   final String preferredTime;
 
   const ElderCareConfig({
-    this.elderAgeGroup = '70–80 yrs',
-    this.assistanceLevel = 'Moderate Support',
+    this.elderAgeGroup = '60–70 yrs',
+    this.assistanceLevel = 'Light Companion',
     this.mobilitySupport = true,
     this.companionship = true,
     this.dailyActivityAssistance = false,
     this.mealAssistance = true,
     this.medicationReminders = true,
-    this.serviceDuration = 'Half-Day (6 hrs)',
+    this.serviceDuration = 'Short Visit (3 hrs)',
     required this.startDate,
-    this.preferredTime = '07:00 AM – 01:00 PM',
+    this.preferredTime = '08:00 AM – 11:00 AM',
   });
 
   ElderCareConfig copyWith({

@@ -16980,21 +16980,49 @@ def request_helper_physical_verification():
             )
             if not ok_dup:
                 return jsonify({'success': False, 'message': dup_msg}), 409
+            # Prevent duplicate pending physical onboarding rows for the same user & category
             cursor.execute(f'''
-                INSERT INTO physical_onboarding_requests
-                (user_id, user_name, address, primary_phone, alternative_phone, skills, govt_id_type, govt_id_number, preferred_slot, notes,
-                 pincode, email, doc_front_image, doc_back_image, live_photo, partner_category,
-                 aadhaar_number, aadhaar_front_image, aadhaar_back_image, pan_number, pan_front_image,
-                 ocr_status, ocr_detected_type, ocr_detected_number, ocr_flag_reason, status, created_at)
-                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
-                        {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
-                        {PH}, {PH}, {PH}, {PH}, {PH},
-                        {PH}, {PH}, {PH}, {PH}, 'pending', {PH})
-                RETURNING id
-            ''', (uid, name, address, primary_phone, (alternative_phone or None), skills_str, govt_id_type, govt_id_number, preferred_slot, notes,
-                  pincode or None, email or None, doc_front_image, doc_back_image, live_photo, partner_cat or None,
-                  aadhaar_num or None, aadhaar_front, aadhaar_back, pan_num or None, pan_front,
-                  scan_res.get('ocrStatus'), scan_res.get('detectedType'), scan_res.get('detectedNumber'), scan_res.get('note'), now))
+                SELECT id FROM physical_onboarding_requests
+                WHERE CAST(user_id AS VARCHAR) = {PH}
+                  AND LOWER(COALESCE(partner_category, '')) = LOWER(COALESCE({PH}, ''))
+                  AND LOWER(COALESCE(status, 'pending')) = 'pending'
+                ORDER BY id DESC
+                LIMIT 1
+            ''', (uid, partner_cat or ''))
+            existing_pending = cursor.fetchone()
+            if existing_pending:
+                existing_id = (dict_from_row(existing_pending).get('id') if (isinstance(existing_pending, dict) or hasattr(existing_pending, 'keys')) else existing_pending[0])
+                cursor.execute(f'''
+                    UPDATE physical_onboarding_requests
+                    SET user_name = {PH}, address = {PH}, primary_phone = {PH}, alternative_phone = {PH},
+                        skills = {PH}, govt_id_type = {PH}, govt_id_number = {PH}, preferred_slot = {PH}, notes = {PH},
+                        pincode = {PH}, email = {PH}, doc_front_image = {PH}, doc_back_image = {PH}, live_photo = {PH},
+                        aadhaar_number = {PH}, aadhaar_front_image = {PH}, aadhaar_back_image = {PH},
+                        pan_number = {PH}, pan_front_image = {PH},
+                        ocr_status = {PH}, ocr_detected_type = {PH}, ocr_detected_number = {PH}, ocr_flag_reason = {PH},
+                        updated_at = {PH}
+                    WHERE id = {PH}
+                    RETURNING id
+                ''', (name, address, primary_phone, (alternative_phone or None), skills_str, govt_id_type, govt_id_number, preferred_slot, notes,
+                      pincode or None, email or None, doc_front_image, doc_back_image, live_photo,
+                      aadhaar_num or None, aadhaar_front, aadhaar_back, pan_num or None, pan_front,
+                      scan_res.get('ocrStatus'), scan_res.get('detectedType'), scan_res.get('detectedNumber'), scan_res.get('note'), now, existing_id))
+            else:
+                cursor.execute(f'''
+                    INSERT INTO physical_onboarding_requests
+                    (user_id, user_name, address, primary_phone, alternative_phone, skills, govt_id_type, govt_id_number, preferred_slot, notes,
+                     pincode, email, doc_front_image, doc_back_image, live_photo, partner_category,
+                     aadhaar_number, aadhaar_front_image, aadhaar_back_image, pan_number, pan_front_image,
+                     ocr_status, ocr_detected_type, ocr_detected_number, ocr_flag_reason, status, created_at)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
+                            {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
+                            {PH}, {PH}, {PH}, {PH}, {PH},
+                            {PH}, {PH}, {PH}, {PH}, 'pending', {PH})
+                    RETURNING id
+                ''', (uid, name, address, primary_phone, (alternative_phone or None), skills_str, govt_id_type, govt_id_number, preferred_slot, notes,
+                      pincode or None, email or None, doc_front_image, doc_back_image, live_photo, partner_cat or None,
+                      aadhaar_num or None, aadhaar_front, aadhaar_back, pan_num or None, pan_front,
+                      scan_res.get('ocrStatus'), scan_res.get('detectedType'), scan_res.get('detectedNumber'), scan_res.get('note'), now))
             row = cursor.fetchone()
             req_id = (dict_from_row(row).get('id') if (isinstance(row, dict) or hasattr(row, 'keys')) else row[0]) if row else None
 

@@ -2,7 +2,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
-import '../../core/app_config.dart';
 import '../../providers/auth_provider.dart';
 import '../../theme/app_theme.dart';
 
@@ -73,18 +72,6 @@ class _AuthSuccessScreenState extends State<AuthSuccessScreen>
     if (auth.requiresGoogleAgeConsent) {
       context.go('/google-consent');
       return;
-    }
-    if (AppConfig.isPartnerApp && auth.user != null) {
-      if (auth.user!.isPartnerOnboardingPending ||
-          auth.user!.isPartnerOnboardingRejected) {
-        context.go('/partner-verification-pending',
-            extra: auth.user!.partnerCategory ?? 'Partner');
-        return;
-      }
-      if (!auth.user!.isPartnerOnboardingVerified) {
-        context.go('/partner-onboarding');
-        return;
-      }
     }
     // ignore: use_build_context_synchronously
     context.go('/home');

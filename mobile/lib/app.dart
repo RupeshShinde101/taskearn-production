@@ -147,25 +147,6 @@ class _Workmate4uAppState extends State<Workmate4uApp>
           if (isAuthFlowRoute || loc == '/splash') {
             return auth.pendingSuccessScreen ? '/auth-success' : '/home';
           }
-          // Strict Partner Verification Lock:
-          // Until Admin approves verification, Partner cannot enter /home or any app tab.
-          if (AppConfig.isPartnerApp && auth.user != null) {
-            final u = auth.user!;
-            if (!u.isPartnerOnboardingVerified) {
-              final allowedPending = loc == '/partner-verification-pending' ||
-                  loc.startsWith('/terms') ||
-                  loc.startsWith('/privacy');
-              final allowedSetup = loc == '/partner-onboarding' ||
-                  loc == '/kyc' ||
-                  loc.startsWith('/terms') ||
-                  loc.startsWith('/privacy');
-
-              if (u.isPartnerOnboardingPending || u.isPartnerOnboardingRejected) {
-                return allowedPending ? null : '/partner-verification-pending';
-              }
-              return allowedSetup ? null : '/partner-onboarding';
-            }
-          }
         }
 
         return null;

@@ -173,7 +173,8 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
     }
     if (user.isHomePartner ||
         user.isRepairPartner ||
-        user.isFreelancerPartner) {
+        user.isFreelancerPartner ||
+        user.isCarePartner) {
       final sub = (user.partnerSubcategory ?? '').trim().toLowerCase();
       if (sub.isEmpty) return true;
       return norm == sub ||
@@ -202,7 +203,8 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
     }
     if ((user.isHomePartner ||
             user.isRepairPartner ||
-            user.isFreelancerPartner) &&
+            user.isFreelancerPartner ||
+            user.isCarePartner) &&
         !phyVerified) {
       return false;
     }
@@ -295,14 +297,14 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
       );
       return;
     }
-    if ((cat == 'home' || cat == 'repair' || cat == 'freelancer') &&
+    if ((cat == 'home' || cat == 'repair' || cat == 'freelancer' || cat == 'care') &&
         step == 'home_repair_info' &&
         sub.isNotEmpty) {
       final list = cat == 'repair'
           ? kRepairServiceTypes
           : (cat == 'freelancer'
               ? kFreelancerServiceTypes
-              : kHomeServiceTypes);
+              : (cat == 'care' ? kCareServiceTypes : kHomeServiceTypes));
       final opt = list.firstWhere((o) => o.id == sub, orElse: () => list.first);
       Navigator.of(context).push(
         MaterialPageRoute(
@@ -424,11 +426,13 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                           child: Text(
                             user?.isDeliveryPartner == true
                                 ? 'Live Delivery & Grocery Tasks'
-                                : user?.isHomePartner == true
-                                    ? 'Live ${subTitle.isNotEmpty ? subTitle : "Home Service"} Tasks'
-                                    : user?.isFreelancerPartner == true
-                                        ? 'Live ${subTitle.isNotEmpty ? subTitle : "Freelancer"} Tasks'
-                                        : 'Live ${subTitle.isNotEmpty ? subTitle : "Repair"} Requests',
+                                : user?.isCarePartner == true
+                                    ? 'Live ${subTitle.isNotEmpty ? subTitle : "Care"} Requests'
+                                    : user?.isHomePartner == true
+                                        ? 'Live ${subTitle.isNotEmpty ? subTitle : "Home Service"} Tasks'
+                                        : user?.isFreelancerPartner == true
+                                            ? 'Live ${subTitle.isNotEmpty ? subTitle : "Freelancer"} Tasks'
+                                            : 'Live ${subTitle.isNotEmpty ? subTitle : "Repair"} Requests',
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -563,7 +567,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                '${t['category']}${isStoreOrder ? " • Prepaid Store Order" : ""}',
+                                '${formatPartnerSubcategoryLabel(t['category']?.toString()).isNotEmpty ? formatPartnerSubcategoryLabel(t['category']?.toString()) : (t['category'] ?? '')}${isStoreOrder ? " • Prepaid Store Order" : ""}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
@@ -576,7 +580,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                                 Padding(
                                   padding: const EdgeInsets.only(top: 6),
                                   child: Text(
-                                    'Pickup: ${t['location_address'] ?? t['locationAddress'] ?? t['location']}',
+                                    '${(user?.isCarePartner == true || user?.isHomePartner == true || user?.isRepairPartner == true || user?.isFreelancerPartner == true) ? "Location" : "Pickup"}: ${t['location_address'] ?? t['locationAddress'] ?? t['location']}',
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
@@ -770,6 +774,79 @@ class _CategoryHeroBanner extends StatelessWidget {
     final firstName = user.name.trim().isEmpty
         ? 'Partner'
         : user.name.trim().split(RegExp(r'\s+')).first;
+
+    if (!user.hasSelectedPartnerCategory) {
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: OnboardingPalette.card,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: OnboardingPalette.black, width: 1.4),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: OnboardingPalette.black,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(Icons.grid_view_rounded,
+                      color: Colors.white, size: 24),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Hi $firstName • Partner Home',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w900,
+                          color: OnboardingPalette.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      const Text(
+                        'Choose a service category to verify & start earning',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: OnboardingPalette.subInk,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: () => context.push('/partner-onboarding'),
+                style: ElevatedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 12),
+                ),
+                icon: const Icon(Icons.category_outlined, size: 18),
+                label: _heroLabel('Choose Service Category',
+                    weight: FontWeight.w800),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     if (user.isDeliveryPartner) {
       final sub = (user.partnerSubcategory ?? '').toLowerCase();
@@ -1024,6 +1101,127 @@ class _CategoryHeroBanner extends StatelessWidget {
                     ),
                   ),
                 ],
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (user.isCarePartner) {
+      final careLabel = formatPartnerSubcategoryLabel(user.partnerSubcategory);
+      final verifiedSkills = user.skills
+          .where((s) => s.trim().isNotEmpty)
+          .toSet()
+          .toList();
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: OnboardingPalette.card,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: OnboardingPalette.black, width: 1.4),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: OnboardingPalette.black,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(Icons.volunteer_activism_outlined,
+                      color: Colors.white, size: 25),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Hi $firstName • Care Specialist',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w900,
+                          color: OnboardingPalette.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Verified Care Service: ${careLabel.isNotEmpty ? careLabel : "Care Services"}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: OnboardingPalette.subInk,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (verifiedSkills.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: verifiedSkills
+                    .map(
+                      (sk) => Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: OnboardingPalette.bg,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: OnboardingPalette.border),
+                        ),
+                        child: Text(
+                          sk,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: OnboardingPalette.ink,
+                          ),
+                        ),
+                      ),
+                    )
+                    .toList(),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: onBrowseTasks,
+                    style: ElevatedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 11),
+                    ),
+                    icon: const Icon(Icons.volunteer_activism_outlined,
+                        size: 17),
+                    label: _heroLabel('Care Requests', weight: FontWeight.w800),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: onVerificationTap,
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 11),
+                    ),
+                    icon: const Icon(Icons.verified_user_outlined, size: 17),
+                    label: _heroLabel('Verification', weight: FontWeight.w700),
+                  ),
+                ),
               ],
             ),
           ],

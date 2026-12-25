@@ -52,6 +52,8 @@ class _PartnerCategoryScreenState extends State<PartnerCategoryScreen> {
         return kRepairServiceTypes;
       case 'freelancer':
         return kFreelancerServiceTypes;
+      case 'care':
+        return kCareServiceTypes;
       default:
         return const [];
     }
@@ -67,6 +69,8 @@ class _PartnerCategoryScreenState extends State<PartnerCategoryScreen> {
         return 'Select Repair Service Type';
       case 'freelancer':
         return 'Select Freelancer Category';
+      case 'care':
+        return 'Select Care Service Category';
       default:
         return 'Select Type';
     }
@@ -181,9 +185,8 @@ class _PartnerCategoryScreenState extends State<PartnerCategoryScreen> {
       Navigator.of(context).pop();
       return;
     }
-    await context.read<AuthProvider>().logout();
     if (mounted) {
-      context.go('/login');
+      context.go('/home');
     }
   }
 
@@ -333,6 +336,18 @@ class _PartnerCategoryScreenState extends State<PartnerCategoryScreen> {
                                       _selectedSubcategory)
                                   : null,
                               onTap: () => _onTapCategory('freelancer'),
+                            ),
+                            _Category2DCard(
+                              title: 'Care Services',
+                              subtitle: 'Child Care, Elder Care, Pet Care',
+                              icon: Icons.favorite_outline_rounded,
+                              selected: _selectedCategory == 'care',
+                              selectedBadge: _selectedCategory == 'care' &&
+                                      _selectedSubcategory != null
+                                  ? formatPartnerSubcategoryLabel(
+                                      _selectedSubcategory)
+                                  : null,
+                              onTap: () => _onTapCategory('care'),
                             ),
                           ],
                         ),
@@ -611,18 +626,10 @@ class _CleanSubDropdown extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               child: Row(
                 children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: OnboardingPalette.bg,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(
-                      selectedOpt?.icon ?? Icons.list_alt_rounded,
-                      color: OnboardingPalette.black,
-                      size: 20,
-                    ),
+                  partnerSubOptionLeading(
+                    selectedOpt,
+                    size: 40,
+                    radius: 12,
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -690,22 +697,16 @@ class _CleanSubDropdown extends StatelessWidget {
                                   : Colors.transparent,
                               child: Row(
                                 children: [
-                                  Container(
-                                    width: 38,
-                                    height: 38,
-                                    decoration: BoxDecoration(
-                                      color: isSel
-                                          ? OnboardingPalette.black
-                                          : OnboardingPalette.bg,
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Icon(
-                                      opt.icon,
-                                      size: 19,
-                                      color: isSel
-                                          ? Colors.white
-                                          : OnboardingPalette.black,
-                                    ),
+                                  partnerSubOptionLeading(
+                                    opt,
+                                    size: 38,
+                                    radius: 10,
+                                    bgColor: isSel
+                                        ? OnboardingPalette.black
+                                        : OnboardingPalette.bg,
+                                    iconColor: isSel
+                                        ? Colors.white
+                                        : OnboardingPalette.black,
                                   ),
                                   const SizedBox(width: 12),
                                   Expanded(

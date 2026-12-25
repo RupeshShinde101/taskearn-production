@@ -821,7 +821,16 @@ class Task {
 
   static bool isGroceryCategory(String categoryId) {
     final c = _normalizeCategoryKey(categoryId);
-    return c == 'groceries' || c == 'grocery';
+    return const {
+      'groceries',
+      'grocery',
+      'vegetable_shop',
+      'vegetables',
+      'dairy',
+      'milk',
+      'bakery',
+      'supermarket',
+    }.contains(c);
   }
 
   static bool isPhotographyCategory(String categoryId) {
@@ -831,7 +840,8 @@ class Task {
 
   static bool isGroceryOrShoppingCategory(String categoryId) {
     final c = _normalizeCategoryKey(categoryId);
-    return c == 'groceries' || c == 'grocery' || c == 'shopping';
+    return isGroceryCategory(categoryId) ||
+        const {'shopping', 'clothing', 'apparel'}.contains(c);
   }
 
   /// Whether this task is a grocery delivery task.

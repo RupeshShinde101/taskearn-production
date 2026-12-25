@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../apps/poster/partner_store_order_screen.dart';
 import '../screens/browse/browse_screen.dart';
 import '../widgets/app_exit_dialog.dart';
 
@@ -50,8 +51,11 @@ class AppNavigationHandler {
       }
     } catch (_) {}
 
-    // 2. If BrowseScreen has an active search or category view open, return to main categories view
+    // 2. If BrowseScreen or PartnerStoreOrderScreen catalog is open, return to parent list
     try {
+      if (PartnerStoreOrderScreen.onBackOverride?.call() == true) {
+        return true;
+      }
       if (BrowseScreen.onBackOverride?.call() == true) {
         return true;
       }

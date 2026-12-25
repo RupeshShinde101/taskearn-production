@@ -656,38 +656,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
     );
 
     if (created is Map<String, dynamic> && mounted) {
-      final createdMap = created;
       await _loadAll();
-      if (!mounted) return;
-      if (category.toLowerCase() != 'garage') {
-        final storeName = nameCtrl.text.trim();
-        final wantUpgrade = await StoreTrialActivatedDialog.show(
-          context,
-          storeName: storeName,
-        );
-        if (wantUpgrade == true && mounted) {
-          final storeMap = createdMap['store'] is Map
-              ? Map<String, dynamic>.from(createdMap['store'] as Map)
-              : (_activeStore ?? <String, dynamic>{});
-          final sid = parseSafeInt(createdMap['storeId'] ?? storeMap['id']) ?? 0;
-          if (sid > 0) {
-            final sub = storeMap['subscription'] is Map
-                ? Map<String, dynamic>.from(storeMap['subscription'] as Map)
-                : <String, dynamic>{
-                    'status': 'trial',
-                    'plan': 'trial',
-                    'daysLeftInTrial': 90,
-                    'canDismissPopup': true,
-                  };
-            await StoreSubscriptionDialog.show(
-              context,
-              storeId: sid,
-              storeName: storeName,
-              subscription: sub,
-            );
-          }
-        }
-      }
     }
   }
 

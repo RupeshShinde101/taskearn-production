@@ -2054,7 +2054,7 @@ def _get_nearby_partner_stores():
                 continue
             straight_dist = haversine_km(lat, lng, float(st['lat']), float(st['lng']))
             if straight_dist <= radius_km:
-                dist = road_distance_km(lat, lng, float(st['lat']), float(st['lng']))
+                dist = round(straight_dist * 1.25, 2)
                 rel = float(st.get('reliability_score') or 80.0)
                 rat = float(st.get('rating') or 4.8)
                 rank_score = (rel * 0.65) + (rat * 7.0) - (dist * 3.0)
@@ -2463,6 +2463,7 @@ def _dispatch_store_order_to_delivery_partners(task_id: int):
                 'store_name': str(task.get('store_name') or ''),
                 'lat': float(t_lat) if t_lat is not None else None,
                 'lng': float(t_lng) if t_lng is not None else None,
+                'require_verified_skill': False,
                 'target_user_ids': [u for u, _ in notified_ids],
             }
             for uid, _ in notified_ids:
@@ -2547,7 +2548,13 @@ def _insert_store_order_records(
     expires_at = (now_dt + datetime.timedelta(hours=12)).isoformat()
     offer_expires_at = (now_dt + datetime.timedelta(seconds=STORE_OFFER_TIMEOUT_SECONDS)).isoformat()
 
-    task_cat = store['category'] if store['category'] in ('grocery', 'shopping') else 'shopping'
+    raw_cat = str(store.get('category') or 'grocery').strip().lower()
+    if raw_cat in ('grocery', 'groceries', 'vegetable_shop', 'vegetables', 'dairy', 'milk', 'bakery', 'supermarket'):
+        task_cat = 'grocery'
+    elif raw_cat in ('shopping', 'clothing', 'apparel'):
+        task_cat = 'shopping'
+    else:
+        task_cat = 'shopping'
     title = f'{store["store_name"]} Order ({len(quote["items"])} items)'.strip()
     desc = f'Deliver order from {store["store_name"]} to {drop_address}'.strip()
 

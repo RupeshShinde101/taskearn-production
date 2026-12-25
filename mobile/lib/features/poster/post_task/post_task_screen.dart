@@ -1463,21 +1463,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
           initialAddress: _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
           initialLocation: _dropLocation ?? _location,
           initialTitle: null,
-          onLocationConfirmed: (data) {
-            setState(() {
-              final addr = data['address'] as String? ?? '';
-              final loc = data['location'] as LatLng?;
-              if (addr.isNotEmpty) {
-                _dropAddrCtrl.text = addr;
-                _addressCtrl.text = addr;
-              }
-              if (loc != null) {
-                _dropLocation = loc;
-                _location = loc;
-              }
-            });
-            _checkAndEstimateDistance();
-          },
+          onLocationConfirmed: _applyConfirmedLocationData,
         );
         if (locData != null && mounted) {
           await _navigateToCategoryPriceBreakdown(
@@ -4033,21 +4019,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
             initialAddress: _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
             initialLocation: _dropLocation ?? _location,
             initialTitle: null,
-            onLocationConfirmed: (data) {
-              setState(() {
-                final addr = data['address'] as String? ?? '';
-                final loc = data['location'] as LatLng?;
-                if (addr.isNotEmpty) {
-                  _dropAddrCtrl.text = addr;
-                  _addressCtrl.text = addr;
-                }
-                if (loc != null) {
-                  _dropLocation = loc;
-                  _location = loc;
-                }
-              });
-              _checkAndEstimateDistance();
-            },
+            onLocationConfirmed: _applyConfirmedLocationData,
           );
           if (locData != null && mounted) {
             await _navigateToCategoryPriceBreakdown(
@@ -5030,21 +5002,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       initialAddress: _dropAddrCtrl.text.isNotEmpty ? _dropAddrCtrl.text : null,
       initialLocation: _dropLocation ?? _location,
       initialTitle: null,
-      onLocationConfirmed: (data) {
-        setState(() {
-          final addr = data['address'] as String? ?? '';
-          final loc = data['location'] as LatLng?;
-          if (addr.isNotEmpty) {
-            _dropAddrCtrl.text = addr;
-            _addressCtrl.text = addr;
-          }
-          if (loc != null) {
-            _dropLocation = loc;
-            _location = loc;
-          }
-        });
-        _checkAndEstimateDistance();
-      },
+      onLocationConfirmed: _applyConfirmedLocationData,
     );
     if (locData != null && mounted) {
       await _navigateToCategoryPriceBreakdown(
@@ -5055,6 +5013,22 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
         locationData: locData,
       );
     }
+  }
+
+  void _applyConfirmedLocationData(Map<String, dynamic> data) {
+    setState(() {
+      final addr = data['address'] as String? ?? '';
+      final loc = data['location'] as LatLng?;
+      if (addr.isNotEmpty) {
+        _dropAddrCtrl.text = addr;
+        _addressCtrl.text = addr;
+      }
+      if (loc != null) {
+        _dropLocation = loc;
+        _location = loc;
+      }
+    });
+    _checkAndEstimateDistance();
   }
 
   Widget _buildBottomContinueButton() {

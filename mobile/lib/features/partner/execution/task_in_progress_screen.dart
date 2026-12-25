@@ -2417,23 +2417,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: InkWell(
-                                      onTap: () {
-                                        if (_task == null) return;
-                                        context.push(
-                                          '/chat/${_task!.id}',
-                                          extra: {
-                                            'taskId': _task!.id,
-                                            'taskTitle': _task!.title,
-                                            'otherName': _task!.posterName,
-                                            'otherRole': 'Task Poster',
-                                            'otherPhone': _task!.posterPhone,
-                                            'category': _task!.category,
-                                            'budget': _task!.budget,
-                                            'status': _task!.status,
-                                            'isPoster': false,
-                                          },
-                                        );
-                                      },
+                                      onTap: _openPosterChat,
                                       borderRadius: BorderRadius.circular(11),
                                       child: Container(
                                         padding: const EdgeInsets.symmetric(
@@ -2652,23 +2636,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                         shadowColor:
                             const Color(0xFF4F46E5).withValues(alpha: 0.35),
                         child: InkWell(
-                          onTap: () {
-                            if (_task == null) return;
-                            context.push(
-                              '/chat/${_task!.id}',
-                              extra: {
-                                'taskId': _task!.id,
-                                'taskTitle': _task!.title,
-                                'otherName': _task!.posterName,
-                                'otherRole': 'Task Poster',
-                                'otherPhone': _task!.posterPhone,
-                                'category': _task!.category,
-                                'budget': _task!.budget,
-                                'status': _task!.status,
-                                'isPoster': false,
-                              },
-                            );
-                          },
+                          onTap: _openPosterChat,
                           borderRadius: BorderRadius.circular(12),
                           child: const SizedBox(
                             width: 42,
@@ -5667,5 +5635,23 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
               size: 40, color: AppColors.grayLight),
         ),
       );
+
+  void _openPosterChat() {
+    if (_task == null) return;
+    context.push(
+      '/chat/${_task!.id}',
+      extra: {
+        'taskId': _task!.id,
+        'taskTitle': _task!.title,
+        'otherName': _task!.posterName,
+        'otherRole': 'Task Poster',
+        'otherPhone': _task!.posterPhone,
+        'category': _task!.category,
+        'budget': _task!.budget,
+        'status': _task!.status,
+        'isPoster': false,
+      },
+    );
+  }
 }
 

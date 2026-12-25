@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
@@ -24,6 +26,8 @@ class PartnerStorePriceBreakdownScreen extends StatefulWidget {
 
   final Map<String, dynamic> store;
   final List<Map<String, dynamic>> itemsPayload;
+  final List<Map<String, dynamic>>? multiStoreRequests;
+  final List<Map<String, dynamic>>? multiStoreBundles;
   final String dropAddress;
   final double dropLat;
   final double dropLng;
@@ -32,6 +36,8 @@ class PartnerStorePriceBreakdownScreen extends StatefulWidget {
     super.key,
     required this.store,
     required this.itemsPayload,
+    this.multiStoreRequests,
+    this.multiStoreBundles,
     required this.dropAddress,
     required this.dropLat,
     required this.dropLng,
@@ -92,18 +98,42 @@ class _PartnerStorePriceBreakdownScreenState
     }
   }
 
+  bool get _isMultiStore =>
+      widget.multiStoreRequests != null &&
+      widget.multiStoreRequests!.length > 1;
+
   Future<void> _loadQuote() async {
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final res = await PartnerApiService.quoteStoreOrder(
-        storeId: parseSafeInt(widget.store['id']) ?? 0,
-        items: widget.itemsPayload,
-        dropLat: widget.dropLat,
-        dropLng: widget.dropLng,
-      );
+      Map<String, dynamic> res;
+      if (_isMultiStore) {
+        try {
+          res = await PartnerApiService.quoteMultiStoreOrder(
+            stores: widget.multiStoreRequests!,
+            dropLat: widget.dropLat,
+            dropLng: widget.dropLng,
+          );
+        } catch (e) {
+          final msg = e.toString().toLowerCase();
+          if ((msg.contains('not found') || msg.contains('404')) &&
+              widget.multiStoreBundles != null &&
+              widget.multiStoreBundles!.isNotEmpty) {
+            res = {'quote': _buildLocalMultiStoreQuote()};
+          } else {
+            rethrow;
+          }
+        }
+      } else {
+        res = await PartnerApiService.quoteStoreOrder(
+          storeId: parseSafeInt(widget.store['id']) ?? 0,
+          items: widget.itemsPayload,
+          dropLat: widget.dropLat,
+          dropLng: widget.dropLng,
+        );
+      }
       if (!mounted) return;
       setState(() {
         _quote = Map<String, dynamic>.from(res['quote'] as Map);
@@ -118,6 +148,109 @@ class _PartnerStorePriceBreakdownScreenState
     }
   }
 
+  Map<String, dynamic> _buildLocalMultiStoreQuote() {
+    final bundles = widget.multiStoreBundles ?? const [];
+    final remaining = List<Map<String, dynamic>>.from(bundles);
+    final ordered = <Map<String, dynamic>>[];
+    double curLat = widget.dropLat;
+    double curLng = widget.dropLng;
+
+    // Nearest-first chained route from first store -> remaining stores -> drop
+    if (remaining.isNotEmpty) {
+      ordered.add(remaining.removeAt(0));
+      final st0 = ordered.first['store'] as Map<String, dynamic>;
+      curLat = parseSafeDouble(st0['lat']) ?? widget.dropLat;
+      curLng = parseSafeDouble(st0['lng']) ?? widget.dropLng;
+    }
+    double totalKm = 0.0;
+    while (remaining.isNotEmpty) {
+      int bestIdx = 0;
+      double bestDist = double.infinity;
+      for (int i = 0; i < remaining.length; i++) {
+        final st = remaining[i]['store'] as Map<String, dynamic>;
+        final sLat = parseSafeDouble(st['lat']) ?? curLat;
+        final sLng = parseSafeDouble(st['lng']) ?? curLng;
+        final km = Geolocator.distanceBetween(curLat, curLng, sLat, sLng) / 1000.0;
+        if (km < bestDist) {
+          bestDist = km;
+          bestIdx = i;
+        }
+      }
+      totalKm += bestDist.isFinite ? bestDist : 0.5;
+      final picked = remaining.removeAt(bestIdx);
+      ordered.add(picked);
+      final pStore = picked['store'] as Map<String, dynamic>;
+      curLat = parseSafeDouble(pStore['lat']) ?? curLat;
+      curLng = parseSafeDouble(pStore['lng']) ?? curLng;
+    }
+    // Final leg: last store -> drop
+    totalKm += Geolocator.distanceBetween(
+            curLat, curLng, widget.dropLat, widget.dropLng) /
+        1000.0;
+    totalKm = double.parse(totalKm.toStringAsFixed(2));
+
+    double itemsSubtotal = 0.0;
+    final allItems = <Map<String, dynamic>>[];
+    final stops = <Map<String, dynamic>>[];
+    for (int i = 0; i < ordered.length; i++) {
+      final b = ordered[i];
+      final st = b['store'] as Map<String, dynamic>;
+      final cat = (b['catalog'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+      final qtyMap = b['cartQty'] as Map<int, int>;
+      final priceMap = <int, Map<String, dynamic>>{};
+      for (final p in cat) {
+        final pid = parseSafeInt(p['id']);
+        if (pid != null) priceMap[pid] = p;
+      }
+      double stopItems = 0.0;
+      for (final e in qtyMap.entries) {
+        if (e.value <= 0) continue;
+        final prod = priceMap[e.key];
+        final unitPrice =
+            double.tryParse('${prod?['price'] ?? 0}') ?? 0.0;
+        final lineTotal = unitPrice * e.value;
+        stopItems += lineTotal;
+        allItems.add({
+          'name':
+              '${prod?['name'] ?? 'Item'} (${st['store_name'] ?? st['name'] ?? 'Store'})',
+          'quantity': e.value,
+          'lineTotal': lineTotal,
+        });
+      }
+      itemsSubtotal += stopItems;
+      stops.add({
+        'stopSequence': i + 1,
+        'storeId': parseSafeInt(st['id']) ?? 0,
+        'storeName': (st['store_name'] ?? st['name'] ?? 'Store').toString(),
+        'itemsTotal': stopItems,
+      });
+    }
+
+    final routeFee = math.max(25, (15 + 7 * totalKm).round()).toDouble();
+    final extraStopFee = (7 * math.max(0, ordered.length - 1)).toDouble();
+    const posterPlatformFee = 5.0;
+    final totalPaid = itemsSubtotal + routeFee + extraStopFee + posterPlatformFee;
+    final deliveryEarning =
+        double.parse(((routeFee * 0.90) + extraStopFee).toStringAsFixed(2));
+
+    return {
+      'itemsSubtotal': itemsSubtotal,
+      'itemsAmount': itemsSubtotal,
+      'items': allItems,
+      'stops': stops,
+      'storeCount': ordered.length,
+      'totalRouteKm': totalKm,
+      'distanceKm': totalKm,
+      'routeFee': routeFee,
+      'deliveryFee': routeFee,
+      'extraStopFee': extraStopFee,
+      'posterPlatformFee': posterPlatformFee,
+      'totalPaid': totalPaid,
+      'deliveryEarning': deliveryEarning,
+      'isLocalFallback': true,
+    };
+  }
+
   Future<void> _startRazorpayPayment() async {
     if (_quote == null || _paying) return;
     if (_pendingRazorpaySuccess != null) {
@@ -127,12 +260,18 @@ class _PartnerStorePriceBreakdownScreenState
     }
     setState(() => _paying = true);
     try {
-      final orderRes = await PartnerApiService.createStoreRazorpayOrder(
-        storeId: parseSafeInt(widget.store['id']) ?? 0,
-        items: widget.itemsPayload,
-        dropLat: widget.dropLat,
-        dropLng: widget.dropLng,
-      );
+      final orderRes = _isMultiStore
+          ? await PartnerApiService.createMultiStoreRazorpayOrder(
+              stores: widget.multiStoreRequests!,
+              dropLat: widget.dropLat,
+              dropLng: widget.dropLng,
+            )
+          : await PartnerApiService.createStoreRazorpayOrder(
+              storeId: parseSafeInt(widget.store['id']) ?? 0,
+              items: widget.itemsPayload,
+              dropLat: widget.dropLat,
+              dropLng: widget.dropLng,
+            );
       if (!mounted) return;
       final rzpKey = (orderRes['razorpayKeyId'] ??
               orderRes['key'] ??
@@ -197,17 +336,27 @@ class _PartnerStorePriceBreakdownScreenState
     _activeRazorpayOrderId = null;
     _pendingRazorpaySuccess = resp;
     try {
-      final res = await PartnerApiService.checkoutStoreOrder(
-        storeId: parseSafeInt(widget.store['id']) ?? 0,
-        items: widget.itemsPayload,
-        dropLat: widget.dropLat,
-        dropLng: widget.dropLng,
-        dropAddress: widget.dropAddress,
-        paymentMethod: 'razorpay',
-        razorpayOrderId: resp.orderId,
-        razorpayPaymentId: resp.paymentId,
-        razorpaySignature: resp.signature,
-      );
+      final res = _isMultiStore
+          ? await PartnerApiService.checkoutMultiStoreOrder(
+              stores: widget.multiStoreRequests!,
+              dropLat: widget.dropLat,
+              dropLng: widget.dropLng,
+              dropAddress: widget.dropAddress,
+              razorpayOrderId: resp.orderId,
+              razorpayPaymentId: resp.paymentId,
+              razorpaySignature: resp.signature,
+            )
+          : await PartnerApiService.checkoutStoreOrder(
+              storeId: parseSafeInt(widget.store['id']) ?? 0,
+              items: widget.itemsPayload,
+              dropLat: widget.dropLat,
+              dropLng: widget.dropLng,
+              dropAddress: widget.dropAddress,
+              paymentMethod: 'razorpay',
+              razorpayOrderId: resp.orderId,
+              razorpayPaymentId: resp.paymentId,
+              razorpaySignature: resp.signature,
+            );
       await StorageService.clearPendingStoreCheckout();
       if (!mounted) return;
       setState(() {
@@ -484,6 +633,84 @@ class _PartnerStorePriceBreakdownScreenState
                     ),
                     const SizedBox(height: 14),
 
+                    if (_isMultiStore &&
+                        _quote!['stops'] is List &&
+                        (_quote!['stops'] as List).isNotEmpty) ...[
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        margin: const EdgeInsets.only(bottom: 14),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEFF6FF),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: const Color(0xFFBFDBFE)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(Icons.route_rounded,
+                                    size: 17, color: Color(0xFF1D4ED8)),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'Auto-Planned Pickup Route (${(_quote!['stops'] as List).length} Stores)',
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF1E3A8A),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            ...(_quote!['stops'] as List).map((st) {
+                              final m = st as Map;
+                              final seq = m['stopSequence'] ?? 1;
+                              final name =
+                                  (m['storeName'] ?? 'Store #$seq').toString();
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      width: 20,
+                                      height: 20,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF2563EB),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        '$seq',
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF0F172A),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                          ],
+                        ),
+                      ),
+                    ],
+
                     // Price Breakdown Card
                     Container(
                       padding: const EdgeInsets.all(16),
@@ -522,10 +749,22 @@ class _PartnerStorePriceBreakdownScreenState
                               value: _fmtMoney(_quote!['gstAmount']),
                             ),
                           _BreakdownRow(
-                            label:
-                                'Delivery Charge (${_quote!['distanceKm']} km)',
-                            value: _fmtMoney(_quote!['deliveryFee']),
+                            label: _isMultiStore
+                                ? 'Route Delivery (${_quote!['totalRouteKm'] ?? _quote!['distanceKm'] ?? 0} km)'
+                                : 'Delivery Charge (${_quote!['distanceKm']} km)',
+                            value: _fmtMoney(
+                              _isMultiStore
+                                  ? (_quote!['routeFee'] ?? _quote!['deliveryFee'])
+                                  : _quote!['deliveryFee'],
+                            ),
                           ),
+                          if (_isMultiStore &&
+                              ((double.tryParse('${_quote!['extraStopFee'] ?? 0}') ?? 0) > 0))
+                            _BreakdownRow(
+                              label:
+                                  'Extra Pickup Stops (${((_quote!['storeCount'] ?? 2) as num).toInt() - 1} × ₹7)',
+                              value: _fmtMoney(_quote!['extraStopFee']),
+                            ),
                           _BreakdownRow(
                             label: 'Platform Fee (incl. GST)',
                             value: _fmtMoney(_quote!['posterPlatformFee']),

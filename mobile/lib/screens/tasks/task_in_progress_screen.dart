@@ -4725,6 +4725,213 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
             ),
           ],
           const SizedBox(height: 14),
+          if (task.storeOrders != null && task.storeOrders!.length > 1) ...[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              margin: const EdgeInsets.only(bottom: 14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.route_rounded,
+                          size: 16, color: Color(0xFF2563EB)),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Pickup Stops (${task.storeOrders!.length} Stores)',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  ...() {
+                    final sorted = List<Map<String, dynamic>>.from(
+                        task.storeOrders!)
+                      ..sort((a, b) =>
+                          ((a['stop_sequence'] as num?)?.toInt() ?? 1)
+                              .compareTo(
+                                  (b['stop_sequence'] as num?)?.toInt() ?? 1));
+                    final activeIdx = sorted.indexWhere((so) {
+                      final st =
+                          (so['status'] ?? '').toString().toLowerCase();
+                      return st != 'picked_up' && st != 'delivered';
+                    });
+                    return sorted.asMap().entries.map((entry) {
+                      final idx = entry.key;
+                      final so = entry.value;
+                      final seq = (so['stop_sequence'] as num?)?.toInt() ??
+                          (idx + 1);
+                      final sName =
+                          (so['store_name'] ?? 'Store #$seq').toString();
+                      final sAddr = (so['store_address'] ?? '').toString();
+                      final sStatus =
+                          (so['status'] ?? '').toString().toLowerCase();
+                      final sItemsTotal =
+                          (so['items_total'] as num?)?.toDouble() ?? 0.0;
+                      final sOtp = (so['pickup_otp'] ?? '').toString().trim();
+                      final sLat = (so['store_lat'] as num?)?.toDouble();
+                      final sLng = (so['store_lng'] as num?)?.toDouble();
+                      final stopPickedUp =
+                          sStatus == 'picked_up' || sStatus == 'delivered';
+                      final isActiveStop = idx == activeIdx;
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: stopPickedUp
+                                ? const Color(0xFF86EFAC)
+                                : isActiveStop
+                                    ? const Color(0xFF3B82F6)
+                                    : const Color(0xFFE2E8F0),
+                            width: isActiveStop ? 1.4 : 1.0,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Stop $seq • $sName',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF0F172A),
+                                    ),
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: stopPickedUp
+                                        ? const Color(0xFFDCFCE7)
+                                        : isActiveStop
+                                            ? const Color(0xFFDBEAFE)
+                                            : const Color(0xFFF1F5F9),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    stopPickedUp
+                                        ? '✅ Picked Up'
+                                        : isActiveStop
+                                            ? 'Next Stop'
+                                            : 'Queued',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: stopPickedUp
+                                          ? const Color(0xFF15803D)
+                                          : isActiveStop
+                                              ? const Color(0xFF1D4ED8)
+                                              : const Color(0xFF64748B),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (isActiveStop) ...[
+                              if (sAddr.isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  sAddr,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    color: Color(0xFF64748B),
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 6),
+                              Row(
+                                children: [
+                                  if (sItemsTotal > 0)
+                                    Text(
+                                      'Items: ₹${sItemsTotal.toStringAsFixed(0)}',
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF0F172A),
+                                      ),
+                                    ),
+                                  if (sOtp.isNotEmpty && isReachedStore) ...[
+                                    const SizedBox(width: 10),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFEFF6FF),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        'OTP: $sOtp',
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w900,
+                                          color: Color(0xFF1D4ED8),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                  const Spacer(),
+                                  if (sLat != null && sLng != null)
+                                    TextButton.icon(
+                                      style: TextButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 4),
+                                        minimumSize: Size.zero,
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      onPressed: () async {
+                                        final uri = Uri.parse(
+                                            'https://www.google.com/maps/dir/?api=1&destination=$sLat,$sLng');
+                                        if (await canLaunchUrl(uri)) {
+                                          await launchUrl(uri,
+                                              mode: LaunchMode
+                                                  .externalApplication);
+                                        }
+                                      },
+                                      icon: const Icon(
+                                          Icons.navigation_rounded,
+                                          size: 14),
+                                      label: const Text(
+                                        'Navigate',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      );
+                    });
+                  }(),
+                ],
+              ),
+            ),
+          ],
           stepRow(
             '1. Reached to Store',
             isReachedStore

@@ -1099,6 +1099,56 @@ class PartnerApiService {
     return Map<String, dynamic>.from(res as Map);
   }
 
+  static Future<Map<String, dynamic>> quoteMultiStoreOrder({
+    required List<Map<String, dynamic>> stores,
+    required double dropLat,
+    required double dropLng,
+  }) async {
+    final res = await ApiService.post('/poster/multi-store/quote', body: {
+      'stores': stores,
+      'dropLat': dropLat,
+      'dropLng': dropLng,
+    });
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  static Future<Map<String, dynamic>> createMultiStoreRazorpayOrder({
+    required List<Map<String, dynamic>> stores,
+    required double dropLat,
+    required double dropLng,
+  }) async {
+    final res = await ApiService.post(
+      '/poster/multi-store/create-razorpay-order',
+      body: {
+        'stores': stores,
+        'dropLat': dropLat,
+        'dropLng': dropLng,
+      },
+    );
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  static Future<Map<String, dynamic>> checkoutMultiStoreOrder({
+    required List<Map<String, dynamic>> stores,
+    required double dropLat,
+    required double dropLng,
+    required String dropAddress,
+    String? razorpayOrderId,
+    String? razorpayPaymentId,
+    String? razorpaySignature,
+  }) async {
+    final res = await ApiService.post('/poster/multi-store/checkout', body: {
+      'stores': stores,
+      'dropLat': dropLat,
+      'dropLng': dropLng,
+      'dropAddress': dropAddress,
+      if (razorpayOrderId != null) 'razorpayOrderId': razorpayOrderId,
+      if (razorpayPaymentId != null) 'razorpayPaymentId': razorpayPaymentId,
+      if (razorpaySignature != null) 'razorpaySignature': razorpaySignature,
+    });
+    return Map<String, dynamic>.from(res as Map);
+  }
+
   static Future<Map<String, dynamic>> verifyOrRecoverStoreOrder({
     required int storeId,
     required List<Map<String, dynamic>> items,

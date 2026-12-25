@@ -161,6 +161,11 @@ GROCERY_POSTER_PLATFORM_FEE = 8.0
 GROCERY_DELIVERY_FEE_MIN = 25.0
 GROCERY_DELIVERY_FEE_BASE = 20.0
 GROCERY_DELIVERY_FEE_PER_KM = 10.0
+MULTI_STORE_CLUSTER_KM = 2.0
+MULTI_STORE_BASE_FEE = 15.0
+MULTI_STORE_PER_KM = 7.0
+MULTI_STORE_EXTRA_STOP_FEE = 7.0
+MULTI_STORE_PLATFORM_FEE = 5.0
 AUTO_RELEASE_HOURS = 24
 
 
@@ -2201,6 +2206,317 @@ def _compute_quote(cursor, store_id: int, items_req: list, drop_lat: float, drop
     }, None
 
 
+def _compute_multi_store_quote(cursor, stores_req: list, drop_lat: float, drop_lng: float):
+    """Compute chained multi-stop route, ₹15+₹7/km (min ₹25) route fee, ₹7/extra stop, ₹5 platform fee."""
+    s = _srv()
+    if not isinstance(stores_req, list) or not stores_req:
+        return None, 'At least one store with items is required.'
+    if len(stores_req) == 1:
+        single = stores_req[0]
+        q, err = _compute_quote(
+            cursor,
+            int(single.get('storeId') or 0),
+            single.get('items') or [],
+            drop_lat,
+            drop_lng,
+        )
+        if err:
+            return None, err
+        st = q['store']
+        route_fee = q['deliveryFee']
+        rider_comm = round(route_fee * GROCERY_PARTNER_COMMISSION_RATE, 2)
+        return {
+            'isMultiStore': False,
+            'stores': [{
+                'store': st,
+                'storeId': int(st['id']),
+                'storeName': st['store_name'],
+                'stopSequence': 1,
+                'items': q['items'],
+                'itemsSubtotal': q['itemsSubtotal'],
+                'gstAmount': q['gstAmount'],
+                'itemsAmount': q['itemsAmount'],
+            }],
+            'storeCount': 1,
+            'totalRouteKm': q['distanceKm'],
+            'routeFee': route_fee,
+            'extraStopFee': 0.0,
+            'deliveryFee': route_fee,
+            'posterPlatformFee': q['posterPlatformFee'],
+            'itemsAmount': q['itemsAmount'],
+            'totalPaid': q['totalPaid'],
+            'riderNetPayout': round(route_fee - rider_comm, 2),
+        }, None
+
+    # Validate each store and its items
+    store_entries = []
+    seen_ids = set()
+    for entry in stores_req:
+        sid = int(entry.get('storeId') or 0)
+        if sid <= 0 or sid in seen_ids:
+            continue
+        seen_ids.add(sid)
+        q, err = _compute_quote(cursor, sid, entry.get('items') or [], drop_lat, drop_lng)
+        if err:
+            return None, err
+        store_entries.append(q)
+
+    if len(store_entries) < 2:
+        return None, 'Select items from at least two distinct stores for multi-store checkout.'
+
+    anchor = store_entries[0]['store']
+    a_lat, a_lng = float(anchor['lat']), float(anchor['lng'])
+    for q in store_entries[1:]:
+        st = q['store']
+        gap_km = haversine_km(a_lat, a_lng, float(st['lat']), float(st['lng']))
+        if gap_km > MULTI_STORE_CLUSTER_KM:
+            return None, f'{st["store_name"]} is {gap_km:.1f} km from {anchor["store_name"]}. Multi-store orders require stores within {MULTI_STORE_CLUSTER_KM:.0f} km of each other.'
+
+    # Order stops nearest-first starting from anchor store
+    remaining = list(store_entries[1:])
+    ordered = [store_entries[0]]
+    cur_lat, cur_lng = a_lat, a_lng
+    total_route_km = 0.0
+    while remaining:
+        remaining.sort(key=lambda x: haversine_km(cur_lat, cur_lng, float(x['store']['lat']), float(x['store']['lng'])))
+        nxt = remaining.pop(0)
+        n_lat, n_lng = float(nxt['store']['lat']), float(nxt['store']['lng'])
+        total_route_km += haversine_km(cur_lat, cur_lng, n_lat, n_lng) * 1.25
+        ordered.append(nxt)
+        cur_lat, cur_lng = n_lat, n_lng
+    total_route_km += haversine_km(cur_lat, cur_lng, float(drop_lat), float(drop_lng)) * 1.25
+    total_route_km = round(total_route_km, 2)
+
+    route_fee = round(max(GROCERY_DELIVERY_FEE_MIN, MULTI_STORE_BASE_FEE + total_route_km * MULTI_STORE_PER_KM), 2)
+    extra_stop_fee = round(MULTI_STORE_EXTRA_STOP_FEE * (len(ordered) - 1), 2)
+    delivery_fee = round(route_fee + extra_stop_fee, 2)
+    poster_fee = MULTI_STORE_PLATFORM_FEE
+    items_total = round(sum(float(x['itemsAmount']) for x in ordered), 2)
+    total_paid = round(items_total + delivery_fee + poster_fee, 2)
+    rider_comm = round(route_fee * GROCERY_PARTNER_COMMISSION_RATE, 2)
+    rider_net = round((route_fee - rider_comm) + extra_stop_fee, 2)
+
+    stops_out = []
+    for idx, q in enumerate(ordered, start=1):
+        st = q['store']
+        stops_out.append({
+            'store': st,
+            'storeId': int(st['id']),
+            'storeName': st['store_name'],
+            'storeAddress': st.get('address') or '',
+            'stopSequence': idx,
+            'items': q['items'],
+            'itemsSubtotal': q['itemsSubtotal'],
+            'gstAmount': q['gstAmount'],
+            'itemsAmount': q['itemsAmount'],
+        })
+
+    return {
+        'isMultiStore': True,
+        'stores': stops_out,
+        'storeCount': len(stops_out),
+        'totalRouteKm': total_route_km,
+        'routeFee': route_fee,
+        'extraStopFee': extra_stop_fee,
+        'deliveryFee': delivery_fee,
+        'posterPlatformFee': poster_fee,
+        'itemsAmount': items_total,
+        'totalPaid': total_paid,
+        'riderNetPayout': rider_net,
+    }, None
+
+
+@partner_bp.route('/api/poster/multi-store/quote', methods=['POST'])
+def quote_multi_store_order():
+    s = _srv()
+    return s.require_auth(s.require_app('poster')(_quote_multi_store_order))()
+
+
+def _quote_multi_store_order():
+    s = _srv()
+    data = request.get_json(silent=True) or {}
+    stores_req = data.get('stores') or []
+    drop_lat = data.get('dropLat')
+    drop_lng = data.get('dropLng')
+    if not stores_req or drop_lat is None or drop_lng is None:
+        return jsonify({'success': False, 'message': 'stores, dropLat, and dropLng are required.'}), 400
+    with s.get_db() as (cursor, _):
+        quote, err = _compute_multi_store_quote(cursor, stores_req, float(drop_lat), float(drop_lng))
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    return jsonify({'success': True, 'quote': quote})
+
+
+@partner_bp.route('/api/poster/multi-store/create-razorpay-order', methods=['POST'])
+def create_multi_store_razorpay_order():
+    s = _srv()
+    return s.require_auth(s.require_app('poster')(_create_multi_store_razorpay_order))()
+
+
+def _create_multi_store_razorpay_order():
+    s = _srv()
+    data = request.get_json(silent=True) or {}
+    stores_req = data.get('stores') or []
+    drop_lat = data.get('dropLat')
+    drop_lng = data.get('dropLng')
+    if not stores_req or drop_lat is None or drop_lng is None:
+        return jsonify({'success': False, 'message': 'stores, dropLat, and dropLng are required.'}), 400
+    with s.get_db() as (cursor, _):
+        quote, err = _compute_multi_store_quote(cursor, stores_req, float(drop_lat), float(drop_lng))
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    amount_paise = int(round(quote['totalPaid'] * 100))
+    client, rzp_key_id = s.get_razorpay_client_and_key()
+    if not client:
+        return jsonify({'success': False, 'message': 'Payment gateway credentials not configured on server.'}), 503
+    try:
+        rzp_order = client.order.create({
+            'amount': amount_paise,
+            'currency': 'INR',
+            'receipt': f'wm_mstore_{request.user_id}_{int(time.time())}',
+            'payment_capture': 1,
+            'notes': {'type': 'multi_store_order', 'userId': str(request.user_id), 'storeCount': str(quote['storeCount'])},
+        })
+    except Exception as rzp_err:
+        return jsonify({'success': False, 'message': f'Razorpay error: {rzp_err}'}), 502
+    return jsonify({
+        'success': True,
+        'razorpayOrderId': rzp_order['id'],
+        'razorpayKeyId': rzp_key_id,
+        'amountPaise': amount_paise,
+        'quote': quote,
+    })
+
+
+@partner_bp.route('/api/poster/multi-store/checkout', methods=['POST'])
+def checkout_multi_store_order():
+    s = _srv()
+    return s.require_auth(s.require_app('poster')(_checkout_multi_store_order))()
+
+
+def _checkout_multi_store_order():
+    s = _srv()
+    PH = s.PH
+    data = request.get_json(silent=True) or {}
+    stores_req = data.get('stores') or []
+    drop_lat = data.get('dropLat')
+    drop_lng = data.get('dropLng')
+    drop_address = (data.get('dropAddress') or '').strip()
+    rzp_order_id = data.get('razorpayOrderId')
+    rzp_payment_id = data.get('razorpayPaymentId')
+    rzp_signature = data.get('razorpaySignature')
+    if not stores_req or drop_lat is None or drop_lng is None or not drop_address:
+        return jsonify({'success': False, 'message': 'stores, dropLat, dropLng, and dropAddress are required.'}), 400
+
+    with s.get_db() as (cursor, conn):
+        ensure_store_order_milestone_cols(cursor, conn)
+        if rzp_payment_id:
+            cursor.execute(
+                f'SELECT task_id, total_paid FROM task_escrow WHERE razorpay_payment_id = {PH} LIMIT 1',
+                (rzp_payment_id,),
+            )
+            ex = cursor.fetchone()
+            if ex:
+                ex_d = s.dict_from_row(ex)
+                return jsonify({'success': True, 'taskId': ex_d['task_id'], 'escrowHeld': float(ex_d.get('total_paid') or 0)}), 200
+
+        quote, err = _compute_multi_store_quote(cursor, stores_req, float(drop_lat), float(drop_lng))
+        if err:
+            return jsonify({'success': False, 'message': err}), 400
+        for st_entry in quote['stores']:
+            if str(st_entry['store']['owner_partner_id']) == str(request.user_id):
+                return jsonify({'success': False, 'message': 'You cannot place an order from your own store.'}), 400
+
+        if not (rzp_order_id and rzp_payment_id and rzp_signature):
+            return jsonify({'success': False, 'message': 'Razorpay payment verification fields are required.'}), 400
+        s.get_razorpay_client_and_key()
+        if not s.config.RAZORPAY_KEY_SECRET:
+            return jsonify({'success': False, 'message': 'Razorpay secret is not configured on server.'}), 503
+        expected_sig = hmac.new(
+            s.config.RAZORPAY_KEY_SECRET.encode(),
+            f'{rzp_order_id}|{rzp_payment_id}'.encode(),
+            hashlib.sha256,
+        ).hexdigest()
+        if not hmac.compare_digest(expected_sig, rzp_signature):
+            return jsonify({'success': False, 'message': 'Invalid Razorpay signature.'}), 400
+
+        now_dt = datetime.datetime.now(datetime.timezone.utc)
+        now = now_dt.isoformat()
+        expires_at = (now_dt + datetime.timedelta(hours=12)).isoformat()
+        offer_expires_at = (now_dt + datetime.timedelta(seconds=STORE_OFFER_TIMEOUT_SECONDS)).isoformat()
+        first_store = quote['stores'][0]['store']
+        store_names = ' + '.join(x['storeName'] for x in quote['stores'])
+        total_items = sum(len(x['items']) for x in quote['stores'])
+        title = f'Multi-Store ({quote["storeCount"]} Stops • {total_items} items)'
+        desc = f'Pickup from {store_names} and deliver to {drop_address}'
+
+        cursor.execute(
+            f'''
+            INSERT INTO tasks
+                (title, description, category, location_lat, location_lng, location_address,
+                 drop_location_lat, drop_location_lng, drop_location_address,
+                 price, service_charge, extra_stop_fee, multi_store_route_km,
+                 posted_by, posted_at, expires_at, status,
+                 store_id, order_type, is_prepaid, paid_at)
+            VALUES ({PH}, {PH}, 'grocery', {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
+                    {PH}, {PH}, {PH}, 'pending_store_acceptance', {PH}, 'multi_store_delivery', TRUE, {PH})
+            RETURNING id
+            ''',
+            (
+                title, desc,
+                float(first_store['lat']), float(first_store['lng']), first_store['address'],
+                float(drop_lat), float(drop_lng), drop_address,
+                quote['deliveryFee'], quote['posterPlatformFee'],
+                quote['extraStopFee'], quote['totalRouteKm'],
+                str(request.user_id), now, expires_at,
+                int(first_store['id']), now,
+            ),
+        )
+        task_id = s.dict_from_row(cursor.fetchone())['id']
+        created_orders = []
+        for st_entry in quote['stores']:
+            sid = int(st_entry['storeId'])
+            cursor.execute(
+                f'''
+                INSERT INTO store_orders
+                    (task_id, store_id, stop_sequence, items_json, items_total, items_escrow_status,
+                     status, offer_expires_at, fallback_attempt, tried_store_ids_json, created_at, updated_at)
+                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, 'held', 'pending_store_acceptance', {PH}, 0, {PH}, {PH}, {PH})
+                RETURNING id
+                ''',
+                (task_id, sid, st_entry['stopSequence'], json.dumps(st_entry['items']), st_entry['itemsAmount'], offer_expires_at, json.dumps([sid]), now, now),
+            )
+            so_id = s.dict_from_row(cursor.fetchone())['id']
+            created_orders.append((st_entry['store']['owner_partner_id'], sid, so_id, st_entry['items'], st_entry['itemsAmount']))
+
+        cursor.execute(
+            f'''
+            INSERT INTO task_escrow
+                (task_id, poster_id, store_id, razorpay_order_id, razorpay_payment_id,
+                 total_paid, items_amount, delivery_fee, poster_platform_fee,
+                 partner_commission_pct, items_status, delivery_status, created_at, updated_at)
+            VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 10.00, 'held', 'held', {PH}, {PH})
+            ''',
+            (
+                task_id, str(request.user_id), int(first_store['id']), rzp_order_id, rzp_payment_id,
+                quote['totalPaid'], quote['itemsAmount'], quote['deliveryFee'], quote['posterPlatformFee'],
+                now, now,
+            ),
+        )
+        conn.commit()
+
+    for owner_id, sid, so_id, items_list, amt in created_orders:
+        _notify_store_new_order(owner_id, sid, so_id, task_id, items_list, amt, offer_expires_at)
+
+    return jsonify({
+        'success': True,
+        'taskId': task_id,
+        'storeOrderIds': [x[2] for x in created_orders],
+        'offerExpiresAt': offer_expires_at,
+        'escrowHeld': quote['totalPaid'],
+    }), 201
+
+
 @partner_bp.route('/api/poster/store-orders/quote', methods=['POST'])
 def quote_store_order():
     s = _srv()
@@ -2323,10 +2639,14 @@ def ensure_store_order_milestone_cols(cursor, conn):
             'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS reached_delivery_at TIMESTAMP',
             'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS delivery_otp VARCHAR(6)',
             'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS delivery_otp_verified_at TIMESTAMP',
+            'ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS stop_sequence INTEGER DEFAULT 1',
+            "ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS items_escrow_status VARCHAR(30) DEFAULT 'held'",
             'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS reached_store_at TIMESTAMP',
             'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS reached_delivery_at TIMESTAMP',
             'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS delivery_otp VARCHAR(6)',
             'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS delivery_otp_verified_at TIMESTAMP',
+            'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS extra_stop_fee DECIMAL(10,2) DEFAULT 0',
+            'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS multi_store_route_km DECIMAL(10,2) DEFAULT 0',
             'ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS reliability_score DECIMAL(5,2) DEFAULT 80.0',
             'ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS consecutive_accepts INTEGER DEFAULT 0',
             'ALTER TABLE partner_stores ADD COLUMN IF NOT EXISTS accepted_count INTEGER DEFAULT 0',
@@ -2407,7 +2727,9 @@ def _dispatch_store_order_to_delivery_partners(task_id: int):
                     if dist_km > 30.0:
                         continue
                 gross_price = float(task.get('price') or 0)
-                net_payout = round(gross_price * 0.88, 2)
+                extra_stop = float(task.get('extra_stop_fee') or 0)
+                route_part = max(0.0, gross_price - extra_stop)
+                net_payout = round((route_part * (1.0 - GROCERY_PARTNER_COMMISSION_RATE)) + extra_stop, 2)
                 n_title = 'New Store Delivery Task! 🛵'
                 n_body = f'Pickup from {task.get("store_name") or "Partner Store"} • Earn ₹{net_payout:.0f}'
                 try:
@@ -2424,7 +2746,9 @@ def _dispatch_store_order_to_delivery_partners(task_id: int):
             conn.commit()
 
         gross_price = float(task.get('price') or 0)
-        net_payout = round(gross_price * 0.88, 2)
+        extra_stop = float(task.get('extra_stop_fee') or 0)
+        route_part = max(0.0, gross_price - extra_stop)
+        net_payout = round((route_part * (1.0 - GROCERY_PARTNER_COMMISSION_RATE)) + extra_stop, 2)
         for uid, dist_km in notified_ids:
             try:
                 s.send_fcm_to_user(
@@ -3371,9 +3695,19 @@ def _respond_store_order(order_id):
                     (pickup_otp, now, now, order_id),
                 )
                 cursor.execute(
-                    f"UPDATE tasks SET status = 'active' WHERE id = {PH}",
+                    f"SELECT id, status FROM store_orders WHERE task_id = {PH}",
                     (order['task_id'],),
                 )
+                siblings = [s.dict_from_row(r) for r in cursor.fetchall()]
+                pending_others = any(
+                    str(sb['status']) == 'pending_store_acceptance' and int(sb['id']) != int(order_id)
+                    for sb in siblings
+                )
+                if not pending_others:
+                    cursor.execute(
+                        f"UPDATE tasks SET status = 'active' WHERE id = {PH}",
+                        (order['task_id'],),
+                    )
                 cursor.execute(f'SELECT posted_by FROM tasks WHERE id = {PH}', (order['task_id'],))
                 task_row = cursor.fetchone()
                 poster_id = s.dict_from_row(task_row)['posted_by'] if task_row else None
@@ -3393,11 +3727,12 @@ def _respond_store_order(order_id):
                     s.send_fcm_to_user(
                         poster_id,
                         'Store Accepted Your Order! 🛍️',
-                        f'{order["store_name"]} is packing your order. Delivery partner will be assigned shortly.',
+                        f'{order["store_name"]} is packing your order.' + (' Waiting for remaining store(s).' if pending_others else ' Delivery partner will be assigned shortly.'),
                         data={'type': 'store_order_accepted', 'taskId': str(order['task_id'])},
                         app_type='poster',
                     )
-                _dispatch_store_order_to_delivery_partners(int(order['task_id']))
+                if not pending_others:
+                    _dispatch_store_order_to_delivery_partners(int(order['task_id']))
                 return jsonify({
                     'success': True,
                     'status': 'accepted_packing',
@@ -3428,10 +3763,11 @@ def _release_store_handover_escrow_locked(cursor, order: dict, delivery_partner_
     if not escrow_row:
         raise ValueError('Escrow payment record not found for this order.')
     escrow = s.dict_from_row(escrow_row)
-    if escrow['items_status'] != 'held':
+    stop_escrow_status = str(order.get('items_escrow_status') or 'held')
+    if stop_escrow_status != 'held' or (escrow['items_status'] != 'held' and float(order.get('items_total') or 0) <= 0):
         raise ValueError('Items payment already processed.')
 
-    items_amount = float(escrow.get('items_amount') or 0)
+    items_amount = float(order.get('items_total') or escrow.get('items_amount') or 0)
     store_owner_id = str(order['owner_partner_id'])
     store_wallet = s.get_or_create_wallet(store_owner_id, wallet_role='store')
     new_store_bal = round(float(store_wallet.get('balance') or 0) + items_amount, 2)
@@ -3457,13 +3793,24 @@ def _release_store_handover_escrow_locked(cursor, order: dict, delivery_partner_
         ),
     )
     cursor.execute(
-        f"UPDATE store_orders SET status = 'picked_up', picked_up_at = {PH}, updated_at = {PH} WHERE id = {PH}",
+        f"UPDATE store_orders SET status = 'picked_up', items_escrow_status = 'released_to_store', picked_up_at = {PH}, updated_at = {PH} WHERE id = {PH}",
         (now, now, order_id),
     )
     cursor.execute(
-        f"UPDATE task_escrow SET items_status = 'released_to_store', items_released_at = {PH}, partner_id = {PH}, updated_at = {PH} WHERE task_id = {PH}",
-        (now, delivery_partner_id, now, task_id),
+        f"SELECT COUNT(*) AS remaining FROM store_orders WHERE task_id = {PH} AND status NOT IN ('rejected', 'cancelled') AND COALESCE(items_escrow_status, 'held') = 'held'",
+        (task_id,),
     )
+    rem_row = s.dict_from_row(cursor.fetchone())
+    if int(rem_row.get('remaining') or 0) == 0:
+        cursor.execute(
+            f"UPDATE task_escrow SET items_status = 'released_to_store', items_released_at = {PH}, partner_id = {PH}, updated_at = {PH} WHERE task_id = {PH}",
+            (now, delivery_partner_id, now, task_id),
+        )
+    else:
+        cursor.execute(
+            f"UPDATE task_escrow SET partner_id = {PH}, updated_at = {PH} WHERE task_id = {PH}",
+            (delivery_partner_id, now, task_id),
+        )
     cursor.execute(
         f'''
         INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, data, created_at)

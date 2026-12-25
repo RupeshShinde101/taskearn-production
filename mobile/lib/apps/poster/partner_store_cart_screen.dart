@@ -10,6 +10,9 @@ class PartnerStoreCartScreen extends StatefulWidget {
   final Map<String, dynamic> store;
   final List<Map<String, dynamic>> catalog;
   final Map<int, int> initialCartQty;
+  final List<Map<String, dynamic>>? multiStoreBundles;
+  final List<Map<String, dynamic>>? nearbyClusterStores;
+  final void Function(Map<String, dynamic> store)? onSelectNearbyStore;
   final String dropAddress;
   final double dropLat;
   final double dropLng;
@@ -19,6 +22,9 @@ class PartnerStoreCartScreen extends StatefulWidget {
     required this.store,
     required this.catalog,
     required this.initialCartQty,
+    this.multiStoreBundles,
+    this.nearbyClusterStores,
+    this.onSelectNearbyStore,
     required this.dropAddress,
     required this.dropLat,
     required this.dropLng,
@@ -30,36 +36,59 @@ class PartnerStoreCartScreen extends StatefulWidget {
 
 class _PartnerStoreCartScreenState extends State<PartnerStoreCartScreen> {
   late Map<int, int> _cartQty;
+  late List<Map<String, dynamic>> _bundles;
+
+  bool get _isMultiStore => _bundles.length > 1;
 
   @override
   void initState() {
     super.initState();
     _cartQty = Map<int, int>.from(widget.initialCartQty);
-  }
-
-  Map<int, Map<String, dynamic>> get _productById {
-    final map = <int, Map<String, dynamic>>{};
-    for (final p in widget.catalog) {
-      final pid = parseSafeInt(p['id']);
-      if (pid != null) map[pid] = p;
+    if (widget.multiStoreBundles != null &&
+        widget.multiStoreBundles!.isNotEmpty) {
+      _bundles = widget.multiStoreBundles!
+          .map((b) => {
+                'store': Map<String, dynamic>.from(b['store'] as Map),
+                'catalog': List<Map<String, dynamic>>.from(b['catalog'] as List),
+                'cartQty': Map<int, int>.from(b['cartQty'] as Map),
+              })
+          .toList();
+    } else {
+      _bundles = [
+        {
+          'store': widget.store,
+          'catalog': widget.catalog,
+          'cartQty': _cartQty,
+        }
+      ];
     }
-    return map;
   }
 
   List<Map<String, dynamic>> get _cartEntries {
-    final byId = _productById;
     final list = <Map<String, dynamic>>[];
-    for (final entry in _cartQty.entries) {
-      if (entry.value <= 0) continue;
-      final prod = byId[entry.key];
-      if (prod == null) continue;
-      final price = double.tryParse(prod['price']?.toString() ?? '0') ?? 0.0;
-      list.add({
-        'productId': entry.key,
-        'product': prod,
-        'quantity': entry.value,
-        'lineTotal': price * entry.value,
-      });
+    for (final b in _bundles) {
+      final bStore = b['store'] as Map<String, dynamic>;
+      final bCatalog = b['catalog'] as List<Map<String, dynamic>>;
+      final bCart = b['cartQty'] as Map<int, int>;
+      final byId = <int, Map<String, dynamic>>{};
+      for (final p in bCatalog) {
+        final pid = parseSafeInt(p['id']);
+        if (pid != null) byId[pid] = p;
+      }
+      for (final entry in bCart.entries) {
+        if (entry.value <= 0) continue;
+        final prod = byId[entry.key];
+        if (prod == null) continue;
+        final price = double.tryParse(prod['price']?.toString() ?? '0') ?? 0.0;
+        list.add({
+          'storeId': parseSafeInt(bStore['id']) ?? 0,
+          'storeName': bStore['store_name']?.toString() ?? 'Partner Store',
+          'productId': entry.key,
+          'product': prod,
+          'quantity': entry.value,
+          'lineTotal': price * entry.value,
+        });
+      }
     }
     return list;
   }
@@ -69,14 +98,36 @@ class _PartnerStoreCartScreenState extends State<PartnerStoreCartScreen> {
         (sum, e) => sum + ((e['lineTotal'] as double?) ?? 0.0),
       );
 
-  int get _totalUnits => _cartQty.values.fold<int>(0, (s, q) => s + q);
+  int get _totalUnits => _bundles.fold<int>(
+        0,
+        (sum, b) =>
+            sum +
+            (b['cartQty'] as Map<int, int>)
+                .values
+                .fold<int>(0, (s, q) => s + q),
+      );
 
-  void _updateQty(int pid, int nextQty) {
+  void _updateQty(int pid, int nextQty, {int? storeId}) {
     setState(() {
-      if (nextQty <= 0) {
-        _cartQty.remove(pid);
-      } else {
-        _cartQty[pid] = nextQty;
+      final targetStoreId = storeId ?? (parseSafeInt(widget.store['id']) ?? 0);
+      for (final b in _bundles) {
+        final sid = parseSafeInt((b['store'] as Map)['id']) ?? 0;
+        if (sid == targetStoreId || !_isMultiStore) {
+          final map = b['cartQty'] as Map<int, int>;
+          if (nextQty <= 0) {
+            map.remove(pid);
+          } else {
+            map[pid] = nextQty;
+          }
+          break;
+        }
+      }
+      if (targetStoreId == (parseSafeInt(widget.store['id']) ?? 0)) {
+        if (nextQty <= 0) {
+          _cartQty.remove(pid);
+        } else {
+          _cartQty[pid] = nextQty;
+        }
       }
     });
   }
@@ -86,17 +137,35 @@ class _PartnerStoreCartScreenState extends State<PartnerStoreCartScreen> {
   }
 
   Future<void> _goToPriceBreakdown() async {
-    final payload = _cartQty.entries
-        .where((e) => e.value > 0)
-        .map((e) => {'productId': e.key, 'quantity': e.value})
-        .toList();
-    if (payload.isEmpty) return;
+    final activeBundles = _bundles.where((b) {
+      final map = b['cartQty'] as Map<int, int>;
+      return map.values.any((q) => q > 0);
+    }).toList();
+    if (activeBundles.isEmpty) return;
+
+    final multiReqs = activeBundles.map((b) {
+      final sid = parseSafeInt((b['store'] as Map)['id']) ?? 0;
+      final map = b['cartQty'] as Map<int, int>;
+      return {
+        'storeId': sid,
+        'items': map.entries
+            .where((e) => e.value > 0)
+            .map((e) => {'productId': e.key, 'quantity': e.value})
+            .toList(),
+      };
+    }).toList();
+
+    final firstStore = activeBundles.first['store'] as Map<String, dynamic>;
+    final firstItems = List<Map<String, dynamic>>.from(
+        multiReqs.first['items'] as List);
 
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => PartnerStorePriceBreakdownScreen(
-          store: widget.store,
-          itemsPayload: payload,
+          store: firstStore,
+          itemsPayload: firstItems,
+          multiStoreRequests: multiReqs.length > 1 ? multiReqs : null,
+          multiStoreBundles: activeBundles.length > 1 ? activeBundles : null,
           dropAddress: widget.dropAddress,
           dropLat: widget.dropLat,
           dropLng: widget.dropLng,
@@ -107,8 +176,9 @@ class _PartnerStoreCartScreenState extends State<PartnerStoreCartScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final storeName =
-        widget.store['store_name']?.toString() ?? 'Partner Store';
+    final storeName = _isMultiStore
+        ? '${_bundles.length} Stores • Multi-Stop Delivery'
+        : (widget.store['store_name']?.toString() ?? 'Partner Store');
     final storeCategory =
         widget.store['category']?.toString() ?? 'grocery';
     final entries = _cartEntries;
@@ -323,7 +393,8 @@ class _PartnerStoreCartScreenState extends State<PartnerStoreCartScreen> {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     InkWell(
-                                      onTap: () => _updateQty(pid, qty - 1),
+                                      onTap: () => _updateQty(pid, qty - 1,
+                                          storeId: entry['storeId'] as int?),
                                       child: const Padding(
                                         padding: EdgeInsets.symmetric(
                                             horizontal: 8, vertical: 6),
@@ -345,7 +416,8 @@ class _PartnerStoreCartScreenState extends State<PartnerStoreCartScreen> {
                                       ),
                                     ),
                                     InkWell(
-                                      onTap: () => _updateQty(pid, qty + 1),
+                                      onTap: () => _updateQty(pid, qty + 1,
+                                          storeId: entry['storeId'] as int?),
                                       child: const Padding(
                                         padding: EdgeInsets.symmetric(
                                             horizontal: 8, vertical: 6),
@@ -359,7 +431,8 @@ class _PartnerStoreCartScreenState extends State<PartnerStoreCartScreen> {
                               ),
                               const SizedBox(height: 6),
                               InkWell(
-                                onTap: () => _updateQty(pid, 0),
+                                onTap: () => _updateQty(pid, 0,
+                                    storeId: entry['storeId'] as int?),
                                 borderRadius: BorderRadius.circular(6),
                                 child: const Padding(
                                   padding: EdgeInsets.symmetric(
@@ -388,6 +461,104 @@ class _PartnerStoreCartScreenState extends State<PartnerStoreCartScreen> {
                       ),
                     );
                   }),
+                  if ((widget.nearbyClusterStores ?? const []).isNotEmpty &&
+                      widget.onSelectNearbyStore != null) ...[
+                    Builder(
+                      builder: (context) {
+                        final inCartStoreIds = _bundles
+                            .where((b) =>
+                                (b['cartQty'] as Map<int, int>)
+                                    .values
+                                    .any((q) => q > 0))
+                            .map((b) =>
+                                parseSafeInt((b['store'] as Map)['id']) ?? 0)
+                            .toSet();
+                        final suggestions = widget.nearbyClusterStores!
+                            .where((s) {
+                              final sid = parseSafeInt(s['id']) ?? 0;
+                              return sid > 0 && !inCartStoreIds.contains(sid);
+                            })
+                            .toList();
+                        if (suggestions.isEmpty) {
+                          return const SizedBox.shrink();
+                        }
+                        return Container(
+                          margin: const EdgeInsets.only(top: 8),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(14),
+                            border:
+                                Border.all(color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Row(
+                                children: [
+                                  Icon(Icons.add_business_rounded,
+                                      size: 16, color: AppColors.primary),
+                                  SizedBox(width: 6),
+                                  Text(
+                                    'Add from another nearby store (≤ 2 km)',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF0F172A),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              SizedBox(
+                                height: 34,
+                                child: ListView.separated(
+                                  scrollDirection: Axis.horizontal,
+                                  itemCount: suggestions.length,
+                                  separatorBuilder: (_, __) =>
+                                      const SizedBox(width: 8),
+                                  itemBuilder: (_, idx) {
+                                    final s = suggestions[idx];
+                                    final sName = (s['store_name'] ??
+                                            s['name'] ??
+                                            'Store')
+                                        .toString();
+                                    final km =
+                                        parseSafeDouble(s['_clusterKm']) ??
+                                            0.0;
+                                    return ActionChip(
+                                      avatar: const Icon(Icons.add_rounded,
+                                          size: 15, color: AppColors.primary),
+                                      label: Text(
+                                        '$sName (${km.toStringAsFixed(1)} km)',
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF0F172A),
+                                        ),
+                                      ),
+                                      backgroundColor: Colors.white,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                        side: const BorderSide(
+                                            color: Color(0xFFCBD5E1)),
+                                      ),
+                                      onPressed: () {
+                                        widget.onSelectNearbyStore?.call(s);
+                                        Navigator.of(context).pop(
+                                            _isMultiStore ? null : _cartQty);
+                                      },
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
                 ],
               ),
         bottomNavigationBar: entries.isEmpty

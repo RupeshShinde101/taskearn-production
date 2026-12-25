@@ -628,7 +628,10 @@ class _PosterTaskInProgressScreenState
   bool get _isStoreOrder {
     final t = _task;
     return t != null &&
-        (t.orderType == 'store_delivery' || t.isPrepaid || t.storeOrder != null);
+        (t.orderType == 'store_delivery' ||
+            t.orderType == 'multi_store_delivery' ||
+            t.isPrepaid ||
+            t.storeOrder != null);
   }
 
   bool get _hasAssignedDeliveryPartner {
@@ -4253,6 +4256,118 @@ class _StoreOrderTimelineCardState extends State<_StoreOrderTimelineCard>
               ),
             ),
           ),
+          if (task.storeOrders != null && task.storeOrders!.length > 1) ...[
+            const Divider(height: 18, color: Color(0xFFE2E8F0)),
+            Row(
+              children: [
+                const Icon(Icons.store_mall_directory_rounded,
+                    size: 16, color: Color(0xFF2563EB)),
+                const SizedBox(width: 6),
+                Text(
+                  'Store Pickups (${task.storeOrders!.length} Stops)',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ...task.storeOrders!.map((so) {
+              final seq = so['stop_sequence'] ?? 1;
+              final sName = (so['store_name'] ?? 'Store #$seq').toString();
+              final sStatus = (so['status'] ?? 'pending_store_acceptance')
+                  .toString()
+                  .toLowerCase();
+              final (label, fg, bg) = switch (sStatus) {
+                'picked_up' || 'delivered' => (
+                    'Picked Up ✅',
+                    const Color(0xFF15803D),
+                    const Color(0xFFDCFCE7)
+                  ),
+                'otp_verified' => (
+                    'OTP Verified',
+                    const Color(0xFF15803D),
+                    const Color(0xFFDCFCE7)
+                  ),
+                'delivery_reached_store' => (
+                    'Rider at Store',
+                    const Color(0xFF1D4ED8),
+                    const Color(0xFFDBEAFE)
+                  ),
+                'packed' => (
+                    'Packed',
+                    const Color(0xFF1D4ED8),
+                    const Color(0xFFDBEAFE)
+                  ),
+                'accepted_packing' => (
+                    'Packing',
+                    const Color(0xFFB45309),
+                    const Color(0xFFFEF3C7)
+                  ),
+                _ => (
+                    'Waiting',
+                    const Color(0xFF64748B),
+                    const Color(0xFFF1F5F9)
+                  ),
+              };
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 20,
+                      height: 20,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEFF6FF),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        '$seq',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF1D4ED8),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        sName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: bg,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          color: fg,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
         ],
       ),
     );

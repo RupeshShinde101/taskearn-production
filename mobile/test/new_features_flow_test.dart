@@ -2,27 +2,27 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:workmate4u/models/grocery_item.dart';
-import 'package:workmate4u/models/task.dart';
-import 'package:workmate4u/models/user.dart';
-import 'package:workmate4u/providers/auth_provider.dart';
-import 'package:workmate4u/providers/task_provider.dart';
-import 'package:workmate4u/providers/wallet_provider.dart';
-import 'package:workmate4u/screens/auth/register_screen.dart';
-import 'package:workmate4u/screens/browse/task_detail_screen.dart';
-import 'package:workmate4u/screens/tasks/edit_task_screen.dart';
-import 'package:workmate4u/screens/tasks/post_task_screen.dart';
-import 'package:workmate4u/services/delivery_acceptance_monitor.dart';
-import 'package:workmate4u/services/notification_service.dart';
-import 'package:workmate4u/services/storage_service.dart';
-import 'package:workmate4u/services/task_offer_queue_service.dart';
-import 'package:workmate4u/services/time_slot_reminder_service.dart';
-import 'package:workmate4u/widgets/document_camera_screen.dart';
-import 'package:workmate4u/widgets/profile_mode_switch_dialog.dart';
-import 'package:workmate4u/widgets/task_card.dart';
-import 'package:workmate4u/widgets/task_offer_overlay.dart';
-import 'package:workmate4u/widgets/task_price_breakdown_card.dart';
-import 'package:workmate4u/widgets/wallet_balance_guard.dart';
+import 'package:workmate4u/shared/models/grocery_item.dart';
+import 'package:workmate4u/shared/models/task.dart';
+import 'package:workmate4u/shared/models/user.dart';
+import 'package:workmate4u/shared/providers/auth_provider.dart';
+import 'package:workmate4u/shared/providers/task_provider.dart';
+import 'package:workmate4u/shared/providers/wallet_provider.dart';
+import 'package:workmate4u/shared/features/auth/register_screen.dart';
+import 'package:workmate4u/features/partner/browse_jobs/task_detail_screen.dart';
+import 'package:workmate4u/features/poster/tracking/edit_task_screen.dart';
+import 'package:workmate4u/features/poster/post_task/post_task_screen.dart';
+import 'package:workmate4u/features/partner/services/delivery_acceptance_monitor.dart';
+import 'package:workmate4u/core/notifications/notification_service.dart';
+import 'package:workmate4u/core/storage/storage_service.dart';
+import 'package:workmate4u/features/partner/services/task_offer_queue_service.dart';
+import 'package:workmate4u/features/partner/services/time_slot_reminder_service.dart';
+import 'package:workmate4u/features/partner/verification/document_camera_screen.dart';
+import 'package:workmate4u/shared/widgets/profile_mode_switch_dialog.dart';
+import 'package:workmate4u/shared/widgets/task_card.dart';
+import 'package:workmate4u/features/partner/execution/task_offer_overlay.dart';
+import 'package:workmate4u/shared/widgets/task_price_breakdown_card.dart';
+import 'package:workmate4u/shared/widgets/wallet_balance_guard.dart';
 
 void main() {
   group('1.59:1 Document Camera & 59s Boost Payload', () {
@@ -761,7 +761,8 @@ class _TestTaskProvider extends TaskProvider {
   _TestTaskProvider({this.detailResult, this.activeTask});
 
   @override
-  Future<Task?> getTaskDetail(String id) async => detailResult;
+  Future<Task?> getTaskDetail(String id, {bool forceRefresh = false}) async =>
+      detailResult;
 
   @override
   bool get hasActiveAcceptedTask => activeTask != null;

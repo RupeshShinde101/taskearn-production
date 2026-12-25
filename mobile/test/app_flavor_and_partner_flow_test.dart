@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:workmate4u/apps/partner/store_order_alarm_dialog.dart';
-import 'package:workmate4u/core/app_config.dart';
-import 'package:workmate4u/models/task.dart';
-import 'package:workmate4u/models/wallet.dart';
+import 'package:workmate4u/features/partner/store_hub/store_order_alarm_dialog.dart';
+import 'package:workmate4u/core/config/app_config.dart';
+import 'package:workmate4u/shared/models/task.dart';
+import 'package:workmate4u/shared/models/wallet.dart';
 
 void main() {
   test('AppConfig switches cleanly between poster and partner flavors', () {

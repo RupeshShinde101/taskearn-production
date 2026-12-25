@@ -1,4 +1,4 @@
-import 'core/app_config.dart';
+import 'core/config/app_config.dart';
 import 'main.dart' as entry;
 
 Future<void> main() async {

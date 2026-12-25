@@ -2,13 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:workmate4u/models/task.dart';
-import 'package:workmate4u/models/grocery_item.dart';
-import 'package:workmate4u/providers/auth_provider.dart';
-import 'package:workmate4u/providers/task_provider.dart';
-import 'package:workmate4u/screens/tasks/post_task_screen.dart';
-import 'package:workmate4u/services/storage_service.dart';
-import 'package:workmate4u/widgets/task_price_breakdown_card.dart';
+import 'package:workmate4u/shared/models/task.dart';
+import 'package:workmate4u/shared/models/grocery_item.dart';
+import 'package:workmate4u/shared/providers/auth_provider.dart';
+import 'package:workmate4u/shared/providers/task_provider.dart';
+import 'package:workmate4u/features/poster/post_task/post_task_screen.dart';
+import 'package:workmate4u/core/storage/storage_service.dart';
+import 'package:workmate4u/shared/widgets/task_price_breakdown_card.dart';
 
 void main() {
   group('Task distance pricing & service charge', () {

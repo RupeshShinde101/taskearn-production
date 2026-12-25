@@ -12,23 +12,15 @@ import '../../apps/partner/store_subscription_dialog.dart';
 import '../../apps/partner/partner_account_settings_screen.dart';
 import '../../models/user.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/notification_provider.dart';
 import '../../providers/wallet_provider.dart';
 import '../../theme/app_theme.dart';
+import '../../theme/stitch_theme.dart';
 import '../../utils/image_utils.dart';
 import 'freelancer_portfolio_screen.dart';
 import '../tasks/proof_camera_screen.dart';
 import 'physical_onboarding_screen.dart';
 import 'vehicle_verification_screen.dart';
-import '../../widgets/task_screen_watermark.dart';
-
-// â”€â”€ All available skills the user can select â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-const _kAllSkills = [
-  'Cleaning', 'Delivery', 'Driving', 'Cooking', 'Plumbing', 'Electrical',
-  'Carpentry', 'Painting', 'Gardening', 'Moving & Packing', 'Shopping',
-  'Pet Care', 'Babysitting', 'Elder Care', 'Photography',
-  'Video Editing', 'Graphic Design', 'Web Development',
-  'Translation', 'Errands', 'Assembly', 'Event Help', 'Security',
-];
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -76,411 +68,312 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
-  Widget _buildStoreActivePlanCard(BuildContext context) {
-    final storeMap = _storeProfile ?? const <String, dynamic>{};
-    final sub = storeMap['subscription'] is Map
-        ? Map<String, dynamic>.from(storeMap['subscription'] as Map)
-        : <String, dynamic>{
-            'status': (storeMap['subscription_status'] ?? 'trial').toString(),
-            'plan': (storeMap['subscription_plan'] ?? 'trial').toString(),
-            'daysLeftInTrial': 90,
-            'daysLeftInGrace': 0,
-            'daysLeftInPlan': 0,
-          };
-    final status = (sub['status'] ?? 'trial').toString().toLowerCase();
-    final plan = (sub['plan'] ?? 'trial').toString().toLowerCase();
-    final isLocked = sub['isLocked'] == true || status == 'locked';
-    final isGrace = status == 'grace_period';
-    final isActive = status == 'active';
-
-    final String planTitle = isLocked
-        ? 'Plan Expired (Locked)'
-        : isGrace
-            ? '7-Day Grace Period'
-            : isActive
-                ? (plan == 'yearly'
-                    ? 'Yearly Plan (₹49/mo + GST)'
-                    : 'Monthly Plan (₹99 + GST)')
-                : '90-Day Free Trial';
-
-    final int remainingDays = isLocked
-        ? 0
-        : isGrace
-            ? (int.tryParse('${sub['daysLeftInGrace'] ?? 0}') ?? 0)
-            : isActive
-                ? (int.tryParse('${sub['daysLeftInPlan'] ?? 0}') ?? 0)
-                : (int.tryParse('${sub['daysLeftInTrial'] ?? 0}') ?? 0);
-
-    final String remainingText = isLocked
-        ? '0 days left • Subscribe to unlock store'
-        : '$remainingDays ${remainingDays == 1 ? 'day' : 'days'} remaining';
-
-    final Color badgeBg = isLocked
-        ? const Color(0xFFFEE2E2)
-        : isGrace
-            ? const Color(0xFFFEF3C7)
-            : isActive
-                ? const Color(0xFFDCFCE7)
-                : const Color(0xFFDBEAFE);
-    final Color badgeFg = isLocked
-        ? const Color(0xFFDC2626)
-        : isGrace
-            ? const Color(0xFFB45309)
-            : isActive
-                ? const Color(0xFF15803D)
-                : const Color(0xFF1D4ED8);
-    final String badgeLabel = isLocked
-        ? 'LOCKED'
-        : isGrace
-            ? 'GRACE'
-            : isActive
-                ? 'ACTIVE'
-                : 'FREE TRIAL';
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: isLocked ? const Color(0xFFFCA5A5) : const Color(0xFFE2E8F0),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(
-                isLocked ? Icons.lock_rounded : Icons.workspace_premium_rounded,
-                color: badgeFg,
-                size: 21,
-              ),
-              const SizedBox(width: 8),
-              const Expanded(
-                child: Text(
-                  'Active Plan',
-                  style: TextStyle(
-                    fontSize: 16.5,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFF0F172A),
-                  ),
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                decoration: BoxDecoration(
-                  color: badgeBg,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  badgeLabel,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w800,
-                    color: badgeFg,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _StoreProfileRow(label: 'Current Plan', value: planTitle),
-          _StoreProfileRow(label: 'Remaining Days', value: remainingText),
-          const SizedBox(height: 10),
-          SizedBox(
-            width: double.infinity,
-            height: 46,
-            child: ElevatedButton.icon(
-              icon: const Icon(Icons.upgrade_rounded, size: 19),
-              label: Text(
-                isActive ? 'Upgrade / Renew Plan' : 'Upgrade Plan',
-                style: const TextStyle(fontWeight: FontWeight.w800),
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF0F172A),
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              onPressed: () async {
-                if (_storeProfile == null) {
-                  await _loadStoreProfile();
-                }
-                if (!context.mounted) return;
-                final curStore = _storeProfile;
-                final storeId = int.tryParse('${curStore?['id'] ?? 0}') ?? 0;
-                if (storeId <= 0) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Store profile is still loading or not found.'),
-                    ),
-                  );
-                  return;
-                }
-                final storeName =
-                    (curStore?['store_name'] ?? 'Your Store').toString();
-                final paid = await StoreSubscriptionDialog.show(
-                  context,
-                  storeId: storeId,
-                  storeName: storeName,
-                  subscription: sub,
-                );
-                if (paid == true && mounted) {
-                  await _loadStoreProfile();
-                }
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
+    final wallet = context.watch<WalletProvider>();
+    final notifications = context.watch<NotificationProvider>();
     final user = auth.user;
+    final firstName = user?.name.split(' ').first ?? 'V';
     final userSkills = user?.skills ?? const <String>[];
     final phyStatus = user?.physicalVerificationStatus;
     final vehStatus = user?.vehicleVerificationStatus;
     final phyRemaining = user?.physicalVerificationReapplyRemaining ?? Duration.zero;
     final vehRemaining = user?.vehicleVerificationReapplyRemaining ?? Duration.zero;
 
-    return TaskScreenWatermark(
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          scrolledUnderElevation: 0,
-          centerTitle: true,
-          automaticallyImplyLeading: false,
-          title: const Text(
-            'Profile',
-            style: TextStyle(
-              color: Color(0xFF0F172A),
-              fontSize: 21,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.2,
-            ),
-          ),
-          actions: [
-            if (!AppConfig.isPartnerApp)
-              Padding(
-                padding: const EdgeInsets.only(right: 16),
-                child: InkWell(
-                  onTap: () => _showEditDialog(context, auth),
-                  borderRadius: BorderRadius.circular(12),
-                  child: Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.04),
-                          blurRadius: 6,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    alignment: Alignment.center,
-                    child: const Icon(
-                      Icons.edit_outlined,
-                      color: Color(0xFF2563EB),
-                      size: 20,
-                    ),
-                  ),
+    return Scaffold(
+      backgroundColor: StitchColors.canvas,
+      body: StitchMapCanvasBackground(
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              StitchBrandTopBar(
+                userInitial: firstName,
+                avatarImage: avatarImage(user?.avatar),
+                onAvatarTap: () => _showEditDialog(context, auth),
+                walletBalanceText:
+                    '₹${wallet.balance.balance.toStringAsFixed(0)}',
+                onWalletTap: () => context.push(
+                  AppConfig.isPartnerApp
+                      ? '/wallet?role=${user?.isStorePartner == true ? "store" : "partner"}'
+                      : '/wallet',
                 ),
+                unreadCount: notifications.unreadCount,
+                onNotificationTap: () => context.push('/notifications'),
               ),
-          ],
-        ),
-        body: RefreshIndicator(
-          onRefresh: _refresh,
-          child: SingleChildScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-            child: AppConfig.isPartnerApp
-                ? _buildPartnerProfileContent(context, auth, user)
-                : Column(
+              Expanded(
+                child: RefreshIndicator(
+                  color: StitchColors.primary,
+                  onRefresh: _refresh,
+                  child: SingleChildScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Profile',
+                                    style: TextStyle(
+                                      color: StitchColors.onSurface,
+                                      fontSize: 26,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: -0.4,
+                                    ),
+                                  ),
+                                  SizedBox(height: 2),
+                                  Text(
+                                    'Manage your account, tasks and settings.',
+                                    style: TextStyle(
+                                      color: StitchColors.onSurfaceVariant,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (!AppConfig.isPartnerApp)
+                              InkWell(
+                                onTap: () => _showEditDialog(context, auth),
+                                borderRadius: BorderRadius.circular(999),
+                                child: Container(
+                                  width: 40,
+                                  height: 40,
+                                  decoration: BoxDecoration(
+                                    color: StitchColors.surfaceLowest,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                        color: StitchColors.outlineVariant),
+                                    boxShadow: StitchColors.softCardShadow,
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: const Icon(
+                                    Icons.edit_outlined,
+                                    color: StitchColors.primary,
+                                    size: 19,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        if (AppConfig.isPartnerApp)
+                          _buildPartnerProfileContent(context, auth, user)
+                        else
+                          Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-            // â”€â”€ Avatar, name, email, rating â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-            Center(
-              child: Column(
-                children: [
-                  GestureDetector(
-                    onTap: () => _showEditDialog(context, auth),
-                    child: Stack(
-                      children: [
-                        Selector<AuthProvider, String?>(
-                          selector: (_, a) => a.user?.avatar,
-                          builder: (_, avatar, __) => Container(
-                            width: 96,
-                            height: 96,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: const Color(0xFFDBEAFE),
-                              border: Border.all(
-                                color: Colors.white,
-                                width: 3,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.06),
-                                  blurRadius: 10,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ],
-                            ),
-                            child: ClipOval(
-                              child: avatar != null
-                                  ? Image(
-                                      image: avatarImage(avatar)!,
-                                      fit: BoxFit.cover,
-                                      width: 96,
-                                      height: 96,
-                                    )
-                                  : Center(
-                                      child: Text(
-                                        user?.name.isNotEmpty == true
-                                            ? user!.name[0].toUpperCase()
-                                            : 'V',
-                                        style: const TextStyle(
-                                          fontSize: 38,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xFF2563EB),
-                                        ),
-                                      ),
-                                    ),
-                            ),
+            // ── Avatar, name, email, rating ──────────────────────────────────
+            StitchFadeSlideIn(
+              child: Container(
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [
+                      StitchColors.surfaceLowest,
+                      StitchColors.surfaceLow,
+                      StitchColors.surfaceContainer,
+                    ],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: StitchColors.outlineVariant),
+                  boxShadow: StitchColors.softCardShadow,
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(23),
+                  child: Stack(
+                    children: [
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: CustomPaint(
+                            painter: _ProfileHeroCornerPainter(),
                           ),
                         ),
-                        Positioned(
-                          bottom: 0,
-                          right: 0,
-                          child: Container(
-                            width: 30,
-                            height: 30,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF2563EB),
-                              shape: BoxShape.circle,
-                              border: Border.all(color: Colors.white, width: 2.5),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: const Color(0xFF2563EB).withValues(alpha: 0.3),
-                                  blurRadius: 6,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ],
-                            ),
-                            child: const Icon(
-                              Icons.camera_alt_rounded,
-                              color: Colors.white,
-                              size: 15,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    user?.name ?? '',
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF0F172A),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  if ((user?.email ?? '').isNotEmpty)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF1F5F9),
-                        borderRadius: BorderRadius.circular(20),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
+                      SizedBox(
+                        width: double.infinity,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 24, 20, 22),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                    GestureDetector(
+                      onTap: () => _showEditDialog(context, auth),
+                      child: Stack(
                         children: [
-                          const Icon(Icons.email_outlined,
-                              size: 14, color: Color(0xFF475569)),
-                          const SizedBox(width: 5),
-                          Flexible(
-                            child: Text(
-                              user!.email,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Color(0xFF334155),
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
+                          Selector<AuthProvider, String?>(
+                            selector: (_, a) => a.user?.avatar,
+                            builder: (_, avatar, __) => Container(
+                              padding: const EdgeInsets.all(3),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: StitchColors.cobaltGradient,
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: StitchColors.primary
+                                        .withValues(alpha: 0.22),
+                                    blurRadius: 14,
+                                    offset: const Offset(0, 6),
+                                  ),
+                                ],
+                              ),
+                              child: Container(
+                                width: 82,
+                                height: 82,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: StitchColors.surfaceLow,
+                                  border: Border.all(
+                                    color: Colors.white,
+                                    width: 3,
+                                  ),
+                                ),
+                                child: ClipOval(
+                                  child: avatar != null
+                                      ? Image(
+                                          image: avatarImage(avatar)!,
+                                          fit: BoxFit.cover,
+                                          width: 82,
+                                          height: 82,
+                                        )
+                                      : Center(
+                                          child: Text(
+                                            user?.name.isNotEmpty == true
+                                                ? user!.name[0].toUpperCase()
+                                                : 'V',
+                                            style: const TextStyle(
+                                              fontSize: 32,
+                                              fontWeight: FontWeight.w700,
+                                              color: StitchColors.primary,
+                                            ),
+                                          ),
+                                        ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            bottom: 0,
+                            right: 0,
+                            child: Container(
+                              width: 30,
+                              height: 30,
+                              decoration: BoxDecoration(
+                                color: StitchColors.surfaceLowest,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                    color: StitchColors.outlineVariant),
+                                boxShadow: StitchColors.softCardShadow,
+                              ),
+                              child: const Icon(
+                                Icons.camera_alt_rounded,
+                                color: StitchColors.primary,
+                                size: 15,
                               ),
                             ),
                           ),
                         ],
                       ),
                     ),
-                  if (user?.phone != null && user!.phone!.isNotEmpty) ...[
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 14),
                     Text(
-                      user.phone!,
+                      user?.name ?? '',
+                      textAlign: TextAlign.center,
                       style: const TextStyle(
-                        color: Color(0xFF64748B),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
+                        fontSize: 21,
+                        fontWeight: FontWeight.w700,
+                        color: StitchColors.onSurface,
+                        letterSpacing: -0.3,
                       ),
+                    ),
+                    if ((user?.email ?? '').isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        user!.email,
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: StitchColors.onSurfaceVariant,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                    if (user?.phone != null && user!.phone!.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        user.phone!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: StitchColors.onSurfaceVariant,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    Builder(
+                      builder: (context) {
+                        final userRating = user?.rating;
+                        final rating = (userRating != null && userRating > 0)
+                            ? userRating
+                            : 5.0;
+                        return Row(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            ...List.generate(5, (i) {
+                              final filled = i < rating.floor();
+                              if (filled) {
+                                return const Padding(
+                                  padding: EdgeInsets.only(right: 2),
+                                  child: StitchStarIcon(size: 16),
+                                );
+                              }
+                              final half = i < rating;
+                              return Icon(
+                                half
+                                    ? Icons.star_half_rounded
+                                    : Icons.star_outline_rounded,
+                                color: const Color(0xFFF59E0B),
+                                size: 17,
+                              );
+                            }),
+                            const SizedBox(width: 5),
+                            Text(
+                              rating.toStringAsFixed(1),
+                              style: const TextStyle(
+                                color: StitchColors.onSurface,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13.5,
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    _ProfileVerifiedLabelBadge(
+                      user: user,
+                      onTap: () => context.push('/kyc'),
                     ),
                   ],
-                  const SizedBox(height: 8),
-                  Builder(
-                    builder: (context) {
-                      final userRating = user?.rating;
-                      final rating = (userRating != null && userRating > 0)
-                          ? userRating
-                          : 5.0;
-                      return Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          ...List.generate(5, (i) {
-                            final filled = i < rating.floor();
-                            final half = !filled && i < rating;
-                            return Icon(
-                              filled
-                                  ? Icons.star_rounded
-                                  : (half ? Icons.star_half_rounded : Icons.star_outline_rounded),
-                              color: const Color(0xFFF59E0B),
-                              size: 20,
-                            );
-                          }),
-                          const SizedBox(width: 6),
-                          Text(
-                            rating.toStringAsFixed(1),
-                            style: const TextStyle(
-                              color: Color(0xFF0F172A),
-                              fontWeight: FontWeight.w700,
-                              fontSize: 14,
-                            ),
-                          ),
-                        ],
-                      );
-                    },
+                ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
 
@@ -528,49 +421,37 @@ class _ProfileScreenState extends State<ProfileScreen> {
               const SizedBox(height: 16),
             ],
 
-            // â”€â”€ Stats card (Tasks Completed | Tasks Posted) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+            // ── Stats card (Tasks Completed | Tasks Posted) ──────────────────
             Container(
               width: double.infinity,
               decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.03),
-                    blurRadius: 10,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
+                color: StitchColors.surfaceLowest,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: StitchColors.outlineVariant),
+                boxShadow: StitchColors.softCardShadow,
               ),
-              padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
+              padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 10),
               child: IntrinsicHeight(
                 child: Row(
                   children: [
                     _StatCell(
-                      label: 'Tasks\nCompleted',
+                      icon: Icons.task_alt_rounded,
+                      label: 'Tasks Completed',
                       value: '${user?.tasksCompleted ?? 0}',
                     ),
                     const VerticalDivider(
                       width: 1,
                       thickness: 1,
-                      color: Color(0xFFF1F5F9),
+                      color: StitchColors.outlineVariant,
                     ),
                     _StatCell(
-                      label: 'Tasks\nPosted',
+                      icon: Icons.schedule_rounded,
+                      label: 'Tasks Posted',
                       value: '${user?.tasksPosted ?? 0}',
                     ),
                   ],
                 ),
               ),
-            ),
-
-            const SizedBox(height: 16),
-
-            // â”€â”€ KYC card â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-            _KycCard(
-              user: user,
-              onStart: () => context.push('/kyc'),
             ),
 
             const SizedBox(height: 16),
@@ -1262,16 +1143,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
             // â”€â”€ Menu items â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
             Container(
               decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.03),
-                    blurRadius: 10,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
+                color: StitchColors.surfaceLowest,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: StitchColors.outlineVariant),
+                boxShadow: StitchColors.softCardShadow,
               ),
               clipBehavior: Clip.antiAlias,
               child: Column(
@@ -1281,26 +1156,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     title: AppConfig.isPartnerApp && user?.isStorePartner == true
                         ? 'Store Wallet'
                         : 'My Wallet',
+                    subtitle: 'Manage your balance and transactions',
                     onTap: () => context.push(
                       AppConfig.isPartnerApp
                           ? '/wallet?role=${user?.isStorePartner == true ? "store" : "partner"}'
                           : '/wallet',
                     ),
                   ),
-                  const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+                  const Divider(height: 1, thickness: 1, color: StitchColors.outlineVariant),
                   _MenuItem(
                     icon: Icons.card_giftcard_outlined,
                     title: 'Referral & Rewards',
+                    subtitle: 'Refer friends and earn rewards',
                     badge: 'Coming Soon',
                     onTap: () => context.push('/referral'),
                   ),
-                  const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+                  const Divider(height: 1, thickness: 1, color: StitchColors.outlineVariant),
                   _MenuItem(
                     icon: Icons.notifications_none_rounded,
                     title: 'Notifications',
+                    subtitle: 'Task updates, offers and alerts',
                     onTap: () => context.push('/notifications'),
                   ),
-                  const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+                  const Divider(height: 1, thickness: 1, color: StitchColors.outlineVariant),
                   if ((!AppConfig.isPartnerApp && auth.isHelperMode) ||
                       (AppConfig.isPartnerApp && user?.isHomePartner == true)) ...[
                     _MenuItem(
@@ -1330,7 +1208,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         }
                       },
                     ),
-                    const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+                    const Divider(height: 1, thickness: 1, color: StitchColors.outlineVariant),
                   ],
                   if ((!AppConfig.isPartnerApp && auth.isHelperMode) ||
                       (AppConfig.isPartnerApp && user?.isDeliveryPartner == true)) ...[
@@ -1368,43 +1246,49 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         context.push('/vehicle-verification');
                       },
                     ),
-                    const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+                    const Divider(height: 1, thickness: 1, color: StitchColors.outlineVariant),
                   ],
                   _MenuItem(
                     icon: Icons.shield_outlined,
                     title: 'Security',
+                    subtitle: 'Manage password and login security',
                     onTap: () => _launch('https://workmate4u.com/safety'),
                   ),
                   if (auth.user?.isGoogleUser != true) ...[
-                    const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+                    const Divider(height: 1, thickness: 1, color: StitchColors.outlineVariant),
                     _MenuItem(
                       icon: Icons.sync_lock_rounded,
                       title: 'Change Password',
+                      subtitle: 'Update your account password',
                       onTap: () => _showChangePasswordDialog(context, auth),
                     ),
                   ],
-                  const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+                  const Divider(height: 1, thickness: 1, color: StitchColors.outlineVariant),
                   _MenuItem(
                     icon: Icons.help_outline_rounded,
                     title: 'Help & Support',
+                    subtitle: 'Get assistance and raise a request',
                     onTap: () => context.push('/help-support'),
                   ),
-                  const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+                  const Divider(height: 1, thickness: 1, color: StitchColors.outlineVariant),
                   _MenuItem(
                     icon: Icons.play_circle_outline_rounded,
-                    title: 'How to Use (Tutorial)',
+                    title: 'How to Use (Tutorials)',
+                    subtitle: 'Learn how to use Workmate4U',
                     onTap: () => context.push('/tutorial'),
                   ),
-                  const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+                  const Divider(height: 1, thickness: 1, color: StitchColors.outlineVariant),
                   _MenuItem(
                     icon: Icons.policy_outlined,
                     title: 'Privacy Policy',
+                    subtitle: 'Read our privacy policy',
                     onTap: () => context.push('/privacy'),
                   ),
-                  const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+                  const Divider(height: 1, thickness: 1, color: StitchColors.outlineVariant),
                   _MenuItem(
                     icon: Icons.description_outlined,
                     title: 'Terms of Service',
+                    subtitle: 'Read our terms and conditions',
                     onTap: () => context.push('/terms'),
                   ),
                 ],
@@ -1413,24 +1297,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
             const SizedBox(height: 16),
 
-            // â”€â”€ Sign out â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+            // ── Sign out ─────────────────────────────────────────────────────
             Container(
               decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.03),
-                    blurRadius: 10,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
+                color: StitchColors.surfaceLowest,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: StitchColors.outlineVariant),
+                boxShadow: StitchColors.softCardShadow,
               ),
               child: Material(
                 color: Colors.transparent,
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(20),
                   onTap: () async {
                     final confirm = await showDialog<bool>(
                       context: context,
@@ -1571,33 +1449,46 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     child: Row(
                       children: [
                         Container(
-                          width: 36,
-                          height: 36,
+                          width: 38,
+                          height: 38,
                           decoration: BoxDecoration(
-                            color: const Color(0xFFFEE2E2),
-                            borderRadius: BorderRadius.circular(10),
+                            color: StitchColors.errorContainer,
+                            borderRadius: BorderRadius.circular(12),
                           ),
                           alignment: Alignment.center,
                           child: const Icon(
                             Icons.logout_rounded,
-                            color: Color(0xFFEF4444),
+                            color: StitchColors.onErrorContainer,
                             size: 20,
                           ),
                         ),
                         const SizedBox(width: 14),
                         const Expanded(
-                          child: Text(
-                            'Sign Out',
-                            style: TextStyle(
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFFEF4444),
-                            ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Sign Out',
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: StitchColors.onErrorContainer,
+                                ),
+                              ),
+                              SizedBox(height: 1),
+                              Text(
+                                'Log out from your account',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: StitchColors.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                         const Icon(
                           Icons.chevron_right_rounded,
-                          color: Color(0xFF94A3B8),
+                          color: StitchColors.onSurfaceMuted,
                           size: 20,
                         ),
                       ],
@@ -1609,57 +1500,64 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
             const SizedBox(height: 12),
 
-            // â”€â”€ Delete account â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+            // ── Delete account ───────────────────────────────────────────────
             Container(
               decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.03),
-                    blurRadius: 10,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
+                color: StitchColors.surfaceLowest,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: StitchColors.outlineVariant),
+                boxShadow: StitchColors.softCardShadow,
               ),
               child: Material(
                 color: Colors.transparent,
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(20),
                   onTap: () => _showDeleteAccountDialog(context, auth),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                     child: Row(
                       children: [
                         Container(
-                          width: 36,
-                          height: 36,
+                          width: 38,
+                          height: 38,
                           decoration: BoxDecoration(
-                            color: const Color(0xFFFEE2E2),
-                            borderRadius: BorderRadius.circular(10),
+                            color: StitchColors.errorContainer,
+                            borderRadius: BorderRadius.circular(12),
                           ),
                           alignment: Alignment.center,
                           child: const Icon(
                             Icons.delete_outline_rounded,
-                            color: Color(0xFFEF4444),
+                            color: StitchColors.onErrorContainer,
                             size: 20,
                           ),
                         ),
                         const SizedBox(width: 14),
                         const Expanded(
-                          child: Text(
-                            'Delete My Account',
-                            style: TextStyle(
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFFEF4444),
-                            ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Delete My Account',
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: StitchColors.onErrorContainer,
+                                ),
+                              ),
+                              SizedBox(height: 1),
+                              Text(
+                                'Permanently remove your account and data',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: StitchColors.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                         const Icon(
                           Icons.chevron_right_rounded,
-                          color: Color(0xFF94A3B8),
+                          color: StitchColors.onSurfaceMuted,
                           size: 20,
                         ),
                       ],
@@ -1672,8 +1570,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
             SizedBox(height: MediaQuery.of(context).viewPadding.bottom + 95),
           ],
         ),
-      ),
-    ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -4112,12 +4016,16 @@ class _EditSkillsSheetState extends State<_EditSkillsSheet> {
   }
 }
 
-// â”€â”€ KYC card â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-class _KycCard extends StatelessWidget {
+/// Compact label badge rendered directly inside the top Profile Hero Card
+/// displaying KYC / account verification status without a separate card box.
+class _ProfileVerifiedLabelBadge extends StatelessWidget {
   final User? user;
-  final VoidCallback onStart;
-  const _KycCard({required this.user, required this.onStart});
+  final VoidCallback onTap;
 
+  const _ProfileVerifiedLabelBadge({
+    required this.user,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -4127,114 +4035,71 @@ class _KycCard extends StatelessWidget {
     final rem = user?.kycReapplyRemaining ?? Duration.zero;
 
     final IconData icon;
-    final String label;
-    final String subtitle;
-    final Color bgColor;
-    final Color borderColor;
-    final Color primaryColor;
-    final String buttonLabel;
+    final String text;
+    final Color bg;
+    final Color fg;
+    final Color border;
 
     if (isVerified) {
-      icon = Icons.verified_rounded;
-      label = 'KYC Verified';
-      subtitle = 'Your identity is verified.';
-      bgColor = const Color(0xFFECFDF5);
-      borderColor = const Color(0xFFA7F3D0);
-      primaryColor = const Color(0xFF059669);
-      buttonLabel = '';
+      icon = Icons.check_circle_rounded;
+      text = 'Verified';
+      bg = StitchColors.accentMint;
+      fg = StitchColors.accentMintInk;
+      border = StitchColors.accentMintInk.withValues(alpha: 0.28);
     } else if (kycStatus == 'pending') {
       icon = Icons.hourglass_top_rounded;
-      label = 'KYC Pending';
-      subtitle = 'Under review (completes in 24 hrs).';
-      bgColor = const Color(0xFFFEF3C7);
-      borderColor = const Color(0xFFFDE68A);
-      primaryColor = const Color(0xFFD97706);
-      buttonLabel = 'View Status';
+      text = 'KYC Pending';
+      bg = StitchColors.accentPeach;
+      fg = StitchColors.accentPeachInk;
+      border = StitchColors.accentPeachInk.withValues(alpha: 0.25);
     } else if (kycStatus == 'rejected') {
-      icon = Icons.cancel_outlined;
-      label = 'KYC Rejected';
-      bgColor = const Color(0xFFFEE2E2);
-      borderColor = const Color(0xFFFECACA);
-      primaryColor = const Color(0xFFDC2626);
+      icon = Icons.error_outline_rounded;
       if (!canReapply) {
         final hours = rem.inHours;
         final minutes = rem.inMinutes % 60;
-        subtitle = 'Rejected. Reapply in ${hours}h ${minutes}m (24h cooldown).';
-        buttonLabel = 'View Status';
+        text = 'KYC Rejected · ${hours}h ${minutes}m';
       } else {
-        subtitle = 'Rejected. 24h cooldown passed — ready to reapply.';
-        buttonLabel = 'Reapply';
+        text = 'KYC Rejected · Reapply';
       }
+      bg = StitchColors.errorContainer;
+      fg = StitchColors.onErrorContainer;
+      border = StitchColors.error.withValues(alpha: 0.30);
     } else {
-      icon = Icons.badge_outlined;
-      label = 'KYC Not Verified';
-      subtitle = 'Verify to build trust & unlock tasks.';
-      bgColor = const Color(0xFFF8FAFC);
-      borderColor = const Color(0xFFE2E8F0);
-      primaryColor = const Color(0xFF64748B);
-      buttonLabel = 'Start KYC';
+      icon = Icons.verified_user_outlined;
+      text = 'Verify KYC';
+      bg = StitchColors.surfaceLowest;
+      fg = StitchColors.primary;
+      border = StitchColors.primaryContainer.withValues(alpha: 0.35);
     }
 
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      decoration: BoxDecoration(
-        color: bgColor,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: borderColor),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.02),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: isVerified ? null : onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: border),
           ),
-        ],
-      ),
-      child: Row(
-        children: [
-          Icon(icon, color: primaryColor, size: 28),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: primaryColor,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 14.5,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: const TextStyle(
-                    color: Color(0xFF64748B),
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (buttonLabel.isNotEmpty)
-            TextButton(
-              onPressed: onStart,
-              style: TextButton.styleFrom(
-                foregroundColor: primaryColor == const Color(0xFF64748B)
-                    ? const Color(0xFF2563EB)
-                    : primaryColor,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: fg),
+              const SizedBox(width: 5),
+              Text(
+                text,
+                style: TextStyle(
+                  color: fg,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
-              child: Text(
-                buttonLabel,
-                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-              ),
-            ),
-        ],
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -4286,37 +4151,63 @@ class _EmptySkillsHint extends StatelessWidget {
 
 // â”€â”€ Shared widgets â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 class _StatCell extends StatelessWidget {
+  final IconData icon;
   final String label;
   final String value;
-  const _StatCell({required this.label, required this.value});
-
+  const _StatCell({
+    required this.icon,
+    required this.label,
+    required this.value,
+  });
 
   @override
   Widget build(BuildContext context) {
     return Expanded(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text(
-            value,
-            style: const TextStyle(
-              fontWeight: FontWeight.w800,
-              fontSize: 20,
-              color: Color(0xFF0F172A),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: StitchColors.surfaceLow,
+                borderRadius: BorderRadius.circular(11),
+                border: Border.all(color: StitchColors.outlineVariant),
+              ),
+              child: Icon(icon, size: 19, color: StitchColors.primary),
             ),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            label,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: Color(0xFF64748B),
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              height: 1.25,
+            const SizedBox(width: 10),
+            Flexible(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    value,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 20,
+                      color: StitchColors.onSurface,
+                    ),
+                  ),
+                  Text(
+                    label,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: StitchColors.onSurfaceVariant,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      height: 1.2,
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -4325,6 +4216,7 @@ class _StatCell extends StatelessWidget {
 class _MenuItem extends StatelessWidget {
   final IconData icon;
   final String title;
+  final String? subtitle;
   final VoidCallback onTap;
   final String? badge;
   final Color? badgeColor;
@@ -4332,6 +4224,7 @@ class _MenuItem extends StatelessWidget {
   const _MenuItem({
     required this.icon,
     required this.title,
+    this.subtitle,
     required this.onTap,
     this.badge,
     this.badgeColor,
@@ -4340,9 +4233,11 @@ class _MenuItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const effectiveContainerColor = Color(0xFFEFF6FF);
-    const effectiveIconColor = Color(0xFF2563EB);
-    final bColor = badgeColor ?? const Color(0xFFD97706);
+    final hasCustomBadge = badgeColor != null;
+    final badgeBg = hasCustomBadge
+        ? badgeColor!.withValues(alpha: 0.13)
+        : StitchColors.accentPeach;
+    final badgeTextColor = badgeColor ?? StitchColors.accentPeachInk;
 
     return Material(
       color: Colors.transparent,
@@ -4353,16 +4248,17 @@ class _MenuItem extends StatelessWidget {
           child: Row(
             children: [
               Container(
-                width: 36,
-                height: 36,
+                width: 38,
+                height: 38,
                 decoration: BoxDecoration(
-                  color: effectiveContainerColor,
-                  borderRadius: BorderRadius.circular(10),
+                  color: StitchColors.surfaceLow,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: StitchColors.outlineVariant),
                 ),
                 alignment: Alignment.center,
                 child: Icon(
                   icon,
-                  color: effectiveIconColor,
+                  color: StitchColors.primary,
                   size: 20,
                 ),
               ),
@@ -4371,35 +4267,48 @@ class _MenuItem extends StatelessWidget {
                 child: Row(
                   children: [
                     Expanded(
-                      child: Text(
-                        title,
-                        style: const TextStyle(
-                          color: Color(0xFF0F172A),
-                          fontWeight: FontWeight.w600,
-                          fontSize: 14.5,
-                        ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            style: const TextStyle(
+                              color: StitchColors.onSurface,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 14.5,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (subtitle != null) ...[
+                            const SizedBox(height: 1),
+                            Text(
+                              subtitle!,
+                              style: const TextStyle(
+                                color: StitchColors.onSurfaceVariant,
+                                fontSize: 12.5,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                     if (badge != null) ...[
                       const SizedBox(width: 8),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFFEF3C7),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: const Color(0xFFFDE68A),
-                            width: 0.8,
-                          ),
+                          color: badgeBg,
+                          borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
                           badge!,
                           style: TextStyle(
                             fontSize: 10.5,
-                            fontWeight: FontWeight.w600,
-                            color: bColor,
+                            fontWeight: FontWeight.w700,
+                            color: badgeTextColor,
                           ),
                         ),
                       ),
@@ -4409,7 +4318,7 @@ class _MenuItem extends StatelessWidget {
               ),
               const Icon(
                 Icons.chevron_right_rounded,
-                color: Color(0xFF94A3B8),
+                color: StitchColors.onSurfaceMuted,
                 size: 20,
               ),
             ],
@@ -4501,4 +4410,36 @@ class _StoreProfileRow extends StatelessWidget {
       ),
     );
   }
+}
+
+class _ProfileHeroCornerPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sx = size.width / 360.0;
+    final sy = size.height / 220.0;
+    canvas.drawPath(
+      Path()
+        ..addPolygon([
+          Offset(240 * sx, 0),
+          Offset(360 * sx, 0),
+          Offset(360 * sx, 70 * sy),
+          Offset(270 * sx, 85 * sy),
+        ], true),
+      Paint()..color = StitchColors.accentMint.withValues(alpha: 0.45),
+    );
+    final road = Paint()
+      ..color = Colors.white.withValues(alpha: 0.55)
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(
+        Offset(190 * sx, 220 * sy),
+        Offset(370 * sx, 40 * sy),
+        road..strokeWidth = 10 * sx);
+    canvas.drawLine(
+        Offset(-10 * sx, 160 * sy),
+        Offset(180 * sx, -10 * sy),
+        road..strokeWidth = 8 * sx);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

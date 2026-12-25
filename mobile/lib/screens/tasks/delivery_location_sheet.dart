@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import '../../services/location_search_service.dart';
 import '../../services/location_service.dart';
 import '../../services/storage_service.dart';
+import '../../theme/stitch_theme.dart';
 import '../../widgets/location_suggestions_dropdown.dart';
 import '../../widgets/map_location_picker.dart';
 import 'vehicle_selection_screen.dart';
@@ -47,15 +49,24 @@ class DeliveryLocationSheet extends StatefulWidget {
       context: context,
       barrierDismissible: true,
       barrierLabel: 'Dismiss',
-      barrierColor: Colors.black.withValues(alpha: 0.58),
+      barrierColor: Colors.black.withValues(alpha: 0.45),
       transitionDuration: const Duration(milliseconds: 240),
       transitionBuilder: (ctx, anim, _, child) {
-        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
-        return ScaleTransition(
-          scale: Tween<double>(begin: 0.90, end: 1.0).animate(curved),
-          child: FadeTransition(
-            opacity: anim,
-            child: child,
+        final curved = CurvedAnimation(
+          parent: anim,
+          curve: const Cubic(0.16, 1.0, 0.3, 1.0),
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.04),
+              end: Offset.zero,
+            ).animate(curved),
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+              child: child,
+            ),
           ),
         );
       },
@@ -1172,28 +1183,24 @@ class _DeliveryLocationSheetState extends State<DeliveryLocationSheet> {
         ),
         child: Container(
           decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(24),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x3D000000),
-                blurRadius: 28,
-                offset: Offset(0, 8),
-              ),
-            ],
+            color: StitchColors.surfaceLowest,
+            borderRadius: BorderRadius.circular(26),
+            boxShadow: StitchColors.sheetShadow,
           ),
           clipBehavior: Clip.antiAlias,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Top Header Card with Green Pin, Sedan Car, Red Flag & Close button
+              // Top Header Card with Green Pin, Vehicle, Red Flag & Close button
               Stack(
                 children: [
-                  const SizedBox(
-                    height: 115,
+                  SizedBox(
+                    height: 112,
                     width: double.infinity,
-                    child: _RouteHeaderIllustration(),
+                    child: _RouteHeaderIllustration(
+                      isConfirming: _calculatingRoute,
+                    ),
                   ),
 
                   // Close button (X) at top right
@@ -1204,21 +1211,63 @@ class _DeliveryLocationSheetState extends State<DeliveryLocationSheet> {
                       onTap: () => Navigator.of(context).pop(),
                       behavior: HitTestBehavior.opaque,
                       child: Container(
-                        width: 32,
-                        height: 32,
+                        width: 34,
+                        height: 34,
                         decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.08),
+                          color: StitchColors.surfaceLowest,
                           shape: BoxShape.circle,
+                          border: Border.all(color: StitchColors.outlineVariant),
+                          boxShadow: StitchColors.softCardShadow,
                         ),
                         child: const Icon(
                           Icons.close_rounded,
-                          size: 19,
-                          color: Color(0xFF1E293B),
+                          size: 18,
+                          color: StitchColors.onSurfaceVariant,
                         ),
                       ),
                     ),
                   ),
                 ],
+              ),
+
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: StitchColors.secondaryContainer,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: const Text(
+                        'Delivery & Transport',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: StitchColors.primary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        _calculatingRoute
+                            ? 'Confirming route...'
+                            : 'Set pickup & drop points',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: StitchColors.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
 
               // Dashed separator line with coupon ticket notches on sides
@@ -1308,19 +1357,40 @@ class _DeliveryLocationSheetState extends State<DeliveryLocationSheet> {
 
                       const SizedBox(height: 16),
 
-                      // Confirm Button
-                      SizedBox(
-                        height: 50,
+                      // Confirm Button (Refined Cobalt Pill)
+                      Container(
+                        height: 54,
+                        decoration: BoxDecoration(
+                          gradient: _calculatingRoute
+                              ? null
+                              : StitchColors.cobaltGradient,
+                          color: _calculatingRoute
+                              ? StitchColors.outlineVariant
+                              : null,
+                          borderRadius: BorderRadius.circular(999),
+                          boxShadow: _calculatingRoute
+                              ? null
+                              : [
+                                  BoxShadow(
+                                    color: StitchColors.brandCobalt
+                                        .withValues(alpha: 0.30),
+                                    blurRadius: 16,
+                                    offset: const Offset(0, 6),
+                                  ),
+                                ],
+                        ),
                         child: ElevatedButton(
-                          onPressed: _calculatingRoute ? null : _confirmAndProceed,
+                          onPressed:
+                              _calculatingRoute ? null : _confirmAndProceed,
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF0F1E36),
+                            backgroundColor: Colors.transparent,
+                            shadowColor: Colors.transparent,
                             foregroundColor: Colors.white,
                             elevation: 0,
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(25),
+                              borderRadius: BorderRadius.circular(999),
                             ),
-                            disabledBackgroundColor: const Color(0xFF94A3B8),
+                            disabledBackgroundColor: Colors.transparent,
                           ),
                           child: _calculatingRoute
                               ? const SizedBox(
@@ -1328,33 +1398,34 @@ class _DeliveryLocationSheetState extends State<DeliveryLocationSheet> {
                                   height: 22,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2.2,
-                                    color: Colors.white,
+                                    color: StitchColors.primary,
                                   ),
                                 )
-                              : const Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Text(
-                                      'Confirm',
-                                      style: TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: 0.2,
+                              : const FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Text(
+                                        'Confirm Locations',
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w700,
+                                          letterSpacing: 0.2,
+                                        ),
                                       ),
-                                    ),
-                                    SizedBox(width: 6),
-                                    Icon(Icons.chevron_right_rounded, size: 22),
-                                  ],
+                                      SizedBox(width: 6),
+                                      Icon(Icons.chevron_right_rounded, size: 22),
+                                    ],
+                                  ),
                                 ),
                         ),
                       ),
+                      const SizedBox(height: 6),
                     ],
                   ),
                 ),
               ),
-
-              // Bottom Checkered Taxi strip footer
-              const _CheckeredTaxiPattern(height: 12),
             ],
           ),
         ),
@@ -1374,24 +1445,21 @@ class _DeliveryLocationSheetState extends State<DeliveryLocationSheet> {
     required VoidCallback onGpsTap,
     required VoidCallback onMapTap,
   }) {
-    final themeColor = isPickup ? const Color(0xFF10B981) : const Color(0xFFEF4444);
-    final themeBg = isPickup ? const Color(0xFFDCFCE7) : const Color(0xFFFEE2E2);
+    final themeColor = isPickup
+        ? StitchColors.accentMintInk
+        : StitchColors.onErrorContainer;
+    final themeBg =
+        isPickup ? StitchColors.accentMint : StitchColors.errorContainer;
 
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        color: StitchColors.surfaceLowest,
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: focusNode.hasFocus ? themeColor : const Color(0xFFE2E8F0),
+          color: focusNode.hasFocus ? StitchColors.primary : StitchColors.outlineVariant,
           width: focusNode.hasFocus ? 1.6 : 1.2,
         ),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF0F172A).withValues(alpha: 0.03),
-            blurRadius: 6,
-            offset: const Offset(0, 2),
-          ),
-        ],
+        boxShadow: StitchColors.softCardShadow,
       ),
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
       child: Column(
@@ -1616,13 +1684,13 @@ class _DeliveryLocationSheetState extends State<DeliveryLocationSheet> {
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
         child: Container(
-          width: 32,
-          height: 32,
+          width: 36,
+          height: 36,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: const Color(0xFFF1F5F9),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: const Color(0xFFE2E8F0)),
+            color: StitchColors.surfaceLow,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: StitchColors.outlineVariant),
           ),
           child: isLoading
               ? SizedBox(
@@ -1630,13 +1698,13 @@ class _DeliveryLocationSheetState extends State<DeliveryLocationSheet> {
                   height: 16,
                   child: CircularProgressIndicator(
                     strokeWidth: 2,
-                    color: loadingColor ?? const Color(0xFF2563EB),
+                    color: loadingColor ?? StitchColors.primary,
                   ),
                 )
               : Icon(
                   icon,
-                  size: 17,
-                  color: const Color(0xFF475569),
+                  size: 18,
+                  color: StitchColors.primary,
                 ),
         ),
       ),
@@ -1697,70 +1765,156 @@ class _TicketNotchPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _TicketNotchPainter oldDelegate) => false;
 }
 
 /// Custom painted route illustration matching Image 1:
 /// - Green location pin on the left (Pickup)
 /// - Red waving flag on the right (Drop)
 /// - Modern sedan car traveling on the dashed curved road in the middle
-class _RouteHeaderIllustration extends StatelessWidget {
-  const _RouteHeaderIllustration();
+class _RouteHeaderIllustration extends StatefulWidget {
+  final bool isConfirming;
+  const _RouteHeaderIllustration({this.isConfirming = false});
+
+  @override
+  State<_RouteHeaderIllustration> createState() =>
+      _RouteHeaderIllustrationState();
+}
+
+class _RouteHeaderIllustrationState extends State<_RouteHeaderIllustration>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _progress;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1250),
+    );
+    _progress = CurvedAnimation(
+      parent: _ctrl,
+      curve: Curves.easeInOutCubic,
+    );
+    if (widget.isConfirming && !stitchIsTestBinding) {
+      _ctrl.forward(from: 0);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _RouteHeaderIllustration oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isConfirming && !oldWidget.isConfirming) {
+      if (!stitchIsTestBinding) {
+        _ctrl.forward(from: 0);
+      }
+    } else if (!widget.isConfirming && oldWidget.isConfirming) {
+      _ctrl.reset();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return CustomPaint(
-      painter: _SedanRoutePainter(),
-      child: const SizedBox.expand(),
+    return AnimatedBuilder(
+      animation: _progress,
+      builder: (_, __) => CustomPaint(
+        painter: _SedanRoutePainter(
+          progress: widget.isConfirming ? _progress.value : 0.06,
+          showBlueProgress: widget.isConfirming,
+        ),
+        child: const SizedBox.expand(),
+      ),
     );
   }
 }
 
 class _SedanRoutePainter extends CustomPainter {
+  final double progress;
+  final bool showBlueProgress;
+
+  const _SedanRoutePainter({
+    this.progress = 0.06,
+    this.showBlueProgress = false,
+  });
+
   @override
   void paint(Canvas canvas, Size size) {
-    // Soft subtle background
+    // Soft refined cobalt sky background
     final bgPaint = Paint()
       ..shader = const LinearGradient(
-        colors: [Color(0xFFF1F8FF), Color(0xFFFFFFFF)],
+        colors: [StitchColors.surfaceLow, StitchColors.surfaceLowest],
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
       ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
     canvas.drawRect(Rect.fromLTWH(0, 0, size.width, size.height), bgPaint);
 
     final startX = size.width * 0.16;
-    final startY = size.height * 0.58;
+    final startY = size.height * 0.65;
     final endX = size.width * 0.84;
-    final endY = size.height * 0.58;
+    final endY = size.height * 0.65;
 
-    // Curved dashed trajectory
-    final path = Path();
-    path.moveTo(startX + 14, startY - 2);
-    path.cubicTo(
-      size.width * 0.35,
-      size.height * 0.26,
-      size.width * 0.65,
-      size.height * 0.28,
-      endX - 14,
-      endY - 2,
+    final p0 = Offset(startX + 10, startY - 2);
+    final p1 = Offset(size.width * 0.50, size.height * 0.25);
+    final p2 = Offset(endX - 10, endY - 2);
+
+    // Outer road curb + asphalt arc + white dashed lane + active route highlight
+    final roadPath = Path()
+      ..moveTo(p0.dx, p0.dy)
+      ..quadraticBezierTo(p1.dx, p1.dy, p2.dx, p2.dy);
+
+    canvas.drawPath(
+      roadPath,
+      Paint()
+        ..color = StitchColors.outlineVariant
+        ..strokeWidth = 18
+        ..strokeCap = StrokeCap.round
+        ..style = PaintingStyle.stroke,
     );
 
-    // Draw dashed trajectory
+    canvas.drawPath(
+      roadPath,
+      Paint()
+        ..color = StitchColors.onSurface
+        ..strokeWidth = 12.5
+        ..strokeCap = StrokeCap.round
+        ..style = PaintingStyle.stroke,
+    );
+
     final dashPaint = Paint()
-      ..color = const Color(0xFF64748B).withValues(alpha: 0.70)
-      ..strokeWidth = 2.0
+      ..color = Colors.white.withValues(alpha: 0.82)
+      ..strokeWidth = 1.8
+      ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
 
-    final pathMetrics = path.computeMetrics();
+    final pathMetrics = roadPath.computeMetrics();
     for (final metric in pathMetrics) {
       double distance = 0.0;
-      const dashWidth = 5.0;
-      const dashSpace = 4.0;
+      const dashWidth = 6.5;
+      const dashSpace = 5.5;
       while (distance < metric.length) {
-        final extractLen = (distance + dashWidth < metric.length) ? dashWidth : (metric.length - distance);
-        final segment = metric.extractPath(distance, distance + extractLen);
-        canvas.drawPath(segment, dashPaint);
+        final extractLen = (distance + dashWidth < metric.length)
+            ? dashWidth
+            : (metric.length - distance);
+        canvas.drawPath(metric.extractPath(distance, distance + extractLen), dashPaint);
         distance += dashWidth + dashSpace;
+      }
+
+      if (showBlueProgress && progress > 0) {
+        canvas.drawPath(
+          metric.extractPath(0, metric.length * progress.clamp(0.0, 1.0)),
+          Paint()
+            ..color = StitchColors.brandSky
+            ..strokeWidth = 3.5
+            ..strokeCap = StrokeCap.round
+            ..style = PaintingStyle.stroke,
+        );
       }
     }
 
@@ -1770,10 +1924,15 @@ class _SedanRoutePainter extends CustomPainter {
     // 2. Red Flag on Right (Drop)
     _drawRedFlag(canvas, Offset(endX, endY));
 
-    // 3. Proper Sedan Car in middle of trajectory
-    final carX = size.width * 0.50;
-    final carY = size.height * 0.30;
-    _drawSedanCar(canvas, Offset(carX, carY));
+    // 3. Cobalt delivery van rotating tangentially along quadratic Bezier road
+    final t = progress.clamp(0.0, 1.0);
+    final u = 1.0 - t;
+    final carX = u * u * p0.dx + 2 * u * t * p1.dx + t * t * p2.dx;
+    final carY = u * u * p0.dy + 2 * u * t * p1.dy + t * t * p2.dy - 9;
+    final dx = 2 * u * (p1.dx - p0.dx) + 2 * t * (p2.dx - p1.dx);
+    final dy = 2 * u * (p1.dy - p0.dy) + 2 * t * (p2.dy - p1.dy);
+    final angle = math.atan2(dy, dx);
+    _drawCobaltDeliveryVan(canvas, Offset(carX, carY), angle);
   }
 
   void _drawGreenPin(Canvas canvas, Offset center) {
@@ -1836,143 +1995,105 @@ class _SedanRoutePainter extends CustomPainter {
     canvas.drawPath(flagPath, Paint()..color = const Color(0xFFEF4444));
   }
 
-  void _drawSedanCar(Canvas canvas, Offset pos) {
+  void _drawCobaltDeliveryVan(Canvas canvas, Offset pos, double angle) {
     canvas.save();
     canvas.translate(pos.dx, pos.dy);
-    canvas.rotate(0.04); // subtle dynamic tilt
+    canvas.rotate(angle);
+    canvas.scale(1.05, 1.05);
 
-    // Scale sedan
-    const s = 1.15;
-    canvas.scale(s, s);
-
-    // Car Body Paint
-    final bodyPaint = Paint()..color = const Color(0xFF0F2B5C);
-
-    // Lower Sedan Chassis
-    final chassisPath = Path();
-    chassisPath.moveTo(-20, 2);
-    chassisPath.lineTo(-21, -2);
-    chassisPath.lineTo(-18, -4);
-    chassisPath.lineTo(-12, -4); // Hood
-    chassisPath.lineTo(-6, -11); // Windshield
-    chassisPath.lineTo(7, -11);  // Roof
-    chassisPath.lineTo(13, -4);  // Rear window
-    chassisPath.lineTo(20, -4);  // Trunk
-    chassisPath.lineTo(22, -1);
-    chassisPath.lineTo(21, 4);
-    chassisPath.lineTo(-19, 4);
-    chassisPath.close();
-    canvas.drawPath(chassisPath, bodyPaint);
-
-    // Sedan side character line
-    canvas.drawLine(
-      const Offset(-17, 0),
-      const Offset(19, 0),
-      Paint()..color = const Color(0xFF1E40AF)..strokeWidth = 1.0,
+    // Ground shadow
+    canvas.drawOval(
+      Rect.fromCenter(center: const Offset(0, 10), width: 42, height: 6),
+      Paint()..color = StitchColors.onSurface.withValues(alpha: 0.28),
     );
 
-    // Tinted Windows
-    final windowPaint = Paint()..color = const Color(0xFFBAE6FD);
-    // Front window
-    final frontWin = Path();
-    frontWin.moveTo(-5, -10);
-    frontWin.lineTo(-1, -10);
-    frontWin.lineTo(-1, -5);
-    frontWin.lineTo(-9.5, -5);
-    frontWin.close();
-    canvas.drawPath(frontWin, windowPaint);
-
-    // Rear window
-    final rearWin = Path();
-    rearWin.moveTo(1, -10);
-    rearWin.lineTo(6, -10);
-    rearWin.lineTo(11.5, -5);
-    rearWin.lineTo(1, -5);
-    rearWin.close();
-    canvas.drawPath(rearWin, windowPaint);
-
-    // B-Pillar divider
-    canvas.drawLine(
-      const Offset(0, -11),
-      const Offset(0, -4.5),
-      Paint()..color = const Color(0xFF0F172A)..strokeWidth = 1.8,
-    );
-
-    // Headlight (yellow/white glow)
+    // Cargo box
     canvas.drawRRect(
-      RRect.fromRectAndRadius(const Rect.fromLTWH(19.5, -3, 2.5, 3), const Radius.circular(1)),
-      Paint()..color = const Color(0xFFFEF08A),
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(-22, -12, 24, 17),
+        const Radius.circular(3.5),
+      ),
+      Paint()
+        ..shader = const LinearGradient(
+          colors: [StitchColors.primaryContainer, StitchColors.primary],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ).createShader(const Rect.fromLTWH(-22, -12, 24, 17)),
     );
-
-    // Taillight (red)
     canvas.drawRRect(
-      RRect.fromRectAndRadius(const Rect.fromLTWH(-21.5, -3, 2.5, 3), const Radius.circular(1)),
-      Paint()..color = const Color(0xFFEF4444),
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(-19, -9, 18, 4),
+        const Radius.circular(1.5),
+      ),
+      Paint()..color = Colors.white.withValues(alpha: 0.22),
     );
 
-    // Front & Rear Wheels
-    final tirePaint = Paint()..color = const Color(0xFF0F172A);
-    final rimPaint = Paint()..color = const Color(0xFFE2E8F0);
-    final centerCapPaint = Paint()..color = const Color(0xFF3B82F6);
+    // Van cab
+    final cab = Path()
+      ..moveTo(2, -10)
+      ..lineTo(12.5, -10)
+      ..quadraticBezierTo(16.2, -9.8, 17.3, -6.7)
+      ..lineTo(20.5, 0)
+      ..quadraticBezierTo(21.4, 2.0, 21.4, 5)
+      ..lineTo(2, 5)
+      ..close();
+    canvas.drawPath(cab, Paint()..color = StitchColors.primary);
 
-    // Rear Wheel (-12, 5)
-    canvas.drawCircle(const Offset(-12, 4.5), 4.5, tirePaint);
-    canvas.drawCircle(const Offset(-12, 4.5), 2.4, rimPaint);
-    canvas.drawCircle(const Offset(-12, 4.5), 1.0, centerCapPaint);
+    // Windshield & side window
+    final glass = Path()
+      ..moveTo(5, -7.5)
+      ..lineTo(11.2, -7.5)
+      ..quadraticBezierTo(13.2, -7.3, 14.0, -5.7)
+      ..lineTo(16.0, -1.5)
+      ..lineTo(5, -1.5)
+      ..close();
+    canvas.drawPath(
+      glass,
+      Paint()
+        ..shader = const LinearGradient(
+          colors: [StitchColors.accentCyan, StitchColors.brandCyan],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ).createShader(const Rect.fromLTWH(5, -8, 12, 7)),
+    );
 
-    // Front Wheel (13, 5)
-    canvas.drawCircle(const Offset(13, 4.5), 4.5, tirePaint);
-    canvas.drawCircle(const Offset(13, 4.5), 2.4, rimPaint);
-    canvas.drawCircle(const Offset(13, 4.5), 1.0, centerCapPaint);
+    // Bumper & headlight
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(-23.5, 3, 46.5, 3),
+        const Radius.circular(1.5),
+      ),
+      Paint()..color = StitchColors.onSurface,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(19, -1, 3.5, 2.8),
+        const Radius.circular(1.2),
+      ),
+      Paint()..color = StitchColors.accentPeach,
+    );
+
+    // Alloy wheels
+    for (final cx in [-12.0, 13.0]) {
+      canvas.drawCircle(
+          Offset(cx, 6.5), 4.8, Paint()..color = StitchColors.onSurface);
+      canvas.drawCircle(
+        Offset(cx, 6.5),
+        4.8,
+        Paint()
+          ..color = Colors.white
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+      canvas.drawCircle(
+          Offset(cx, 6.5), 1.8, Paint()..color = StitchColors.brandCyan);
+    }
 
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-/// A decorative yellow-and-black checkered strip matching Image 1 footer.
-class _CheckeredTaxiPattern extends StatelessWidget {
-  final double height;
-  const _CheckeredTaxiPattern({this.height = 12});
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: height,
-      width: double.infinity,
-      child: CustomPaint(
-        painter: _CheckeredPainter(),
-      ),
-    );
-  }
-}
-
-class _CheckeredPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    const squareSize = 6.0;
-    final yellow = Paint()..color = const Color(0xFFF59E0B);
-    final black = Paint()..color = const Color(0xFF1E293B);
-
-    final cols = (size.width / squareSize).ceil();
-    final rows = (size.height / squareSize).ceil();
-
-    for (int r = 0; r < rows; r++) {
-      for (int c = 0; c < cols; c++) {
-        final isYellow = (r + c) % 2 == 0;
-        final rect = Rect.fromLTWH(
-          c * squareSize,
-          r * squareSize,
-          squareSize,
-          squareSize,
-        );
-        canvas.drawRect(rect, isYellow ? yellow : black);
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _SedanRoutePainter oldDelegate) =>
+      oldDelegate.progress != progress ||
+      oldDelegate.showBlueProgress != showBlueProgress;
 }

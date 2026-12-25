@@ -1,6 +1,5 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:geocoding/geocoding.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../models/task.dart';
@@ -12,6 +11,7 @@ import '../../services/api_service.dart';
 import '../../services/location_service.dart';
 import '../../services/storage_service.dart';
 import '../../theme/app_theme.dart';
+import '../../theme/stitch_theme.dart';
 import '../../utils/image_utils.dart';
 import '../../widgets/hero_map_background.dart';
 import '../../widgets/profile_mode_switch_dialog.dart';
@@ -35,7 +35,6 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  String _cityName = 'Your City';
   List<Task> _suggestedTasks = [];
   Map<String, int> _taskMatchPct = {}; // taskId -> match percentage (60-100)
   List<Task> _expiringTasks  = [];
@@ -92,7 +91,6 @@ class _HomeScreenState extends State<HomeScreen> {
       _userLng = location.longitude;
       context.read<AuthProvider>()
           .updateUserLocation(location.latitude, location.longitude);
-      _reverseGeocode(location.latitude, location.longitude);
       if (widget.initialNearbyTasks == null) {
         _fetchNearbyTasks(lat: location.latitude, lng: location.longitude);
       }
@@ -196,20 +194,6 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   double _degToRad(double deg) => deg * math.pi / 180.0;
-
-  Future<void> _reverseGeocode(double lat, double lng) async {
-    try {
-      final places = await placemarkFromCoordinates(lat, lng)
-          .timeout(const Duration(seconds: 6));
-      if (!mounted || places.isEmpty) return;
-      final city = places.first.locality ??
-          places.first.subAdministrativeArea ??
-          places.first.administrativeArea;
-      if (city != null && city.isNotEmpty) {
-        setState(() => _cityName = city);
-      }
-    } catch (_) {}
-  }
 
   Future<void> _fetchExpiringTasks() async {
     try {
@@ -330,170 +314,35 @@ class _HomeScreenState extends State<HomeScreen> {
     final avatarProvider = avatarImage(auth.user?.avatar);
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
-      body: RefreshIndicator(
-        color: const Color(0xFF2563EB),
-        onRefresh: _refreshHome,
-        child: CustomScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          slivers: [
-          // ── App Bar ──────────────────────────────────────────────────────
-          SliverAppBar(
-            floating: true,
-            snap: true,
-            backgroundColor: const Color(0xFFF4F8FF).withValues(alpha: 0.94),
-            surfaceTintColor: Colors.transparent,
-            elevation: 0,
-            titleSpacing: 0,
-            leading: Padding(
-              padding: const EdgeInsets.only(left: 12),
-              child: GestureDetector(
-                onTap: () => context.go('/profile'),
-                child: CircleAvatar(
-                  radius: 18,
-                  backgroundImage: avatarProvider,
-                  backgroundColor: const Color(0xFFDCEBFF),
-                  child: avatarProvider == null
-                      ? Text(
-                          firstName.isNotEmpty
-                              ? firstName[0].toUpperCase()
-                              : 'U',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF2563EB),
-                            fontSize: 14,
-                          ),
-                        )
-                      : null,
-                ),
+      backgroundColor: StitchColors.canvas,
+      body: StitchMapCanvasBackground(
+        child: RefreshIndicator(
+          color: StitchColors.primary,
+          onRefresh: _refreshHome,
+          child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+            // ── App Bar (Stitch Refined Cobalt Header: Avatar + W4U Logo | Wallet + Bell) ──
+            SliverAppBar(
+              floating: true,
+              snap: true,
+              backgroundColor: StitchColors.surfaceLowest.withValues(alpha: 0.95),
+              surfaceTintColor: Colors.transparent,
+              elevation: 0,
+              automaticallyImplyLeading: false,
+              titleSpacing: 0,
+              toolbarHeight: 57,
+              title: StitchBrandTopBar(
+                userInitial: firstName,
+                avatarImage: avatarProvider,
+                onAvatarTap: () => context.go('/profile'),
+                walletBalanceText:
+                    '₹${wallet.balance.balance.toStringAsFixed(0)}',
+                onWalletTap: () => context.push('/wallet'),
+                unreadCount: notifications.unreadCount,
+                onNotificationTap: () => context.push('/notifications'),
               ),
             ),
-            title: Padding(
-              padding: const EdgeInsets.only(left: 10, right: 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    flex: 5,
-                    child: GestureDetector(
-                      onTap: () => context.push('/partner-stores'),
-                      child: Container(
-                        height: 40,
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFEFF6FF),
-                          borderRadius: BorderRadius.circular(22),
-                          border: Border.all(
-                            color: const Color(0xFF93C5FD),
-                            width: 1.4,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: const Color(0xFF2563EB).withValues(alpha: 0.10),
-                              blurRadius: 6,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: const Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.storefront_rounded,
-                              size: 17,
-                              color: Color(0xFF2563EB),
-                            ),
-                            SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                'Stores ≤5 km',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: Color(0xFF1E40AF),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    flex: 4,
-                    child: GestureDetector(
-                      onTap: () => context.push('/wallet'),
-                      child: Container(
-                        height: 40,
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFEAF2FF),
-                          borderRadius: BorderRadius.circular(22),
-                          border: Border.all(
-                            color: const Color(0xFF93C5FD),
-                            width: 1.4,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(
-                              Icons.account_balance_wallet_rounded,
-                              size: 17,
-                              color: Color(0xFF2563EB),
-                            ),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                '₹${wallet.balance.balance.toStringAsFixed(0)}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: Color(0xFF102A56),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              Stack(children: [
-                IconButton(
-                  icon: const Icon(Icons.notifications_outlined,
-                      color: Color(0xFF102A56)),
-                  onPressed: () => context.push('/notifications'),
-                ),
-                if (notifications.unreadCount > 0)
-                  Positioned(
-                    right: 8,
-                    top: 8,
-                    child: Container(
-                      width: 16,
-                      height: 16,
-                      decoration: const BoxDecoration(
-                          color: Color(0xFFDC2626),
-                          shape: BoxShape.circle),
-                      child: Text(
-                          '${notifications.unreadCount}',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700)),
-                    ),
-                  ),
-              ]),
-            ],
-          ),
 
           // ── Suspension banner ─────────────────────────────────────────
           if (isSuspended)
@@ -553,6 +402,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
         ),
+        ),
       ),
     );
   }
@@ -582,14 +432,13 @@ class _HomeScreenState extends State<HomeScreen> {
           right: 0,
           height: 262,
           child: IgnorePointer(
-            child: CustomPaint(
-              painter: HeroMapBackgroundPainter(
-                fadeBottom: true,
-                beaconTop: 50,
-                beaconRightOffset: 138,
-                beaconLeftMinFactor: 0.56,
-                mapCenterYFactor: 0.48,
-              ),
+            child: StitchAnimatedHeroMap(
+              fadeBottom: true,
+              showDashedRoute: true,
+              beaconTop: 50,
+              beaconRightOffset: 138,
+              beaconLeftMinFactor: 0.56,
+              mapCenterYFactor: 0.48,
             ),
           ),
         ),
@@ -604,57 +453,74 @@ class _HomeScreenState extends State<HomeScreen> {
                 width: 152,
                 height: 188,
                 child: IgnorePointer(
-                  child: Image.asset(
-                    avatarAsset,
-                    fit: BoxFit.contain,
-                    alignment: Alignment.bottomCenter,
-                    errorBuilder: (_, __, ___) =>
-                        const SizedBox(width: 152, height: 188),
+                  child: StitchHeroBob(
+                    offset: 5.0,
+                    duration: const Duration(milliseconds: 4800),
+                    child: Image.asset(
+                      avatarAsset,
+                      fit: BoxFit.contain,
+                      alignment: Alignment.bottomCenter,
+                      errorBuilder: (_, __, ___) =>
+                          const SizedBox(width: 152, height: 188),
+                    ),
                   ),
                 ),
               ),
               Positioned(
                 right: 0,
                 top: 0,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: const Color(0xFFE5EDF7)),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF1B4073).withValues(alpha: 0.06),
-                        blurRadius: 10,
-                        offset: const Offset(0, 3),
+                child: StitchHeroBob(
+                  offset: 4.0,
+                  duration: const Duration(milliseconds: 4000),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: StitchColors.surfaceLowest,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: StitchColors.primaryContainer.withValues(alpha: 0.30),
                       ),
-                    ],
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.star_rounded,
-                          color: Color(0xFFF59E0B), size: 15),
-                      SizedBox(width: 4),
-                      Text('4.9',
-                          style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF102A56))),
-                    ],
+                      boxShadow: StitchColors.softCardShadow,
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        StitchStarIcon(size: 15),
+                        SizedBox(width: 4),
+                        Text('4.9',
+                            style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: StitchColors.onSurface)),
+                      ],
+                    ),
                   ),
                 ),
               ),
               Positioned(
                 right: 6,
                 top: 38,
-                child: IgnorePointer(child: _floatingBadge('⚡', 'Fast')),
+                child: IgnorePointer(
+                  child: StitchHeroBob(
+                    offset: 4.0,
+                    duration: const Duration(milliseconds: 4600),
+                    delay: const Duration(milliseconds: 500),
+                    child: _floatingBadge('Fast'),
+                  ),
+                ),
               ),
               Positioned(
                 right: 4,
                 bottom: 8,
-                child: IgnorePointer(child: _paidBadge()),
+                child: IgnorePointer(
+                  child: StitchHeroBob(
+                    offset: 4.0,
+                    duration: const Duration(milliseconds: 5000),
+                    delay: const Duration(milliseconds: 1000),
+                    child: _paidBadge(),
+                  ),
+                ),
               ),
               Padding(
                 padding: const EdgeInsets.only(right: 146, bottom: 2),
@@ -665,66 +531,90 @@ class _HomeScreenState extends State<HomeScreen> {
                       padding: const EdgeInsets.symmetric(
                           horizontal: 11, vertical: 5),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFEAF2FF),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: const Color(0xFFC5DCFF)),
+                        color: StitchColors.surfaceLowest,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: StitchColors.outlineVariant),
+                        boxShadow: StitchColors.softCardShadow,
                       ),
-                      child: const Text(
-                        "India's Task App",
-                        style: TextStyle(
-                          color: Color(0xFF2563EB),
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                        ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: const BoxDecoration(
+                              color: StitchColors.brandCobalt,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          const Flexible(
+                            child: Text(
+                              "India's Task App",
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: StitchColors.primary,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(height: 10),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text('Hi $firstName! 👋',
-                          maxLines: 1,
-                          style: const TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.w900,
-                            color: Color(0xFF102A56),
-                            letterSpacing: -0.5,
-                          )),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              'Hi $firstName!',
+                              maxLines: 1,
+                              style: const TextStyle(
+                                fontSize: 25,
+                                fontWeight: FontWeight.w800,
+                                color: StitchColors.onSurface,
+                                letterSpacing: -0.5,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        const StitchWaveEmoji(
+                          fontSize: 24,
+                          useStitchAsset: true,
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 10),
                     _bullet(
                       Icons.check_circle_rounded,
-                      const Color(0xFF2563EB),
+                      StitchColors.primary,
                       'Earn money locally',
                     ),
                     const SizedBox(height: 6),
-                    _bullet(
-                      Icons.bolt_rounded,
-                      const Color(0xFFF59E0B),
-                      'Get tasks done fast',
-                    ),
+                    _bulletBolt('Get tasks done fast'),
                     const SizedBox(height: 6),
                     _bullet(
                       Icons.verified_user_rounded,
-                      const Color(0xFF2563EB),
+                      StitchColors.primary,
                       'Secure payments',
                     ),
                     const SizedBox(height: 14),
                     // Compact left-aligned Primary CTA button
                     Container(
                       width: double.infinity,
-                      height: 44,
+                      height: 46,
                       decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFF347BFA), Color(0xFF0B63F6)],
-                          begin: Alignment.centerLeft,
-                          end: Alignment.centerRight,
-                        ),
-                        borderRadius: BorderRadius.circular(22),
+                        gradient: StitchColors.cobaltGradient,
+                        borderRadius: BorderRadius.circular(999),
                         boxShadow: [
                           BoxShadow(
-                            color: const Color(0xFF2563EB)
-                                .withValues(alpha: 0.24),
+                            color: StitchColors.brandCobalt
+                                .withValues(alpha: 0.28),
                             blurRadius: 14,
                             offset: const Offset(0, 5),
                           ),
@@ -772,54 +662,6 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    // Compact left-aligned Secondary CTA button
-                    SizedBox(
-                      width: double.infinity,
-                      height: 44,
-                      child: OutlinedButton(
-                        onPressed: () async {
-                          final auth = context.read<AuthProvider>();
-                          if (!auth.isHelperMode) {
-                            final switched = await showProfileModeSwitchDialog(
-                              context,
-                              targetMode: 'helper',
-                              title: 'Switch to Helper Profile',
-                              message:
-                                  'Finding and accepting tasks requires switching to your Helper profile. Would you like to switch to Helper mode now to find tasks?',
-                              actionLabel: 'Switch to Helper',
-                            );
-                            if (switched != true) return;
-                          }
-                          if (!mounted) return;
-                          context.go('/browse');
-                        },
-                        style: OutlinedButton.styleFrom(
-                          backgroundColor: Colors.white,
-                          minimumSize: const Size(0, 44),
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          side: const BorderSide(
-                              color: Color(0xFF2563EB), width: 1.5),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(22)),
-                          foregroundColor: const Color(0xFF2563EB),
-                          textStyle: const TextStyle(
-                              fontSize: 14, fontWeight: FontWeight.w700),
-                        ),
-                        child: const FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text('Find Tasks'),
-                              SizedBox(width: 5),
-                              Icon(Icons.arrow_forward_rounded, size: 16),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -842,8 +684,8 @@ class _HomeScreenState extends State<HomeScreen> {
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               fontSize: 13.5,
-              color: Color(0xFF52627A),
-              fontWeight: FontWeight.w600,
+              color: StitchColors.onSurface,
+              fontWeight: FontWeight.w500,
             ),
           ),
         ),
@@ -851,31 +693,48 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _floatingBadge(String icon, String label) {
+  Widget _bulletBolt(String text) {
+    return Row(
+      children: [
+        const StitchBoltIcon(size: 16),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 13.5,
+              color: StitchColors.onSurface,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _floatingBadge(String label) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: StitchColors.surfaceLowest,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFE5EDF7)),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF1B4073).withValues(alpha: 0.08),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
-        ],
+        border: Border.all(
+          color: StitchColors.primaryContainer.withValues(alpha: 0.30),
+        ),
+        boxShadow: StitchColors.softCardShadow,
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(icon, style: const TextStyle(fontSize: 11)),
+          const StitchBoltIcon(size: 15),
           const SizedBox(width: 4),
           Text(label,
               style: const TextStyle(
-                  fontSize: 11,
+                  fontSize: 11.5,
                   fontWeight: FontWeight.w700,
-                  color: Color(0xFF102A56))),
+                  color: StitchColors.onSurface)),
         ],
       ),
     );
@@ -885,16 +744,12 @@ class _HomeScreenState extends State<HomeScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: StitchColors.surfaceLowest,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFE5EDF7)),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF1B4073).withValues(alpha: 0.08),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
-        ],
+        border: Border.all(
+          color: StitchColors.accentMintInk.withValues(alpha: 0.20),
+        ),
+        boxShadow: StitchColors.softCardShadow,
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -903,26 +758,23 @@ class _HomeScreenState extends State<HomeScreen> {
             width: 18,
             height: 18,
             decoration: const BoxDecoration(
-              color: Color(0xFFEAF8EF),
+              color: StitchColors.accentMint,
               shape: BoxShape.circle,
             ),
             alignment: Alignment.center,
-            child: const Text(
-              '₹',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
-                color: Color(0xFF15803D),
-              ),
+            child: const Icon(
+              Icons.currency_rupee_rounded,
+              size: 12,
+              color: StitchColors.accentMintInk,
             ),
           ),
           const SizedBox(width: 5),
           const Text(
             'Paid',
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 11.5,
               fontWeight: FontWeight.w700,
-              color: Color(0xFF102A56),
+              color: StitchColors.onSurface,
             ),
           ),
         ],
@@ -933,55 +785,43 @@ class _HomeScreenState extends State<HomeScreen> {
   // ── CATEGORIES ────────────────────────────────────────────────────────────
   Widget _buildCategories() {
     const cats = <(String, String, Color)>[
-      ('🚛', 'Delivery', Color(0xFFEAF2FF)),
-      ('🧹', 'Cleaning', Color(0xFFFFF5DF)),
-      ('🔧', 'Repair', Color(0xFFEDF4FD)),
-      ('🛒', 'Groceries', Color(0xFFFDF0F6)),
-      ('🍳', 'Cooking', Color(0xFFFFF8E1)),
-      ('👕', 'Laundry', Color(0xFFEAF2FF)),
-      ('🌱', 'Gardening', Color(0xFFEAF8EF)),
-      ('🛍️', 'Shopping', Color(0xFFEAF8EF)),
-      ('⚡', 'Electrician', Color(0xFFFEFCE8)),
+      ('delivery', 'Delivery', StitchColors.accentCyan),
+      ('cleaning', 'Cleaning', StitchColors.accentPeach),
+      ('repair', 'Repair', StitchColors.surfaceHigh),
+      ('groceries', 'Groceries', StitchColors.accentPink),
+      ('cooking', 'Cooking', StitchColors.accentPeach),
+      ('laundry', 'Laundry', StitchColors.accentLavender),
+      ('gardening', 'Gardening', StitchColors.accentMint),
+      ('shopping', 'Shopping', StitchColors.accentPink),
+      ('electrician', 'Electrician', StitchColors.accentPeach),
     ];
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Unique, noticeable styled header banner
+          // Refined Cobalt Categories Header Card
           Container(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
             decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [Color(0xFFF8FAFC), Color(0xFFEFF6FF)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(18),
+              color: StitchColors.surfaceLowest,
+              borderRadius: BorderRadius.circular(20),
               border: Border.all(
-                color: const Color(0xFFDBEAFE),
-                width: 1.2,
+                color: StitchColors.outlineVariant,
+                width: 1.0,
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF2563EB).withValues(alpha: 0.05),
-                  blurRadius: 10,
-                  offset: const Offset(0, 3),
-                ),
-              ],
+              boxShadow: StitchColors.softCardShadow,
             ),
             child: Row(
               children: [
                 Container(
-                  width: 38,
-                  height: 38,
+                  width: 40,
+                  height: 40,
                   decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFF2563EB), Color(0xFF4F46E5)],
-                    ),
-                    borderRadius: BorderRadius.circular(12),
+                    gradient: StitchColors.cobaltGradient,
+                    borderRadius: BorderRadius.circular(14),
                   ),
                   child: const Center(
                     child: Icon(
@@ -997,12 +837,12 @@ class _HomeScreenState extends State<HomeScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
-                        'Popular Task Categories for You',
+                        'Popular Task Categories',
                         style: TextStyle(
                           fontSize: 16,
-                          fontWeight: FontWeight.w900,
-                          color: Color(0xFF0F172A),
-                          letterSpacing: -0.3,
+                          fontWeight: FontWeight.w700,
+                          color: StitchColors.onSurface,
+                          letterSpacing: -0.2,
                         ),
                       ),
                       const SizedBox(height: 2),
@@ -1012,9 +852,9 @@ class _HomeScreenState extends State<HomeScreen> {
                               ? 'Tap any category to post a task'
                               : 'Tap any category to view available tasks',
                           style: const TextStyle(
-                            fontSize: 12,
-                            color: Color(0xFF64748B),
-                            fontWeight: FontWeight.w500,
+                            fontSize: 12.5,
+                            color: StitchColors.onSurfaceVariant,
+                            fontWeight: FontWeight.w400,
                           ),
                         ),
                       ),
@@ -1032,11 +872,11 @@ class _HomeScreenState extends State<HomeScreen> {
                     }
                   },
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
                     decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: const Color(0xFFBFDBFE)),
+                      color: StitchColors.surfaceLow,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: StitchColors.outlineVariant),
                     ),
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
@@ -1045,15 +885,15 @@ class _HomeScreenState extends State<HomeScreen> {
                           'See all',
                           style: TextStyle(
                             fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF0B63F6),
+                            fontWeight: FontWeight.w700,
+                            color: StitchColors.primary,
                           ),
                         ),
                         SizedBox(width: 2),
                         Icon(
-                          Icons.arrow_forward_ios_rounded,
-                          size: 11,
-                          color: Color(0xFF0B63F6),
+                          Icons.chevron_right_rounded,
+                          size: 14,
+                          color: StitchColors.primary,
                         ),
                       ],
                     ),
@@ -1062,107 +902,100 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
             ),
           ),
-          const SizedBox(height: 14),
-          Row(children: [
-            _catTile(cats[0]), const SizedBox(width: 10),
-            _catTile(cats[1]), const SizedBox(width: 10),
-            _catTile(cats[2]),
-          ]),
           const SizedBox(height: 10),
           Row(children: [
-            _catTile(cats[3]), const SizedBox(width: 10),
-            _catTile(cats[4]), const SizedBox(width: 10),
-            _catTile(cats[5]),
+            _catTile(cats[0], 0), const SizedBox(width: 8),
+            _catTile(cats[1], 1), const SizedBox(width: 8),
+            _catTile(cats[2], 2),
           ]),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           Row(children: [
-            _catTile(cats[6]), const SizedBox(width: 10),
-            _catTile(cats[7]), const SizedBox(width: 10),
-            _catTile(cats[8]),
+            _catTile(cats[3], 3), const SizedBox(width: 8),
+            _catTile(cats[4], 4), const SizedBox(width: 8),
+            _catTile(cats[5], 5),
+          ]),
+          const SizedBox(height: 8),
+          Row(children: [
+            _catTile(cats[6], 6), const SizedBox(width: 8),
+            _catTile(cats[7], 7), const SizedBox(width: 8),
+            _catTile(cats[8], 8),
           ]),
         ],
       ),
     );
   }
 
-  Widget _catTile((String, String, Color) cat) {
+  Widget _catTile((String, String, Color) cat, int index) {
     return Expanded(
-      child: GestureDetector(
-        onTap: () {
-          final auth = context.read<AuthProvider>();
-          final catName = cat.$2.toLowerCase();
-          final isParent = catName == 'repair' ||
-              catName == 'delivery' ||
-              catName == 'delivery & transport' ||
-              catName == 'delivery and transport';
-          if (auth.isPosterMode) {
-            PostTaskScreen.jumpToCategory = catName;
-            PostTaskScreen.autoOpenCategoryPopupSignal = true;
-            PostTaskScreen.isParentCategorySignal = isParent;
-            context.push(
-              '/post-task?category=${Uri.encodeComponent(catName)}&open_popup=true&is_parent=$isParent',
-            );
-          } else {
-            BrowseScreen.jumpToCategory = catName;
-            BrowseScreen.jumpToSubCategory = catName;
-            context.go('/browse');
-          }
-        },
-        child: AspectRatio(
-          aspectRatio: 1.04,
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: const Color(0xFFE5EDF7)),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF1B4073).withValues(alpha: 0.06),
-                  blurRadius: 16,
-                  offset: const Offset(0, 4),
-                ),
-              ],
-            ),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: cat.$3,
-                      shape: BoxShape.circle,
+      child: StitchFadeSlideIn(
+        delay: Duration(milliseconds: 28 * index),
+        dy: 8,
+        child: StitchPressScale(
+          onTap: () {
+            final auth = context.read<AuthProvider>();
+            final catName = cat.$2.toLowerCase();
+            final isParent = catName == 'repair' ||
+                catName == 'delivery' ||
+                catName == 'delivery & transport' ||
+                catName == 'delivery and transport';
+            if (auth.isPosterMode) {
+              PostTaskScreen.jumpToCategory = catName;
+              PostTaskScreen.autoOpenCategoryPopupSignal = true;
+              PostTaskScreen.isParentCategorySignal = isParent;
+              context.push(
+                '/post-task?category=${Uri.encodeComponent(catName)}&open_popup=true&is_parent=$isParent',
+              );
+            } else {
+              BrowseScreen.jumpToCategory = catName;
+              BrowseScreen.jumpToSubCategory = catName;
+              context.go('/browse');
+            }
+          },
+          child: AspectRatio(
+            aspectRatio: 1.08,
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(6, 8, 6, 8),
+              decoration: BoxDecoration(
+                color: StitchColors.surfaceLowest,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: StitchColors.outlineVariant),
+                boxShadow: StitchColors.softCardShadow,
+              ),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    StitchPopularCategoryVector(
+                      categoryId: cat.$1,
+                      badgeBg: cat.$3,
+                      badgeSize: 48,
                     ),
-                    alignment: Alignment.center,
-                    child: Text(cat.$1, style: const TextStyle(fontSize: 22)),
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        cat.$2,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF102A56),
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          cat.$2,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: StitchColors.onSurface,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 2),
-                      const Icon(
-                        Icons.chevron_right_rounded,
-                        size: 13,
-                        color: Color(0xFF71819A),
-                      ),
-                    ],
-                  ),
-                ],
+                        const SizedBox(width: 2),
+                        const Icon(
+                          Icons.chevron_right_rounded,
+                          size: 14,
+                          color: StitchColors.primary,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -1175,102 +1008,107 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildTrustedExpertsBanner() {
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
-          colors: [Color(0xFFFFFFFF), Color(0xFFEAF2FF)],
+          colors: [
+            StitchColors.surfaceLowest,
+            StitchColors.surfaceLow,
+            StitchColors.surfaceContainer,
+          ],
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
         ),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFFE5EDF7)),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF1B4073).withValues(alpha: 0.06),
-            blurRadius: 18,
-            offset: const Offset(0, 4),
-          ),
-        ],
+        border: Border.all(
+          color: StitchColors.primaryContainer.withValues(alpha: 0.30),
+        ),
+        boxShadow: StitchColors.softCardShadow,
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(19),
-        child: Stack(
-          children: [
-            Positioned(
-              right: -4,
-              bottom: 0,
-              width: 242,
-              height: 77,
-              child: IgnorePointer(
-                child: ShaderMask(
-                  shaderCallback: (rect) => const LinearGradient(
-                    begin: Alignment.centerLeft,
-                    end: Alignment.centerRight,
-                    colors: [
-                      Colors.transparent,
-                      Colors.white,
-                      Colors.white,
+      child: Row(
+        children: [
+          Expanded(
+            flex: 7,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: StitchColors.accentMint,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.verified_rounded,
+                        size: 12,
+                        color: StitchColors.accentMintInk,
+                      ),
+                      SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          'Get things done',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: StitchColors.accentMintInk,
+                          ),
+                        ),
+                      ),
                     ],
-                    stops: [0.0, 0.34, 1.0],
-                  ).createShader(rect),
-                  blendMode: BlendMode.dstIn,
-                  child: Image.asset(
+                  ),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Trusted local experts',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: StitchColors.onSurface,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                const Text(
+                  'Quick. Safe. Near you.',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w400,
+                    color: StitchColors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            flex: 5,
+            child: Container(
+              height: 92,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: StitchColors.outlineVariant),
+                boxShadow: StitchColors.softCardShadow,
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(13),
+                child: Image.asset(
+                  'assets/images/stitch/trusted_experts_city.png',
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => Image.asset(
                     'assets/images/cat_3d_other_skyline.png',
                     fit: BoxFit.contain,
-                    alignment: Alignment.bottomRight,
-                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                   ),
                 ),
               ),
             ),
-            const Positioned(
-              right: 52,
-              top: 10,
-              child: IgnorePointer(
-                child: Icon(
-                  Icons.location_on_rounded,
-                  size: 28,
-                  color: Color(0xFF2563EB),
-                ),
-              ),
-            ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(18, 16, 132, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'GET THINGS DONE',
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 1.0,
-                      color: Color(0xFF52627A),
-                    ),
-                  ),
-                  SizedBox(height: 4),
-                  Text(
-                    'Trusted local experts',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF102A56),
-                      letterSpacing: -0.3,
-                    ),
-                  ),
-                  SizedBox(height: 3),
-                  Text(
-                    'Quick. Safe. Near you.',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
-                      color: Color(0xFF52627A),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

@@ -4973,49 +4973,57 @@ def _fetch_store_order_dict(cursor, conn, task_id, task_row, user_id):
         ensure_store_order_milestone_cols(cursor, conn)
         cursor.execute(f'''
             SELECT so.*, ps.store_name, ps.address AS store_address,
+                   ps.lat AS store_lat, ps.lng AS store_lng,
                    ps.owner_partner_id, su.phone AS store_phone
             FROM store_orders so
             LEFT JOIN partner_stores ps ON ps.id = so.store_id
             LEFT JOIN users su ON su.id = ps.owner_partner_id
             WHERE so.task_id = {PH}
-            LIMIT 1
+            ORDER BY COALESCE(so.stop_sequence, 1) ASC, so.id ASC
         ''', (task_id,))
-        so_r = cursor.fetchone()
-        if not so_r:
+        all_rows = [dict_from_row(r) for r in cursor.fetchall()]
+        if not all_rows:
             return None
-        so_d = dict_from_row(so_r)
         t_d = dict_from_row(task_row) if not isinstance(task_row, dict) else task_row
         is_assigned_delivery = str(t_d.get('accepted_by') or '') == str(user_id)
-        pickup_otp_val = str(so_d.get('pickup_otp') or '').strip()
-        if is_assigned_delivery and not pickup_otp_val and so_d.get('id'):
-            pickup_otp_val = generate_unique_pickup_otp(cursor)
-            try:
-                cursor.execute(
-                    f"UPDATE store_orders SET pickup_otp = {PH} WHERE id = {PH} AND (pickup_otp IS NULL OR pickup_otp = '')",
-                    (pickup_otp_val, so_d.get('id')),
-                )
-                conn.commit()
-            except Exception:
-                pass
-        return {
-            'id': so_d.get('id'),
-            'store_id': so_d.get('store_id'),
-            'store_name': so_d.get('store_name'),
-            'store_address': so_d.get('store_address'),
-            'store_phone': so_d.get('store_phone') or '',
-            'status': so_d.get('status'),
-            'items_total': float(so_d.get('items_total') or 0),
-            'items_json': so_d.get('items_json'),
-            'accepted_at': _iso(so_d.get('accepted_at')),
-            'packed_at': _iso(so_d.get('packed_at')),
-            'reached_store_at': _iso(so_d.get('reached_store_at')),
-            'otp_verified_at': _iso(so_d.get('otp_verified_at')),
-            'picked_up_at': _iso(so_d.get('picked_up_at')),
-            'reached_delivery_at': _iso(so_d.get('reached_delivery_at') or t_d.get('reached_delivery_at')),
-            'delivery_otp_verified_at': _iso(so_d.get('delivery_otp_verified_at') or t_d.get('delivery_otp_verified_at')),
-            'offer_expires_at': _iso(so_d.get('offer_expires_at')),
-            'pickup_otp': pickup_otp_val if is_assigned_delivery else None,
-        }
+        stops = []
+        for so_d in all_rows:
+            pickup_otp_val = str(so_d.get('pickup_otp') or '').strip()
+            if is_assigned_delivery and not pickup_otp_val and so_d.get('id'):
+                pickup_otp_val = generate_unique_pickup_otp(cursor)
+                try:
+                    cursor.execute(
+                        f"UPDATE store_orders SET pickup_otp = {PH} WHERE id = {PH} AND (pickup_otp IS NULL OR pickup_otp = '')",
+                        (pickup_otp_val, so_d.get('id')),
+                    )
+                    conn.commit()
+                except Exception:
+                    pass
+            stops.append({
+                'id': so_d.get('id'),
+                'store_id': so_d.get('store_id'),
+                'store_name': so_d.get('store_name'),
+                'store_address': so_d.get('store_address'),
+                'store_phone': so_d.get('store_phone') or '',
+                'stop_sequence': int(so_d.get('stop_sequence') or 1),
+                'lat': float(so_d.get('store_lat')) if so_d.get('store_lat') is not None else None,
+                'lng': float(so_d.get('store_lng')) if so_d.get('store_lng') is not None else None,
+                'status': so_d.get('status'),
+                'items_total': float(so_d.get('items_total') or 0),
+                'items_json': so_d.get('items_json'),
+                'accepted_at': _iso(so_d.get('accepted_at')),
+                'packed_at': _iso(so_d.get('packed_at')),
+                'reached_store_at': _iso(so_d.get('reached_store_at')),
+                'otp_verified_at': _iso(so_d.get('otp_verified_at')),
+                'picked_up_at': _iso(so_d.get('picked_up_at')),
+                'reached_delivery_at': _iso(so_d.get('reached_delivery_at') or t_d.get('reached_delivery_at')),
+                'delivery_otp_verified_at': _iso(so_d.get('delivery_otp_verified_at') or t_d.get('delivery_otp_verified_at')),
+                'offer_expires_at': _iso(so_d.get('offer_expires_at')),
+                'pickup_otp': pickup_otp_val if is_assigned_delivery else None,
+            })
+        primary = dict(stops[0])
+        primary['store_orders'] = stops
+        return primary
     except Exception as _so_err:
         print(f"[store_order lookup task={task_id}] error: {_so_err}")
         return None
@@ -5121,6 +5129,8 @@ def get_task(task_id):
                 'store_id': task.get('store_id'),
                 'store_order_id': store_order_dict.get('id') if store_order_dict else None,
                 'store_order': store_order_dict,
+                'store_orders': store_order_dict.get('store_orders') if store_order_dict else None,
+                'extra_stop_fee': float(task.get('extra_stop_fee') or 0),
                 'reached_delivery_at': _iso(task.get('reached_delivery_at')) or (store_order_dict.get('reached_delivery_at') if store_order_dict else None),
                 'has_delivery_otp': bool(str(task.get('delivery_otp') or '').strip()),
                 'delivery_otp': str(task.get('delivery_otp') or '').strip() if show_helper_phone else None,
@@ -5467,6 +5477,8 @@ def get_task_details(task_id):
                 'store_id': task.get('store_id'),
                 'store_order_id': store_order_dict.get('id') if store_order_dict else None,
                 'store_order': store_order_dict,
+                'store_orders': store_order_dict.get('store_orders') if store_order_dict else None,
+                'extra_stop_fee': float(task.get('extra_stop_fee') or 0),
                 'reached_delivery_at': str(task.get('reached_delivery_at')) if task.get('reached_delivery_at') else (store_order_dict.get('reached_delivery_at') if store_order_dict else None),
                 'has_delivery_otp': bool(str(task.get('delivery_otp') or '').strip()),
                 'delivery_otp': str(task.get('delivery_otp') or '').strip() if str(task.get('posted_by') or '') == str(request.user_id) else None,

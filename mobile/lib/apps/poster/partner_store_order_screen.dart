@@ -21,6 +21,7 @@ class PartnerStoreOrderScreen extends StatefulWidget {
   static bool Function()? onBackOverride;
   final String category;
   final Map<String, dynamic>? initialStore;
+  final bool unifiedMode;
   final String? initialDropAddress;
   final double? initialDropLat;
   final double? initialDropLng;
@@ -29,10 +30,32 @@ class PartnerStoreOrderScreen extends StatefulWidget {
     super.key,
     this.category = 'grocery',
     this.initialStore,
+    this.unifiedMode = false,
     this.initialDropAddress,
     this.initialDropLat,
     this.initialDropLng,
   });
+
+  /// Open unified "All Nearby Products" catalog directly for a delivery location.
+  static Future<void> openUnified(
+    BuildContext context, {
+    String? dropAddress,
+    double? dropLat,
+    double? dropLng,
+    String category = 'all',
+  }) {
+    return Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PartnerStoreOrderScreen(
+          category: category,
+          unifiedMode: true,
+          initialDropAddress: dropAddress,
+          initialDropLat: dropLat,
+          initialDropLng: dropLng,
+        ),
+      ),
+    );
+  }
 
   /// Open live catalog directly for a selected verified Partner Store.
   static Future<void> openForStore(
@@ -66,6 +89,9 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
   double? _dropLat;
   double? _dropLng;
   bool _loadingStores = false;
+  bool _unifiedMode = false;
+  bool _loadingUnified = false;
+  List<Map<String, dynamic>> _unifiedProducts = [];
   List<Map<String, dynamic>> _stores = [];
   String _storeSearch = '';
   String _selectedStoreFilter = 'All';
@@ -81,6 +107,9 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
   final Set<int> _favoriteProductIds = {};
   final Map<int, int> _draftQty = {};
   final Map<int, int> _cartQty = {};
+  final Map<int, Map<int, int>> _multiCart = {};
+  final Map<int, Map<String, dynamic>> _storeCache = {};
+  final Map<int, List<Map<String, dynamic>>> _catalogCache = {};
   io.Socket? _catalogSocket;
   Timer? _catalogPollTimer;
 
@@ -109,10 +138,20 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
     _dropLat = widget.initialDropLat;
     _dropLng = widget.initialDropLng;
 
-    if (widget.initialStore != null) {
+    if (widget.unifiedMode) {
+      _unifiedMode = true;
+      if (_dropLat != null && _dropLng != null) {
+        unawaited(_reverseGeocodeSilently(_dropLat!, _dropLng!));
+        unawaited(_loadUnifiedAllProducts());
+      } else {
+        unawaited(_detectGpsSilently().then((_) => _loadUnifiedAllProducts()));
+      }
+    } else if (widget.initialStore != null) {
       _selectStore(widget.initialStore!);
       if (_dropLat == null || _dropLng == null) {
         _detectGpsSilently();
+      } else {
+        unawaited(_fetchNearbyStores(fetchAllCategories: true));
       }
     } else if (_dropLat != null && _dropLng != null) {
       unawaited(_reverseGeocodeSilently(_dropLat!, _dropLng!));
@@ -169,6 +208,9 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
     }
     if (_dropLat != null && _dropLng != null) {
       await _reverseGeocodeSilently(_dropLat!, _dropLng!);
+      if (_stores.isEmpty) {
+        await _fetchNearbyStores(fetchAllCategories: true);
+      }
     }
   }
 
@@ -239,14 +281,14 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
     await _fetchNearbyStores();
   }
 
-  Future<void> _fetchNearbyStores() async {
+  Future<void> _fetchNearbyStores({bool fetchAllCategories = false}) async {
     if (_dropLat == null || _dropLng == null) return;
     setState(() => _loadingStores = true);
     try {
       final raw = await PartnerApiService.getNearbyPartnerStores(
         lat: _dropLat!,
         lng: _dropLng!,
-        category: widget.category,
+        category: fetchAllCategories ? 'all' : widget.category,
         radiusKm: 5.0,
       );
       final strict5Km = raw.where((s) {
@@ -269,10 +311,14 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
 
   Future<void> _selectStore(Map<String, dynamic> store) async {
     final storeId = parseSafeInt(store['id']) ?? 0;
+    _storeCache[storeId] = store;
+    final savedQty = _multiCart[storeId];
     setState(() {
       _selectedStore = store;
       _loadingCatalog = true;
-      _cartQty.clear();
+      _cartQty
+        ..clear()
+        ..addAll(savedQty ?? const <int, int>{});
       _catalogSearch = '';
       _selectedCatalogCategory = 'All';
     });
@@ -283,11 +329,15 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
       final updatedStore = res['store'] is Map
           ? Map<String, dynamic>.from(res['store'] as Map)
           : store;
+      final mergedStore = {...store, ...updatedStore};
+      final prods = ((res['products'] as List?) ?? const [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+      _storeCache[storeId] = mergedStore;
+      _catalogCache[storeId] = prods;
       setState(() {
-        _selectedStore = {...store, ...updatedStore};
-        _catalog = ((res['products'] as List?) ?? const [])
-            .map((e) => Map<String, dynamic>.from(e as Map))
-            .toList();
+        _selectedStore = mergedStore;
+        _catalog = prods;
         _loadingCatalog = false;
       });
     } catch (e) {
@@ -295,37 +345,185 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
     }
   }
 
-  void _setQty(int pid, int nextQty) {
+  Future<void> _loadUnifiedAllProducts() async {
+    if (_dropLat == null || _dropLng == null) return;
+    setState(() {
+      _unifiedMode = true;
+      _loadingUnified = true;
+    });
+    try {
+      if (_stores.isEmpty) {
+        await _fetchNearbyStores(fetchAllCategories: true);
+      }
+      final storesToLoad = List<Map<String, dynamic>>.from(_stores);
+      final futures = storesToLoad.map((s) async {
+        final sid = parseSafeInt(s['id']) ?? 0;
+        if (sid <= 0) return <Map<String, dynamic>>[];
+        _storeCache[sid] = s;
+        try {
+          final cached = _catalogCache[sid];
+          final prods = cached ??
+              ((await PartnerApiService.getPosterStoreCatalog(sid))['products']
+                          as List? ??
+                      const [])
+                  .map((e) => Map<String, dynamic>.from(e as Map))
+                  .toList();
+          _catalogCache[sid] = prods;
+          return prods
+              .where((p) => p['in_stock'] != false)
+              .map((p) => {'product': p, 'store': s})
+              .toList();
+        } catch (_) {
+          return <Map<String, dynamic>>[];
+        }
+      });
+      final results = await Future.wait(futures);
+      final merged = <Map<String, dynamic>>[];
+      for (final list in results) {
+        merged.addAll(list);
+      }
+      if (!mounted) return;
+      setState(() {
+        _unifiedProducts = merged;
+        _loadingUnified = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingUnified = false);
+    }
+  }
+
+  void _setQty(int pid, int nextQty, {Map<String, dynamic>? storeOverride}) {
+    final targetStore = storeOverride ?? _selectedStore;
+    final sid = parseSafeInt(targetStore?['id']) ?? 0;
+    if (nextQty > 0 && sid > 0 && _multiCart.isNotEmpty && !_multiCart.containsKey(sid)) {
+      final firstSid = _multiCart.keys.first;
+      final firstStore = _storeCache[firstSid];
+      if (firstStore != null && targetStore != null) {
+        final lat1 = parseSafeDouble(firstStore['lat']);
+        final lng1 = parseSafeDouble(firstStore['lng']);
+        final lat2 = parseSafeDouble(targetStore['lat']);
+        final lng2 = parseSafeDouble(targetStore['lng']);
+        if (lat1 != null && lng1 != null && lat2 != null && lng2 != null) {
+          final gapKm = Geolocator.distanceBetween(lat1, lng1, lat2, lng2) / 1000.0;
+          if (gapKm > 2.0) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  '${targetStore['store_name'] ?? targetStore['name'] ?? 'Store'} is ${gapKm.toStringAsFixed(1)} km from ${firstStore['store_name'] ?? firstStore['name'] ?? 'first store'}. Multi-store cart requires stores within 2 km.',
+                ),
+                backgroundColor: StitchColors.error,
+              ),
+            );
+            return;
+          }
+        }
+      }
+    }
+    if (sid > 0 && targetStore != null) {
+      _storeCache[sid] = targetStore;
+    }
     setState(() {
       if (nextQty <= 0) {
-        _cartQty.remove(pid);
+        if (storeOverride == null || sid == (parseSafeInt(_selectedStore?['id']) ?? 0)) {
+          _cartQty.remove(pid);
+        }
+        if (sid > 0) {
+          _multiCart[sid]?.remove(pid);
+          if (_multiCart[sid]?.isEmpty == true) _multiCart.remove(sid);
+        }
       } else {
-        _cartQty[pid] = nextQty;
+        if (storeOverride == null || sid == (parseSafeInt(_selectedStore?['id']) ?? 0)) {
+          _cartQty[pid] = nextQty;
+        }
+        if (sid > 0) {
+          _multiCart.putIfAbsent(sid, () => {})[pid] = nextQty;
+        }
       }
     });
   }
 
-  int get _cartTotalUnits => _cartQty.values.fold<int>(0, (s, q) => s + q);
+  int get _cartTotalUnits {
+    if (_multiCart.isEmpty) return _cartQty.values.fold<int>(0, (s, q) => s + q);
+    var total = 0;
+    for (final m in _multiCart.values) {
+      total += m.values.fold<int>(0, (s, q) => s + q);
+    }
+    return total;
+  }
+
+  int get _cartStoreCount => _multiCart.length;
 
   double get _cartSubtotal {
-    final priceMap = <int, double>{};
-    for (final p in _catalog) {
-      final pid = parseSafeInt(p['id']);
-      if (pid != null) {
-        priceMap[pid] = double.tryParse(p['price']?.toString() ?? '0') ?? 0.0;
+    if (_multiCart.isEmpty) {
+      final priceMap = <int, double>{};
+      for (final p in _catalog) {
+        final pid = parseSafeInt(p['id']);
+        if (pid != null) {
+          priceMap[pid] = double.tryParse(p['price']?.toString() ?? '0') ?? 0.0;
+        }
       }
+      var sum = 0.0;
+      for (final e in _cartQty.entries) {
+        if (e.value > 0) sum += (priceMap[e.key] ?? 0.0) * e.value;
+      }
+      return sum;
     }
     var sum = 0.0;
-    for (final e in _cartQty.entries) {
-      if (e.value > 0) {
-        sum += (priceMap[e.key] ?? 0.0) * e.value;
+    for (final entry in _multiCart.entries) {
+      final prods = _catalogCache[entry.key] ?? _catalog;
+      final priceMap = <int, double>{};
+      for (final p in prods) {
+        final pid = parseSafeInt(p['id']);
+        if (pid != null) {
+          priceMap[pid] = double.tryParse(p['price']?.toString() ?? '0') ?? 0.0;
+        }
+      }
+      for (final item in entry.value.entries) {
+        if (item.value > 0) sum += (priceMap[item.key] ?? 0.0) * item.value;
       }
     }
     return sum;
   }
 
+  List<Map<String, dynamic>> get _nearbyClusterStores {
+    if (_stores.isEmpty) return const [];
+    final anchorStore = _multiCart.isNotEmpty
+        ? (_storeCache[_multiCart.keys.first] ?? _selectedStore)
+        : _selectedStore;
+    if (anchorStore == null) return const [];
+    final lat1 = parseSafeDouble(anchorStore['lat']);
+    final lng1 = parseSafeDouble(anchorStore['lng']);
+    final anchorId = parseSafeInt(anchorStore['id']) ?? 0;
+    final eligible = <Map<String, dynamic>>[];
+    for (final s in _stores) {
+      final sid = parseSafeInt(s['id']) ?? 0;
+      if (sid <= 0) continue;
+      if (sid == anchorId) {
+        eligible.add({...s, '_clusterKm': 0.0});
+        continue;
+      }
+      final lat2 = parseSafeDouble(s['lat']);
+      final lng2 = parseSafeDouble(s['lng']);
+      if (lat1 != null && lng1 != null && lat2 != null && lng2 != null) {
+        final km = Geolocator.distanceBetween(lat1, lng1, lat2, lng2) / 1000.0;
+        if (km <= 2.0) {
+          eligible.add({...s, '_clusterKm': km});
+        }
+      }
+    }
+    final selId = parseSafeInt(_selectedStore?['id']) ?? 0;
+    if (selId > 0 &&
+        !eligible.any((e) => (parseSafeInt(e['id']) ?? 0) == selId)) {
+      eligible.insert(0, {..._selectedStore!, '_clusterKm': 0.0});
+    }
+    return eligible;
+  }
+
   Future<void> _openCartScreen() async {
-    if (_selectedStore == null || _cartTotalUnits <= 0) return;
+    if (_cartTotalUnits <= 0) return;
+    final activeStore = _selectedStore ??
+        (_multiCart.isNotEmpty ? _storeCache[_multiCart.keys.first] : null);
+    if (activeStore == null) return;
     if (_dropLat == null || _dropLng == null) {
       await _detectGpsSilently();
     }
@@ -336,24 +534,51 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
     final addr = _resolvedDropAddress.isNotEmpty
         ? _resolvedDropAddress
         : 'Selected Delivery Location';
+    final bundles = _multiCart.entries
+        .where((e) => e.value.values.any((q) => q > 0) && _storeCache[e.key] != null)
+        .map((e) => {
+              'store': _storeCache[e.key]!,
+              'catalog': _catalogCache[e.key] ?? _catalog,
+              'cartQty': e.value,
+            })
+        .toList();
+    Map<String, dynamic>? switchToStore;
     final updated = await Navigator.of(context).push<Map<int, int>>(
       MaterialPageRoute(
         builder: (_) => PartnerStoreCartScreen(
-          store: _selectedStore!,
-          catalog: _catalog,
+          store: activeStore,
+          catalog: _catalogCache[parseSafeInt(activeStore['id']) ?? 0] ?? _catalog,
           initialCartQty: _cartQty,
+          multiStoreBundles: bundles.length > 1 ? bundles : null,
+          nearbyClusterStores: _nearbyClusterStores,
+          onSelectNearbyStore: (store) {
+            switchToStore = store;
+          },
           dropAddress: addr,
           dropLat: _dropLat!,
           dropLng: _dropLng!,
         ),
       ),
     );
-    if (!mounted || updated == null) return;
-    setState(() {
-      _cartQty
-        ..clear()
-        ..addAll(updated);
-    });
+    if (!mounted) return;
+    if (updated != null) {
+      final sid = parseSafeInt(_selectedStore?['id']) ?? 0;
+      setState(() {
+        _cartQty
+          ..clear()
+          ..addAll(updated);
+        if (sid > 0) {
+          if (updated.isEmpty) {
+            _multiCart.remove(sid);
+          } else {
+            _multiCart[sid] = Map<int, int>.from(updated);
+          }
+        }
+      });
+    }
+    if (switchToStore != null) {
+      await _selectStore(switchToStore!);
+    }
   }
 
   T? _maybeWatch<T>(BuildContext context) {
@@ -378,7 +603,7 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final openedDirectly = widget.initialStore != null;
+    final openedDirectly = widget.initialStore != null || widget.unifiedMode;
     final canPopRoute = Navigator.of(context).canPop();
     final auth = _maybeWatch<AuthProvider>(context);
     final wallet = _maybeWatch<WalletProvider>(context);
@@ -389,14 +614,14 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
     final unread = notifications?.unreadCount ?? 0;
 
     return PopScope(
-      canPop: _selectedStore == null || openedDirectly,
+      canPop: (_selectedStore == null && !_unifiedMode) || openedDirectly,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _selectedStore != null && !openedDirectly) {
+        if (!didPop && !openedDirectly && (_selectedStore != null || _unifiedMode)) {
           _catalogSocket?.dispose();
           _catalogSocket = null;
           setState(() {
             _selectedStore = null;
-            _cartQty.clear();
+            _unifiedMode = false;
           });
         }
       },
@@ -411,14 +636,14 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                 userInitial: firstName,
                 avatarImage: avatarImage(auth?.user?.avatar),
                 onAvatarTap: () => _safeGo(context, '/profile'),
-                showBack: _selectedStore != null || canPopRoute,
+                showBack: _selectedStore != null || _unifiedMode || canPopRoute,
                 onBackTap: () {
-                  if (_selectedStore != null && !openedDirectly) {
+                  if ((_selectedStore != null || _unifiedMode) && !openedDirectly) {
                     _catalogSocket?.dispose();
                     _catalogSocket = null;
                     setState(() {
                       _selectedStore = null;
-                      _cartQty.clear();
+                      _unifiedMode = false;
                     });
                   } else if (canPopRoute) {
                     Navigator.of(context).pop();
@@ -428,15 +653,17 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                 onWalletTap: () => _safePush(context, '/wallet'),
                 unreadCount: unread,
                 onNotificationTap: () => _safePush(context, '/notifications'),
-                cartCount: _selectedStore != null ? _cartTotalUnits : null,
-                onCartTap: _selectedStore != null ? _openCartScreen : null,
+                cartCount: _cartTotalUnits > 0 ? _cartTotalUnits : null,
+                onCartTap: _cartTotalUnits > 0 ? _openCartScreen : null,
               ),
               Expanded(
-                child: _selectedStore == null
-                    ? _buildStoreList()
-                    : _buildCatalog(),
+                child: _unifiedMode
+                    ? _buildUnifiedCatalog()
+                    : _selectedStore == null
+                        ? _buildStoreList()
+                        : _buildCatalog(),
               ),
-              if (_selectedStore != null && _cartTotalUnits > 0)
+              if (_cartTotalUnits > 0)
                 _buildCheckoutBar(),
             ],
           ),
@@ -628,6 +855,45 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                   ],
                 ),
                 const SizedBox(height: 12),
+                if (_stores.length > 1)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: InkWell(
+                      onTap: _loadUnifiedAllProducts,
+                      borderRadius: BorderRadius.circular(14),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 11),
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            colors: [Color(0xFF1D4ED8), Color(0xFF2563EB)],
+                          ),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.grid_view_rounded,
+                                color: Colors.white, size: 20),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'Browse All Products Together (${_stores.length} Stores)',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                            const Icon(Icons.arrow_forward_ios_rounded,
+                                color: Colors.white, size: 14),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 TextField(
                   onChanged: (v) => setState(() => _storeSearch = v),
                   style: const TextStyle(
@@ -968,6 +1234,380 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
     );
   }
 
+  Widget _buildUnifiedCatalog() {
+    if (_loadingUnified) {
+      return const Center(
+        child: CircularProgressIndicator(color: StitchColors.primary),
+      );
+    }
+    if (_unifiedProducts.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.inventory_2_outlined,
+                  size: 44, color: StitchColors.onSurfaceMuted),
+              const SizedBox(height: 10),
+              const Text(
+                'No nearby store products found within 5 km.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: StitchColors.onSurface,
+                ),
+              ),
+              const SizedBox(height: 12),
+              ElevatedButton(
+                onPressed: _loadUnifiedAllProducts,
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final categories = <String>{'All'};
+    for (final entry in _unifiedProducts) {
+      final st = entry['store'] as Map<String, dynamic>;
+      categories.add(formatPartnerSubcategoryLabel(
+          st['category']?.toString() ?? 'grocery'));
+    }
+    final activeCat = categories.contains(_selectedCatalogCategory)
+        ? _selectedCatalogCategory
+        : 'All';
+    final query = _catalogSearch.trim().toLowerCase();
+
+    final filtered = _unifiedProducts.where((entry) {
+      final p = entry['product'] as Map<String, dynamic>;
+      final st = entry['store'] as Map<String, dynamic>;
+      final stCat = formatPartnerSubcategoryLabel(
+          st['category']?.toString() ?? 'grocery');
+      final stName =
+          (st['store_name'] ?? st['name'] ?? '').toString().toLowerCase();
+      final matchesCat = activeCat == 'All' || stCat == activeCat;
+      final matchesQuery = query.isEmpty ||
+          p['name'].toString().toLowerCase().contains(query) ||
+          (p['unit'] ?? '').toString().toLowerCase().contains(query) ||
+          stName.contains(query);
+      return matchesCat && matchesQuery;
+    }).toList();
+
+    return RefreshIndicator(
+      color: StitchColors.primary,
+      onRefresh: _loadUnifiedAllProducts,
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [
+                          StitchColors.surfaceLowest,
+                          StitchColors.surfaceLow,
+                        ],
+                      ),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: StitchColors.outlineVariant),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            color: StitchColors.primary.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Icon(Icons.storefront_rounded,
+                              color: StitchColors.primary),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'All Nearby Products',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w800,
+                                  color: StitchColors.onSurface,
+                                ),
+                              ),
+                              Text(
+                                '${_stores.length} stores within 5 km • Route auto-planned',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: StitchColors.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    onChanged: (v) => setState(() => _catalogSearch = v),
+                    style: const TextStyle(
+                        fontSize: 14, color: StitchColors.onSurface),
+                    decoration: InputDecoration(
+                      hintText: 'Search milk, onions, rice, stores...',
+                      hintStyle:
+                          const TextStyle(color: StitchColors.onSurfaceMuted),
+                      prefixIcon: const Icon(Icons.search_rounded,
+                          size: 20, color: StitchColors.onSurfaceVariant),
+                      filled: true,
+                      fillColor: StitchColors.surfaceLowest,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 11),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(999),
+                        borderSide: const BorderSide(
+                            color: StitchColors.outlineVariant),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(999),
+                        borderSide: const BorderSide(
+                            color: StitchColors.outlineVariant),
+                      ),
+                    ),
+                  ),
+                  if (categories.length > 2) ...[
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      height: 36,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        children: categories.map((cat) {
+                          final selected = cat == activeCat;
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ChoiceChip(
+                              label: Text(
+                                cat,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: selected
+                                      ? Colors.white
+                                      : StitchColors.onSurface,
+                                ),
+                              ),
+                              selected: selected,
+                              showCheckmark: false,
+                              selectedColor: StitchColors.primary,
+                              backgroundColor: StitchColors.surfaceLowest,
+                              onSelected: (_) => setState(
+                                  () => _selectedCatalogCategory = cat),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+            sliver: SliverGrid(
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                mainAxisSpacing: 12,
+                crossAxisSpacing: 12,
+                childAspectRatio: 0.64,
+              ),
+              delegate: SliverChildBuilderDelegate(
+                (context, i) {
+                  final entry = filtered[i];
+                  final p = entry['product'] as Map<String, dynamic>;
+                  final st = entry['store'] as Map<String, dynamic>;
+                  final sid = parseSafeInt(st['id']) ?? 0;
+                  final pid = parseSafeInt(p['id']) ?? 0;
+                  final qty = _multiCart[sid]?[pid] ?? 0;
+                  final stName =
+                      (st['store_name'] ?? st['name'] ?? 'Store').toString();
+                  final stCat = st['category']?.toString() ?? 'grocery';
+                  final distKm = parseSafeDouble(st['distanceKm']);
+                  final price = parseSafeDouble(p['price']) ?? 0;
+                  final unit = (p['unit'] ?? '').toString();
+
+                  return Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: StitchColors.surfaceLowest,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: qty > 0
+                            ? StitchColors.primary
+                            : StitchColors.outlineVariant,
+                        width: qty > 0 ? 1.4 : 1.0,
+                      ),
+                      boxShadow: StitchColors.softCardShadow,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEFF6FF),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            distKm != null
+                                ? '$stName • ${distKm.toStringAsFixed(1)} km'
+                                : stName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF1D4ED8),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Expanded(
+                          child: Center(
+                            child: StoreProductThumbnail(
+                              storeCategory: stCat,
+                              item: p,
+                              size: 72,
+                              borderRadius: 12,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          (p['name'] ?? 'Item').toString(),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: StitchColors.onSurface,
+                          ),
+                        ),
+                        if (unit.isNotEmpty)
+                          Text(
+                            unit,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              color: StitchColors.onSurfaceVariant,
+                            ),
+                          ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '₹${price.toStringAsFixed(0)}',
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w900,
+                            color: StitchColors.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        if (qty == 0)
+                          SizedBox(
+                            width: double.infinity,
+                            height: 30,
+                            child: ElevatedButton(
+                              onPressed: () =>
+                                  _setQty(pid, 1, storeOverride: st),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: StitchColors.primary,
+                                foregroundColor: Colors.white,
+                                padding: EdgeInsets.zero,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              ),
+                              child: const Text(
+                                '+ Add',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          )
+                        else
+                          Container(
+                            height: 30,
+                            decoration: BoxDecoration(
+                              color: StitchColors.surfaceLow,
+                              borderRadius: BorderRadius.circular(999),
+                              border:
+                                  Border.all(color: StitchColors.primary),
+                            ),
+                            child: Row(
+                              mainAxisAlignment:
+                                  MainAxisAlignment.spaceEvenly,
+                              children: [
+                                InkWell(
+                                  onTap: () =>
+                                      _setQty(pid, qty - 1, storeOverride: st),
+                                  child: const Padding(
+                                    padding: EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 5),
+                                    child: Icon(Icons.remove,
+                                        size: 14, color: StitchColors.primary),
+                                  ),
+                                ),
+                                Text(
+                                  '$qty',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: StitchColors.primary,
+                                  ),
+                                ),
+                                InkWell(
+                                  onTap: () =>
+                                      _setQty(pid, qty + 1, storeOverride: st),
+                                  child: const Padding(
+                                    padding: EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 5),
+                                    child: Icon(Icons.add,
+                                        size: 14, color: StitchColors.primary),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+                childCount: filtered.length,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildCatalog() {
     if (_loadingCatalog) {
       return const Center(
@@ -1162,6 +1802,108 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                   ],
                 ),
                 const SizedBox(height: 12),
+                if (_nearbyClusterStores.length > 1) ...[
+                  const Row(
+                    children: [
+                      Icon(Icons.swap_horiz_rounded,
+                          size: 15, color: StitchColors.primary),
+                      SizedBox(width: 5),
+                      Text(
+                        'Nearby Stores (≤ 2 km) • Switch & Add',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color: StitchColors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  SizedBox(
+                    height: 36,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: _nearbyClusterStores.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 8),
+                      itemBuilder: (_, idx) {
+                        final s = _nearbyClusterStores[idx];
+                        final sid = parseSafeInt(s['id']) ?? 0;
+                        final selId = parseSafeInt(_selectedStore?['id']) ?? 0;
+                        final isCurrent = sid == selId;
+                        final sName =
+                            (s['store_name'] ?? s['name'] ?? 'Store')
+                                .toString();
+                        final km = parseSafeDouble(s['_clusterKm']) ?? 0.0;
+                        final inCartCount = _multiCart[sid]
+                                ?.values
+                                .fold<int>(0, (a, b) => a + b) ??
+                            0;
+                        return ChoiceChip(
+                          selected: isCurrent,
+                          showCheckmark: false,
+                          onSelected: (_) {
+                            if (!isCurrent) _selectStore(s);
+                          },
+                          selectedColor: StitchColors.primary,
+                          backgroundColor: StitchColors.surfaceLowest,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                          visualDensity: VisualDensity.compact,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(999),
+                            side: BorderSide(
+                              color: isCurrent
+                                  ? StitchColors.primary
+                                  : StitchColors.outlineVariant,
+                            ),
+                          ),
+                          label: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                isCurrent
+                                    ? sName
+                                    : '$sName • ${km.toStringAsFixed(1)} km',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: isCurrent
+                                      ? Colors.white
+                                      : StitchColors.onSurface,
+                                ),
+                              ),
+                              if (inCartCount > 0) ...[
+                                const SizedBox(width: 5),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 5, vertical: 1),
+                                  decoration: BoxDecoration(
+                                    color: isCurrent
+                                        ? Colors.white.withValues(alpha: 0.25)
+                                        : StitchColors.primary
+                                            .withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    '$inCartCount',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: isCurrent
+                                          ? Colors.white
+                                          : StitchColors.primary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 TextField(
                   onChanged: (v) => setState(() => _catalogSearch = v),
                   style: const TextStyle(
@@ -1786,7 +2528,9 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '$units ${units == 1 ? 'item' : 'items'} in Cart',
+                    _cartStoreCount > 1
+                        ? '$units ${units == 1 ? 'item' : 'items'} • $_cartStoreCount stores'
+                        : '$units ${units == 1 ? 'item' : 'items'} in Cart',
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,

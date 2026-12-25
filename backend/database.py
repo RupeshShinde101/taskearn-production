@@ -1082,6 +1082,10 @@ def init_postgres_db():
             "ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS reached_store_at TIMESTAMP",
             "ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS otp_verified_at TIMESTAMP",
             "ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS picked_up_at TIMESTAMP",
+            "ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS stop_sequence INTEGER DEFAULT 1",
+            "ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS items_escrow_status VARCHAR(30) DEFAULT 'held'",
+            "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS extra_stop_fee DECIMAL(10,2) DEFAULT 0",
+            "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS multi_store_route_km DECIMAL(10,2) DEFAULT 0",
             # Indian Motor Vehicles Act (1988) & CMVR (1989) Fields on partner_vehicles
             "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS full_name VARCHAR(255)",
             "ALTER TABLE partner_vehicles ADD COLUMN IF NOT EXISTS phone VARCHAR(30)",

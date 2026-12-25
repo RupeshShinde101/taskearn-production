@@ -646,6 +646,18 @@ class _GroceryShoppingLocationScreenState
 
   // ─── Store fetching & searching ───────────────────────────────────────────
   void _updateSuggestedStoresForDrop(String dropAddr, LatLng? dropLoc) async {
+    if (!_isShopping) {
+      if (dropLoc == null && dropAddr.trim().length >= 3) {
+        try {
+          final geocoded =
+              await LocationSearchService.geocodeAddress(dropAddr.trim());
+          if (geocoded != null && mounted) {
+            setState(() => _dropLocation = geocoded);
+          }
+        } catch (_) {}
+      }
+      return;
+    }
     if (dropLoc == null) {
       if (dropAddr.trim().length >= 3) {
         try {
@@ -834,27 +846,27 @@ class _GroceryShoppingLocationScreenState
       return;
     }
 
-    if ((_selectedStoreName == null || _selectedStoreName!.trim().isEmpty) &&
-        _storeSearchCtrl.text.trim().isNotEmpty) {
-      await _setCustomStore(_storeSearchCtrl.text.trim());
-      if (!mounted) return;
-    }
+    if (_isShopping) {
+      if ((_selectedStoreName == null || _selectedStoreName!.trim().isEmpty) &&
+          _storeSearchCtrl.text.trim().isNotEmpty) {
+        await _setCustomStore(_storeSearchCtrl.text.trim());
+        if (!mounted) return;
+      }
 
-    if ((_selectedStoreName == null || _selectedStoreName!.trim().isEmpty) &&
-        _pickupLocation == null &&
-        _pickupAddrText.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(_isShopping
-              ? 'Please select or enter a shop/store address.'
-              : 'Please select a store from the list or pick on map.'),
-          backgroundColor: AppColors.danger,
-          behavior: SnackBarBehavior.floating,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        ),
-      );
-      return;
+      if ((_selectedStoreName == null || _selectedStoreName!.trim().isEmpty) &&
+          _pickupLocation == null &&
+          _pickupAddrText.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Please select or enter a shop/store address.'),
+            backgroundColor: AppColors.danger,
+            behavior: SnackBarBehavior.floating,
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+        );
+        return;
+      }
     }
 
     setState(() => _nextLoading = true);
@@ -883,6 +895,21 @@ class _GroceryShoppingLocationScreenState
             shape:
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           ),
+        );
+        return;
+      }
+
+      if (!_isShopping) {
+        if (!mounted) return;
+        setState(() => _nextLoading = false);
+        final effectiveDropAddr = dropText.isNotEmpty
+            ? dropText
+            : 'Selected Delivery Location';
+        await PartnerStoreOrderScreen.openUnified(
+          context,
+          dropAddress: effectiveDropAddr,
+          dropLat: _dropLocation!.latitude,
+          dropLng: _dropLocation!.longitude,
         );
         return;
       }
@@ -926,6 +953,16 @@ class _GroceryShoppingLocationScreenState
       final effectiveDropAddr = dropText.isNotEmpty
           ? dropText
           : 'Selected Delivery Location';
+      if (!_isShopping) {
+        await PartnerStoreOrderScreen.openUnified(
+          context,
+          dropAddress: effectiveDropAddr,
+          dropLat: _dropLocation!.latitude,
+          dropLng: _dropLocation!.longitude,
+        );
+        return;
+      }
+
       final matchedPartnerStore = _suggestedStores.cast<Map<String, dynamic>?>().firstWhere(
         (s) =>
             s != null &&
@@ -1333,9 +1370,11 @@ class _GroceryShoppingLocationScreenState
                                       ),
                                     ),
                                     const SizedBox(height: 2),
-                                    const Text(
-                                      'Delivery address & store selection',
-                                      style: TextStyle(
+                                    Text(
+                                      _isShopping
+                                          ? 'Delivery address & store selection'
+                                          : 'Delivery address',
+                                      style: const TextStyle(
                                         fontSize: 11.5,
                                         color: Color(0xFF64748B),
                                       ),
@@ -1578,27 +1617,32 @@ class _GroceryShoppingLocationScreenState
                                       const Text('🛵',
                                           style: TextStyle(fontSize: 14)),
                                       const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          hasDropAddr
-                                              ? '${dist.toStringAsFixed(1)} km bike transit • ~${(dist * 5 + 3).round()} mins'
-                                              : 'Enter delivery address above to show nearby stores',
-                                          style: TextStyle(
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: hasDropAddr
-                                                ? const Color(0xFF1D4ED8)
-                                                : const Color(0xFF64748B),
+                                        Expanded(
+                                          child: Text(
+                                            !_isShopping
+                                                ? (hasDropAddr
+                                                    ? 'All nearby store products (≤ 5 km) load on next screen'
+                                                    : 'Enter delivery address above and tap Continue')
+                                                : (hasDropAddr
+                                                    ? '${dist.toStringAsFixed(1)} km bike transit • ~${(dist * 5 + 3).round()} mins'
+                                                    : 'Enter delivery address above to show nearby stores'),
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: hasDropAddr
+                                                  ? const Color(0xFF1D4ED8)
+                                                  : const Color(0xFF64748B),
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
                                           ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
                                         ),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 ),
-                              ),
 
+                              if (_isShopping) ...[
                               // STORE / SHOP ADDRESS (PICKUP)
                               Row(
                                 children: [
@@ -2052,6 +2096,7 @@ class _GroceryShoppingLocationScreenState
                                     ),
                                   ),
                                 ],
+                              ],
                               ],
                             ],
                           ),

@@ -69,6 +69,8 @@ class Task {
   final int? storeId;
   final int? storeOrderId;
   final Map<String, dynamic>? storeOrder;
+  final List<Map<String, dynamic>>? storeOrders;
+  final double extraStopFee;
   final String? reachedStoreAt;
   final String? reachedDeliveryAt;
   final bool hasDeliveryOtp;
@@ -130,7 +132,13 @@ class Task {
   bool get isStoreDeliveryOrder =>
       orderType != 'vehicle_service' &&
       Task.normalizeCategoryKey(category) != 'vehicle' &&
-      (orderType == 'store_delivery' || storeOrderId != null || storeOrder != null);
+      (orderType == 'store_delivery' ||
+          orderType == 'multi_store_delivery' ||
+          storeOrderId != null ||
+          storeOrder != null);
+  bool get isMultiStoreOrder =>
+      orderType == 'multi_store_delivery' ||
+      (storeOrders != null && storeOrders!.length > 1);
   String? get storeOrderStatus => storeOrder?['status']?.toString();
   bool get isStoreOrderPacked =>
       storeOrder?['packed_at'] != null ||
@@ -198,6 +206,8 @@ class Task {
     this.storeId,
     this.storeOrderId,
     this.storeOrder,
+    this.storeOrders,
+    this.extraStopFee = 0.0,
     this.reachedStoreAt,
     this.reachedDeliveryAt,
     this.hasDeliveryOtp = false,
@@ -490,6 +500,16 @@ class Task {
       storeOrder: json['store_order'] is Map
           ? Map<String, dynamic>.from(json['store_order'] as Map)
           : null,
+      storeOrders: (json['store_orders'] ?? json['storeOrders']) is List
+          ? ((json['store_orders'] ?? json['storeOrders']) as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
+          : null,
+      extraStopFee: double.tryParse(
+              (json['extra_stop_fee'] ?? json['extraStopFee'] ?? '0')
+                  .toString()) ??
+          0.0,
       reachedStoreAt: (json['reached_store_at'] ?? json['reachedStoreAt'])?.toString(),
       reachedDeliveryAt: (json['reached_delivery_at'] ?? json['reachedDeliveryAt'])?.toString(),
       hasDeliveryOtp: json['has_delivery_otp'] == true || json['hasDeliveryOtp'] == true,
@@ -2426,7 +2446,13 @@ class Task {
 
   /// Net amount the helper earns after helper commission is deducted
   /// from the total task value (budget + service charge).
-  double get netEarning => totalTaskValue - commissionAmount;
+  double get netEarning {
+    if (extraStopFee > 0 && totalTaskValue > extraStopFee) {
+      final routePart = totalTaskValue - extraStopFee;
+      return routePart - commissionAmountFor(category, routePart) + extraStopFee;
+    }
+    return totalTaskValue - commissionAmount;
+  }
 
   /// Max daily releases allowed before 48h suspension.
   static const int maxDailyReleases = 3;

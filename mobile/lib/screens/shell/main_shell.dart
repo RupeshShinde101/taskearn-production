@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../core/app_config.dart';
 import '../../providers/auth_provider.dart';
 import '../../navigation/app_back_button_dispatcher.dart';
+import '../../theme/stitch_theme.dart';
 
 class MainShell extends StatefulWidget {
   final Widget child;
@@ -158,16 +159,16 @@ class _FloatingNavBar extends StatelessWidget {
               ? Container(
                   height: 66,
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: StitchColors.surfaceLowest,
                     borderRadius: BorderRadius.circular(35),
                     border: Border.all(
-                      color: const Color(0xFF6395EE).withValues(alpha: 0.25),
-                      width: 1.2,
+                      color: StitchColors.primaryContainer.withValues(alpha: 0.72),
+                      width: 2.0,
                     ),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.10),
-                        blurRadius: 18,
+                        color: StitchColors.brandCobalt.withValues(alpha: 0.14),
+                        blurRadius: 16,
                         offset: const Offset(0, 4),
                       ),
                     ],
@@ -228,8 +229,8 @@ class _FloatingNavBar extends StatelessWidget {
 class _NavBarPainter extends CustomPainter {
   const _NavBarPainter();
 
-  static const _border = Color(0xFF2563EB);
-  static const _fill   = Colors.white;
+  static const _border = StitchColors.primaryContainer;
+  static const _fill   = StitchColors.surfaceLowest;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -239,21 +240,21 @@ class _NavBarPainter extends CustomPainter {
     canvas.drawPath(
       path,
       Paint()
-        ..color = const Color(0xFF2563EB).withValues(alpha: 0.14)
+        ..color = StitchColors.brandCobalt.withValues(alpha: 0.14)
         ..style = PaintingStyle.fill
-        ..maskFilter = const MaskFilter.blur(BlurStyle.outer, 10),
+        ..maskFilter = const MaskFilter.blur(BlurStyle.outer, 12),
     );
 
     // White fill
     canvas.drawPath(path, Paint()..color = _fill..style = PaintingStyle.fill);
 
-    // Uniform thick blue border
+    // Uniform refined cobalt border
     canvas.drawPath(
       path,
       Paint()
-        ..color = _border
+        ..color = _border.withValues(alpha: 0.72)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 3.0
+        ..strokeWidth = 2.0
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round,
     );
@@ -295,36 +296,34 @@ class _CenterFabState extends State<_CenterFab> {
         scale: _pressed ? 0.88 : 1.0,
         duration: const Duration(milliseconds: 80),
         curve: Curves.easeOut,
-        child: Center(
-          child: Container(
-            width: widget.fabD + 8,
-            height: widget.fabD + 8,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              shape: BoxShape.circle,
-              border: Border.all(color: const Color(0xFFBFDBFE), width: 2.5),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF2563EB).withValues(alpha: 0.20),
-                  blurRadius: 12,
-                  spreadRadius: 0,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
-            alignment: Alignment.center,
+        child: Transform.translate(
+          offset: const Offset(0, -4),
+          child: Center(
             child: Container(
-              width: widget.fabD,
-              height: widget.fabD,
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [Color(0xFF3B82F6), Color(0xFF1E40AF)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
+              width: widget.fabD + 8,
+              height: widget.fabD + 8,
+              decoration: BoxDecoration(
+                color: StitchColors.canvas,
                 shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: StitchColors.brandCobalt.withValues(alpha: 0.26),
+                    blurRadius: 14,
+                    spreadRadius: 0,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
               ),
-              child: const Icon(Icons.add_rounded, color: Colors.white, size: 24),
+              alignment: Alignment.center,
+              child: Container(
+                width: widget.fabD,
+                height: widget.fabD,
+                decoration: const BoxDecoration(
+                  gradient: StitchColors.cobaltGradient,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.add_rounded, color: Colors.white, size: 26),
+              ),
             ),
           ),
         ),
@@ -366,8 +365,8 @@ class _NavItemState extends State<_NavItem>
       value: widget.selected ? 1.0 : 0.0,
     );
     _color = ColorTween(
-      begin: const Color(0xFF111827),  // bold near-black inactive
-      end:   const Color(0xFF2563EB),  // blue active
+      begin: StitchColors.onSurfaceVariant,
+      end:   StitchColors.primary,
     ).animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeOut));
   }
 
@@ -435,7 +434,7 @@ class _NavItemState extends State<_NavItem>
                   height: t > 0.1 ? 5.0 : 0.0,
                   decoration: BoxDecoration(
                     color: Color.lerp(
-                        Colors.transparent, const Color(0xFF2563EB), t),
+                        Colors.transparent, StitchColors.primary, t),
                     shape: BoxShape.circle,
                   ),
                 ),

@@ -71,8 +71,10 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  default-flavor: poster
   assets:
     - assets/images/
+    - assets/images/stitch/
     - assets/images/items/
     - assets/images/subcats/
     - assets/images/services/

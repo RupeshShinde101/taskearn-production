@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import '../theme/stitch_theme.dart';
 
 /// Returns the bundled hero illustration asset matching the user's [gender].
 String heroAvatarAssetForGender(String? gender) {
@@ -12,23 +15,121 @@ String heroAvatarAssetForGender(String? gender) {
   return 'assets/images/header_avatar.png';
 }
 
-/// Illustrated 3D-style neighborhood map + location radar background used in
-/// hero headers across Home and Post Task screens.
-class HeroMapBackgroundPainter extends CustomPainter {
+/// Animated isometric Stitch hero backdrop wrapping [HeroMapBackgroundPainter]
+/// with `@keyframes routeDash` (1.8s linear) and `@keyframes pulseRing` (2.2s).
+class StitchAnimatedHeroMap extends StatefulWidget {
   final bool fadeBottom;
   final bool showRadarBeacon;
+  final bool showDashedRoute;
   final double beaconTop;
   final double beaconRightOffset;
   final double beaconLeftMinFactor;
   final double mapCenterYFactor;
 
-  const HeroMapBackgroundPainter({
+  const StitchAnimatedHeroMap({
+    super.key,
     this.fadeBottom = true,
     this.showRadarBeacon = true,
+    this.showDashedRoute = true,
     this.beaconTop = 58.0,
     this.beaconRightOffset = 172.0,
     this.beaconLeftMinFactor = 0.46,
     this.mapCenterYFactor = 0.46,
+  });
+
+  @override
+  State<StitchAnimatedHeroMap> createState() => _StitchAnimatedHeroMapState();
+}
+
+class _StitchAnimatedHeroMapState extends State<StitchAnimatedHeroMap>
+    with TickerProviderStateMixin {
+  late final AnimationController _pulseCtrl;
+  late final AnimationController _routeCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2200),
+    );
+    _routeCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    );
+    if (!stitchIsTestBinding) {
+      _pulseCtrl.repeat();
+      _routeCtrl.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulseCtrl.dispose();
+    _routeCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final disableAnim =
+        stitchIsTestBinding || (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+    if (disableAnim) {
+      return CustomPaint(
+        painter: HeroMapBackgroundPainter(
+          fadeBottom: widget.fadeBottom,
+          showRadarBeacon: widget.showRadarBeacon,
+          showDashedRoute: widget.showDashedRoute,
+          beaconTop: widget.beaconTop,
+          beaconRightOffset: widget.beaconRightOffset,
+          beaconLeftMinFactor: widget.beaconLeftMinFactor,
+          mapCenterYFactor: widget.mapCenterYFactor,
+        ),
+      );
+    }
+
+    return AnimatedBuilder(
+      animation: Listenable.merge([_pulseCtrl, _routeCtrl]),
+      builder: (_, __) => CustomPaint(
+        painter: HeroMapBackgroundPainter(
+          fadeBottom: widget.fadeBottom,
+          showRadarBeacon: widget.showRadarBeacon,
+          showDashedRoute: widget.showDashedRoute,
+          beaconTop: widget.beaconTop,
+          beaconRightOffset: widget.beaconRightOffset,
+          beaconLeftMinFactor: widget.beaconLeftMinFactor,
+          mapCenterYFactor: widget.mapCenterYFactor,
+          pulseProgress: _pulseCtrl.value,
+          routeDashProgress: _routeCtrl.value,
+        ),
+      ),
+    );
+  }
+}
+
+/// Crisp vector isometric city map + animated route & GPS beacon matching
+/// Stitch `workmate4u_home_refined_cobalt` & `workmate4u_post_a_task`.
+class HeroMapBackgroundPainter extends CustomPainter {
+  final bool fadeBottom;
+  final bool showRadarBeacon;
+  final bool showDashedRoute;
+  final double beaconTop;
+  final double beaconRightOffset;
+  final double beaconLeftMinFactor;
+  final double mapCenterYFactor;
+  final double pulseProgress;
+  final double routeDashProgress;
+
+  const HeroMapBackgroundPainter({
+    this.fadeBottom = true,
+    this.showRadarBeacon = true,
+    this.showDashedRoute = true,
+    this.beaconTop = 58.0,
+    this.beaconRightOffset = 172.0,
+    this.beaconLeftMinFactor = 0.46,
+    this.mapCenterYFactor = 0.46,
+    this.pulseProgress = 0.0,
+    this.routeDashProgress = 0.0,
   });
 
   @override
@@ -38,236 +139,169 @@ class HeroMapBackgroundPainter extends CustomPainter {
     final bounds = Offset.zero & size;
     canvas.saveLayer(bounds, Paint());
 
-    // Soft sky-ice radial glow behind the right hero side
+    // 1. Sky-ice map gradient (`mapSkyGrad`)
     canvas.drawRect(
       bounds,
       Paint()
-        ..shader = RadialGradient(
-          center: const Alignment(0.55, -0.25),
-          radius: 0.95,
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
           colors: [
-            const Color(0xFFE3EEFE),
-            const Color(0xFFECF3FF).withValues(alpha: 0.65),
-            const Color(0xFFF4F8FF).withValues(alpha: 0.0),
+            Color(0xFFF3F8FE),
+            Color(0xFFE7F2FE),
+            Color(0xFFE2EFFD),
+            Color(0xFFF3F8FE),
           ],
-          stops: const [0.0, 0.55, 1.0],
+          stops: [0.0, 0.45, 0.85, 1.0],
         ).createShader(bounds),
     );
 
-    // Tilted neighborhood map grid with varied parcels, parks & 3D buildings
-    canvas.save();
-    canvas.translate(size.width * 0.69, size.height * mapCenterYFactor);
-    canvas.rotate(-0.36);
+    final sx = size.width / 390.0;
+    final sy = size.height / 340.0;
+    Offset pt(double x, double y) => Offset(x * sx, y * sy);
 
-    final parcelBlueA = Paint()..color = const Color(0xFFD2E2FA);
-    final parcelBlueB = Paint()..color = const Color(0xFFDEEAFD);
-    final parcelSoft = Paint()..color = const Color(0xFFE9F2FF);
-    final parkPaint = Paint()..color = const Color(0xFFD3EEDF);
-    final parkInnerPaint = Paint()..color = const Color(0xFFC2E5D3);
-
-    void drawParcel(Rect rect, Paint fill, {double radius = 6}) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(rect, Radius.circular(radius)),
-        fill,
+    // 2. Mint Park Zones (`parkMintGrad`)
+    final parkPaint1 = Paint()
+      ..shader = ui.Gradient.linear(
+        pt(150, 10),
+        pt(295, 96),
+        [
+          const Color(0xFFC8F2DE).withValues(alpha: 0.85),
+          const Color(0xFFB0E8CE).withValues(alpha: 0.85),
+        ],
       );
-    }
-
-    void drawMiniBuilding(Rect base, {double heightOffset = 4.0}) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          base.translate(1.5, heightOffset * 0.7),
-          const Radius.circular(3.5),
-        ),
-        Paint()..color = const Color(0xFFB4CCF2).withValues(alpha: 0.75),
-      );
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          base,
-          const Radius.circular(3.5),
-        ),
-        Paint()..color = const Color(0xFFC4D8F7),
-      );
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          base.translate(-1.2, -heightOffset * 0.55),
-          const Radius.circular(3.5),
-        ),
-        Paint()..color = const Color(0xFFEEF5FF),
-      );
-    }
-
-    // Curated asymmetric city parcels
-    final parcels = <(Rect, int)>[
-      (const Rect.fromLTWH(-180, -110, 62, 42), 1),
-      (const Rect.fromLTWH(-110, -110, 48, 42), 3),
-      (const Rect.fromLTWH(-54, -110, 74, 42), 0),
-      (const Rect.fromLTWH(28, -110, 58, 42), 2),
-      (const Rect.fromLTWH(94, -110, 64, 42), 1),
-      (const Rect.fromLTWH(-180, -60, 46, 52), 2),
-      (const Rect.fromLTWH(-126, -60, 64, 24), 0),
-      (const Rect.fromLTWH(-126, -30, 64, 22), 1),
-      (const Rect.fromLTWH(-54, -60, 40, 52), 3),
-      (const Rect.fromLTWH(-6, -60, 66, 52), 0),
-      (const Rect.fromLTWH(68, -60, 50, 26), 1),
-      (const Rect.fromLTWH(68, -28, 50, 20), 2),
-      (const Rect.fromLTWH(126, -60, 52, 52), 0),
-      (const Rect.fromLTWH(-170, 2, 52, 38), 1),
-      (const Rect.fromLTWH(-110, 2, 48, 38), 2),
-      (const Rect.fromLTWH(-54, 2, 74, 38), 1),
-      (const Rect.fromLTWH(28, 2, 54, 38), 3),
-      (const Rect.fromLTWH(90, 2, 70, 38), 0),
-      (const Rect.fromLTWH(-140, 48, 72, 44), 2),
-      (const Rect.fromLTWH(-60, 48, 56, 44), 0),
-      (const Rect.fromLTWH(4, 48, 78, 44), 1),
-      (const Rect.fromLTWH(90, 48, 66, 44), 3),
-    ];
-
-    for (final (rect, kind) in parcels) {
-      final fill = switch (kind) {
-        0 => parcelBlueA,
-        1 => parcelBlueB,
-        3 => parkPaint,
-        _ => parcelSoft,
-      };
-      drawParcel(rect, fill);
-      if (kind == 3) {
-        drawParcel(rect.deflate(5), parkInnerPaint, radius: 4);
-      }
-    }
-
-    // Crisp white road network
-    final mainBoulevard = Paint()
-      ..color = Colors.white
-      ..strokeWidth = 9.0
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke;
-    final boulevardCasing = Paint()
-      ..color = const Color(0xFFC4D8F8).withValues(alpha: 0.70)
-      ..strokeWidth = 11.2
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke;
-    final crossStreet = Paint()
-      ..color = Colors.white.withValues(alpha: 0.96)
-      ..strokeWidth = 5.5
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke;
-    final laneStroke = Paint()
-      ..color = Colors.white.withValues(alpha: 0.90)
-      ..strokeWidth = 3.5
-      ..style = PaintingStyle.stroke;
-
-    for (final y in [-64.0, -4.0, 44.0]) {
-      final p1 = Offset(-210, y);
-      final p2 = Offset(200, y);
-      if (y == -4.0) {
-        canvas.drawLine(p1, p2, boulevardCasing);
-        canvas.drawLine(p1, p2, mainBoulevard);
-      } else {
-        canvas.drawLine(p1, p2, crossStreet);
-      }
-    }
-    for (final x in [-114.0, -58.0, 24.0, 86.0]) {
-      final p1 = Offset(x, -140);
-      final p2 = Offset(x, 130);
-      if (x == 24.0) {
-        canvas.drawLine(p1, p2, boulevardCasing);
-        canvas.drawLine(p1, p2, mainBoulevard);
-      } else {
-        canvas.drawLine(p1, p2, crossStreet);
-      }
-    }
-    canvas.drawLine(const Offset(-128, -32), const Offset(-60, -32), laneStroke);
-    canvas.drawLine(const Offset(66, -30), const Offset(120, -30), laneStroke);
-
-    const plaza = Offset(24, -4);
-    canvas.drawCircle(
-      plaza,
-      14,
-      Paint()..color = const Color(0xFFC4D8F8).withValues(alpha: 0.65),
-    );
-    canvas.drawCircle(plaza, 12.2, Paint()..color = Colors.white);
-    canvas.drawCircle(plaza, 5.2, Paint()..color = const Color(0xFFD5EDE0));
-
-    final curvePath = Path()
-      ..moveTo(-190, 92)
-      ..quadraticBezierTo(-20, 74, 175, -92);
     canvas.drawPath(
-      curvePath,
-      Paint()
-        ..color = Colors.white.withValues(alpha: 0.85)
-        ..strokeWidth = 6.0
-        ..style = PaintingStyle.stroke,
+      Path()
+        ..addPolygon([
+          pt(150, 40),
+          pt(245, 10),
+          pt(295, 62),
+          pt(200, 96),
+        ], true),
+      parkPaint1,
+    );
+    canvas.drawPath(
+      Path()
+        ..addPolygon([
+          pt(270, 175),
+          pt(375, 138),
+          pt(395, 210),
+          pt(295, 248),
+        ], true),
+      Paint()..color = const Color(0xFFB9ECDA).withValues(alpha: 0.72),
+    );
+    canvas.drawPath(
+      Path()
+        ..addPolygon([
+          pt(40, 210),
+          pt(135, 178),
+          pt(168, 225),
+          pt(72, 260),
+        ], true),
+      Paint()..color = const Color(0xFFC8F2DE).withValues(alpha: 0.48),
     );
 
-    drawMiniBuilding(const Rect.fromLTWH(-44, -100, 26, 20), heightOffset: 4.5);
-    drawMiniBuilding(const Rect.fromLTWH(-12, -96, 22, 16), heightOffset: 3.5);
-    drawMiniBuilding(const Rect.fromLTWH(2, -50, 28, 22), heightOffset: 5.0);
-    drawMiniBuilding(const Rect.fromLTWH(34, -46, 18, 26), heightOffset: 4.0);
-    drawMiniBuilding(const Rect.fromLTWH(98, -100, 28, 22), heightOffset: 5.0);
-    drawMiniBuilding(const Rect.fromLTWH(134, -48, 26, 24), heightOffset: 4.5);
-    drawMiniBuilding(const Rect.fromLTWH(98, 12, 32, 20), heightOffset: 4.0);
-
-    canvas.restore();
-
-    void drawTree(Offset pos, double scale) {
-      canvas.drawOval(
-        Rect.fromCenter(
-          center: Offset(pos.dx + 1.5 * scale, pos.dy + 11 * scale),
-          width: 9 * scale,
-          height: 3.6 * scale,
-        ),
-        Paint()..color = const Color(0xFF94A3B8).withValues(alpha: 0.22),
-      );
+    // 3. Crisp White Isometric Road Grid
+    void drawRoad(double x1, double y1, double x2, double y2, double w) {
       canvas.drawLine(
-        Offset(pos.dx, pos.dy + 3.5 * scale),
-        Offset(pos.dx, pos.dy + 11 * scale),
+        pt(x1, y1),
+        pt(x2, y2),
         Paint()
-          ..color = const Color(0xFF8C7A6B).withValues(alpha: 0.55)
-          ..strokeWidth = 2.0 * scale
+          ..color = Colors.white.withValues(alpha: 0.92)
+          ..strokeWidth = w * sx
           ..strokeCap = StrokeCap.round,
       );
-      canvas.drawCircle(
-        pos,
-        7.0 * scale,
-        Paint()..color = const Color(0xFF8FD0A8).withValues(alpha: 0.90),
+    }
+
+    drawRoad(-20, 120, 410, -15, 11);
+    drawRoad(-20, 225, 410, 85, 14);
+    drawRoad(10, 330, 410, 190, 10);
+    drawRoad(95, -20, 255, 340, 12);
+    drawRoad(225, -20, 385, 330, 10);
+    drawRoad(-15, 65, 195, 335, 8);
+
+    // 4. Subtle Isometric 3D Building Blocks
+    void drawIsoBlock(
+      List<Offset> top,
+      List<Offset> left,
+      List<Offset> right, {
+      Color topColor = Colors.white,
+      Color leftColor = const Color(0xFFC7DDFB),
+      Color rightColor = const Color(0xFFA9CBFA),
+      double opacity = 0.92,
+    }) {
+      canvas.drawPath(
+        Path()..addPolygon(top, true),
+        Paint()..color = topColor.withValues(alpha: opacity),
       );
-      canvas.drawCircle(
-        Offset(pos.dx - 1.8 * scale, pos.dy - 1.8 * scale),
-        4.3 * scale,
-        Paint()..color = const Color(0xFFBBE6CB).withValues(alpha: 0.92),
+      canvas.drawPath(
+        Path()..addPolygon(left, true),
+        Paint()..color = leftColor.withValues(alpha: opacity),
+      );
+      canvas.drawPath(
+        Path()..addPolygon(right, true),
+        Paint()..color = rightColor.withValues(alpha: opacity),
       );
     }
 
-    drawTree(Offset(size.width * 0.49, 14), 0.95);
-    drawTree(Offset(size.width * 0.54, 42), 0.78);
-    drawTree(Offset(size.width - 54, 18), 1.05);
-    drawTree(Offset(size.width - 26, 28), 0.92);
-    drawTree(Offset(size.width - 14, 56), 0.78);
+    // Block 1
+    drawIsoBlock(
+      [pt(245, 75), pt(280, 62), pt(308, 78), pt(273, 91)],
+      [pt(245, 75), pt(273, 91), pt(273, 115), pt(245, 99)],
+      [pt(273, 91), pt(308, 78), pt(308, 102), pt(273, 115)],
+    );
+    // Block 2
+    drawIsoBlock(
+      [pt(315, 42), pt(355, 27), pt(385, 44), pt(345, 59)],
+      [pt(315, 42), pt(345, 59), pt(345, 88), pt(315, 71)],
+      [pt(345, 59), pt(385, 44), pt(385, 73), pt(345, 88)],
+    );
+    // Block 3
+    drawIsoBlock(
+      [pt(182, 135), pt(215, 123), pt(240, 138), pt(207, 150)],
+      [pt(182, 135), pt(207, 150), pt(207, 170), pt(182, 155)],
+      [pt(207, 150), pt(240, 138), pt(240, 158), pt(207, 170)],
+      leftColor: const Color(0xFFD5E6FC),
+      rightColor: const Color(0xFFB5D3FA),
+    );
+    // Block 4
+    drawIsoBlock(
+      [pt(295, 212), pt(332, 198), pt(360, 214), pt(323, 228)],
+      [pt(295, 212), pt(323, 228), pt(323, 252), pt(295, 236)],
+      [pt(323, 228), pt(360, 214), pt(360, 238), pt(323, 252)],
+    );
 
-    final routeOrigin = Offset(size.width - 20, size.height * 0.56);
-    final beaconPos = Offset(
-      (size.width - beaconRightOffset)
-          .clamp(size.width * beaconLeftMinFactor, size.width - 116),
-      beaconTop,
-    );
-    final routeCtrl = Offset(
-      (routeOrigin.dx + beaconPos.dx) * 0.5,
-      beaconTop * 0.42,
-    );
-    final routePath = Path()
-      ..moveTo(routeOrigin.dx, routeOrigin.dy)
-      ..quadraticBezierTo(routeCtrl.dx, routeCtrl.dy, beaconPos.dx, beaconPos.dy);
-    final dotPaint = Paint()..color = const Color(0xFF2563EB).withValues(alpha: 0.30);
-    for (final metric in routePath.computeMetrics()) {
-      for (double d = 0; d < metric.length; d += 9.0) {
-        final tangent = metric.getTangentForOffset(d);
-        if (tangent != null) {
-          canvas.drawCircle(tangent.position, 1.8, dotPaint);
+    // 5. Animated Cobalt Dashed Route Path
+    if (showDashedRoute) {
+      final routePath = Path()
+        ..moveTo(170 * sx, 250 * sy)
+        ..quadraticBezierTo(215 * sx, 190 * sy, 252 * sx, 156 * sy)
+        ..quadraticBezierTo(278 * sx, 134 * sy, 306 * sx, 112 * sy);
+
+      final dashPaint = Paint()
+        ..color = StitchColors.brandCobalt.withValues(alpha: 0.72)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.0 * sx
+        ..strokeCap = StrokeCap.round;
+
+      const dashLen = 6.5;
+      const gapLen = 6.0;
+      final shift = (routeDashProgress * 24.0) % (dashLen + gapLen);
+
+      for (final metric in routePath.computeMetrics()) {
+        double dist = -shift;
+        while (dist < metric.length) {
+          final start = math.max(0.0, dist);
+          final end = math.min(metric.length, dist + dashLen);
+          if (end > start) {
+            canvas.drawPath(metric.extractPath(start, end), dashPaint);
+          }
+          dist += dashLen + gapLen;
         }
       }
     }
 
-    // Horizontal fade so left typography remains crisp over bright background
+    // Horizontal & bottom fluent canvas blend masks
     final leftFade = Paint()
       ..blendMode = BlendMode.dstIn
       ..shader = LinearGradient(
@@ -276,10 +310,10 @@ class HeroMapBackgroundPainter extends CustomPainter {
         colors: [
           Colors.white,
           Colors.white.withValues(alpha: 0.96),
-          Colors.white.withValues(alpha: 0.24),
+          Colors.white.withValues(alpha: 0.28),
           Colors.transparent,
         ],
-        stops: const [0.0, 0.46, 0.68, 0.88],
+        stops: const [0.0, 0.44, 0.70, 0.94],
       ).createShader(bounds);
     canvas.drawRect(bounds, leftFade);
 
@@ -297,41 +331,40 @@ class HeroMapBackgroundPainter extends CustomPainter {
 
     canvas.restore();
 
+    // 6. Glowing Concentric GPS Pulse Dot (`animate-pulse-ring`)
     if (showRadarBeacon) {
       final dotCenter = Offset(
         (size.width - beaconRightOffset)
             .clamp(size.width * beaconLeftMinFactor, size.width - 116),
         beaconTop,
       );
+
+      // Expanding outer pulse ring (scale 0.85 -> 1.75, opacity 0.75 -> 0)
+      final t = (pulseProgress / 0.75).clamp(0.0, 1.0);
+      final ringScale = 0.85 + 0.90 * t;
+      final ringAlpha = (1.0 - t) * 0.26;
+      if (ringAlpha > 0.01) {
+        canvas.drawCircle(
+          dotCenter,
+          22 * ringScale,
+          Paint()..color = const Color(0xFF318BFF).withValues(alpha: ringAlpha),
+        );
+      }
+
       canvas.drawCircle(
         dotCenter,
-        22,
-        Paint()..color = const Color(0xFF3B82F6).withValues(alpha: 0.08),
+        14,
+        Paint()..color = StitchColors.brandCobalt.withValues(alpha: 0.20),
       );
       canvas.drawCircle(
         dotCenter,
-        15,
-        Paint()..color = const Color(0xFF3B82F6).withValues(alpha: 0.14),
-      );
-      canvas.drawCircle(
-        dotCenter.translate(0, 1.5),
-        10,
-        Paint()..color = const Color(0xFF102A56).withValues(alpha: 0.08),
-      );
-      canvas.drawCircle(
-        dotCenter,
-        9.8,
+        8.5,
         Paint()..color = Colors.white,
       );
       canvas.drawCircle(
         dotCenter,
-        5.4,
-        Paint()..color = const Color(0xFF2563EB),
-      );
-      canvas.drawCircle(
-        dotCenter.translate(-1.5, -1.5),
-        1.6,
-        Paint()..color = Colors.white.withValues(alpha: 0.55),
+        6.0,
+        Paint()..color = StitchColors.brandCobalt,
       );
     }
   }
@@ -340,8 +373,11 @@ class HeroMapBackgroundPainter extends CustomPainter {
   bool shouldRepaint(covariant HeroMapBackgroundPainter oldDelegate) =>
       oldDelegate.fadeBottom != fadeBottom ||
       oldDelegate.showRadarBeacon != showRadarBeacon ||
+      oldDelegate.showDashedRoute != showDashedRoute ||
       oldDelegate.beaconTop != beaconTop ||
       oldDelegate.beaconRightOffset != beaconRightOffset ||
       oldDelegate.beaconLeftMinFactor != beaconLeftMinFactor ||
-      oldDelegate.mapCenterYFactor != mapCenterYFactor;
+      oldDelegate.mapCenterYFactor != mapCenterYFactor ||
+      oldDelegate.pulseProgress != pulseProgress ||
+      oldDelegate.routeDashProgress != routeDashProgress;
 }

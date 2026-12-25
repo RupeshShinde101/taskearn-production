@@ -758,7 +758,7 @@ class Task {
 
   /// True for on-site/location-based categories under Professional.
   static bool isProfessionalOnSiteCategory(String categoryId) {
-    const proOnSiteCats = {'photography', 'tutoring', 'drawing', 'event_help'};
+    const proOnSiteCats = {'photography', 'drawing', 'event_help'};
     return proOnSiteCats.contains(_normalizeCategoryKey(categoryId));
   }
 
@@ -1033,7 +1033,6 @@ class Task {
       // 4. Professional, Creative & Digital
       case 'data_entry':
         return 150.0;
-      case 'tutoring':
       case 'beauty':
         return 250.0;
       case 'freelancer':
@@ -1206,7 +1205,6 @@ class Task {
           'professional',
           'data_entry',
           'photography',
-          'tutoring',
           'tech_support',
           'event_help',
         }.contains(c);
@@ -2291,10 +2289,6 @@ class Task {
         baseSuggested = 250.0;
         baseMax = 450.0;
         break;
-      case 'tutoring':
-        baseSuggested = 350.0;
-        baseMax = 700.0;
-        break;
       case 'beauty':
         baseSuggested = 400.0;
         baseMax = 900.0;
@@ -2588,7 +2582,6 @@ class TaskCategory {
     TaskCategory(id: 'carpentry', label: 'Carpentry', icon: '🛠️'),
     TaskCategory(id: 'painting', label: 'Painting', icon: '🎨'),
     TaskCategory(id: 'vehicle', label: 'Vehicle', icon: '🚘'),
-    TaskCategory(id: 'tutoring', label: 'Tutoring', icon: '📚'),
     TaskCategory(id: 'freelancer', label: 'Freelancer', icon: '💼'),
     TaskCategory(id: 'drawing', label: 'Drawing & Sketching', icon: '🎨'),
     TaskCategory(id: 'graphic_design', label: 'Graphic Design & Branding', icon: '🎨'),
@@ -2627,7 +2620,6 @@ class TaskCategory {
     'photography',
     'plumbing',
     'shopping',
-    'tutoring',
     'vehicle',
     'video_audio_editing',
     'web_app_tech',
@@ -2923,7 +2915,7 @@ class TaskCategoryGroup {
     TaskCategoryGroup(
       label: 'Professional',
       icon: '💼',
-      categoryIds: ['freelancer', 'photography', 'tutoring', 'drawing', 'event_help'],
+      categoryIds: ['freelancer', 'photography', 'drawing', 'event_help'],
     ),
     TaskCategoryGroup(
       label: 'Care Services',

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import '../../models/task.dart';
+import '../../theme/stitch_theme.dart';
 import '../../services/location_search_service.dart';
 import '../../services/location_service.dart';
 import '../../services/storage_service.dart';
@@ -54,15 +55,24 @@ class CategoryLocationSheet extends StatefulWidget {
       context: context,
       barrierDismissible: true,
       barrierLabel: 'Dismiss',
-      barrierColor: Colors.black.withValues(alpha: 0.58),
+      barrierColor: Colors.black.withValues(alpha: 0.45),
       transitionDuration: const Duration(milliseconds: 240),
       transitionBuilder: (ctx, anim, _, child) {
-        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
-        return ScaleTransition(
-          scale: Tween<double>(begin: 0.90, end: 1.0).animate(curved),
-          child: FadeTransition(
-            opacity: anim,
-            child: child,
+        final curved = CurvedAnimation(
+          parent: anim,
+          curve: const Cubic(0.16, 1.0, 0.3, 1.0),
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.04),
+              end: Offset.zero,
+            ).animate(curved),
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+              child: child,
+            ),
           ),
         );
       },
@@ -150,14 +160,14 @@ class _CategoryLocationSheetState extends State<CategoryLocationSheet> {
         subtitle: 'Add the service location for this task',
         breadcrumb: 'Workmate4u › Repair',
         badgeIcon: Icons.build_rounded,
-        illustration: 'assets/images/cat_3d_repair.png',
+        illustration: 'assets/images/stitch/cat_repair_tools.png',
         taskLocationSubtitle: 'Where the technician will visit',
         visitTypeIcon: Icons.home_outlined,
         visitTypeLabel: 'On-Site Visit',
         serviceAddressSubtitle: 'Add the complete service location',
-        gradientColors: [Color(0xFFBAE6FD), Color(0xFF60A5FA), Color(0xFF2563EB)],
-        primaryColor: Color(0xFF0B63F6),
-        accentColor: Color(0xFF2563EB),
+        gradientColors: [StitchColors.primary, StitchColors.secondary],
+        primaryColor: StitchColors.primary,
+        accentColor: StitchColors.primaryContainer,
       );
     } else if (label.contains('home')) {
       return const _CategoryLocationConfig(
@@ -165,14 +175,14 @@ class _CategoryLocationSheetState extends State<CategoryLocationSheet> {
         subtitle: 'Add the service location for this task',
         breadcrumb: 'Workmate4u › Home',
         badgeIcon: Icons.home_rounded,
-        illustration: 'assets/images/cat_3d_home.png',
+        illustration: 'assets/images/stitch/cat_home_house.png',
         taskLocationSubtitle: 'Where the helper will visit',
         visitTypeIcon: Icons.home_outlined,
         visitTypeLabel: 'On-Site Visit',
         serviceAddressSubtitle: 'Add the complete service location',
-        gradientColors: [Color(0xFFA7F3D0), Color(0xFF34D399), Color(0xFF059669)],
-        primaryColor: Color(0xFF059669),
-        accentColor: Color(0xFF10B981),
+        gradientColors: [StitchColors.primary, StitchColors.secondary],
+        primaryColor: StitchColors.primary,
+        accentColor: StitchColors.primaryContainer,
       );
     } else if (label.contains('grocery') || label.contains('shopping')) {
       return const _CategoryLocationConfig(
@@ -180,14 +190,14 @@ class _CategoryLocationSheetState extends State<CategoryLocationSheet> {
         subtitle: 'Add the service location for this task',
         breadcrumb: 'Workmate4u › Grocery & Shopping',
         badgeIcon: Icons.shopping_cart_rounded,
-        illustration: 'assets/images/cat_3d_shopping.png',
+        illustration: 'assets/images/stitch/cat_grocery_cart.png',
         taskLocationSubtitle: 'Where the helper will shop or deliver',
         visitTypeIcon: Icons.shopping_bag_outlined,
         visitTypeLabel: 'Shop & Deliver',
         serviceAddressSubtitle: 'Add the complete delivery location',
-        gradientColors: [Color(0xFFEDE9FE), Color(0xFFA78BFA), Color(0xFF7C3AED)],
-        primaryColor: Color(0xFF7C3AED),
-        accentColor: Color(0xFF8B5CF6),
+        gradientColors: [StitchColors.primary, StitchColors.secondary],
+        primaryColor: StitchColors.primary,
+        accentColor: StitchColors.primaryContainer,
       );
     } else if (label.contains('professional')) {
       return const _CategoryLocationConfig(
@@ -195,14 +205,14 @@ class _CategoryLocationSheetState extends State<CategoryLocationSheet> {
         subtitle: 'Add the service location for this task',
         breadcrumb: 'Workmate4u › Professional',
         badgeIcon: Icons.work_rounded,
-        illustration: 'assets/images/cat_3d_professional.png',
+        illustration: 'assets/images/stitch/cat_professional_briefcase.png',
         taskLocationSubtitle: 'Where the professional will work',
         visitTypeIcon: Icons.laptop_mac_outlined,
         visitTypeLabel: 'On-Site Visit',
         serviceAddressSubtitle: 'Add the complete service location',
-        gradientColors: [Color(0xFF93C5FD), Color(0xFF3B82F6), Color(0xFF1D4ED8)],
-        primaryColor: Color(0xFF1D4ED8),
-        accentColor: Color(0xFF2563EB),
+        gradientColors: [StitchColors.primary, StitchColors.secondary],
+        primaryColor: StitchColors.primary,
+        accentColor: StitchColors.primaryContainer,
       );
     } else if (label.contains('care')) {
       return const _CategoryLocationConfig(
@@ -210,14 +220,14 @@ class _CategoryLocationSheetState extends State<CategoryLocationSheet> {
         subtitle: 'Add the service location for this task',
         breadcrumb: 'Workmate4u › Care Services',
         badgeIcon: Icons.favorite_rounded,
-        illustration: 'assets/images/cat_3d_care.png',
+        illustration: 'assets/images/stitch/cat_care_heart.png',
         taskLocationSubtitle: 'Where the caregiver will visit',
         visitTypeIcon: Icons.home_outlined,
         visitTypeLabel: 'At Home Visit',
         serviceAddressSubtitle: 'Add the complete service location',
-        gradientColors: [Color(0xFFFCE7F3), Color(0xFFF472B6), Color(0xFFDB2777)],
-        primaryColor: Color(0xFFDB2777),
-        accentColor: Color(0xFFEC4899),
+        gradientColors: [StitchColors.primary, StitchColors.secondary],
+        primaryColor: StitchColors.primary,
+        accentColor: StitchColors.primaryContainer,
       );
     } else {
       // Other
@@ -226,14 +236,14 @@ class _CategoryLocationSheetState extends State<CategoryLocationSheet> {
         subtitle: 'Post a custom task or a service not listed in other categories',
         breadcrumb: 'Workmate4u › Other',
         badgeIcon: Icons.assignment_rounded,
-        illustration: 'assets/images/cat_3d_other_skyline.png',
+        illustration: 'assets/images/stitch/cat_other_city.png',
         taskLocationSubtitle: 'Where the helper will visit',
         visitTypeIcon: Icons.location_on_outlined,
         visitTypeLabel: 'On-Site Visit',
         serviceAddressSubtitle: 'Add the complete service location',
-        gradientColors: [Color(0xFFBFDBFE), Color(0xFF60A5FA), Color(0xFF2563EB)],
-        primaryColor: Color(0xFF0B63F6),
-        accentColor: Color(0xFF2563EB),
+        gradientColors: [StitchColors.primary, StitchColors.secondary],
+        primaryColor: StitchColors.primary,
+        accentColor: StitchColors.primaryContainer,
       );
     }
   }
@@ -547,24 +557,17 @@ class _CategoryLocationSheetState extends State<CategoryLocationSheet> {
         ),
         child: Container(
           decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(28),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.22),
-                blurRadius: 26,
-                offset: const Offset(0, 10),
-              ),
-            ],
+            color: StitchColors.surfaceLowest,
+            borderRadius: BorderRadius.circular(26),
+            boxShadow: StitchColors.sheetShadow,
           ),
           clipBehavior: Clip.antiAlias,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // ── Top Illustrated Header ──────────────────────────────
+              // ── Top Refined Cobalt Header ──────────────────────────────
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     colors: cfg.gradientColors,
@@ -574,106 +577,137 @@ class _CategoryLocationSheetState extends State<CategoryLocationSheet> {
                 ),
                 child: Stack(
                   children: [
-                    // Background 3D Illustration on right
+                    // Background 3D Illustration watermark on right
                     Positioned(
-                      right: 0,
-                      top: 10,
-                      bottom: 0,
-                      child: Image.asset(
-                        cfg.illustration,
-                        width: 120,
-                        height: 100,
-                        fit: BoxFit.contain,
-                        alignment: Alignment.centerRight,
-                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                      right: -4,
+                      bottom: 4,
+                      child: IgnorePointer(
+                        child: Opacity(
+                          opacity: 0.34,
+                          child: Image.asset(
+                            cfg.illustration,
+                            width: 144,
+                            height: 112,
+                            fit: BoxFit.contain,
+                            alignment: Alignment.bottomRight,
+                            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                          ),
+                        ),
                       ),
                     ),
 
                     // Top Bar (Breadcrumb Pill + Close Button)
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            // Breadcrumb Pill
-                            Flexible(
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.88),
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(color: Colors.white.withValues(alpha: 0.6)),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(cfg.badgeIcon, size: 14, color: cfg.primaryColor),
-                                    const SizedBox(width: 5),
-                                    Flexible(
-                                      child: Text(
-                                        cfg.breadcrumb,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: cfg.primaryColor,
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              // Breadcrumb Pill
+                              Flexible(
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(20),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(alpha: 0.10),
+                                        blurRadius: 6,
+                                        offset: const Offset(0, 2),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(cfg.badgeIcon, size: 15, color: cfg.primaryColor),
+                                      const SizedBox(width: 5),
+                                      Flexible(
+                                        child: Text(
+                                          cfg.breadcrumb,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: cfg.primaryColor,
+                                          ),
                                         ),
                                       ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+
+                              // Close Button (X)
+                              InkWell(
+                                onTap: () => Navigator.of(context).pop(),
+                                borderRadius: BorderRadius.circular(20),
+                                child: Container(
+                                  width: 36,
+                                  height: 36,
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.20),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: Colors.white.withValues(alpha: 0.26),
                                     ),
-                                  ],
+                                  ),
+                                  child: const Icon(Icons.close_rounded, size: 18, color: Colors.white),
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 8),
-
-                            // Close Button (X)
-                            InkWell(
-                              onTap: () => Navigator.of(context).pop(),
-                              borderRadius: BorderRadius.circular(20),
-                              child: Container(
-                                width: 32,
-                                height: 32,
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.88),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Icon(Icons.close_rounded, size: 18, color: Color(0xFF0F172A)),
-                              ),
-                            ),
-                          ],
-                        ),
-
-                        const SizedBox(height: 14),
-
-                        // Title
-                        Text(
-                          cfg.title,
-                          style: const TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF0F172A),
-                            letterSpacing: -0.5,
+                            ],
                           ),
-                        ),
-                        const SizedBox(height: 4),
 
-                        // Subtitle
-                        SizedBox(
-                          width: MediaQuery.of(context).size.width * 0.52,
-                          child: Text(
-                            cfg.subtitle,
+                          const SizedBox(height: 14),
+
+                          // Title
+                          Text(
+                            cfg.title,
                             style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w500,
-                              color: Color(0xFF334155),
-                              height: 1.3,
+                              fontSize: 26,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                              letterSpacing: -0.5,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+
+                          // Subtitle
+                          SizedBox(
+                            width: MediaQuery.of(context).size.width * 0.62,
+                            child: Text(
+                              cfg.subtitle,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w500,
+                                color: Colors.white.withValues(alpha: 0.92),
+                                height: 1.35,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: SizedBox(
+                        height: 16,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: StitchColors.surfaceLowest,
+                            borderRadius: BorderRadius.vertical(
+                              top: Radius.circular(24),
                             ),
                           ),
                         ),
-                        const SizedBox(height: 6),
-                      ],
+                      ),
                     ),
                   ],
                 ),
@@ -690,18 +724,18 @@ class _CategoryLocationSheetState extends State<CategoryLocationSheet> {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                          color: StitchColors.surfaceLow,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: StitchColors.outlineVariant),
                         ),
                         child: Row(
                           children: [
                             Container(
-                              width: 36,
-                              height: 36,
+                              width: 40,
+                              height: 40,
                               decoration: BoxDecoration(
-                                color: cfg.primaryColor.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(10),
+                                color: StitchColors.secondaryContainer,
+                                borderRadius: BorderRadius.circular(12),
                               ),
                               child: Icon(Icons.location_on_rounded, color: cfg.primaryColor, size: 20),
                             ),
@@ -770,11 +804,12 @@ class _CategoryLocationSheetState extends State<CategoryLocationSheet> {
                       Row(
                         children: [
                           Container(
-                            width: 36,
-                            height: 36,
+                            width: 40,
+                            height: 40,
                             decoration: BoxDecoration(
-                              color: cfg.primaryColor.withValues(alpha: 0.10),
-                              borderRadius: BorderRadius.circular(10),
+                              color: StitchColors.surfaceLow,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: StitchColors.outlineVariant),
                             ),
                             child: Icon(Icons.home_outlined, color: cfg.primaryColor, size: 20),
                           ),
@@ -844,14 +879,15 @@ class _CategoryLocationSheetState extends State<CategoryLocationSheet> {
                       // 3. Saved Locations Dropdown Field
                       InkWell(
                         onTap: _showSavedLocationsModal,
-                        borderRadius: BorderRadius.circular(14),
+                        borderRadius: BorderRadius.circular(20),
                         child: Container(
                           width: double.infinity,
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF8FAFC),
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                            color: StitchColors.surfaceLowest,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: StitchColors.outlineVariant),
+                            boxShadow: StitchColors.softCardShadow,
                           ),
                           child: Row(
                             children: [
@@ -904,9 +940,9 @@ class _CategoryLocationSheetState extends State<CategoryLocationSheet> {
                             child: Container(
                               height: 48,
                               decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(color: const Color(0xFFCBD5E1)),
+                                color: StitchColors.surfaceLowest,
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(color: StitchColors.outlineVariant),
                               ),
                               child: Row(
                                 children: [
@@ -944,17 +980,17 @@ class _CategoryLocationSheetState extends State<CategoryLocationSheet> {
                             ),
                           ),
                           const SizedBox(width: 8),
-                          // GPS Button (Square companion button outside input)
+                          // GPS Button (Companion button outside input)
                           InkWell(
                             onTap: _gettingGps ? null : _fetchCurrentGps,
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.circular(18),
                             child: Container(
-                              width: 48,
-                              height: 48,
+                              width: 46,
+                              height: 46,
                               decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: const Color(0xFFCBD5E1)),
+                                color: StitchColors.surfaceLowest,
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(color: StitchColors.outlineVariant),
                               ),
                               child: Center(
                                 child: _gettingGps
@@ -968,17 +1004,17 @@ class _CategoryLocationSheetState extends State<CategoryLocationSheet> {
                             ),
                           ),
                           const SizedBox(width: 6),
-                          // Map Button (Square companion button outside input)
+                          // Map Button (Companion button outside input)
                           InkWell(
                             onTap: _pickOnMap,
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.circular(18),
                             child: Container(
-                              width: 48,
-                              height: 48,
+                              width: 46,
+                              height: 46,
                               decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: const Color(0xFFCBD5E1)),
+                                color: StitchColors.surfaceLowest,
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(color: StitchColors.outlineVariant),
                               ),
                               child: Center(
                                 child: Icon(Icons.map_outlined, color: cfg.primaryColor, size: 20),
@@ -1037,9 +1073,9 @@ class _CategoryLocationSheetState extends State<CategoryLocationSheet> {
                       // 5. Flat / House / Building name (Optional) Input
                       Container(
                         decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: const Color(0xFFCBD5E1)),
+                          color: StitchColors.surfaceLowest,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: StitchColors.outlineVariant),
                         ),
                         child: Row(
                           children: [
@@ -1079,9 +1115,9 @@ class _CategoryLocationSheetState extends State<CategoryLocationSheet> {
                       // 6. Area / Sector / Locality Input
                       Container(
                         decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: const Color(0xFFCBD5E1)),
+                          color: StitchColors.surfaceLowest,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: StitchColors.outlineVariant),
                         ),
                         child: Row(
                           children: [
@@ -1127,33 +1163,48 @@ class _CategoryLocationSheetState extends State<CategoryLocationSheet> {
                       const SizedBox(height: 20),
 
                       // 7. Confirm Location -> Button
-                      SizedBox(
+                      Container(
                         width: double.infinity,
-                        height: 52,
+                        height: 54,
+                        decoration: BoxDecoration(
+                          gradient: StitchColors.cobaltGradient,
+                          borderRadius: BorderRadius.circular(999),
+                          boxShadow: [
+                            BoxShadow(
+                              color: StitchColors.brandCobalt.withValues(alpha: 0.28),
+                              blurRadius: 16,
+                              offset: const Offset(0, 6),
+                            ),
+                          ],
+                        ),
                         child: ElevatedButton(
                           onPressed: _confirmLocation,
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: cfg.primaryColor,
+                            backgroundColor: Colors.transparent,
+                            shadowColor: Colors.transparent,
                             foregroundColor: Colors.white,
                             elevation: 0,
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
+                              borderRadius: BorderRadius.circular(999),
                             ),
                           ),
-                          child: const Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(
-                                'Confirm Location',
-                                style: TextStyle(
-                                  fontSize: 15.5,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.2,
+                          child: const FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  'Confirm Location',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.2,
+                                  ),
                                 ),
-                              ),
-                              SizedBox(width: 8),
-                              Icon(Icons.arrow_forward_rounded, size: 18),
-                            ],
+                                SizedBox(width: 8),
+                                Icon(Icons.arrow_forward_rounded, size: 18),
+                              ],
+                            ),
                           ),
                         ),
                       ),

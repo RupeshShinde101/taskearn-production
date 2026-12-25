@@ -566,7 +566,8 @@ class TaskOfferQueueService extends ChangeNotifier {
 
     // Require verified skills for Repair / Home / Grocery & Shopping categories
     // unless the backend explicitly broadcast this as a nearby offer (require_verified_skill == false).
-    final isDelivery = isDeliveryCategory(category);
+    final isDelivery = isDeliveryCategory(category) ||
+        payload['order_type']?.toString() == 'store_delivery';
     final requireSkill = payload['require_verified_skill'] != false;
     final isKycOk = user.isKycVerified ||
         (user.kycStatus ?? '').toLowerCase() == 'approved' ||

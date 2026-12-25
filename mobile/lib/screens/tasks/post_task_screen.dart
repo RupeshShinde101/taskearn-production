@@ -877,14 +877,14 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
           icon: Icons.shopping_bag_rounded,
           bg: StitchColors.accentLavender,
           fg: StitchColors.accentLavenderInk,
-          subtitle: 'Retail store runs, gifts & essentials',
+          subtitle: 'Clothing, retail store runs, gifts & essentials',
         );
       case 'groceries':
         return (
           icon: Icons.local_grocery_store_rounded,
           bg: StitchColors.accentMint,
           fg: StitchColors.accentMintInk,
-          subtitle: 'Fresh vegetables, dairy & daily staples',
+          subtitle: 'Grocery, vegetables, dairy & milk parlours',
         );
       case 'freelancer':
         return (

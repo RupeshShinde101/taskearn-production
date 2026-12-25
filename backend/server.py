@@ -744,7 +744,11 @@ def calculate_helper_commission(category, total_task_value):
     if val <= 0:
         return 0.0, 0.0, '0%'
     cat_norm = str(category or '').strip().lower()
-    if cat_norm in ('grocery', 'groceries', 'shopping'):
+    if cat_norm in (
+        'grocery', 'groceries', 'shopping',
+        'vegetable_shop', 'vegetables', 'dairy', 'milk',
+        'clothing', 'apparel', 'bakery', 'supermarket',
+    ):
         amt = round(val * 0.10, 2)
         return 0.10, amt, '10%'
     if _is_photography_category(cat_norm):

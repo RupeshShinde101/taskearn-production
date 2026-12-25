@@ -8,7 +8,6 @@ import '../../../core/services/partner_api_service.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../services/storage_service.dart';
 import '../../../theme/app_theme.dart';
-import '../store_subscription_dialog.dart';
 import 'partner_onboarding_helpers.dart';
 
 /// Store Step 2: Store Owner Name, Store Name, GST Toggle ON/OFF, Address + Pincode,
@@ -1064,43 +1063,6 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
       );
       if (!mounted) return;
       setState(() => _submitting = false);
-
-      // Subscription / Upgrade Plan popup is NOT used for Garage & Vehicle Services
-      if (widget.storeCategory.toLowerCase() != 'garage') {
-        final wantUpgrade = await StoreTrialActivatedDialog.show(
-          context,
-          storeName: widget.storeName,
-        );
-        if (!mounted) return;
-        if (wantUpgrade == true) {
-          final storeMap = createRes['store'] is Map
-              ? Map<String, dynamic>.from(createRes['store'] as Map)
-              : <String, dynamic>{};
-          final createdStoreId = parseSafeInt(
-                  createRes['storeId'] ?? storeMap['id']) ??
-              0;
-          if (createdStoreId > 0) {
-            final sub = storeMap['subscription'] is Map
-                ? Map<String, dynamic>.from(storeMap['subscription'] as Map)
-                : <String, dynamic>{
-                    'status': 'trial',
-                    'plan': 'trial',
-                    'daysLeftInTrial': 90,
-                    'canDismissPopup': true,
-                  };
-            await StoreSubscriptionDialog.show(
-              context,
-              storeId: createdStoreId,
-              storeName: widget.storeName,
-              subscription: sub,
-            );
-            if (!mounted) return;
-          } else {
-            await context.push('/partner-account-settings');
-            if (!mounted) return;
-          }
-        }
-      }
 
       if (needsKyc) {
         // Redirect to KYC verification screen right after catalog step

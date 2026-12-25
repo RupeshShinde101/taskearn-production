@@ -18,6 +18,7 @@ import 'partner_store_cart_screen.dart';
 /// Poster flow for browsing verified Partner Stores within 5 km and ordering
 /// directly from their live store catalog (synced in real time with Store Owner edits).
 class PartnerStoreOrderScreen extends StatefulWidget {
+  static bool Function()? onBackOverride;
   final String category;
   final Map<String, dynamic>? initialStore;
   final String? initialDropAddress;
@@ -87,6 +88,20 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
   void initState() {
     super.initState();
 
+    PartnerStoreOrderScreen.onBackOverride = () {
+      if (!mounted) return false;
+      if (_selectedStore != null && widget.initialStore == null) {
+        _catalogSocket?.dispose();
+        _catalogSocket = null;
+        setState(() {
+          _selectedStore = null;
+          _cartQty.clear();
+        });
+        return true;
+      }
+      return false;
+    };
+
     if (widget.initialDropAddress != null &&
         widget.initialDropAddress!.trim().isNotEmpty) {
       _resolvedDropAddress = widget.initialDropAddress!.trim();
@@ -99,6 +114,9 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
       if (_dropLat == null || _dropLng == null) {
         _detectGpsSilently();
       }
+    } else if (_dropLat != null && _dropLng != null) {
+      unawaited(_reverseGeocodeSilently(_dropLat!, _dropLng!));
+      _fetchNearbyStores();
     } else {
       _detectGpsAndLoadStores();
     }
@@ -112,6 +130,7 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
 
   @override
   void dispose() {
+    PartnerStoreOrderScreen.onBackOverride = null;
     _catalogPollTimer?.cancel();
     _catalogSocket?.dispose();
     super.dispose();
@@ -200,12 +219,21 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
   Future<void> _detectGpsAndLoadStores() async {
     setState(() => _loadingStores = true);
     try {
-      final pos = await Geolocator.getCurrentPosition();
-      _dropLat = pos.latitude;
-      _dropLng = pos.longitude;
+      final last = await Geolocator.getLastKnownPosition();
+      if (last != null) {
+        _dropLat = last.latitude;
+        _dropLng = last.longitude;
+      } else {
+        final pos = await Geolocator.getCurrentPosition(
+          desiredAccuracy: LocationAccuracy.medium,
+          timeLimit: const Duration(seconds: 3),
+        );
+        _dropLat = pos.latitude;
+        _dropLng = pos.longitude;
+      }
     } catch (_) {
-      _dropLat = 18.5204;
-      _dropLng = 73.8567;
+      _dropLat ??= 18.5204;
+      _dropLng ??= 73.8567;
     }
     unawaited(_reverseGeocodeSilently(_dropLat!, _dropLng!));
     await _fetchNearbyStores();
@@ -360,7 +388,19 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
         '₹${(wallet?.balance.balance ?? 0).toStringAsFixed(0)}';
     final unread = notifications?.unreadCount ?? 0;
 
-    return Scaffold(
+    return PopScope(
+      canPop: _selectedStore == null || openedDirectly,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _selectedStore != null && !openedDirectly) {
+          _catalogSocket?.dispose();
+          _catalogSocket = null;
+          setState(() {
+            _selectedStore = null;
+            _cartQty.clear();
+          });
+        }
+      },
+      child: Scaffold(
       backgroundColor: StitchColors.canvas,
       body: StitchMapCanvasBackground(
         child: SafeArea(
@@ -402,6 +442,7 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
           ),
         ),
       ),
+    ),
     );
   }
 
@@ -625,61 +666,92 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            ...storeCategories.map((cat) {
+        SizedBox(
+          height: 40,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: storeCategories.map((cat) {
               final selected = cat == activeFilter;
               final count = categoryCounts[cat] ?? 0;
+              final lowerCat = cat.toLowerCase();
               final icon = cat == 'All'
                   ? Icons.grid_view_rounded
-                  : (cat.toLowerCase().contains('grocery')
-                      ? Icons.shopping_cart_rounded
-                      : Icons.shopping_bag_rounded);
-              return StitchPressScale(
-                onTap: () => setState(() => _selectedStoreFilter = cat),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 14, vertical: 9),
-                  decoration: BoxDecoration(
-                    gradient: selected ? StitchColors.cobaltGradient : null,
-                    color: selected ? null : StitchColors.surfaceLowest,
-                    borderRadius: BorderRadius.circular(999),
-                    border: selected
-                        ? null
-                        : Border.all(color: StitchColors.outlineVariant),
-                    boxShadow: StitchColors.softCardShadow,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        icon,
-                        size: 16,
-                        color: selected ? Colors.white : StitchColors.primary,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        cat == 'All' ? 'All Stores ($count)' : '$cat ($count)',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color:
-                              selected ? Colors.white : StitchColors.onSurface,
+                  : lowerCat.contains('vegetable')
+                      ? Icons.eco_rounded
+                      : (lowerCat.contains('dairy') || lowerCat.contains('milk'))
+                          ? Icons.local_drink_rounded
+                          : lowerCat.contains('clothing')
+                              ? Icons.checkroom_rounded
+                              : lowerCat.contains('grocery')
+                                  ? Icons.shopping_cart_rounded
+                                  : Icons.shopping_bag_rounded;
+              return Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: StitchPressScale(
+                  onTap: () => setState(() => _selectedStoreFilter = cat),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 8),
+                    decoration: BoxDecoration(
+                      gradient: selected ? StitchColors.cobaltGradient : null,
+                      color: selected ? null : StitchColors.surfaceLowest,
+                      borderRadius: BorderRadius.circular(999),
+                      border: selected
+                          ? null
+                          : Border.all(color: StitchColors.outlineVariant),
+                      boxShadow: StitchColors.softCardShadow,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          icon,
+                          size: 16,
+                          color: selected ? Colors.white : StitchColors.primary,
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 6),
+                        Text(
+                          cat == 'All' ? 'All Stores ($count)' : '$cat ($count)',
+                          maxLines: 1,
+                          softWrap: false,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: selected
+                                ? Colors.white
+                                : StitchColors.onSurface,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               );
-            }),
+            }).toList(),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Nearby Partnered Stores (${filteredStores.length})',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w700,
+                  color: StitchColors.onSurface,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
             StitchPressScale(
               onTap: _showStoreSortSheet,
               child: Container(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                 decoration: BoxDecoration(
                   color: _storeSortMode != 'recommended'
                       ? StitchColors.secondaryContainer
@@ -697,14 +769,16 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                   children: [
                     Icon(
                       Icons.tune_rounded,
-                      size: 16,
+                      size: 15,
                       color: _storeSortMode != 'recommended'
                           ? StitchColors.primary
                           : StitchColors.onSurfaceVariant,
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 5),
                     Text(
                       'Sort & Filter',
+                      maxLines: 1,
+                      softWrap: false,
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
@@ -715,28 +789,6 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                     ),
                   ],
                 ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            const Text(
-              'Nearby Partnered Stores',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                color: StitchColors.onSurface,
-              ),
-            ),
-            Text(
-              '${filteredStores.length} active',
-              style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: StitchColors.onSurfaceVariant,
               ),
             ),
           ],
@@ -815,10 +867,10 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                               children: [
                                 Row(
                                   children: [
-                                    Flexible(
+                                    Expanded(
                                       child: Text(
                                         s['store_name'].toString(),
-                                        maxLines: 1,
+                                        maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
                                           fontWeight: FontWeight.w700,
@@ -839,6 +891,8 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                                         ),
                                         child: const Text(
                                           '#1 Top Ranked',
+                                          maxLines: 1,
+                                          softWrap: false,
                                           style: TextStyle(
                                             fontSize: 10,
                                             fontWeight: FontWeight.w700,
@@ -981,12 +1035,19 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
           .compareTo(b['name'].toString().toLowerCase()));
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-          child: Container(
+    return RefreshIndicator(
+      color: StitchColors.primary,
+      onRefresh: _refreshCatalogSilently,
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                  child: Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               gradient: const LinearGradient(
@@ -1293,28 +1354,31 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
             ],
           ),
         ),
-        Expanded(
-          child: filtered.isEmpty
-              ? const Center(
-                  child: Text(
-                    'No matching items found in this store.',
-                    style: TextStyle(color: StitchColors.onSurfaceVariant),
-                  ),
-                )
-              : RefreshIndicator(
-                  color: StitchColors.primary,
-                  onRefresh: _refreshCatalogSilently,
-                  child: GridView.builder(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 2,
-                      mainAxisSpacing: 12,
-                      crossAxisSpacing: 12,
-                      childAspectRatio: 0.62,
-                    ),
-                    itemCount: filtered.length,
-                    itemBuilder: (_, i) {
+              ],
+            ),
+          ),
+          if (filtered.isEmpty)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: Text(
+                  'No matching items found in this store.',
+                  style: TextStyle(color: StitchColors.onSurfaceVariant),
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+              sliver: SliverGrid(
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  mainAxisSpacing: 12,
+                  crossAxisSpacing: 12,
+                  childAspectRatio: 0.60,
+                ),
+                delegate: SliverChildBuilderDelegate(
+                  (_, i) {
                       final p = filtered[i];
                       final pid = parseSafeInt(p['id']) ?? i;
                       final qty = _cartQty[pid] ?? 0;
@@ -1691,10 +1755,12 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                         ),
                       );
                     },
+                    childCount: filtered.length,
                   ),
                 ),
-        ),
-      ],
+              ),
+        ],
+      ),
     );
   }
 

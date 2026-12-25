@@ -1,0 +1,11 @@
+{
+    "java.configuration.updateBuildConfiguration": "interactive",
+    "cmake.sourceDirectory": "C:/Users/therh/Desktop/ToDo/mobile/linux",
+    "java.import.exclusions": [
+        "**/android/**",
+        "**/ios/**",
+        "**/build/**",
+        "**/.dart_tool/**"
+    ],
+    "java.project.sourcePaths": []
+}

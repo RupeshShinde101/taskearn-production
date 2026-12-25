@@ -1,0 +1,2218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#3b6dff" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#0b1020" media="(prefers-color-scheme: dark)">
+    <title>Workmate4u Wallet - Your Digital Wallet</title>
+    <link rel="manifest" href="manifest.json">
+    <meta name="description" content="Manage your Workmate4u wallet, view balance and transaction history.">
+    <meta name="robots" content="noindex, nofollow">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" crossorigin="anonymous">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap">
+    <link rel="stylesheet" href="styles.css">
+    <script>
+        // Load Razorpay dynamically to avoid preload warnings
+        function loadRazorpayScript() {
+            if (typeof Razorpay !== 'undefined') return;
+            const script = document.createElement('script');
+            script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+            script.async = true;
+            document.head.appendChild(script);
+        }
+        // NOTE: Razorpay is loaded lazily by razorpay.js when a payment is triggered.
+        // Do NOT auto-load here — it causes ERR_INSUFFICIENT_RESOURCES by preloading ~20 chunks at page start.
+        
+        // Auto-detect environment and set API URL with proxy fallback
+        (function() {
+            window.TASKEARN_API_URL = 'https://taskearn-production-production.up.railway.app/api';
+            window.TASKEARN_PROXY_URL = '/.netlify/functions/api-proxy/api';
+            window.apiFetchSafe = async function(url, options) {
+                try { return await fetch(url, options); }
+                catch (e) {
+                    var proxyUrl = String(url).replace(window.TASKEARN_API_URL, window.TASKEARN_PROXY_URL);
+                    console.warn('Direct API failed, falling back to proxy:', e && e.message);
+                    return await fetch(proxyUrl, options);
+                }
+            };
+        })();
+    </script>
+    <style>
+        *{
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Poppins', sans-serif;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+            min-height: 100vh;
+            color: #fff;
+        }
+        
+        /* Navigation */
+        .navbar {
+            background: rgba(26, 26, 46, 0.95);
+            padding: 15px 30px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+        
+        .logo {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 24px;
+            font-weight: 700;
+            color: #fff;
+            text-decoration: none;
+        }
+        
+        .logo i {
+            color: #4ade80;
+        }
+        
+        .logo .highlight {
+            color: #4ade80;
+        }
+        
+        .nav-links {
+            display: flex;
+            gap: 20px;
+            align-items: center;
+        }
+        
+        .nav-links a {
+            color: rgba(255, 255, 255, 0.7);
+            text-decoration: none;
+            transition: color 0.3s;
+        }
+        
+        .nav-links a:hover {
+            color: #4ade80;
+        }
+        
+        /* Main Container */
+        .wallet-container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 30px 20px;
+        }
+        
+        /* Wallet Card */
+        .wallet-card {
+            background: linear-gradient(135deg, #4ade80 0%, #22c55e 50%, #16a34a 100%);
+            border-radius: 24px;
+            padding: 30px;
+            color: #fff;
+            position: relative;
+            overflow: hidden;
+            margin-bottom: 30px;
+            box-shadow: 0 20px 40px rgba(74, 222, 128, 0.3);
+        }
+        
+        .wallet-card::before {
+            content: '';
+            position: absolute;
+            top: -50%;
+            right: -30%;
+            width: 100%;
+            height: 200%;
+            background: linear-gradient(45deg, transparent 30%, rgba(255,255,255,0.1) 50%, transparent 70%);
+            transform: rotate(25deg);
+        }
+        
+        .wallet-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            margin-bottom: 30px;
+        }
+        
+        .wallet-title {
+            font-size: 14px;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            opacity: 0.9;
+        }
+        
+        .wallet-logo {
+            font-size: 24px;
+            font-weight: 700;
+        }
+        
+        .balance-section {
+            margin-bottom: 30px;
+        }
+        
+        .balance-label {
+            font-size: 12px;
+            opacity: 0.8;
+            margin-bottom: 5px;
+        }
+        
+        .balance-amount {
+            font-size: 48px;
+            font-weight: 700;
+            display: flex;
+            align-items: baseline;
+            gap: 5px;
+        }
+        
+        .balance-amount .currency {
+            font-size: 24px;
+        }
+
+        /* Negative balance state */
+        .balance-amount.negative { color: #ff6b6b; }
+        .balance-label.negative { color: rgba(255,107,107,0.85); }
+        .wallet-card.negative-balance {
+            background: linear-gradient(135deg, #1a0a0a 0%, #3b0f0f 50%, #1e1212 100%);
+        }
+
+        /* Negative balance alert banner */
+        .neg-balance-alert {
+            display: none;
+            background: linear-gradient(135deg, #ef4444, #dc2626);
+            border-radius: 16px;
+            padding: 18px 20px;
+            margin-bottom: 16px;
+            color: #fff;
+        }
+        .neg-balance-alert .nba-top {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 12px;
+        }
+        .neg-balance-alert .nba-icon {
+            width: 42px; height: 42px;
+            background: rgba(255,255,255,0.15);
+            border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 1.3rem;
+            flex-shrink: 0;
+        }
+        .neg-balance-alert h3 { margin: 0; font-size: 1rem; }
+        .neg-balance-alert p  { margin: 0; font-size: 0.8rem; opacity: 0.85; }
+        .neg-balance-alert .nba-btn {
+            width: 100%;
+            padding: 12px;
+            background: #fff;
+            color: #dc2626;
+            border: none;
+            border-radius: 10px;
+            font-size: 0.95rem;
+            font-weight: 700;
+            cursor: pointer;
+            letter-spacing: 0.3px;
+        }
+        .neg-balance-alert .nba-btn:hover { background: rgba(255,255,255,0.9); }
+
+        .wallet-stats {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 15px;
+        }
+        
+        .stat-item {
+            text-align: center;
+            padding: 10px;
+            background: rgba(255, 255, 255, 0.15);
+            border-radius: 12px;
+        }
+        
+        .stat-value {
+            font-size: 18px;
+            font-weight: 600;
+        }
+        
+        .stat-label {
+            font-size: 10px;
+            opacity: 0.8;
+            text-transform: uppercase;
+        }
+        
+        /* Action Buttons */
+        .wallet-actions {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 15px;
+            margin-bottom: 30px;
+        }
+        
+        .action-btn {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-radius: 16px;
+            padding: 20px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+        
+        .action-btn:hover {
+            background: rgba(74, 222, 128, 0.2);
+            border-color: #4ade80;
+            transform: translateY(-3px);
+        }
+        
+        .action-btn i {
+            font-size: 24px;
+            color: #4ade80;
+            margin-bottom: 10px;
+            display: block;
+        }
+        
+        .action-btn span {
+            font-size: 14px;
+            color: rgba(255, 255, 255, 0.9);
+        }
+        
+        /* Sections */
+        .section {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 16px;
+            padding: 25px;
+            margin-bottom: 20px;
+        }
+        
+        .section-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+        }
+        
+        .section-title {
+            font-size: 18px;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        
+        .section-title i {
+            color: #4ade80;
+        }
+        
+        .view-all {
+            color: #4ade80;
+            font-size: 14px;
+            cursor: pointer;
+        }
+        
+        /* Transactions */
+        .transaction-list {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+        
+        .transaction-item {
+            display: flex;
+            align-items: center;
+            padding: 15px;
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 12px;
+            transition: all 0.3s;
+        }
+        
+        .transaction-item:hover {
+            background: rgba(255, 255, 255, 0.08);
+        }
+        
+        .transaction-icon {
+            width: 45px;
+            height: 45px;
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-right: 15px;
+            font-size: 18px;
+        }
+        
+        .transaction-icon.credit {
+            background: rgba(74, 222, 128, 0.2);
+            color: #4ade80;
+        }
+        
+        .transaction-icon.debit {
+            background: rgba(239, 68, 68, 0.2);
+            color: #ef4444;
+        }
+        
+        .transaction-icon.cashback {
+            background: rgba(251, 191, 36, 0.2);
+            color: #fbbf24;
+        }
+        
+        .transaction-icon.earning {
+            background: rgba(59, 130, 246, 0.2);
+            color: #3b82f6;
+        }
+        
+        .transaction-details {
+            flex: 1;
+        }
+        
+        .transaction-title {
+            font-size: 14px;
+            font-weight: 500;
+            margin-bottom: 3px;
+        }
+        
+        .transaction-date {
+            font-size: 12px;
+            color: rgba(255, 255, 255, 0.5);
+        }
+        
+        .transaction-amount {
+            font-size: 16px;
+            font-weight: 600;
+        }
+        
+        .transaction-amount.credit {
+            color: #4ade80;
+        }
+        
+        .transaction-amount.debit {
+            color: #ef4444;
+        }
+
+        /* Empty wallet earn CTA */
+        .wallet-earn-cta {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            text-align: center;
+            padding: 28px 20px;
+            margin: 12px 0;
+            background: linear-gradient(135deg, rgba(99,102,241,0.12), rgba(168,85,247,0.1));
+            border: 1px solid rgba(99,102,241,0.25);
+            border-radius: 16px;
+            gap: 10px;
+        }
+        .wallet-earn-cta .earn-cta-icon { font-size: 2.4rem; }
+        .wallet-earn-cta h3 { margin: 0; font-size: 1.05rem; color: #fff; }
+        .wallet-earn-cta p  { margin: 0; font-size: 0.82rem; color: rgba(255,255,255,0.6); }
+        .wallet-earn-cta .btn-browse {
+            margin-top: 6px;
+            padding: 10px 28px;
+            background: linear-gradient(135deg, #6366f1, #a855f7);
+            color: #fff;
+            border: none;
+            border-radius: 10px;
+            font-size: 0.9rem;
+            font-weight: 700;
+            text-decoration: none;
+            cursor: pointer;
+        }
+        .modal-overlay {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.8);
+            z-index: 1000;
+            align-items: center;
+            justify-content: center;
+        }
+        
+        .modal-overlay.active {
+            display: flex;
+        }
+        
+        .modal-content {
+            background: #1a1a2e;
+            border-radius: 16px;
+            padding: 20px;
+            width: 90%;
+            max-width: 380px;
+            position: relative;
+        }
+        
+        .modal-close {
+            position: absolute;
+            top: 12px;
+            right: 12px;
+            background: none;
+            border: none;
+            color: rgba(255, 255, 255, 0.5);
+            font-size: 20px;
+            cursor: pointer;
+        }
+        
+        .modal-title {
+            font-size: 18px;
+            font-weight: 600;
+            margin-bottom: 15px;
+            text-align: center;
+        }
+        
+        .amount-input-container {
+            text-align: center;
+            margin-bottom: 25px;
+        }
+        
+        .amount-input {
+            font-size: 48px;
+            font-weight: 700;
+            background: transparent;
+            border: none;
+            color: #fff;
+            text-align: center;
+            width: 100%;
+            outline: none;
+        }
+        
+        .amount-input::placeholder {
+            color: rgba(255, 255, 255, 0.3);
+        }
+        
+        .quick-amounts {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+        
+        .quick-amount-btn {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-radius: 10px;
+            padding: 12px;
+            color: #fff;
+            font-size: 14px;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+        
+        .quick-amount-btn:hover, .quick-amount-btn.active {
+            background: rgba(74, 222, 128, 0.2);
+            border-color: #4ade80;
+        }
+        
+        .cashback-note {
+            background: rgba(251, 191, 36, 0.1);
+            border: 1px solid rgba(251, 191, 36, 0.3);
+            border-radius: 10px;
+            padding: 12px;
+            text-align: center;
+            margin-bottom: 20px;
+            font-size: 13px;
+            color: #fbbf24;
+        }
+        
+        .add-money-btn {
+            width: 100%;
+            background: linear-gradient(135deg, #4ade80 0%, #22c55e 100%);
+            border: none;
+            border-radius: 12px;
+            padding: 15px;
+            font-size: 16px;
+            font-weight: 600;
+            color: #fff;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+        
+        .add-money-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 30px rgba(74, 222, 128, 0.4);
+        }
+        
+        /* Referral Section */
+        .referral-card {
+            background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+            border-radius: 16px;
+            padding: 25px;
+            position: relative;
+            overflow: hidden;
+        }
+        
+        .referral-card::before {
+            content: '🎁';
+            position: absolute;
+            right: -10px;
+            bottom: -10px;
+            font-size: 100px;
+            opacity: 0.1;
+        }
+        
+        .referral-title {
+            font-size: 18px;
+            font-weight: 600;
+            margin-bottom: 10px;
+        }
+        
+        .referral-desc {
+            font-size: 14px;
+            opacity: 0.9;
+            margin-bottom: 15px;
+        }
+        
+        .referral-code-box {
+            display: flex;
+            gap: 10px;
+        }
+        
+        .referral-code {
+            flex: 1;
+            background: rgba(255, 255, 255, 0.2);
+            border-radius: 10px;
+            padding: 12px 15px;
+            font-size: 18px;
+            font-weight: 700;
+            letter-spacing: 2px;
+            text-align: center;
+        }
+        
+        .copy-btn {
+            background: #fff;
+            color: #2563eb;
+            border: none;
+            border-radius: 10px;
+            padding: 12px 20px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+        
+        .copy-btn:hover {
+            transform: scale(1.05);
+        }
+        
+        /* Helper Dashboard */
+        .earnings-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 15px;
+        }
+        
+        .earnings-card {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 12px;
+            padding: 20px;
+            text-align: center;
+        }
+        
+        .earnings-card i {
+            font-size: 24px;
+            color: #4ade80;
+            margin-bottom: 10px;
+        }
+        
+        .earnings-value {
+            font-size: 24px;
+            font-weight: 700;
+            margin-bottom: 5px;
+        }
+        
+        .earnings-label {
+            font-size: 12px;
+            color: rgba(255, 255, 255, 0.6);
+        }
+        
+        /* Helper Level Badge */
+        .level-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 16px;
+            border-radius: 20px;
+            font-size: 14px;
+            font-weight: 600;
+        }
+        
+        .level-badge.bronze {
+            background: linear-gradient(135deg, #cd7f32 0%, #b8860b 100%);
+        }
+        
+        .level-badge.silver {
+            background: linear-gradient(135deg, #c0c0c0 0%, #a8a8a8 100%);
+        }
+        
+        .level-badge.gold {
+            background: linear-gradient(135deg, #ffd700 0%, #ffb700 100%);
+            color: #000;
+        }
+        
+        .level-badge.platinum {
+            background: linear-gradient(135deg, #e5e4e2 0%, #a0b2c6 100%);
+            color: #000;
+        }
+        
+        /* Toast */
+        .toast {
+            position: fixed;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%) translateY(100px);
+            background: #1a1a2e;
+            color: #fff;
+            padding: 15px 30px;
+            border-radius: 12px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
+            z-index: 2000;
+            transition: transform 0.3s ease;
+        }
+        
+        .toast.show {
+            transform: translateX(-50%) translateY(0);
+        }
+        
+        /* Login Required */
+        .login-required {
+            text-align: center;
+            padding: 60px 20px;
+        }
+        
+        .login-required i {
+            font-size: 64px;
+            color: #4ade80;
+            margin-bottom: 20px;
+        }
+        
+        .login-required h2 {
+            font-size: 24px;
+            margin-bottom: 10px;
+        }
+        
+        .login-required p {
+            color: rgba(255, 255, 255, 0.6);
+            margin-bottom: 20px;
+        }
+        
+        .login-btn {
+            background: linear-gradient(135deg, #4ade80 0%, #22c55e 100%);
+            border: none;
+            border-radius: 12px;
+            padding: 15px 40px;
+            font-size: 16px;
+            font-weight: 600;
+            color: #fff;
+            cursor: pointer;
+        }
+        
+        /* Responsive */
+        @media (max-width: 768px) {
+            .wallet-stats {
+                grid-template-columns: repeat(2, 1fr);
+            }
+            
+            .wallet-actions {
+                grid-template-columns: repeat(2, 1fr);
+                gap: 10px;
+            }
+            
+            .balance-amount {
+                font-size: 36px;
+            }
+            
+            .earnings-grid {
+                grid-template-columns: repeat(2, 1fr);
+            }
+            
+            .quick-amounts {
+                grid-template-columns: repeat(2, 1fr);
+            }
+            
+            .navbar {
+                padding: 12px 16px;
+            }
+            
+            .logo {
+                font-size: 18px;
+            }
+            
+            .nav-links {
+                gap: 12px;
+            }
+            
+            .nav-links a {
+                font-size: 13px;
+            }
+            
+            .wallet-container {
+                padding: 16px 12px;
+            }
+            
+            .wallet-card {
+                padding: 20px 16px;
+                border-radius: 18px;
+                margin-bottom: 20px;
+            }
+            
+            .wallet-header {
+                margin-bottom: 20px;
+            }
+            
+            .wallet-title {
+                font-size: 12px;
+                letter-spacing: 1.5px;
+            }
+            
+            .balance-label {
+                font-size: 11px;
+            }
+            
+            .balance-amount .currency {
+                font-size: 20px;
+            }
+            
+            .wallet-stats {
+                gap: 8px;
+            }
+            
+            .stat-item {
+                padding: 8px 6px;
+                border-radius: 10px;
+            }
+            
+            .stat-value {
+                font-size: 14px;
+                font-weight: 700;
+            }
+            
+            .stat-label {
+                font-size: 9px;
+            }
+            
+            .action-btn {
+                padding: 14px 10px;
+                border-radius: 12px;
+            }
+            
+            .action-btn i {
+                font-size: 20px;
+                margin-bottom: 6px;
+            }
+            
+            .action-btn span {
+                font-size: 12px;
+            }
+            
+            .section {
+                padding: 18px 14px;
+                border-radius: 14px;
+                margin-bottom: 16px;
+            }
+            
+            .section-title {
+                font-size: 16px;
+            }
+            
+            .transaction-item {
+                padding: 12px 10px;
+            }
+            
+            .transaction-icon {
+                width: 38px;
+                height: 38px;
+                min-width: 38px;
+                border-radius: 10px;
+                margin-right: 10px;
+                font-size: 15px;
+            }
+            
+            .transaction-title {
+                font-size: 13px;
+            }
+            
+            .transaction-date {
+                font-size: 11px;
+            }
+            
+            .transaction-amount {
+                font-size: 14px;
+                white-space: nowrap;
+            }
+            
+            .modal-content {
+                width: 92%;
+                padding: 18px;
+                border-radius: 14px;
+            }
+            
+            .amount-input {
+                font-size: 36px;
+            }
+            
+            .referral-card {
+                padding: 18px;
+                border-radius: 14px;
+            }
+            
+            .referral-code {
+                font-size: 15px;
+                padding: 10px 12px;
+            }
+            
+            .earnings-card {
+                padding: 14px;
+            }
+            
+            .earnings-value {
+                font-size: 18px;
+            }
+            
+            .earnings-label {
+                font-size: 11px;
+            }
+        }
+        
+        @media (max-width: 380px) {
+            .balance-amount {
+                font-size: 30px;
+            }
+            
+            .balance-amount .currency {
+                font-size: 18px;
+            }
+            
+            .stat-value {
+                font-size: 12px;
+            }
+            
+            .stat-label {
+                font-size: 8px;
+            }
+            
+            .action-btn {
+                padding: 12px 8px;
+            }
+            
+            .action-btn i {
+                font-size: 18px;
+            }
+            
+            .action-btn span {
+                font-size: 11px;
+            }
+        }
+
+        /* Debt warning row above action buttons */
+        .debt-warning-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            background: rgba(239,68,68,0.12);
+            border: 1px solid rgba(239,68,68,0.35);
+            border-radius: 12px;
+            padding: 12px 16px;
+            margin-bottom: 14px;
+            font-size: 13px;
+            color: #fca5a5;
+        }
+        .debt-warning-row i { color: #ef4444; font-size: 1.1rem; flex-shrink: 0; }
+
+        /* Shimmer loading for transactions */
+        .tx-skeleton {
+            height: 64px;
+            border-radius: 12px;
+            background: linear-gradient(90deg, rgba(255,255,255,0.04) 25%, rgba(255,255,255,0.09) 50%, rgba(255,255,255,0.04) 75%);
+            background-size: 200% 100%;
+            animation: shimmer 1.4s infinite;
+            margin-bottom: 10px;
+        }
+        @keyframes shimmer { 0%{background-position:200% 0} 100%{background-position:-200% 0} }
+
+        /* Section header count pill */
+        .tx-count-pill {
+            font-size: 11px;
+            background: rgba(74,222,128,0.15);
+            color: #4ade80;
+            padding: 2px 9px;
+            border-radius: 20px;
+            font-weight: 600;
+        }
+
+        /* Better action button colours */
+        .action-btn.add-btn  i { color: #4ade80; }
+        .action-btn.with-btn i { color: #f59e0b; }
+        .action-btn.ref-btn  i { color: #a78bfa; }
+        .action-btn.earn-btn i { color: #38bdf8; }
+        .action-btn.add-btn:hover  { border-color: #4ade80; background: rgba(74,222,128,0.15); }
+        .action-btn.with-btn:hover { border-color: #f59e0b; background: rgba(245,158,11,0.15); }
+        .action-btn.ref-btn:hover  { border-color: #a78bfa; background: rgba(167,139,250,0.15); }
+        .action-btn.earn-btn:hover { border-color: #38bdf8; background: rgba(56,189,248,0.15); }
+
+        /* KYC / debt required badge on Withdraw btn */
+        .action-btn[disabled] { opacity: 0.5; cursor: not-allowed; }
+    </style>
+<script src="mobile-enhancements.js?v=20260502_findtasks" defer></script>
+</head>
+<body class="has-tab-bar">
+<script>if(localStorage.getItem('theme')==='dark'||(!localStorage.getItem('theme')&&window.matchMedia('(prefers-color-scheme:dark)').matches)){document.documentElement.setAttribute('data-theme','dark');}</script>
+    <div class="page-loader" id="pageLoader"></div>
+    <!-- Navigation -->
+    <nav class="navbar">
+        <a href="index.html" class="logo">
+            <i class="fas fa-tasks"></i>
+            <span>Workmate<span class="highlight">4u</span></span>
+        </a>
+        <div class="nav-links">
+            <a href="index.html"><i class="fas fa-home"></i> Home</a>
+            <a href="wallet.html" style="color: #4ade80;"><i class="fas fa-wallet"></i> Wallet</a>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <div class="wallet-container">
+        <!-- Login Required State -->
+        <div id="loginRequired" class="login-required" style="display: none;">
+            <i class="fas fa-wallet"></i>
+            <h2>Access Your Wallet</h2>
+            <p>Please login to view your wallet and transactions</p>
+            
+            <!-- Inline Login Form -->
+            <div style="background: rgba(255,255,255,0.05); border-radius: 16px; padding: 30px; margin: 30px auto; max-width: 400px;">
+                <h3 style="margin-bottom: 20px; font-size: 18px;">Quick Login</h3>
+                
+                <div style="margin-bottom: 15px;">
+                    <label style="display: block; margin-bottom: 5px; font-size: 12px;">Email</label>
+                    <input type="email" id="walletLoginEmail" placeholder="your@email.com" style="width: 100%; padding: 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.05); color: #fff; box-sizing: border-box;">
+                </div>
+                
+                <div style="margin-bottom: 20px;">
+                    <label style="display: block; margin-bottom: 5px; font-size: 12px;">Password</label>
+                    <input type="password" id="walletLoginPassword" placeholder="Enter password" style="width: 100%; padding: 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.05); color: #fff; box-sizing: border-box;">
+                </div>
+                
+                <button onclick="walletPageLogin()" style="width: 100%; background: linear-gradient(135deg, #4ade80 0%, #22c55e 100%); border: none; border-radius: 8px; padding: 12px; color: #fff; font-weight: 600; cursor: pointer; margin-bottom: 15px;">
+                    <i class="fas fa-sign-in-alt"></i> Login
+                </button>
+                
+                <div style="text-align: center; font-size: 12px; color: rgba(255,255,255,0.6);">
+                    Don't have an account? 
+                    <a href="index.html" style="color: #4ade80; text-decoration: none;">Sign up here</a>
+                </div>
+            </div>
+            
+            <p style="margin-top: 30px; font-size: 12px; color: rgba(255,255,255,0.5);">
+                Or use the main page: <a href="index.html?redirect=wallet" style="color: #4ade80; text-decoration: none;">Go to Login Page</a>
+            </p>
+        </div>
+
+        <!-- Wallet Content (shown when logged in) -->
+        <div id="walletContent" style="display: none;">
+            <!-- Negative balance alert -->
+            <div class="neg-balance-alert" id="negBalanceAlert">
+                <div class="nba-top">
+                    <div class="nba-icon">⚠️</div>
+                    <div>
+                        <h3>Negative Balance</h3>
+                        <p id="negBalanceMsg">Your account has a debt of ₹0. Tasks &amp; withdrawals are blocked until cleared.</p>
+                    </div>
+                </div>
+                <button class="nba-btn" onclick="openAddMoneyModal()"><i class="fas fa-plus-circle"></i> Top Up &amp; Clear Debt</button>
+            </div>
+
+            <!-- Wallet Card -->
+            <div class="wallet-card">
+                <div class="wallet-header">
+                    <div>
+                        <div class="wallet-title">Workmate4u Wallet</div>
+                        <div class="wallet-logo">💰</div>
+                    </div>
+                    <span class="level-badge bronze" id="helperLevel">
+                        <i class="fas fa-medal"></i> Bronze
+                    </span>
+                </div>
+                <div class="balance-section">
+                    <div class="balance-label">Available Balance</div>
+                    <div class="balance-amount">
+                        <span class="currency">₹</span>
+                        <span id="walletBalance">0.00</span>
+                    </div>
+                </div>
+                <div class="wallet-stats">
+                    <div class="stat-item">
+                        <div class="stat-value" id="totalAdded">₹0</div>
+                        <div class="stat-label">Added</div>
+                    </div>
+                    <div class="stat-item">
+                        <div class="stat-value" id="totalSpent">₹0</div>
+                        <div class="stat-label">Spent</div>
+                    </div>
+                    <div class="stat-item">
+                        <div class="stat-value" id="totalEarned">₹0</div>
+                        <div class="stat-label">Earned</div>
+                    </div>
+                    <div class="stat-item">
+                        <div class="stat-value" id="totalCashback">₹0</div>
+                        <div class="stat-label">Cashback</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Action Buttons -->
+            <div id="debtWarningRow" class="debt-warning-row" style="display:none;">
+                <i class="fas fa-exclamation-triangle"></i>
+                <span>Posting tasks & withdrawals are blocked until your debt is cleared. <strong>Top up now.</strong></span>
+            </div>
+            <div class="wallet-actions">
+                <div class="action-btn add-btn" onclick="openAddMoneyModal()">
+                    <i class="fas fa-plus-circle"></i>
+                    <span>Add Money</span>
+                </div>
+                <div class="action-btn with-btn" onclick="openWithdrawalModal()">
+                    <i class="fas fa-university"></i>
+                    <span>Withdraw</span>
+                </div>
+                <div class="action-btn ref-btn" onclick="showReferralSection()">
+                    <i class="fas fa-gift"></i>
+                    <span>Refer & Earn</span>
+                </div>
+                <div class="action-btn earn-btn" onclick="showHelperDashboard()">
+                    <i class="fas fa-chart-line"></i>
+                    <span>Earnings</span>
+                </div>
+            </div>
+
+            <!-- Referral Section -->
+            <div class="section" id="referralSection" style="display: none;">
+                <div class="referral-card">
+                    <div class="referral-title">🎁 Refer Friends & Earn ₹50</div>
+                    <div class="referral-desc">
+                        Share your code with friends. You both get ₹50 when they complete their first task!
+                    </div>
+                    <div class="referral-code-box">
+                        <div class="referral-code" id="referralCode">LOADING...</div>
+                        <button class="copy-btn" onclick="copyReferralCode()">
+                            <i class="fas fa-copy"></i> Copy
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Helper Dashboard -->
+            <div class="section" id="helperDashboard" style="display: none;">
+                <div class="section-header">
+                    <div class="section-title">
+                        <i class="fas fa-chart-pie"></i>
+                        Helper Dashboard
+                    </div>
+                </div>
+                <div class="earnings-grid">
+                    <div class="earnings-card">
+                        <i class="fas fa-calendar-day"></i>
+                        <div class="earnings-value" id="todayEarnings">₹0</div>
+                        <div class="earnings-label">Today's Earnings</div>
+                    </div>
+                    <div class="earnings-card">
+                        <i class="fas fa-calendar-week"></i>
+                        <div class="earnings-value" id="weekEarnings">₹0</div>
+                        <div class="earnings-label">This Week</div>
+                    </div>
+                    <div class="earnings-card">
+                        <i class="fas fa-tasks"></i>
+                        <div class="earnings-value" id="monthTasks">0</div>
+                        <div class="earnings-label">Tasks This Month</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Pending Withdrawals Status -->
+            <div class="section" id="pendingWithdrawalsSection" style="display:none;">
+                <div class="section-header">
+                    <div class="section-title">
+                        <i class="fas fa-university"></i>
+                        Withdrawal Requests
+                    </div>
+                </div>
+                <div id="pendingWithdrawalsList"></div>
+            </div>
+
+            <!-- Transactions -->
+            <div class="section">
+                <div class="section-header">
+                    <div class="section-title">
+                        <i class="fas fa-history"></i>
+                        Recent Transactions
+                        <span class="tx-count-pill" id="txCountPill" style="display:none;"></span>
+                    </div>
+                    <span class="view-all" onclick="loadAllTransactions()">View All</span>
+                </div>
+                <div class="transaction-list" id="transactionList">
+                    <div class="tx-skeleton"></div>
+                    <div class="tx-skeleton" style="opacity:0.6;"></div>
+                    <div class="tx-skeleton" style="opacity:0.35;"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Add Money Modal -->
+    <div class="modal-overlay" id="addMoneyModal">
+        <div class="modal-content">
+            <button class="modal-close" onclick="closeAddMoneyModal()">
+                <i class="fas fa-times"></i>
+            </button>
+            <div class="modal-title">Add Money</div>
+            <div class="amount-input-container">
+                <input type="text" inputmode="numeric" pattern="[0-9]*" class="amount-input" id="addAmount" placeholder="₹0">
+            </div>
+            <div class="quick-amounts">
+                <button class="quick-amount-btn" onclick="setAmount(100)">₹100</button>
+                <button class="quick-amount-btn" onclick="setAmount(200)">₹200</button>
+                <button class="quick-amount-btn" onclick="setAmount(500)">₹500</button>
+                <button class="quick-amount-btn" onclick="setAmount(1000)">₹1000</button>
+            </div>
+            <div class="cashback-note" id="cashbackNote" style="display: none;">
+                🎉 Get 2% cashback on amounts ₹500+
+            </div>
+            <button class="add-money-btn" onclick="processAddMoney()">
+                <i class="fas fa-plus"></i> Add Money
+            </button>
+        </div>
+    </div>
+
+    <!-- Withdrawal Modal -->
+    <div class="modal-overlay" id="withdrawalModal">
+        <div class="modal-content">
+            <button class="modal-close" onclick="closeWithdrawalModal()">
+                <i class="fas fa-times"></i>
+            </button>
+            <div class="modal-title">Withdraw Funds</div>
+            
+            <div style="margin-bottom: 12px;">
+                <label style="display: block; margin-bottom: 5px; font-size: 12px;">Amount (Min: ₹100)</label>
+                <input type="number" class="amount-input" id="withdrawAmount" placeholder="₹0" min="100" style="font-size: 24px; padding: 8px;">
+                <div style="font-size: 11px; color: rgba(255,255,255,0.6); margin-top: 4px;">Available Balance: ₹<span id="availableBalance">0</span></div>
+            </div>
+
+            <!-- SAVED PAYMENT CARD (shown when details are already saved) -->
+            <div id="savedPaymentCard" style="display:none;border:1px solid rgba(74,222,128,0.35);border-radius:12px;padding:14px 16px;margin-bottom:14px;background:rgba(74,222,128,0.07);">
+                <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
+                    <div style="width:36px;height:36px;background:rgba(74,222,128,0.15);border-radius:50%;display:flex;align-items:center;justify-content:center;color:#4ade80;font-size:1rem;flex-shrink:0;"><i class="fas fa-university"></i></div>
+                    <div style="flex:1;">
+                        <div style="font-weight:600;font-size:0.9rem;" id="savedBankLabel">HDFC Bank</div>
+                        <div style="font-size:0.75rem;opacity:0.7;" id="savedAccountLabel">**** 1234 | HDFC0001234</div>
+                    </div>
+                    <span style="background:rgba(74,222,128,0.15);color:#4ade80;font-size:0.7rem;font-weight:700;padding:3px 8px;border-radius:20px;">Saved</span>
+                </div>
+                <button onclick="showFullWithdrawForm()" style="width:100%;padding:7px;background:none;border:1px solid rgba(255,255,255,0.15);border-radius:8px;color:rgba(255,255,255,0.6);font-size:0.8rem;cursor:pointer;">
+                    <i class="fas fa-edit"></i> Use a different account
+                </button>
+            </div>
+
+            <!-- FULL BANK DETAILS FORM -->
+            <div id="fullBankForm">
+            <div style="border-top: 1px solid rgba(255,255,255,0.1); padding-top: 12px; margin-bottom: 12px;">
+                <h3 style="font-size: 13px; margin-bottom: 10px; display: flex; align-items: center; gap: 5px;">
+                    <i class="fas fa-university"></i> Bank Details
+                </h3>
+
+                <div style="margin-bottom: 10px;">
+                    <label style="display: block; margin-bottom: 3px; font-size: 11px; color: rgba(255,255,255,0.7);">Bank Name *</label>
+                    <input type="text" id="bankName" placeholder="e.g., HDFC Bank" style="width: 100%; padding: 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.05); color: #fff; font-size: 13px;">
+                </div>
+
+                <div style="margin-bottom: 10px;">
+                    <label style="display: block; margin-bottom: 3px; font-size: 11px; color: rgba(255,255,255,0.7);">Account Holder Name *</label>
+                    <input type="text" id="accountHolder" placeholder="Your name as per bank" style="width: 100%; padding: 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.05); color: #fff; font-size: 13px;">
+                </div>
+
+                <div style="margin-bottom: 10px;">
+                    <label style="display: block; margin-bottom: 3px; font-size: 11px; color: rgba(255,255,255,0.7);">Account Number *</label>
+                    <input type="text" id="accountNumber" placeholder="Enter account number" inputmode="numeric" pattern="[0-9]*" style="width: 100%; padding: 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.05); color: #fff; font-size: 13px;">
+                </div>
+
+                <div style="margin-bottom: 10px;">
+                    <label style="display: block; margin-bottom: 3px; font-size: 11px; color: rgba(255,255,255,0.7);">Confirm Account Number *</label>
+                    <input type="text" id="confirmAccountNumber" placeholder="Re-enter account number" inputmode="numeric" pattern="[0-9]*" style="width: 100%; padding: 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.05); color: #fff; font-size: 13px;">
+                </div>
+
+                <div style="margin-bottom: 10px;">
+                    <label style="display: block; margin-bottom: 3px; font-size: 11px; color: rgba(255,255,255,0.7);">IFSC Code *</label>
+                    <input type="text" id="ifscCode" placeholder="11-character IFSC" maxlength="11" style="width: 100%; padding: 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.05); color: #fff; font-size: 13px; text-transform: uppercase;">
+                </div>
+            </div>
+            </div><!-- end fullBankForm -->
+
+            <div style="background: rgba(74, 222, 128, 0.1); border: 1px solid rgba(74, 222, 128, 0.3); border-radius: 8px; padding: 8px 10px; margin-bottom: 12px; font-size: 11px;">
+                <i class="fas fa-info-circle" style="color: #4ade80; margin-right: 5px;"></i>
+                Withdrawal requests are reviewed by admin and processed within 24–48 hours via NEFT/IMPS.
+            </div>
+
+            <div id="withdrawalError" style="display: none; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; font-size: 11px; color: #f87171;"></div>
+
+            <button class="add-money-btn" id="withdrawBtn" onclick="processWithdrawal()">
+                <i class="fas fa-bank"></i> Request Withdrawal
+            </button>
+        </div>
+    </div>
+
+    <!-- Toast -->
+    <div class="toast" id="toast">Message</div>
+
+    <script src="api-client.js?v=20260506_hideWorker"></script>
+    <script>
+        // Check if logged in - now both login methods save to taskearn_user
+        function checkUserLogin() {
+            const userStr = localStorage.getItem('taskearn_user') || localStorage.getItem('taskearn_current_user');
+            const token = localStorage.getItem('taskearn_token');
+            
+            console.log('🔐 Wallet Auth Check:');
+            console.log('  - User Data:', userStr ? 'Found' : 'Not found');
+            console.log('  - Token:', token ? 'Found' : 'Not found');
+            
+            // User is logged in if they have user data
+            const isLoggedIn = !!(userStr || token);
+            console.log('  - Is Logged In:', isLoggedIn);
+            
+            return isLoggedIn;
+        }
+        
+        // Wait for DOM to be ready
+        document.addEventListener('DOMContentLoaded', () => {
+            const isLoggedIn = checkUserLogin();
+            
+            if (!isLoggedIn) {
+                console.log('❌ Not logged in - showing login form');
+                document.getElementById('loginRequired').style.display = 'block';
+                document.getElementById('walletContent').style.display = 'none';
+            } else {
+                console.log('✅ Logged in - showing wallet');
+                document.getElementById('loginRequired').style.display = 'none';
+                document.getElementById('walletContent').style.display = 'block';
+                loadWallet();
+            }
+        });
+        
+        // Login from wallet page
+        async function walletPageLogin() {
+            const email = document.getElementById('walletLoginEmail').value.trim();
+            const password = document.getElementById('walletLoginPassword').value.trim();
+            
+            if (!email) {
+                showToast('⚠️ Please enter email');
+                return;
+            }
+            
+            if (!password) {
+                showToast('⚠️ Please enter password');
+                return;
+            }
+            
+            try {
+                const result = await AuthAPI.login(email, password);
+                
+                if (result && result.success) {
+                    console.log('✅ Wallet login successful');
+                    showToast('👋 Welcome back! Loading your wallet...');
+                    
+                    // Clear form
+                    document.getElementById('walletLoginEmail').value = '';
+                    document.getElementById('walletLoginPassword').value = '';
+                    
+                    // Show wallet content
+                    setTimeout(() => {
+                        document.getElementById('loginRequired').style.display = 'none';
+                        document.getElementById('walletContent').style.display = 'block';
+                        loadWallet();
+                    }, 500);
+                } else {
+                    showToast('❌ ' + (result.message || 'Login failed'));
+                }
+            } catch (e) {
+                console.error('Login error:', e);
+                showToast('⚠️ Connection error. Please try again.');
+            }
+        }
+        
+        // Load wallet data
+        async function loadWallet() {
+            try {
+                const result = await WalletAPI.get();
+                if (result && result.success) {
+                    updateWalletUI(result.wallet);
+                    renderTransactions(result.transactions);
+                } else {
+                    // API returned but not successful - use local wallet
+                    console.log('API not available, using local wallet');
+                    loadWalletLocal();
+                }
+            } catch (e) {
+                console.error('Error loading wallet:', e);
+                // If API fails completely, use local wallet
+                loadWalletLocal();
+            }
+            
+            // Load referral code
+            loadReferralCode();
+            
+            // Load helper dashboard
+            loadHelperDashboard();
+
+            // Load pending withdrawal requests
+            loadWithdrawalRequests();
+        }
+
+        async function loadWithdrawalRequests() {
+            const token = localStorage.getItem('taskearn_token');
+            if (!token) return;
+            try {
+                const resp = await fetch((window.API_BASE_URL || '') + '/wallet/withdrawals?limit=5', {
+                    headers: { 'Authorization': 'Bearer ' + token }
+                });
+                const data = await resp.json();
+                if (!data.success || !Array.isArray(data.withdrawals) || data.withdrawals.length === 0) return;
+
+                const section = document.getElementById('pendingWithdrawalsSection');
+                const list = document.getElementById('pendingWithdrawalsList');
+                if (!section || !list) return;
+
+                const statusColor = { pending: '#f59e0b', completed: '#22c55e', rejected: '#ef4444', cancelled: '#94a3b8' };
+                const statusIcon  = { pending: 'fa-clock', completed: 'fa-check-circle', rejected: 'fa-times-circle', cancelled: 'fa-ban' };
+                const statusLabel = { pending: 'Under Review', completed: 'Processed', rejected: 'Rejected', cancelled: 'Cancelled' };
+
+                list.innerHTML = data.withdrawals.map(w => {
+                    const st = (w.status || 'pending').toLowerCase();
+                    const col = statusColor[st] || '#94a3b8';
+                    const icon = statusIcon[st] || 'fa-question-circle';
+                    const label = statusLabel[st] || st;
+                    const dt = w.created_at ? new Date(w.created_at).toLocaleDateString('en-IN', { day:'numeric', month:'short' }) : '';
+                    const maskedAcct = w.account_number ? '•••• ' + w.account_number.slice(-4) : '';
+                    return `<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--border-color,#e2e8f0);">
+                        <div style="width:38px;height:38px;border-radius:50%;background:${col}20;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+                            <i class="fas ${icon}" style="color:${col};"></i>
+                        </div>
+                        <div style="flex:1;min-width:0;">
+                            <div style="font-weight:600;font-size:14px;">₹${parseFloat(w.amount).toFixed(0)}</div>
+                            <div style="font-size:12px;color:#888;">${maskedAcct}${maskedAcct && dt ? ' · ' : ''}${dt}</div>
+                        </div>
+                        <div style="text-align:right;">
+                            <span style="background:${col}20;color:${col};border-radius:20px;padding:3px 10px;font-size:11px;font-weight:600;">${label}</span>
+                            ${st === 'pending' ? `<div style="font-size:10px;color:#888;margin-top:2px;">1–2 business days</div>` : ''}
+                            ${st === 'pending' ? `<button onclick="cancelWithdrawalRequest(${w.id}, this)" style="font-size:10px;color:#ef4444;background:none;border:none;cursor:pointer;padding:0;margin-top:2px;">Cancel</button>` : ''}
+                        </div>
+                    </div>`;
+                }).join('');
+
+                section.style.display = 'block';
+            } catch (e) {}
+        }
+
+        async function cancelWithdrawalRequest(id, btn) {
+            if (!confirm('Cancel this withdrawal? The amount will be returned to your wallet.')) return;
+            if (btn) btn.disabled = true;
+            const token = localStorage.getItem('taskearn_token');
+            try {
+                const resp = await fetch((window.API_BASE_URL || '') + '/wallet/withdrawal/' + id + '/cancel', {
+                    method: 'POST', headers: { 'Authorization': 'Bearer ' + token }
+                });
+                const d = await resp.json();
+                if (d.success) {
+                    showToast && showToast('✅ ' + d.message, 'success');
+                    loadWallet();
+                } else {
+                    _pageAlert(d.message || 'Could not cancel');
+                    if (btn) btn.disabled = false;
+                }
+            } catch (e) { _pageAlert('Network error'); if (btn) btn.disabled = false; }
+        }
+        
+        function updateWalletUI(wallet) {
+            const bal = wallet.balance;
+            const balEl = document.getElementById('walletBalance');
+            const balAmt = balEl ? balEl.parentElement : null;
+            const balLabel = document.querySelector('.balance-label');
+            const walletCard = document.querySelector('.wallet-card');
+            const negAlert = document.getElementById('negBalanceAlert');
+            const debtRow = document.getElementById('debtWarningRow');
+            const withBtn = document.querySelector('.action-btn.with-btn');
+
+            balEl.textContent = bal.toFixed(2);
+            document.getElementById('totalAdded').textContent = '₹' + wallet.totalAdded;
+            document.getElementById('totalSpent').textContent = '₹' + wallet.totalSpent;
+            document.getElementById('totalEarned').textContent = '₹' + wallet.totalEarned;
+            document.getElementById('totalCashback').textContent = '₹' + wallet.totalCashback;
+
+            if (bal < 0) {
+                if (balAmt) balAmt.classList.add('negative');
+                if (balLabel) balLabel.classList.add('negative');
+                if (walletCard) walletCard.classList.add('negative-balance');
+                if (negAlert) {
+                    negAlert.style.display = 'block';
+                    const msg = document.getElementById('negBalanceMsg');
+                    if (msg) msg.textContent = `Your account has a debt of ₹${Math.abs(bal).toFixed(2)}. Task acceptance & withdrawals are blocked until cleared.`;
+                }
+                if (debtRow) debtRow.style.display = 'flex';
+                if (withBtn) withBtn.style.opacity = '0.45';
+                // Auto-open top-up modal after a short delay
+                setTimeout(() => openAddMoneyModal(), 700);
+            } else {
+                if (balAmt) balAmt.classList.remove('negative');
+                if (balLabel) balLabel.classList.remove('negative');
+                if (walletCard) walletCard.classList.remove('negative-balance');
+                if (negAlert) negAlert.style.display = 'none';
+                if (debtRow) debtRow.style.display = 'none';
+                if (withBtn) withBtn.style.opacity = '';
+            }
+        }
+        
+        function renderTransactions(transactions) {
+            const list = document.getElementById('transactionList');
+            const countPill = document.getElementById('txCountPill');
+            
+            if (!transactions || transactions.length === 0) {
+                const walletBalance = parseFloat(document.getElementById('walletBalance').textContent) || 0;
+                if (walletBalance <= 0) {
+                    const isNegative = walletBalance < 0;
+                    list.innerHTML = isNegative ? `
+                        <div class="wallet-earn-cta" style="border-color:rgba(239,68,68,0.3);background:linear-gradient(135deg,rgba(239,68,68,0.1),rgba(220,38,38,0.07));">
+                            <div class="earn-cta-icon">💸</div>
+                            <h3>Clear your debt to unlock tasks</h3>
+                            <p>Add at least ₹${Math.abs(walletBalance).toFixed(2)} to restore your account and accept tasks again.</p>
+                            <button onclick="openAddMoneyModal()" class="btn-browse" style="background:linear-gradient(135deg,#ef4444,#dc2626);">
+                                <i class="fas fa-plus-circle"></i> Add Money Now
+                            </button>
+                        </div>
+                    ` : `
+                        <div class="wallet-earn-cta">
+                            <div class="earn-cta-icon">🎯</div>
+                            <h3>Your wallet is empty</h3>
+                            <p>Accept tasks near you and earn money directly to your wallet.</p>
+                            <a href="browse.html" class="btn-browse"><i class="fas fa-bolt"></i> Browse Tasks</a>
+                        </div>
+                    `;
+                } else {
+                    list.innerHTML = `
+                        <div class="transaction-item">
+                            <div class="transaction-icon credit">
+                                <i class="fas fa-inbox"></i>
+                            </div>
+                            <div class="transaction-details">
+                                <div class="transaction-title">No transactions yet</div>
+                                <div class="transaction-date">Add money to get started</div>
+                            </div>
+                        </div>
+                    `;
+                }
+                return;
+            }
+
+            // Update count pill
+            if (countPill) {
+                countPill.textContent = transactions.length + (transactions.length >= 20 ? '+' : '');
+                countPill.style.display = 'inline';
+            }
+            
+            list.innerHTML = transactions.map(tx => {
+                const isCredit = ['credit', 'earning', 'cashback', 'referral_bonus', 'topup', 'razorpay_topup'].includes(tx.type);
+                const iconClass = tx.type === 'cashback' ? 'cashback' : 
+                                 tx.type === 'earning' ? 'earning' :
+                                 isCredit ? 'credit' : 'debit';
+                const icon = tx.type === 'cashback' ? 'fa-gift' :
+                            tx.type === 'earning' ? 'fa-hand-holding-dollar' :
+                            isCredit ? 'fa-plus' : 'fa-minus';
+                
+                return `
+                    <div class="transaction-item">
+                        <div class="transaction-icon ${iconClass}">
+                            <i class="fas ${icon}"></i>
+                        </div>
+                        <div class="transaction-details">
+                            <div class="transaction-title">${tx.description || tx.type}</div>
+                            <div class="transaction-date">${formatDate(tx.created_at)}</div>
+                        </div>
+                        <div class="transaction-amount ${isCredit ? 'credit' : 'debit'}">
+                            ${isCredit ? '+' : '-'}₹${tx.amount}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+        
+        function loadAllTransactions() {
+            console.log('[WALLET] Loading all transactions...');
+            const token = localStorage.getItem('taskearn_token');
+            
+            if (!token) {
+                showToast('Please login first');
+                return;
+            }
+            
+            apiFetchSafe(window.TASKEARN_API_URL + '/wallet/transactions', {
+                method: 'GET',
+                headers: {
+                    'Authorization': `Bearer ${token}`
+                }
+            })
+            .then(res => res.json())
+            .then(data => {
+                if (data.success && data.transactions) {
+                    console.log('[WALLET] Loaded', data.transactions.length, 'transactions');
+                    renderTransactions(data.transactions);
+                    showToast('Loaded ' + data.transactions.length + ' transactions');
+                } else {
+                    console.log('[WALLET] Using local transactions');
+                    const wallet = getLocalWallet();
+                    renderTransactions(wallet.transactions || []);
+                }
+            })
+            .catch(err => {
+                console.error('[WALLET] Error loading transactions:', err);
+                const wallet = getLocalWallet();
+                renderTransactions(wallet.transactions || []);
+            });
+        }
+        
+        function formatDate(dateStr) {
+            const date = new Date(dateStr);
+            return date.toLocaleDateString('en-IN', {
+                day: 'numeric',
+                month: 'short',
+                hour: '2-digit',
+                minute: '2-digit'
+            });
+        }
+        
+        // Add Money Modal
+        function openAddMoneyModal() {
+            document.getElementById('addMoneyModal').classList.add('active');
+        }
+        
+        function closeAddMoneyModal() {
+            document.getElementById('addMoneyModal').classList.remove('active');
+        }
+        
+        function setAmount(amount) {
+            document.getElementById('addAmount').value = amount;
+            updateCashbackNote(amount);
+            
+            // Update active state
+            document.querySelectorAll('.quick-amount-btn').forEach(btn => {
+                btn.classList.remove('active');
+                if (btn.textContent.includes(amount)) {
+                    btn.classList.add('active');
+                }
+            });
+        }
+        
+        function updateCashbackNote(amount) {
+            const note = document.getElementById('cashbackNote');
+            if (amount >= 500) {
+                const cashback = amount * 0.02;
+                note.innerHTML = `🎁 You'll get ₹${cashback.toFixed(2)} cashback!`;
+                note.style.display = 'block';
+            } else {
+                note.style.display = 'none';
+            }
+        }
+        
+        document.getElementById('addAmount').addEventListener('input', (e) => {
+            // Strip any non-digit chars (e.g. commas added by mobile browsers)
+            const cleaned = e.target.value.replace(/[^0-9]/g, '');
+            if (e.target.value !== cleaned) e.target.value = cleaned;
+            updateCashbackNote(parseInt(cleaned) || 0);
+        });
+        
+        async function processAddMoney() {
+            const rawVal = document.getElementById('addAmount').value.replace(/[^0-9]/g, '');
+            const amount = parseInt(rawVal);
+            
+            if (!amount || amount < 10) {
+                showToast('Minimum amount is ₹10');
+                return;
+            }
+            
+            // Get auth token
+            const token = localStorage.getItem('taskearn_token');
+            if (!token) {
+                showToast('Please login first');
+                return;
+            }
+            
+            console.log('[WALLET] Opening Razorpay for wallet top-up: ?' + amount);
+            
+            // Close modal first
+            closeAddMoneyModal();
+            
+            try {
+                // Create Razorpay order via backend
+                const orderResponse = await apiFetchSafe(window.TASKEARN_API_URL + '/payments/wallet-topup-order', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${token}`
+                    },
+                    body: JSON.stringify({
+                        amount: amount * 100  // Convert to paise
+                    })
+                });
+                
+                if (!orderResponse.ok) {
+                    throw new Error('Failed to create payment order');
+                }
+                
+                const orderData = await orderResponse.json();
+                
+                if (orderData.success && orderData.orderId) {
+                    console.log('[WALLET] Order created:', orderData.orderId);
+                    // Open Razorpay checkout with key from backend
+                    openWalletRazorpayCheckout(orderData.orderId, amount, orderData.key);
+                } else {
+                    showToast('Failed to initialize payment. Please try again.');
+                }
+            } catch (error) {
+                console.error('[WALLET] Error:', error);
+                showToast('Payment error: ' + error.message);
+            }
+        }
+        
+        async function openWalletRazorpayCheckout(orderId, amount, razorpayKey) {
+            try {
+                // Lazily load the Razorpay checkout SDK (never loaded at page start)
+                await loadRazorpaySDK();
+                if (typeof Razorpay === 'undefined') {
+                    showToast('Payment gateway failed to load. Please check your connection and try again.');
+                    return;
+                }
+                
+                const token = localStorage.getItem('taskearn_token');
+                const user = JSON.parse(localStorage.getItem('taskearn_user') || '{}');
+                
+                const options = {
+                    key: razorpayKey,
+                    amount: amount * 100,  // Razorpay uses paise
+                    currency: 'INR',
+                    order_id: orderId,
+                    name: 'Workmate4u Wallet',
+                    description: `Add ₹${amount} to wallet`,
+                    prefill: {
+                        name: user.name || '',
+                        email: user.email || '',
+                        contact: user.phone || ''
+                    },
+                    handler: function(response) {
+                        console.log('[WALLET] Payment successful:', response.razorpay_payment_id);
+                        // Pass amount * 100 (paise) to verify function
+                        verifyWalletPayment(response, orderId, amount * 100);
+                    },
+                    theme: {
+                        color: '#6366f1'
+                    },
+                    modal: {
+                        ondismiss: function() {
+                            console.log('[WALLET] Payment cancelled');
+                            showToast('Payment cancelled. You can try again.');
+                        }
+                    }
+                };
+                
+                const rzp = new Razorpay(options);
+                
+                rzp.on('payment.failed', function(response) {
+                    console.error('[WALLET] Payment failed:', response.error);
+                    showToast('Payment failed: ' + (response.error?.description || 'Please try again'));
+                });
+                
+                console.log('[WALLET] Opening Razorpay with QR code and payment options...');
+                rzp.open();
+            } catch (error) {
+                console.error('[WALLET] Razorpay error:', error);
+                showToast('Payment error. Please try again.');
+            }
+        }
+        
+        async function verifyWalletPayment(response, orderId, amount) {
+            try {
+                const token = localStorage.getItem('taskearn_token');
+                
+                // amount is now in paise (amount * 100), convert to rupees for display
+                const amountInRupees = amount / 100;
+                
+                console.log('[WALLET] Verifying payment...');
+                console.log('[WALLET] Amount (paise):', amount);
+                console.log('[WALLET] Amount (rupees):', amountInRupees);
+                
+                const verifyResponse = await apiFetchSafe(window.TASKEARN_API_URL + '/payments/wallet-topup-verify', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${token}`
+                    },
+                    body: JSON.stringify({
+                        orderId: orderId,
+                        paymentId: response.razorpay_payment_id,
+                        signature: response.razorpay_signature,
+                        amount: amount  // Send paise to backend (which divides by 100)
+                    })
+                });
+                
+                const verifyData = await verifyResponse.json();
+                
+                if (verifyData.success) {
+                    console.log('[WALLET] ✅ Payment verified and wallet credited');
+                    
+                    // Use BACKEND response for the exact credited amount
+                    const creditedAmount = verifyData.newBalance - (JSON.parse(localStorage.getItem('taskearn_user') || '{}').wallet || 0);
+                    const displayAmount = Math.abs(creditedAmount) > 0 ? creditedAmount : amountInRupees;
+                    
+                    console.log('[WALLET] Backend verified amount: ₹' + displayAmount.toFixed(2));
+                    console.log('[WALLET] New wallet balance: ₹' + (verifyData.newBalance || 'N/A').toFixed(2));
+                    
+                    showToast('✅ ₹' + displayAmount.toFixed(2) + ' added to wallet successfully!');
+                    
+                    // Update local wallet with EXACT balance from backend
+                    const user = JSON.parse(localStorage.getItem('taskearn_user') || '{}');
+                    user.wallet = verifyData.newBalance;  // Use exact amount from backend
+                    localStorage.setItem('taskearn_user', JSON.stringify(user));
+                    
+                    console.log('[WALLET] Wallet updated: ₹' + user.wallet.toFixed(2));
+                    
+                    // Update in app.js if available
+                    if (typeof currentUser !== 'undefined') {
+                        currentUser.wallet = user.wallet;
+                        console.log('[WALLET] Updated currentUser.wallet in app.js');
+                    }
+                    
+                    // Force wallet refresh from server
+                    console.log('[WALLET] Refreshing wallet from server in 1 second...');
+                    setTimeout(() => {
+                        loadWallet();
+                    }, 1000);
+                } else {
+                    console.log('[WALLET] ❌ Payment verification failed:', verifyData.message);
+                    showToast('❌ Payment verification failed: ' + (verifyData.message || 'Please contact support'));
+                }
+            } catch (error) {
+                console.error('[WALLET] Verification error:', error);
+                showToast('Verification error. Please contact support if money was deducted.');
+            }
+        }
+        
+        // Add money locally without toast (for syncing after real payment)
+        function addMoneyLocalSilent(amount, paymentId) {
+            const wallet = getLocalWallet();
+            const cashback = amount >= 500 ? Math.floor(amount * 0.02) : 0;
+            
+            wallet.balance += amount + cashback;
+            wallet.totalAdded += amount;
+            wallet.totalCashback += cashback;
+            
+            wallet.transactions.unshift({
+                id: Date.now(),
+                type: 'credit',
+                amount: amount,
+                description: 'Added via Razorpay',
+                paymentId: paymentId,
+                date: new Date().toISOString()
+            });
+            
+            if (cashback > 0) {
+                wallet.transactions.unshift({
+                    id: Date.now() + 1,
+                    type: 'cashback',
+                    amount: cashback,
+                    description: '2% Cashback bonus',
+                    date: new Date().toISOString()
+                });
+            }
+            
+            saveLocalWallet(wallet);
+        }
+        
+        // Local wallet storage for offline mode
+        function getLocalWallet() {
+            const walletStr = localStorage.getItem('taskearn_local_wallet');
+            if (walletStr) {
+                return JSON.parse(walletStr);
+            }
+            return { balance: 0, totalAdded: 0, totalSpent: 0, totalEarned: 0, totalCashback: 0, transactions: [] };
+        }
+        
+        function saveLocalWallet(wallet) {
+            localStorage.setItem('taskearn_local_wallet', JSON.stringify(wallet));
+        }
+        
+        function addMoneyLocal(amount) {
+            const wallet = getLocalWallet();
+            const cashback = amount >= 500 ? Math.floor(amount * 0.02) : 0;
+            
+            wallet.balance += amount + cashback;
+            wallet.totalAdded += amount;
+            wallet.totalCashback += cashback;
+            
+            // Add transaction
+            wallet.transactions.unshift({
+                id: Date.now(),
+                type: 'credit',
+                amount: amount,
+                description: 'Added money to wallet',
+                date: new Date().toISOString()
+            });
+            
+            if (cashback > 0) {
+                wallet.transactions.unshift({
+                    id: Date.now() + 1,
+                    type: 'cashback',
+                    amount: cashback,
+                    description: '2% Cashback bonus',
+                    date: new Date().toISOString()
+                });
+            }
+            
+            saveLocalWallet(wallet);
+            showToast('✅ ₹' + amount + ' added to wallet!' + (cashback > 0 ? ' +₹' + cashback + ' cashback!' : ''));
+            closeAddMoneyModal();
+            loadWalletLocal();
+        }
+        
+        function loadWalletLocal() {
+            const wallet = getLocalWallet();
+            updateWalletUI(wallet);
+            renderTransactions(wallet.transactions);
+        }
+        
+        // Referral
+        async function loadReferralCode() {
+            try {
+                const result = await ReferralAPI.getCode();
+                if (result && result.success) {
+                    document.getElementById('referralCode').textContent = result.referralCode;
+                } else {
+                    // Generate local referral code
+                    loadReferralCodeLocal();
+                }
+            } catch (e) {
+                // API not available, generate local code
+                loadReferralCodeLocal();
+            }
+        }
+        
+        function loadReferralCodeLocal() {
+            let code = localStorage.getItem('taskearn_referral_code');
+            if (!code) {
+                // Generate a unique referral code
+                const userStr = localStorage.getItem('taskearn_user') || localStorage.getItem('taskearn_current_user');
+                if (userStr) {
+                    const user = JSON.parse(userStr);
+                    const name = (user.name || 'USER').substring(0, 4).toUpperCase();
+                    code = name + Math.random().toString(36).substring(2, 6).toUpperCase();
+                } else {
+                    code = 'TASK' + Math.random().toString(36).substring(2, 6).toUpperCase();
+                }
+                localStorage.setItem('taskearn_referral_code', code);
+            }
+            document.getElementById('referralCode').textContent = code;
+        }
+        
+        function showReferralSection() {
+            const section = document.getElementById('referralSection');
+            section.style.display = section.style.display === 'none' ? 'block' : 'none';
+        }
+        
+        function copyReferralCode() {
+            const code = document.getElementById('referralCode').textContent;
+            navigator.clipboard.writeText(code).then(() => {
+                showToast('✅ Referral code copied!');
+            });
+        }
+        
+        // Helper Dashboard
+        async function loadHelperDashboard() {
+            try {
+                const result = await HelperAPI.getDashboard();
+                if (result && result.success) {
+                    const d = result.dashboard;
+                    document.getElementById('todayEarnings').textContent = '₹' + d.todayEarnings;
+                    document.getElementById('weekEarnings').textContent = '₹' + d.weekEarnings;
+                    document.getElementById('monthTasks').textContent = d.monthTasks;
+                    
+                    // Update level badge
+                    const badge = document.getElementById('helperLevel');
+                    badge.className = 'level-badge ' + d.helperLevel;
+                    badge.innerHTML = `<i class="fas fa-medal"></i> ${d.helperLevel.charAt(0).toUpperCase() + d.helperLevel.slice(1)}`;
+                } else {
+                    // Use local data
+                    loadHelperDashboardLocal();
+                }
+            } catch (e) {
+                // API not available, use local data
+                loadHelperDashboardLocal();
+            }
+        }
+        
+        function loadHelperDashboardLocal() {
+            const wallet = getLocalWallet();
+            document.getElementById('todayEarnings').textContent = '₹' + wallet.totalEarned;
+            document.getElementById('weekEarnings').textContent = '₹' + wallet.totalEarned;
+            document.getElementById('monthTasks').textContent = wallet.transactions.filter(t => t.type === 'earned').length;
+        }
+        
+        function showHelperDashboard() {
+            const section = document.getElementById('helperDashboard');
+            section.style.display = section.style.display === 'none' ? 'block' : 'none';
+        }
+        
+        // SOS
+        function showSOS() {
+            if (confirm('🆘 Are you in an emergency situation?')) {
+                if (navigator.geolocation) {
+                    navigator.geolocation.getCurrentPosition(async (pos) => {
+                        try {
+                            const result = await SosAPI.sendAlert(
+                                null,
+                                pos.coords.latitude,
+                                pos.coords.longitude
+                            );
+                            if (result && result.success) {
+                                showToast('🆘 SOS Alert Sent! Help is on the way.');
+                            } else {
+                                // Local SOS - just show confirmation
+                                showToast('🆘 SOS Alert Recorded! Location: ' + pos.coords.latitude.toFixed(4) + ', ' + pos.coords.longitude.toFixed(4));
+                            }
+                        } catch (e) {
+                            // Offline SOS
+                            showToast('🆘 SOS Alert Recorded! Location saved locally.');
+                        }
+                    });
+                } else {
+                    showToast('🆘 SOS Alert! Please call emergency services.');
+                }
+            }
+        }
+        
+        // Withdrawal Functions
+        async function openWithdrawalModal() {
+            // Check if account is suspended
+            const suspendedUntil = localStorage.getItem('taskearn_suspended_until');
+            if (suspendedUntil && Date.now() < parseInt(suspendedUntil)) {
+                const endTime = new Date(parseInt(suspendedUntil)).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+                _pageAlert('Your account is suspended until ' + endTime + '. You cannot withdraw during suspension.');
+                return;
+            }
+
+            // KYC verification gate (mirrors backend enforcement).
+            // Phone verification is optional and not enforced for withdrawals.
+            // Pull the freshest user record before deciding to avoid stale localStorage.
+            try {
+                let me = null;
+                if (typeof AuthAPI !== 'undefined' && AuthAPI.getCurrentUser) {
+                    const r = await AuthAPI.getCurrentUser();
+                    if (r && r.success && r.user) me = r.user;
+                }
+                if (!me) {
+                    try { me = JSON.parse(localStorage.getItem('taskearn_user') || 'null'); } catch (_) { me = null; }
+                }
+                if (me) {
+                    const kycStatus = (me.kycStatus || me.kyc_status || 'none').toLowerCase();
+                    const kycOk = (kycStatus === 'approved' || kycStatus === 'verified');
+                    if (!kycOk) {
+                        const status = kycStatus;
+                        const msg = status === 'pending'
+                            ? 'Your KYC is under review. You can withdraw once it is approved.'
+                            : status === 'rejected'
+                                ? 'Your previous KYC was rejected. Please re-submit valid documents.'
+                                : 'Complete KYC verification before withdrawing.';
+                        if (confirm(msg + '\n\nGo to Profile to update KYC?')) {
+                            window.location.href = 'profile.html#kycCard';
+                        }
+                        return;
+                    }
+                }
+            } catch (e) {
+                console.warn('Eligibility check failed, falling back to server-side gate:', e);
+            }
+
+            // Fetch real balance from server
+            try {
+                const result = await WalletAPI.get();
+                if (result && result.success) {
+                    updateWalletUI(result.wallet);
+                    document.getElementById('availableBalance').textContent = parseFloat(result.wallet.balance).toFixed(2);
+                } else {
+                    // Fallback to displayed balance
+                    document.getElementById('availableBalance').textContent = document.getElementById('walletBalance').textContent;
+                }
+            } catch (e) {
+                document.getElementById('availableBalance').textContent = document.getElementById('walletBalance').textContent;
+            }
+            document.getElementById('withdrawalModal').classList.add('active');
+
+            // Show saved payment details card if available
+            const saved = getSavedPaymentDetails();
+            if (saved) {
+                document.getElementById('savedBankLabel').textContent = saved.bankName;
+                document.getElementById('savedAccountLabel').textContent = `**** ${saved.accountNumber.slice(-4)} | ${saved.ifscCode}`;
+                document.getElementById('savedPaymentCard').style.display = 'block';
+                document.getElementById('fullBankForm').style.display = 'none';
+            } else {
+                document.getElementById('savedPaymentCard').style.display = 'none';
+                document.getElementById('fullBankForm').style.display = 'block';
+            }
+        }
+        
+        function closeWithdrawalModal() {
+            document.getElementById('withdrawalModal').classList.remove('active');
+            clearWithdrawalForm();
+        }
+
+        function showFullWithdrawForm() {
+            document.getElementById('savedPaymentCard').style.display = 'none';
+            document.getElementById('fullBankForm').style.display = 'block';
+        }
+
+        function getSavedPaymentDetails() {
+            try { return JSON.parse(localStorage.getItem('taskearn_payment_details') || 'null'); } catch (_) { return null; }
+        }
+
+        function savePaymentDetails(details) {
+            localStorage.setItem('taskearn_payment_details', JSON.stringify(details));
+        }
+        
+        function clearWithdrawalForm() {
+            document.getElementById('withdrawAmount').value = '';
+            document.getElementById('bankName').value = '';
+            document.getElementById('accountHolder').value = '';
+            document.getElementById('accountNumber').value = '';
+            document.getElementById('confirmAccountNumber').value = '';
+            document.getElementById('ifscCode').value = '';
+            document.getElementById('withdrawalError').style.display = 'none';
+            const btn = document.getElementById('withdrawBtn');
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fas fa-bank"></i> Withdraw to Bank';
+        }
+        
+        function showWithdrawalError(msg) {
+            const el = document.getElementById('withdrawalError');
+            el.textContent = msg;
+            el.style.display = 'block';
+        }
+        
+        async function processWithdrawal() {
+            document.getElementById('withdrawalError').style.display = 'none';
+
+            const amount = parseFloat(document.getElementById('withdrawAmount').value);
+            if (!amount || amount < 100) {
+                showWithdrawalError('Minimum withdrawal amount is ₹100');
+                return;
+            }
+
+            const displayedBalance = parseFloat(document.getElementById('availableBalance').textContent) || 0;
+            if (displayedBalance < amount) {
+                showWithdrawalError(`Insufficient balance. Available: ₹${displayedBalance.toFixed(2)}`);
+                return;
+            }
+
+            // Use saved details if form is hidden, otherwise read from form fields
+            const formHidden = document.getElementById('fullBankForm').style.display === 'none';
+            let bankName, accountHolder, accountNumber, confirmAccountNumber, ifscCode;
+            if (formHidden) {
+                const saved = getSavedPaymentDetails();
+                if (!saved) { showWithdrawalError('No saved payment details found.'); return; }
+                ({ bankName, accountHolder, accountNumber, ifscCode } = saved);
+                confirmAccountNumber = accountNumber;
+            } else {
+                bankName = document.getElementById('bankName').value.trim();
+                accountHolder = document.getElementById('accountHolder').value.trim();
+                accountNumber = document.getElementById('accountNumber').value.trim();
+                confirmAccountNumber = document.getElementById('confirmAccountNumber').value.trim();
+                ifscCode = document.getElementById('ifscCode').value.trim().toUpperCase();
+
+                if (!bankName) { showWithdrawalError('Please enter your bank name'); return; }
+                if (!accountHolder || accountHolder.length < 3) { showWithdrawalError('Please enter account holder name (min 3 characters)'); return; }
+                if (!accountNumber || !/^\d{9,18}$/.test(accountNumber)) { showWithdrawalError('Account number must be 9-18 digits'); return; }
+                if (accountNumber !== confirmAccountNumber) { showWithdrawalError('Account numbers do not match'); return; }
+                if (!ifscCode || !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifscCode)) { showWithdrawalError('Invalid IFSC code format (e.g., HDFC0001234)'); return; }
+            }
+
+            // Disable button during processing
+            const btn = document.getElementById('withdrawBtn');
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Processing...';
+
+            try {
+                const result = await WalletAPI.withdraw({
+                    amount: amount,
+                    bankName: bankName,
+                    accountHolder: accountHolder,
+                    accountNumber: accountNumber,
+                    ifscCode: ifscCode
+                });
+
+                if (result && result.success) {
+                    // Save payment details for next time
+                    savePaymentDetails({ bankName, accountHolder, accountNumber, ifscCode });
+                    showToast('✅ Withdrawal request submitted! Admin will process within 24–48 hours.');
+                    closeWithdrawalModal();
+                    loadWallet();
+                } else {
+                    showWithdrawalError(result?.message || 'Withdrawal failed. Please try again.');
+                    btn.disabled = false;
+                    btn.innerHTML = '<i class="fas fa-bank"></i> Request Withdrawal';
+                    loadWallet();
+                }
+            } catch (e) {
+                console.error('Withdrawal error:', e);
+                showWithdrawalError('Could not process withdrawal. Please check your internet connection and try again.');
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fas fa-bank"></i> Request Withdrawal';
+            }
+        }
+        
+        // Toast
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            toast.textContent = message;
+            toast.classList.add('show');
+            setTimeout(() => toast.classList.remove('show'), 3000);
+        }
+    </script>
+    <!-- Razorpay Integration -->
+    <script src="razorpay.js?v=20260506_hideWorker"></script>
+    <script>(function(){var l=document.getElementById('pageLoader');if(l){l.classList.add('active');window.addEventListener('load',function(){l.classList.remove('active');l.classList.add('done');setTimeout(function(){l.remove()},600)})}})()</script>
+<script src="sw-register.js?v=20260420_recovery"></script>
+    <script src="back-button.js?v=20260506_hideWorker"></script>
+
+<nav class="bottom-tab-bar" aria-label="Main navigation">
+    <a href="index.html" aria-label="Home"><i class="fas fa-home"></i><span>Home</span></a>
+    <a href="browse.html" aria-label="Browse Tasks"><i class="fas fa-search"></i><span>Browse</span></a>
+    <a href="index.html#upload-task" class="tab-post-btn" aria-label="Post Task"><i class="fas fa-plus"></i></a>
+    <a href="posted.html" aria-label="My Tasks"><i class="fas fa-clipboard-list"></i><span>Tasks</span></a>
+    <a href="profile.html" aria-label="Profile"><i class="fas fa-user"></i><span>Profile</span></a>
+</nav>
+<script>
+/* ---- _pageAlert: non-blocking replacement for alert() (auto-injected) ---- */
+(function(){
+  if (typeof window._pageAlert === 'function') return;
+  window._pageAlert = function(msg, opts){
+    try {
+      if (typeof window.showToast === 'function') { window.showToast(msg, (opts && opts.kind) || 'info', (opts && opts.ms) || 3500); return; }
+    } catch(e) {}
+    try {
+      var t = document.createElement('div');
+      t.setAttribute('role', 'status');
+      t.style.cssText =
+        'position:fixed;top:18px;left:50%;transform:translateX(-50%);' +
+        'z-index:2147483647;background:rgba(15,23,42,.95);color:#fff;' +
+        'padding:14px 22px;border-radius:10px;font-size:14px;font-weight:600;' +
+        'line-height:1.45;max-width:90vw;white-space:pre-wrap;text-align:center;' +
+        'box-shadow:0 10px 30px rgba(0,0,0,.4);pointer-events:none;';
+      t.textContent = String(msg == null ? '' : msg);
+      document.body.appendChild(t);
+      setTimeout(function(){ if (t.parentNode) t.parentNode.removeChild(t); }, (opts && opts.ms) || 3500);
+    } catch(e) { try { console.warn(msg); } catch(_) {} }
+  };
+})();
+</script>
+</body>
+</html>

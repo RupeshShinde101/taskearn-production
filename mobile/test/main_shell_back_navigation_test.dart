@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
-import 'package:workmate4u/navigation/app_back_button_dispatcher.dart';
-import 'package:workmate4u/providers/auth_provider.dart';
-import 'package:workmate4u/screens/shell/main_shell.dart';
+import 'package:workmate4u/core/navigation/app_back_button_dispatcher.dart';
+import 'package:workmate4u/shared/providers/auth_provider.dart';
+import 'package:workmate4u/shared/features/splash/main_shell.dart';
 
 class MockAuthProvider extends ChangeNotifier implements AuthProvider {
   @override

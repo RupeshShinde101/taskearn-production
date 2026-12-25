@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
-import 'package:workmate4u/models/home_service_option.dart';
-import 'package:workmate4u/models/task.dart';
-import 'package:workmate4u/providers/auth_provider.dart';
-import 'package:workmate4u/providers/task_provider.dart';
-import 'package:workmate4u/screens/tasks/repair_price_breakdown_screen.dart';
+import 'package:workmate4u/shared/models/home_service_option.dart';
+import 'package:workmate4u/shared/models/task.dart';
+import 'package:workmate4u/shared/providers/auth_provider.dart';
+import 'package:workmate4u/shared/providers/task_provider.dart';
+import 'package:workmate4u/features/poster/task_flows/repair_price_breakdown_screen.dart';
 
 void main() {
   testWidgets(

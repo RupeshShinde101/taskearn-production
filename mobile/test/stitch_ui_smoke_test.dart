@@ -2,21 +2,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:workmate4u/apps/poster/partner_store_order_screen.dart';
-import 'package:workmate4u/models/task.dart';
-import 'package:workmate4u/providers/auth_provider.dart';
-import 'package:workmate4u/providers/notification_provider.dart';
-import 'package:workmate4u/providers/task_provider.dart';
-import 'package:workmate4u/providers/wallet_provider.dart';
-import 'package:workmate4u/screens/home/home_screen.dart';
-import 'package:workmate4u/screens/profile/profile_screen.dart';
-import 'package:workmate4u/screens/tasks/category_location_sheet.dart';
-import 'package:workmate4u/screens/tasks/delivery_location_sheet.dart';
-import 'package:workmate4u/screens/tasks/my_tasks_screen.dart';
-import 'package:workmate4u/screens/tasks/post_task_screen.dart';
-import 'package:workmate4u/screens/wallet/wallet_screen.dart';
-import 'package:workmate4u/services/storage_service.dart';
-import 'package:workmate4u/theme/stitch_theme.dart';
+import 'package:workmate4u/features/poster/store_orders/partner_store_order_screen.dart';
+import 'package:workmate4u/shared/models/task.dart';
+import 'package:workmate4u/shared/providers/auth_provider.dart';
+import 'package:workmate4u/shared/providers/notification_provider.dart';
+import 'package:workmate4u/shared/providers/task_provider.dart';
+import 'package:workmate4u/shared/providers/wallet_provider.dart';
+import 'package:workmate4u/shared/features/home/home_screen.dart';
+import 'package:workmate4u/shared/features/profile/profile_screen.dart';
+import 'package:workmate4u/features/poster/task_flows/category_location_sheet.dart';
+import 'package:workmate4u/features/poster/task_flows/delivery_location_sheet.dart';
+import 'package:workmate4u/features/poster/tracking/my_tasks_screen.dart';
+import 'package:workmate4u/features/poster/post_task/post_task_screen.dart';
+import 'package:workmate4u/shared/features/wallet/wallet_screen.dart';
+import 'package:workmate4u/core/storage/storage_service.dart';
+import 'package:workmate4u/core/theme/stitch_theme.dart';
 
 Finder _findW4ULogoImage() {
   return find.byWidgetPredicate(

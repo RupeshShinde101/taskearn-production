@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
-import 'package:workmate4u/models/grocery_item.dart';
-import 'package:workmate4u/models/task.dart';
-import 'package:workmate4u/providers/auth_provider.dart';
-import 'package:workmate4u/providers/task_provider.dart';
-import 'package:workmate4u/screens/tasks/edit_task_screen.dart';
-import 'package:workmate4u/theme/app_theme.dart';
+import 'package:workmate4u/shared/models/grocery_item.dart';
+import 'package:workmate4u/shared/models/task.dart';
+import 'package:workmate4u/shared/providers/auth_provider.dart';
+import 'package:workmate4u/shared/providers/task_provider.dart';
+import 'package:workmate4u/features/poster/tracking/edit_task_screen.dart';
+import 'package:workmate4u/core/theme/app_theme.dart';
 
 void main() {
   testWidgets('EditTaskScreen grocery layout hides description/budget box and shows separate headers & item cards',

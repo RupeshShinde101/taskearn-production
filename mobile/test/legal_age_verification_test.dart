@@ -2,18 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:workmate4u/models/user.dart';
-import 'package:workmate4u/providers/auth_provider.dart';
-import 'package:workmate4u/screens/auth/google_age_consent_screen.dart';
-import 'package:workmate4u/screens/auth/login_screen.dart';
-import 'package:workmate4u/screens/auth/register_screen.dart';
-import 'package:workmate4u/screens/legal/privacy_screen.dart';
-import 'package:workmate4u/screens/legal/terms_screen.dart';
-import 'package:workmate4u/screens/profile/kyc_screen.dart';
-import 'package:workmate4u/screens/profile/physical_onboarding_screen.dart';
-import 'package:workmate4u/screens/tutorial/tutorial_screen.dart';
-import 'package:workmate4u/services/storage_service.dart';
-import 'package:workmate4u/utils/legal_constants.dart';
+import 'package:workmate4u/shared/models/user.dart';
+import 'package:workmate4u/shared/providers/auth_provider.dart';
+import 'package:workmate4u/shared/features/auth/google_age_consent_screen.dart';
+import 'package:workmate4u/shared/features/auth/login_screen.dart';
+import 'package:workmate4u/shared/features/auth/register_screen.dart';
+import 'package:workmate4u/shared/features/legal/privacy_screen.dart';
+import 'package:workmate4u/shared/features/legal/terms_screen.dart';
+import 'package:workmate4u/features/partner/verification/kyc_screen.dart';
+import 'package:workmate4u/features/partner/verification/physical_onboarding_screen.dart';
+import 'package:workmate4u/shared/features/tutorial/tutorial_screen.dart';
+import 'package:workmate4u/core/storage/storage_service.dart';
+import 'package:workmate4u/core/utils/legal_constants.dart';
 
 void main() {
   group('Indian 18+ Legal Age Helpers', () {

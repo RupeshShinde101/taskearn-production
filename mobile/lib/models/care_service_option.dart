@@ -161,7 +161,7 @@ class PetCareConfig {
     this.petType = 'Dog',
     this.numberOfPets = 1,
     this.petAge = 'Puppy / Kitten (<1 yr)',
-    this.petSize = 'Medium (10–25 kg)',
+    this.petSize = 'Small (<10 kg)',
     this.serviceType = 'Dog Walking',
     this.serviceDuration = 'Quick Visit (1 hr)',
     required this.startDate,

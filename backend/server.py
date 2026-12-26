@@ -5777,8 +5777,8 @@ def complete_task(task_id):
         with get_db() as (cursor, conn):
             # Check if task exists and is accepted by current user (the helper)
             cursor.execute(f'''
-                SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH} AND status = {PH}
-            ''', (task_id, request.user_id, 'accepted'))
+                SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH} AND status IN ({PH}, {PH})
+            ''', (task_id, request.user_id, 'accepted', 'verify_pending'))
             task = cursor.fetchone()
             
             if not task:
@@ -5846,6 +5846,21 @@ def complete_task(task_id):
                 ''', (now, proof_data_uri, deliverable_file_name, deliverable_url, deliverable_note, task_id))
 
             _cat_norm = str(task.get('category') or '').strip().lower()
+            is_care_cat = _cat_norm in ('child_care', 'elder_care', 'pet_care', 'child care', 'elder care', 'pet care')
+            care_otp = None
+            if is_care_cat:
+                care_otp = str(task.get('job_done_otp') or '').strip() or str(secrets.randbelow(9000) + 1000)
+                cursor.execute(
+                    f'''
+                    UPDATE tasks
+                    SET status = 'verify_pending',
+                        verified_at = COALESCE(verified_at, {PH}),
+                        job_done_at = COALESCE(job_done_at, {PH}),
+                        job_done_otp = {PH}
+                    WHERE id = {PH}
+                    ''',
+                    (now, now, care_otp, task_id),
+                )
             is_prepaid_store = (
                 bool(task.get('is_prepaid'))
                 or task.get('order_type') == 'store_delivery'
@@ -5967,7 +5982,8 @@ def complete_task(task_id):
                 'success': True,
                 'message': 'Task marked as completed. Poster has been notified to pay.',
                 'taskId': task_id,
-                'status': 'completed',
+                'status': 'verify_pending' if care_otp else 'completed',
+                'jobDoneOtp': care_otp,
                 'totalPosterCost': total_poster_cost,
                 'helperWillReceive': helper_net_receives
             }), 200
@@ -5993,8 +6009,8 @@ def verify_task(task_id):
         _ensure_photography_escrow_columns()
         with get_db() as (cursor, conn):
             cursor.execute(f'''
-                SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH} AND status = {PH}
-            ''', (task_id, request.user_id, 'accepted'))
+                SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH} AND status IN ({PH}, {PH})
+            ''', (task_id, request.user_id, 'accepted', 'verify_pending'))
             task = cursor.fetchone()
             if not task:
                 return jsonify({'success': False, 'message': 'Task not found or not accepted by you'}), 404
@@ -6117,8 +6133,8 @@ def mark_job_done(task_id):
         _ensure_verify_columns()
         with get_db() as (cursor, conn):
             cursor.execute(f'''
-                SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH} AND status IN ({PH}, {PH})
-            ''', (task_id, request.user_id, 'accepted', 'verify_pending'))
+                SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH} AND status IN ({PH}, {PH}, {PH})
+            ''', (task_id, request.user_id, 'accepted', 'verify_pending', 'completed'))
             task = cursor.fetchone()
             if not task:
                 return jsonify({'success': False, 'message': 'Task not found or not accepted by you'}), 404
@@ -6129,7 +6145,7 @@ def mark_job_done(task_id):
             otp = existing_otp if existing_otp else str(secrets.randbelow(9000) + 1000)
             job_done_at = task.get('job_done_at') or now
 
-            if not existing_otp or task.get('status') == 'accepted':
+            if not existing_otp or task.get('status') in ('accepted', 'completed'):
                 cursor.execute(f'''
                     UPDATE tasks
                     SET status = 'verify_pending',

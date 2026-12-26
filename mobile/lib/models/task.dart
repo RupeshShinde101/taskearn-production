@@ -794,6 +794,7 @@ class Task {
   }
 
   bool get isHomeOrRepair => isHomeOrRepairCategory(category);
+  bool get usesJobDoneOtp => isHomeOrRepair || isCareService;
 
   /// Standard fixed price for Home parent child categories.
   static double fixedPriceForHomeCategory(String category) {

@@ -385,7 +385,7 @@ class _PosterTaskInProgressScreenState
           !completedRedirectStatuses.contains(prevStatus) &&
           completedRedirectStatuses.contains(fresh.status);
       final nonHomeBecamePaid =
-          !fresh.isHomeOrRepair && !wasPaidOrDone && _paidStatuses.contains(fresh.status);
+          !fresh.usesJobDoneOtp && !wasPaidOrDone && _paidStatuses.contains(fresh.status);
       if (becameCompleted || nonHomeBecamePaid) {
         context.read<TaskProvider>().fetchMyTasks();
         if (mounted) {
@@ -1378,7 +1378,7 @@ class _PosterTaskInProgressScreenState
 
   Widget _buildProofContent(Task task) {
     if (_isPaidOrDone) {
-      final isWaitingPartnerFinish = (task.isHomeOrRepair ||
+      final isWaitingPartnerFinish = (task.usesJobDoneOtp ||
               Task.isFreelancerCategory(task.category)) &&
           task.status == 'payment_released';
       return Container(
@@ -1431,7 +1431,7 @@ class _PosterTaskInProgressScreenState
       );
     }
 
-    if (_needsVerify && task.isHomeOrRepair) {
+    if (_needsVerify && task.usesJobDoneOtp) {
       if (!task.isJobOtpVerified) {
         return Container(
           width: double.infinity,
@@ -1444,15 +1444,17 @@ class _PosterTaskInProgressScreenState
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Row(
+              Row(
                 children: [
-                  Icon(Icons.lock_outline_rounded,
+                  const Icon(Icons.lock_outline_rounded,
                       color: Color(0xFF1D4ED8), size: 22),
-                  SizedBox(width: 8),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Partner Marked Job Done',
-                      style: TextStyle(
+                      task.isCareService
+                          ? 'Verify Proof Photo & OTP'
+                          : 'Partner Marked Job Done',
+                      style: const TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 15.5,
                         color: Color(0xFF0F172A),
@@ -1461,68 +1463,116 @@ class _PosterTaskInProgressScreenState
                   ),
                 ],
               ),
-              const SizedBox(height: 6),
-              const Text(
-                'Enter the 4-digit unique OTP shown on your Partner\'s screen to verify completion and proceed to Razorpay payment.',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: Color(0xFF475569),
-                  height: 1.4,
+              if (task.isCareService && _proofUrl != null) ...[
+                const SizedBox(height: 12),
+                const Text(
+                  'Uploaded Verification Proof',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF475569),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: _jobOtpCtrl,
-                keyboardType: TextInputType.number,
-                maxLength: 4,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 8,
-                ),
-                decoration: InputDecoration(
-                  hintText: '• • • •',
-                  counterText: '',
-                  errorText: _jobOtpError,
-                  filled: true,
-                  fillColor: const Color(0xFFF8FAFC),
-                  border: OutlineInputBorder(
+                const SizedBox(height: 6),
+                _buildProofPhotoFrame(),
+              ],
+              if (!task.hasJobDoneOtp) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF6FF),
                     borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFBFDBFE)),
+                  ),
+                  child: const Row(
+                    children: [
+                      SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Waiting for Partner to generate the 4-digit completion OTP…',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF1E40AF),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                height: 48,
-                child: ElevatedButton.icon(
-                  onPressed:
-                      _verifyingJobOtp ? null : () => _verifyHomeRepairOtp(task),
-                  icon: _verifyingJobOtp
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Icon(Icons.verified_user_rounded, size: 19),
-                  label: const Text(
-                    'Verify OTP',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+              ] else ...[
+                const SizedBox(height: 6),
+                const Text(
+                  'Enter the 4-digit unique OTP shown on your Partner\'s screen to verify completion and proceed to Razorpay payment.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: Color(0xFF475569),
+                    height: 1.4,
                   ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF2563EB),
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _jobOtpCtrl,
+                  keyboardType: TextInputType.number,
+                  maxLength: 4,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 8,
+                  ),
+                  decoration: InputDecoration(
+                    hintText: '• • • •',
+                    counterText: '',
+                    errorText: _jobOtpError,
+                    filled: true,
+                    fillColor: const Color(0xFFF8FAFC),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
                     ),
                   ),
                 ),
-              ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: ElevatedButton.icon(
+                    onPressed: _verifyingJobOtp
+                        ? null
+                        : () => _verifyHomeRepairOtp(task),
+                    icon: _verifyingJobOtp
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.verified_user_rounded, size: 19),
+                    label: const Text(
+                      'Verify OTP & Pay',
+                      style:
+                          TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF2563EB),
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         );
@@ -2095,7 +2145,7 @@ class _PosterTaskInProgressScreenState
 
     // Active — only show waiting card for Home & Repair OTP flow;
     // for Delivery/Transport & others, show proof section only once proof image is uploaded.
-    if (!task.isHomeOrRepair) {
+    if (!task.usesJobDoneOtp) {
       return const SizedBox.shrink();
     }
     return Container(
@@ -2112,9 +2162,11 @@ class _PosterTaskInProgressScreenState
               color: Color(0xFF0D9488), size: 36),
           const SizedBox(height: 10),
           Text(
-            task.isHomeOrRepair
-                ? 'Waiting for Partner to Mark Job Done'
-                : 'Waiting for Completion Proof',
+            task.isCareService
+                ? 'Waiting for Partner Proof & OTP'
+                : task.isHomeOrRepair
+                    ? 'Waiting for Partner to Mark Job Done'
+                    : 'Waiting for Completion Proof',
             style: const TextStyle(
               fontWeight: FontWeight.w800,
               fontSize: 15,
@@ -2123,9 +2175,11 @@ class _PosterTaskInProgressScreenState
           ),
           const SizedBox(height: 6),
           Text(
-            task.isHomeOrRepair
-                ? 'Once your partner finishes the job and taps Job Done, enter the 4-digit OTP here to verify and pay via Razorpay.'
-                : 'Once your helper finishes and captures a proof photo, it will appear right here so you can verify and release payment.',
+            task.isCareService
+                ? 'Once your caregiver completes the care shift and submits a verification proof photo + OTP, cross-verify both here and pay via Razorpay.'
+                : task.isHomeOrRepair
+                    ? 'Once your partner finishes the job and taps Job Done, enter the 4-digit OTP here to verify and pay via Razorpay.'
+                    : 'Once your helper finishes and captures a proof photo, it will appear right here so you can verify and release payment.',
             textAlign: TextAlign.center,
             style: const TextStyle(
               color: Color(0xFF64748B),

@@ -96,6 +96,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
   final TextEditingController _stage1OtpCtrl = TextEditingController();
   final TextEditingController _galleryLinkCtrl = TextEditingController();
   String? _jobDoneOtpLocal;
+  bool _autoGeneratingCareOtp = false;
+  String? _careOtpError;
 
   bool _isStoreOrder(Task t) => t.isStoreDeliveryOrder && t.storeOrderId != null;
   bool _isDeliveryFlow(Task t) => _isStoreOrder(t) || t.isDeliveryCategory;
@@ -216,6 +218,31 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     });
 
     final status = currentTask.status;
+
+    if (currentTask.isCareService &&
+        _verifyPendingStatuses.contains(status) &&
+        !currentTask.hasJobDoneOtp &&
+        (currentTask.jobDoneOtp ?? _jobDoneOtpLocal ?? '').trim().isEmpty &&
+        !_autoGeneratingCareOtp &&
+        _careOtpError == null) {
+      _autoGeneratingCareOtp = true;
+      final tp = context.read<TaskProvider>();
+      unawaited(
+        tp.markJobDone(widget.taskId).then((otp) {
+          if (!mounted) return;
+          setState(() {
+            if (otp != null && otp.isNotEmpty) {
+              _jobDoneOtpLocal = otp;
+              _careOtpError = null;
+            } else {
+              _careOtpError = tp.error ??
+                  'Unable to generate OTP yet. Please ensure backend is updated.';
+            }
+            _autoGeneratingCareOtp = false;
+          });
+        }),
+      );
+    }
 
     // Start live GPS sharing once task is loaded (non-Professional categories only).
     if (!_locationUpdatesStarted &&
@@ -1233,6 +1260,65 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     }
   }
 
+  Future<void> _submitCareProofAndOtp() async {
+    if (_proofPath == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please capture a verification proof photo before submitting.'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
+    setState(() => _submitting = true);
+    final tp = context.read<TaskProvider>();
+    final proofOk = await tp.markCompleted(
+      widget.taskId,
+      proofPath: _proofPath,
+    );
+    if (!mounted) return;
+    if (!proofOk) {
+      setState(() => _submitting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(tp.error ?? 'Failed to upload verification proof'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+      return;
+    }
+    final otp = (tp.lastCompletionOtp?.isNotEmpty == true)
+        ? tp.lastCompletionOtp
+        : await tp.markJobDone(widget.taskId);
+    if (!mounted) return;
+    setState(() => _submitting = false);
+    if (otp != null && otp.isNotEmpty) {
+      setState(() {
+        _proofSubmitted = true;
+        _submittedProofPath = _proofPath;
+        _proofPath = null;
+        _jobDoneOtpLocal = otp;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Proof & OTP $otp ready! Share this OTP with the Poster to verify.',
+          ),
+          backgroundColor: AppColors.success,
+          duration: const Duration(seconds: 4),
+        ),
+      );
+      await _load();
+    } else {
+      setState(() {
+        _proofSubmitted = true;
+        _submittedProofPath = _proofPath;
+        _proofPath = null;
+      });
+      await _load();
+    }
+  }
+
   // ── Step 3: Helper confirms task after receiving payment ───────────────────
   Future<void> _finalMarkComplete() async {
     setState(() => _completing = true);
@@ -1929,6 +2015,14 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                 loading: _submitting,
                               ),
                             ],
+                          ] else if (task.isCareService) ...[
+                            _buildBottomActionButton(
+                              onPressed: busy ? null : _submitCareProofAndOtp,
+                              icon: Icons.verified_user_outlined,
+                              label: 'Submit Proof & OTP',
+                              color: const Color(0xFF16A34A),
+                              loading: _submitting,
+                            ),
                           ] else if (task.isHomeOrRepair) ...[
                             _buildBottomActionButton(
                               onPressed: busy ? null : _markJobDone,
@@ -3248,9 +3342,16 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
 
               // ── Phase 2: Waiting for poster to verify ─────────────────
               else if (_isVerifyPending || _proofSubmitted) ...[
-                if (task.isHomeOrRepair)
-                  _buildHomeRepairOtpBanner(task)
-                else
+                if (task.usesJobDoneOtp) ...[
+                  _buildHomeRepairOtpBanner(task),
+                  if (task.isCareService &&
+                      (_cachedProofBytes != null ||
+                          _submittedProofPath != null ||
+                          (task.completionProof ?? '').isNotEmpty)) ...[
+                    const SizedBox(height: 12),
+                    _buildWaitingBanner(task),
+                  ],
+                ] else
                   _buildWaitingBanner(task),
               ]
 
@@ -4385,33 +4486,66 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
           ),
           if (!otpVerified) ...[
             const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFFBFDBFE)),
-              ),
-              child: Text(
-                otp.isNotEmpty ? otp : '----',
-                style: const TextStyle(
-                  fontSize: 32,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 8,
-                  color: Color(0xFF0F172A),
+            if (otp.isNotEmpty) ...[
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFBFDBFE)),
+                ),
+                child: Text(
+                  otp,
+                  style: const TextStyle(
+                    fontSize: 32,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 8,
+                    color: Color(0xFF0F172A),
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 10),
-            const Text(
-              'Share this unique OTP with the Poster to verify job completion and proceed to payment.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 12.5,
-                color: Color(0xFF1E40AF),
-                height: 1.4,
+              const SizedBox(height: 10),
+              const Text(
+                'Share this unique OTP with the Poster to verify job completion and proceed to payment.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: Color(0xFF1E40AF),
+                  height: 1.4,
+                ),
               ),
-            ),
+            ] else if (_careOtpError != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                _careOtpError!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: Color(0xFFB91C1C),
+                  fontWeight: FontWeight.w600,
+                  height: 1.4,
+                ),
+              ),
+            ] else ...[
+              const SizedBox(height: 6),
+              const SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(strokeWidth: 2.4),
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'Generating your unique 4-digit OTP…',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: Color(0xFF1E40AF),
+                  fontWeight: FontWeight.w600,
+                  height: 1.4,
+                ),
+              ),
+            ],
           ] else ...[
             const SizedBox(height: 6),
             const Text(

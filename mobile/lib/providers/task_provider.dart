@@ -675,6 +675,9 @@ class TaskProvider extends ChangeNotifier {
     }
   }
 
+  String? _lastCompletionOtp;
+  String? get lastCompletionOtp => _lastCompletionOtp;
+
   /// Helper submits proof for verification (Step 1 of completion flow).
   Future<bool> markCompleted(
     String taskId, {
@@ -682,6 +685,7 @@ class TaskProvider extends ChangeNotifier {
     String? deliverableUrl,
     String? deliverableNote,
   }) async {
+    _lastCompletionOtp = null;
     try {
       final extraFields = <String, String>{
         if (deliverableUrl != null && deliverableUrl.trim().isNotEmpty)
@@ -689,19 +693,24 @@ class TaskProvider extends ChangeNotifier {
         if (deliverableNote != null && deliverableNote.trim().isNotEmpty)
           'deliverableNote': deliverableNote.trim(),
       };
+      Map<String, dynamic>? resp;
       if (proofPath != null && !proofPath.startsWith('http')) {
         // Send proof image as multipart so backend can store it
-        await ApiService.uploadFile(
+        resp = await ApiService.uploadFile(
           '/tasks/$taskId/complete',
           proofPath,
           'proofImage',
           fields: extraFields.isEmpty ? null : extraFields,
         );
       } else {
-        await ApiService.post(
+        resp = await ApiService.post(
           '/tasks/$taskId/complete',
           body: extraFields.isEmpty ? null : extraFields,
         );
+      }
+      final rawOtp = (resp?['jobDoneOtp'] ?? resp?['job_done_otp'])?.toString().trim();
+      if (rawOtp != null && rawOtp.isNotEmpty) {
+        _lastCompletionOtp = rawOtp;
       }
       // Invalidate detail cache so next load gets fresh status.
       _detailCache.remove(taskId);

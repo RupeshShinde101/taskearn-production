@@ -708,6 +708,7 @@ class CareServiceConfigurator extends StatelessWidget {
               value: activeValue,
               isExpanded: true,
               isDense: true,
+              menuMaxHeight: 280,
               dropdownColor: Colors.white,
               borderRadius: BorderRadius.circular(12),
               icon: Icon(

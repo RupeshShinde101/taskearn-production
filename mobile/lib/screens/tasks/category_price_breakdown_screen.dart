@@ -774,7 +774,7 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
 
                       // 3. Price Breakdown Card
                       _buildPriceBreakdownCard(offer, fee, total),
-                      if (!_isFreelancer) ...[
+                      if (!_isFreelancer && !_isCare) ...[
                         const SizedBox(height: 14),
 
                         // 4. Trust / Safety Strip

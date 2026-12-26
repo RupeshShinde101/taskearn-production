@@ -132,13 +132,58 @@ class PartnerSubOption {
   final String label;
   final String subtitle;
   final IconData icon;
+  final String? imageAsset;
 
   const PartnerSubOption({
     required this.id,
     required this.label,
     required this.subtitle,
     required this.icon,
+    this.imageAsset,
   });
+}
+
+/// Renders a fixed-size, clipped leading thumbnail (with icon fallback) so
+/// Care & Partner subcategory images never overflow or overlap adjacent UI.
+Widget partnerSubOptionLeading(
+  PartnerSubOption? opt, {
+  double size = 40,
+  double radius = 12,
+  Color bgColor = OnboardingPalette.bg,
+  Color iconColor = OnboardingPalette.black,
+  IconData fallbackIcon = Icons.list_alt_rounded,
+}) {
+  final iconWidget = Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      color: bgColor,
+      borderRadius: BorderRadius.circular(radius),
+    ),
+    alignment: Alignment.center,
+    child: Icon(
+      opt?.icon ?? fallbackIcon,
+      color: iconColor,
+      size: size * 0.5,
+    ),
+  );
+  final asset = opt?.imageAsset;
+  if (asset == null || asset.isEmpty) return iconWidget;
+
+  return ClipRRect(
+    borderRadius: BorderRadius.circular(radius),
+    child: SizedBox(
+      width: size,
+      height: size,
+      child: Image.asset(
+        asset,
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => iconWidget,
+      ),
+    ),
+  );
 }
 
 const List<PartnerSubOption> kStoreBusinessTypes = [
@@ -273,6 +318,30 @@ const List<PartnerSubOption> kFreelancerServiceTypes = [
   ),
 ];
 
+const List<PartnerSubOption> kCareServiceTypes = [
+  PartnerSubOption(
+    id: 'child_care',
+    label: 'Child Care',
+    subtitle: 'Babysitting, nanny care, homework & overnight supervision',
+    icon: Icons.child_care_rounded,
+    imageAsset: 'assets/images/subcats/child_care.png',
+  ),
+  PartnerSubOption(
+    id: 'elder_care',
+    label: 'Elder Care',
+    subtitle: 'Non-medical attendant, mobility support, meals & companionship',
+    icon: Icons.elderly_rounded,
+    imageAsset: 'assets/images/subcats/elder_care.png',
+  ),
+  PartnerSubOption(
+    id: 'pet_care',
+    label: 'Pet Care',
+    subtitle: 'Dog walking, drop-in feeding, home pet sitting & grooming',
+    icon: Icons.pets_rounded,
+    imageAsset: 'assets/images/subcats/pet_care.png',
+  ),
+];
+
 String formatPartnerCategoryTitle(String? category, [String? subcategory]) {
   switch ((category ?? '').toLowerCase()) {
     case 'store':
@@ -292,6 +361,8 @@ String formatPartnerCategoryTitle(String? category, [String? subcategory]) {
       return 'Delivery Partner';
     case 'freelancer':
       return 'Freelancer Partner';
+    case 'care':
+      return 'Care Services Partner';
     default:
       return 'Partner';
   }
@@ -699,6 +770,7 @@ String formatPartnerSubcategoryLabel(String? sub) {
     kHomeServiceTypes,
     kRepairServiceTypes,
     kFreelancerServiceTypes,
+    kCareServiceTypes,
   ]) {
     for (final opt in list) {
       if (opt.id == subLower || opt.label.toLowerCase() == subLower) {

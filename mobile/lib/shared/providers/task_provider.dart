@@ -675,6 +675,9 @@ class TaskProvider extends ChangeNotifier {
     }
   }
 
+  String? _lastCompletionOtp;
+  String? get lastCompletionOtp => _lastCompletionOtp;
+
   /// Helper submits proof for verification (Step 1 of completion flow).
   Future<bool> markCompleted(
     String taskId, {
@@ -682,6 +685,7 @@ class TaskProvider extends ChangeNotifier {
     String? deliverableUrl,
     String? deliverableNote,
   }) async {
+    _lastCompletionOtp = null;
     try {
       final extraFields = <String, String>{
         if (deliverableUrl != null && deliverableUrl.trim().isNotEmpty)
@@ -689,19 +693,24 @@ class TaskProvider extends ChangeNotifier {
         if (deliverableNote != null && deliverableNote.trim().isNotEmpty)
           'deliverableNote': deliverableNote.trim(),
       };
+      Map<String, dynamic>? resp;
       if (proofPath != null && !proofPath.startsWith('http')) {
         // Send proof image as multipart so backend can store it
-        await ApiService.uploadFile(
+        resp = await ApiService.uploadFile(
           '/tasks/$taskId/complete',
           proofPath,
           'proofImage',
           fields: extraFields.isEmpty ? null : extraFields,
         );
       } else {
-        await ApiService.post(
+        resp = await ApiService.post(
           '/tasks/$taskId/complete',
           body: extraFields.isEmpty ? null : extraFields,
         );
+      }
+      final rawOtp = (resp?['jobDoneOtp'] ?? resp?['job_done_otp'])?.toString().trim();
+      if (rawOtp != null && rawOtp.isNotEmpty) {
+        _lastCompletionOtp = rawOtp;
       }
       // Invalidate detail cache so next load gets fresh status.
       _detailCache.remove(taskId);
@@ -1013,6 +1022,63 @@ class TaskProvider extends ChangeNotifier {
     } catch (e) {
       _error = 'Network error. Please check your connection and try again.';
       notifyListeners();
+      return null;
+    }
+  }
+
+  /// Appends a Care Services milestone update (Partner or Poster) and refreshes task state.
+  Future<bool> addCareLog(
+    String taskId, {
+    required String label,
+    String? note,
+  }) async {
+    try {
+      final tid = int.tryParse(taskId);
+      if (tid == null) return false;
+      await ApiService.post(
+        '/tasks/$tid/care-log',
+        body: {
+          'label': label,
+          if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
+        },
+      );
+      _detailCache.remove(taskId);
+      await getTaskDetail(taskId, forceRefresh: true);
+      return true;
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Triggers an urgent Care Services SOS alert for the active task.
+  Future<Map<String, dynamic>?> triggerCareSos(
+    String taskId, {
+    String? reason,
+  }) async {
+    try {
+      final tid = int.tryParse(taskId);
+      if (tid == null) return null;
+      final res = await ApiService.post(
+        '/tasks/$tid/care-sos',
+        body: {
+          if (reason != null && reason.trim().isNotEmpty)
+            'reason': reason.trim(),
+        },
+      );
+      _detailCache.remove(taskId);
+      await getTaskDetail(taskId, forceRefresh: true);
+      return res is Map<String, dynamic>
+          ? res
+          : Map<String, dynamic>.from(res as Map);
+    } on ApiException catch (e) {
+      _error = e.message;
+      notifyListeners();
+      return null;
+    } catch (_) {
       return null;
     }
   }

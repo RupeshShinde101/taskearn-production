@@ -66,6 +66,17 @@ class ChildCareConfig {
       overnightCare: overnightCare ?? this.overnightCare,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'care_type': careType,
+        'child_age_group': childAgeGroup,
+        'number_of_children': numberOfChildren,
+        'service_duration': serviceDuration,
+        'start_date': startDate.toIso8601String().split('T').first,
+        'preferred_time': preferredTime,
+        'food_assistance': foodAssistance,
+        'overnight_care': overnightCare,
+      };
 }
 
 /// Booking configuration for Elder Care (10 structured fields).
@@ -82,16 +93,16 @@ class ElderCareConfig {
   final String preferredTime;
 
   const ElderCareConfig({
-    this.elderAgeGroup = '70–80 yrs',
-    this.assistanceLevel = 'Moderate Support',
+    this.elderAgeGroup = '60–70 yrs',
+    this.assistanceLevel = 'Light Companion',
     this.mobilitySupport = true,
     this.companionship = true,
     this.dailyActivityAssistance = false,
     this.mealAssistance = true,
     this.medicationReminders = true,
-    this.serviceDuration = 'Half-Day (6 hrs)',
+    this.serviceDuration = 'Short Visit (3 hrs)',
     required this.startDate,
-    this.preferredTime = '07:00 AM – 01:00 PM',
+    this.preferredTime = '08:00 AM – 11:00 AM',
   });
 
   ElderCareConfig copyWith({
@@ -120,6 +131,19 @@ class ElderCareConfig {
       preferredTime: preferredTime ?? this.preferredTime,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'elder_age_group': elderAgeGroup,
+        'assistance_level': assistanceLevel,
+        'mobility_support': mobilitySupport,
+        'companionship': companionship,
+        'daily_activity_assistance': dailyActivityAssistance,
+        'meal_assistance': mealAssistance,
+        'medication_reminders': medicationReminders,
+        'service_duration': serviceDuration,
+        'start_date': startDate.toIso8601String().split('T').first,
+        'preferred_time': preferredTime,
+      };
 }
 
 /// Booking configuration for Pet Care (8 structured fields).
@@ -136,8 +160,8 @@ class PetCareConfig {
   const PetCareConfig({
     this.petType = 'Dog',
     this.numberOfPets = 1,
-    this.petAge = 'Adult (1–7 yrs)',
-    this.petSize = 'Medium (10–25 kg)',
+    this.petAge = 'Puppy / Kitten (<1 yr)',
+    this.petSize = 'Small (<10 kg)',
     this.serviceType = 'Dog Walking',
     this.serviceDuration = 'Quick Visit (1 hr)',
     required this.startDate,
@@ -165,6 +189,17 @@ class PetCareConfig {
       preferredTime: preferredTime ?? this.preferredTime,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'pet_type': petType,
+        'number_of_pets': numberOfPets,
+        'pet_age': petAge,
+        'pet_size': petSize,
+        'service_type': serviceType,
+        'service_duration': serviceDuration,
+        'start_date': startDate.toIso8601String().split('T').first,
+        'preferred_time': preferredTime,
+      };
 }
 
 /// Calculated price breakdown and structured summary for a Care booking.
@@ -278,7 +313,8 @@ class CareServiceCatalog {
   ];
   static const List<String> petAges = [
     'Puppy / Kitten (<1 yr)',
-    'Adult (1–7 yrs)',
+    'Young (1–3 yrs)',
+    'Adult (3–7 yrs)',
     'Senior (7+ yrs)',
   ];
   static const List<String> petSizes = [
@@ -533,5 +569,34 @@ class CareServiceCatalog {
         '• Schedule: ${formatDate(petConfig.startDate)} at ${petConfig.preferredTime}',
       ],
     );
+  }
+
+  /// Builds a structured JSON payload for `POST /api/tasks` (`care_details`).
+  static Map<String, dynamic> buildCareDetailsPayload({
+    required String categoryId,
+    required ChildCareConfig childConfig,
+    required ElderCareConfig elderConfig,
+    required PetCareConfig petConfig,
+    required CareServiceQuote quote,
+    String? emergencyContact,
+    bool safetyConfirmed = true,
+  }) {
+    final fields = categoryId == 'child_care'
+        ? childConfig.toJson()
+        : categoryId == 'elder_care'
+            ? elderConfig.toJson()
+            : petConfig.toJson();
+    return {
+      'care_category': categoryId,
+      ...fields,
+      'preferred_time_slot': fields['preferred_time'],
+      'base_amount': quote.baseAmount,
+      'addons_amount': quote.addonsAmount,
+      'area_multiplier': quote.areaMultiplier,
+      'total_offer': quote.totalOffer,
+      if (emergencyContact != null && emergencyContact.trim().isNotEmpty)
+        'emergency_contact': emergencyContact.trim(),
+      'safety_confirmed': safetyConfirmed,
+    };
   }
 }

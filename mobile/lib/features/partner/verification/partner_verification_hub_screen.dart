@@ -53,7 +53,8 @@ class _PartnerVerificationHubScreenState
       }
       if (user?.isHomePartner == true ||
           user?.isRepairPartner == true ||
-          user?.isFreelancerPartner == true) {
+          user?.isFreelancerPartner == true ||
+          user?.isCarePartner == true) {
         _partnerSkills = await PartnerApiService.getPartnerSkills();
       }
       if (!mounted) return;
@@ -73,7 +74,8 @@ class _PartnerVerificationHubScreenState
     }
     if ((user.isHomePartner ||
             user.isRepairPartner ||
-            user.isFreelancerPartner) &&
+            user.isFreelancerPartner ||
+            user.isCarePartner) &&
         (user.physicalVerificationStatus ?? '').toLowerCase() == 'pending') {
       return true;
     }
@@ -537,7 +539,8 @@ class _PartnerVerificationHubScreenState
                     ],
                     if (user?.isHomePartner == true ||
                         user?.isRepairPartner == true ||
-                        user?.isFreelancerPartner == true) ...[
+                        user?.isFreelancerPartner == true ||
+                        user?.isCarePartner == true) ...[
                       const SizedBox(height: 14),
                       Container(
                         padding: const EdgeInsets.all(16),
@@ -556,7 +559,9 @@ class _PartnerVerificationHubScreenState
                                       ? Icons.home_work_outlined
                                       : user?.isFreelancerPartner == true
                                           ? Icons.work_outline_rounded
-                                          : Icons.handyman_outlined,
+                                          : user?.isCarePartner == true
+                                              ? Icons.volunteer_activism_outlined
+                                              : Icons.handyman_outlined,
                                   color: OnboardingPalette.black,
                                 ),
                                 const SizedBox(width: 10),
@@ -566,7 +571,9 @@ class _PartnerVerificationHubScreenState
                                         ? 'Verified Home Service Skills'
                                         : user?.isFreelancerPartner == true
                                             ? 'Verified Freelancer Skills'
-                                            : 'Verified Repair Trade Skill',
+                                            : user?.isCarePartner == true
+                                                ? 'Verified Care Service'
+                                                : 'Verified Repair Trade Skill',
                                     style: const TextStyle(
                                       fontSize: 15,
                                       fontWeight: FontWeight.w800,
@@ -598,7 +605,9 @@ class _PartnerVerificationHubScreenState
                                   ? 'Only verified skills unlock tasks. To accept additional Home Service categories, complete Physical Onboarding again for each new skill.'
                                   : user?.isFreelancerPartner == true
                                       ? 'Your verified freelancer category (${subTitle.isNotEmpty ? subTitle : "Freelancer"}) unlocks matching projects and tasks.'
-                                      : 'Your verified repair trade (${subTitle.isNotEmpty ? subTitle : "Repair"}) unlocks matching repair requests.',
+                                      : user?.isCarePartner == true
+                                          ? 'Your verified care service (${subTitle.isNotEmpty ? subTitle : "Care Services"}) unlocks matching care requests.'
+                                          : 'Your verified repair trade (${subTitle.isNotEmpty ? subTitle : "Repair"}) unlocks matching repair requests.',
                               style: const TextStyle(
                                 fontSize: 12.5,
                                 color: OnboardingPalette.subInk,

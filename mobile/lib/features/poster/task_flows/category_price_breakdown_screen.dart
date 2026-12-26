@@ -550,6 +550,21 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
         'pricing_tier': photoDetails.packageId,
         'unit_count': photoDetails.units,
       },
+      if (_isCare && careQuote != null) ...{
+        'care_details': CareServiceCatalog.buildCareDetailsPayload(
+          categoryId: _effectiveCategoryId,
+          childConfig: _childCareConfig,
+          elderConfig: _elderCareConfig,
+          petConfig: _petCareConfig,
+          quote: careQuote,
+        ),
+        'pricing_tier': careQuote.basisLabel,
+        if ((_effectiveCategoryId == 'child_care' &&
+                _childCareConfig.overnightCare) ||
+            (_effectiveCategoryId == 'elder_care' &&
+                _elderCareConfig.serviceDuration == '24-Hr Shift'))
+          'is_two_stage_escrow': true,
+      },
       if (Task.isRepairCategory(catId)) ...{
         'separate_costs': 'Materials & spare parts required for service (paid separately by poster)',
       },
@@ -732,7 +747,7 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
 
                       // 3. Price Breakdown Card
                       _buildPriceBreakdownCard(offer, fee, total),
-                      if (!_isFreelancer) ...[
+                      if (!_isFreelancer && !_isCare) ...[
                         const SizedBox(height: 14),
 
                         // 4. Trust / Safety Strip

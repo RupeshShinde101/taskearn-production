@@ -730,6 +730,43 @@ def _is_photography_category(category):
     return c in ('photography', 'photo')
 
 
+_care_service_columns_ensured = False
+
+
+def _ensure_care_service_columns():
+    """Ensure Care Services metadata columns exist on tasks table."""
+    global _care_service_columns_ensured
+    if _care_service_columns_ensured:
+        return
+    try:
+        with get_db() as (cursor, conn):
+            _ensure_table_columns(cursor, conn, 'tasks', [
+                ('care_details', 'TEXT'),
+                ('emergency_contact', 'VARCHAR(32)' if PH == '%s' else 'TEXT'),
+                ('care_logs', 'TEXT'),
+            ])
+        _care_service_columns_ensured = True
+    except Exception as e:
+        print(f"⚠️ _ensure_care_service_columns error: {e}")
+
+
+def _parse_care_json(raw, default=None):
+    if raw is None or raw == '':
+        return default
+    if isinstance(raw, (dict, list)):
+        return raw
+    try:
+        import json as _cj
+        return _cj.loads(raw)
+    except Exception:
+        return default
+
+
+def _is_care_category(category):
+    c = str(category or '').strip().lower().replace('-', '_').replace(' ', '_')
+    return c in ('child_care', 'elder_care', 'pet_care', 'care_services', 'care')
+
+
 def calculate_helper_commission(category, total_task_value):
     """Return (effective_rate, commission_amount, tier_label) inclusive of GST.
 
@@ -762,6 +799,15 @@ def calculate_helper_commission(category, total_task_value):
         amt = round(min(raw, 1200.0), 2)
         eff_rate = amt / val
         label = '7% (capped ₹1,200)' if raw > 1200.0 else '7%'
+        return eff_rate, amt, label
+    if _is_care_category(cat_norm):
+        if val <= 1500.0:
+            amt = round(val * 0.12, 2)
+            return 0.12, amt, '12%'
+        raw = val * 0.10
+        amt = round(min(raw, 250.0), 2)
+        eff_rate = amt / val
+        label = '10% (capped ₹250)' if raw > 250.0 else '10%'
         return eff_rate, amt, label
     amt = round(val * 0.12, 2)
     return 0.12, amt, '12%'
@@ -3854,6 +3900,8 @@ def get_tasks():
                         'price': _norm_p,
                         'service_charge': float(task.get('service_charge') or 0),
                         'is_two_stage_escrow': _is_2s,
+                        'care_details': _parse_care_json(task.get('care_details')),
+                        'care_logs': _parse_care_json(task.get('care_logs'), []),
                         'postedBy': {
                             'id': task.get('posted_by'),
                             'name': task['poster_name'],
@@ -4161,6 +4209,26 @@ def create_task():
                     )
             except Exception as _pe_e:
                 print(f'⚠️ photography 2-stage init skipped: {_pe_e}')
+
+            # Persist structured Care Services metadata (care_details & emergency_contact)
+            try:
+                if _is_care_category(data.get('category')) or data.get('care_details'):
+                    _ensure_care_service_columns()
+                    import json as _care_json
+                    _raw_cd = data.get('care_details')
+                    _cd_str = _care_json.dumps(_raw_cd) if isinstance(_raw_cd, dict) else (str(_raw_cd) if _raw_cd else None)
+                    _ec = str(data.get('emergency_contact') or (_raw_cd.get('emergency_contact') if isinstance(_raw_cd, dict) else '') or '').strip() or None
+                    if _cd_str or _ec:
+                        cursor.execute(
+                            f'''
+                            UPDATE tasks
+                            SET care_details = {PH}, emergency_contact = {PH}
+                            WHERE id = {PH}
+                            ''',
+                            (_cd_str, _ec, task_id),
+                        )
+            except Exception as _ce_e:
+                print(f'⚠️ care_details persistence skipped: {_ce_e}')
             
             # Update user's tasks_posted count
             print('   Updating user tasks_posted count...')
@@ -5144,6 +5212,9 @@ def get_task(task_id):
                 'stage2_partner_net': float(task.get('stage2_partner_net')) if task.get('stage2_partner_net') is not None else None,
                 'gallery_link': task.get('gallery_link'),
                 'gallery_submitted_at': _iso(task.get('gallery_submitted_at')),
+                'care_details': _parse_care_json(task.get('care_details')),
+                'emergency_contact': task.get('emergency_contact'),
+                'care_logs': _parse_care_json(task.get('care_logs'), []),
                 'has_job_done_otp': bool(str(task.get('job_done_otp') or '').strip()),
                 'job_done_otp': str(task.get('job_done_otp') or '').strip() if show_poster_phone else None,
                 'job_done_at': _iso(task.get('job_done_at')),
@@ -5159,6 +5230,110 @@ def get_task(task_id):
         print(f"[GET /api/tasks/{task_id}] Error: {e}")
         import traceback; traceback.print_exc()
         return jsonify({'success': False, 'message': 'Failed to load task.'}), 500
+
+
+@app.route('/api/tasks/<int:task_id>/care-log', methods=['POST'])
+@require_auth
+def add_care_task_log(task_id):
+    """Append a timestamped Care Services milestone update and notify the poster."""
+    try:
+        _ensure_care_service_columns()
+        data = request.get_json() or {}
+        label = str(data.get('label') or '').strip()[:80]
+        note = str(data.get('note') or '').strip()[:240]
+        if not label:
+            return jsonify({'success': False, 'message': 'Milestone label is required.'}), 400
+
+        with get_db() as (cursor, conn):
+            cursor.execute(f'SELECT * FROM tasks WHERE id = {PH}', (task_id,))
+            task = cursor.fetchone()
+            if not task:
+                return jsonify({'success': False, 'message': 'Task not found'}), 404
+            task = dict(task)
+            if request.user_id not in (task.get('posted_by'), task.get('accepted_by')):
+                return jsonify({'success': False, 'message': 'Not authorized for this task.'}), 403
+
+            import datetime, json as _cj
+            now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            logs = _parse_care_json(task.get('care_logs'), [])
+            if not isinstance(logs, list):
+                logs = []
+            entry = {
+                'label': label,
+                'note': note,
+                'at': now_iso,
+                'by': request.user_id,
+            }
+            logs.append(entry)
+            cursor.execute(
+                f'UPDATE tasks SET care_logs = {PH} WHERE id = {PH}',
+                (_cj.dumps(logs), task_id),
+            )
+            target_uid = task.get('posted_by') if request.user_id == task.get('accepted_by') else task.get('accepted_by')
+            if target_uid:
+                cursor.execute(
+                    f'''INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, created_at)
+                        VALUES ({PH}, {PH}, 'care_log', {PH}, {PH}, 'unread', {PH})''',
+                    (
+                        target_uid,
+                        task_id,
+                        f'Care Update: {label}',
+                        note or f'{label} logged for "{task.get("title") or "Care Task"}".',
+                        now_iso,
+                    ),
+                )
+            conn.commit()
+
+        try:
+            socketio.emit('task_updated', {'task_id': task_id, 'care_logs': logs})
+        except Exception:
+            pass
+        return jsonify({'success': True, 'care_logs': logs}), 200
+    except Exception as e:
+        print(f'[POST /api/tasks/{task_id}/care-log] Error: {e}')
+        return jsonify({'success': False, 'message': 'Failed to save care update.'}), 500
+
+
+@app.route('/api/tasks/<int:task_id>/care-sos', methods=['POST'])
+@require_auth
+def trigger_care_sos(task_id):
+    """Trigger a high-priority Care Services SOS alert for the task participants."""
+    try:
+        _ensure_care_service_columns()
+        data = request.get_json() or {}
+        reason = str(data.get('reason') or 'Emergency assistance requested').strip()[:240]
+        with get_db() as (cursor, conn):
+            cursor.execute(f'SELECT * FROM tasks WHERE id = {PH}', (task_id,))
+            task = cursor.fetchone()
+            if not task:
+                return jsonify({'success': False, 'message': 'Task not found'}), 404
+            task = dict(task)
+            if request.user_id not in (task.get('posted_by'), task.get('accepted_by')):
+                return jsonify({'success': False, 'message': 'Not authorized for this task.'}), 403
+
+            import datetime, json as _cj
+            now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            logs = _parse_care_json(task.get('care_logs'), [])
+            if not isinstance(logs, list):
+                logs = []
+            logs.append({'label': 'SOS Alert Triggered', 'note': reason, 'at': now_iso, 'by': request.user_id})
+            cursor.execute(f'UPDATE tasks SET care_logs = {PH} WHERE id = {PH}', (_cj.dumps(logs), task_id))
+            other_uid = task.get('posted_by') if request.user_id == task.get('accepted_by') else task.get('accepted_by')
+            if other_uid:
+                cursor.execute(
+                    f'''INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, created_at)
+                        VALUES ({PH}, {PH}, 'care_sos', 'Care SOS Alert', {PH}, 'unread', {PH})''',
+                    (other_uid, task_id, reason, now_iso),
+                )
+            conn.commit()
+        return jsonify({
+            'success': True,
+            'emergency_contact': task.get('emergency_contact'),
+            'care_logs': logs,
+        }), 200
+    except Exception as e:
+        print(f'[POST /api/tasks/{task_id}/care-sos] Error: {e}')
+        return jsonify({'success': False, 'message': 'Failed to trigger SOS alert.'}), 500
 
 
 @app.route('/api/tasks/<int:task_id>', methods=['PUT'])
@@ -5652,8 +5827,8 @@ def complete_task(task_id):
         with get_db() as (cursor, conn):
             # Check if task exists and is accepted by current user (the helper)
             cursor.execute(f'''
-                SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH} AND status = {PH}
-            ''', (task_id, request.user_id, 'accepted'))
+                SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH} AND status IN ({PH}, {PH})
+            ''', (task_id, request.user_id, 'accepted', 'verify_pending'))
             task = cursor.fetchone()
             
             if not task:
@@ -5720,6 +5895,21 @@ def complete_task(task_id):
                 ''', (now, proof_data_uri, deliverable_file_name, deliverable_url, deliverable_note, task_id))
 
             _cat_norm = str(task.get('category') or '').strip().lower()
+            is_care_cat = _cat_norm in ('child_care', 'elder_care', 'pet_care', 'child care', 'elder care', 'pet care')
+            care_otp = None
+            if is_care_cat:
+                care_otp = str(task.get('job_done_otp') or '').strip() or str(secrets.randbelow(9000) + 1000)
+                cursor.execute(
+                    f'''
+                    UPDATE tasks
+                    SET status = 'verify_pending',
+                        verified_at = COALESCE(verified_at, {PH}),
+                        job_done_at = COALESCE(job_done_at, {PH}),
+                        job_done_otp = {PH}
+                    WHERE id = {PH}
+                    ''',
+                    (now, now, care_otp, task_id),
+                )
             is_prepaid_store = (
                 bool(task.get('is_prepaid'))
                 or task.get('order_type') == 'store_delivery'
@@ -5841,7 +6031,8 @@ def complete_task(task_id):
                 'success': True,
                 'message': 'Task marked as completed. Poster has been notified to pay.',
                 'taskId': task_id,
-                'status': 'completed',
+                'status': 'verify_pending' if care_otp else 'completed',
+                'jobDoneOtp': care_otp,
                 'totalPosterCost': total_poster_cost,
                 'helperWillReceive': helper_net_receives
             }), 200
@@ -5867,8 +6058,8 @@ def verify_task(task_id):
         _ensure_photography_escrow_columns()
         with get_db() as (cursor, conn):
             cursor.execute(f'''
-                SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH} AND status = {PH}
-            ''', (task_id, request.user_id, 'accepted'))
+                SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH} AND status IN ({PH}, {PH})
+            ''', (task_id, request.user_id, 'accepted', 'verify_pending'))
             task = cursor.fetchone()
             if not task:
                 return jsonify({'success': False, 'message': 'Task not found or not accepted by you'}), 404
@@ -6056,8 +6247,8 @@ def mark_job_done(task_id):
         _ensure_verify_columns()
         with get_db() as (cursor, conn):
             cursor.execute(f'''
-                SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH} AND status IN ({PH}, {PH})
-            ''', (task_id, request.user_id, 'accepted', 'verify_pending'))
+                SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH} AND status IN ({PH}, {PH}, {PH})
+            ''', (task_id, request.user_id, 'accepted', 'verify_pending', 'completed'))
             task = cursor.fetchone()
             if not task:
                 return jsonify({'success': False, 'message': 'Task not found or not accepted by you'}), 404
@@ -6068,7 +6259,7 @@ def mark_job_done(task_id):
             otp = existing_otp if existing_otp else str(secrets.randbelow(9000) + 1000)
             job_done_at = task.get('job_done_at') or now
 
-            if not existing_otp or task.get('status') == 'accepted':
+            if not existing_otp or task.get('status') in ('accepted', 'completed'):
                 cursor.execute(f'''
                     UPDATE tasks
                     SET status = 'verify_pending',
@@ -16916,21 +17107,49 @@ def request_helper_physical_verification():
             )
             if not ok_dup:
                 return jsonify({'success': False, 'message': dup_msg}), 409
+            # Prevent duplicate pending physical onboarding rows for the same user & category
             cursor.execute(f'''
-                INSERT INTO physical_onboarding_requests
-                (user_id, user_name, address, primary_phone, alternative_phone, skills, govt_id_type, govt_id_number, preferred_slot, notes,
-                 pincode, email, doc_front_image, doc_back_image, live_photo, partner_category,
-                 aadhaar_number, aadhaar_front_image, aadhaar_back_image, pan_number, pan_front_image,
-                 ocr_status, ocr_detected_type, ocr_detected_number, ocr_flag_reason, status, created_at)
-                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
-                        {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
-                        {PH}, {PH}, {PH}, {PH}, {PH},
-                        {PH}, {PH}, {PH}, {PH}, 'pending', {PH})
-                RETURNING id
-            ''', (uid, name, address, primary_phone, (alternative_phone or None), skills_str, govt_id_type, govt_id_number, preferred_slot, notes,
-                  pincode or None, email or None, doc_front_image, doc_back_image, live_photo, partner_cat or None,
-                  aadhaar_num or None, aadhaar_front, aadhaar_back, pan_num or None, pan_front,
-                  scan_res.get('ocrStatus'), scan_res.get('detectedType'), scan_res.get('detectedNumber'), scan_res.get('note'), now))
+                SELECT id FROM physical_onboarding_requests
+                WHERE CAST(user_id AS VARCHAR) = {PH}
+                  AND LOWER(COALESCE(partner_category, '')) = LOWER(COALESCE({PH}, ''))
+                  AND LOWER(COALESCE(status, 'pending')) = 'pending'
+                ORDER BY id DESC
+                LIMIT 1
+            ''', (uid, partner_cat or ''))
+            existing_pending = cursor.fetchone()
+            if existing_pending:
+                existing_id = (dict_from_row(existing_pending).get('id') if (isinstance(existing_pending, dict) or hasattr(existing_pending, 'keys')) else existing_pending[0])
+                cursor.execute(f'''
+                    UPDATE physical_onboarding_requests
+                    SET user_name = {PH}, address = {PH}, primary_phone = {PH}, alternative_phone = {PH},
+                        skills = {PH}, govt_id_type = {PH}, govt_id_number = {PH}, preferred_slot = {PH}, notes = {PH},
+                        pincode = {PH}, email = {PH}, doc_front_image = {PH}, doc_back_image = {PH}, live_photo = {PH},
+                        aadhaar_number = {PH}, aadhaar_front_image = {PH}, aadhaar_back_image = {PH},
+                        pan_number = {PH}, pan_front_image = {PH},
+                        ocr_status = {PH}, ocr_detected_type = {PH}, ocr_detected_number = {PH}, ocr_flag_reason = {PH},
+                        updated_at = {PH}
+                    WHERE id = {PH}
+                    RETURNING id
+                ''', (name, address, primary_phone, (alternative_phone or None), skills_str, govt_id_type, govt_id_number, preferred_slot, notes,
+                      pincode or None, email or None, doc_front_image, doc_back_image, live_photo,
+                      aadhaar_num or None, aadhaar_front, aadhaar_back, pan_num or None, pan_front,
+                      scan_res.get('ocrStatus'), scan_res.get('detectedType'), scan_res.get('detectedNumber'), scan_res.get('note'), now, existing_id))
+            else:
+                cursor.execute(f'''
+                    INSERT INTO physical_onboarding_requests
+                    (user_id, user_name, address, primary_phone, alternative_phone, skills, govt_id_type, govt_id_number, preferred_slot, notes,
+                     pincode, email, doc_front_image, doc_back_image, live_photo, partner_category,
+                     aadhaar_number, aadhaar_front_image, aadhaar_back_image, pan_number, pan_front_image,
+                     ocr_status, ocr_detected_type, ocr_detected_number, ocr_flag_reason, status, created_at)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
+                            {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
+                            {PH}, {PH}, {PH}, {PH}, {PH},
+                            {PH}, {PH}, {PH}, {PH}, 'pending', {PH})
+                    RETURNING id
+                ''', (uid, name, address, primary_phone, (alternative_phone or None), skills_str, govt_id_type, govt_id_number, preferred_slot, notes,
+                      pincode or None, email or None, doc_front_image, doc_back_image, live_photo, partner_cat or None,
+                      aadhaar_num or None, aadhaar_front, aadhaar_back, pan_num or None, pan_front,
+                      scan_res.get('ocrStatus'), scan_res.get('detectedType'), scan_res.get('detectedNumber'), scan_res.get('note'), now))
             row = cursor.fetchone()
             req_id = (dict_from_row(row).get('id') if (isinstance(row, dict) or hasattr(row, 'keys')) else row[0]) if row else None
 

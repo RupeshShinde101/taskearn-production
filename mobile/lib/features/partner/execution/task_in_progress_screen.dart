@@ -22,6 +22,7 @@ import '../../../core/location/location_service.dart';
 import '../../../core/notifications/notification_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../browse_jobs/freelancer_clock_bento_tile.dart';
+import '../../../shared/widgets/care_live_panel.dart';
 import '../../../shared/widgets/gradient_button.dart';
 import '../../../shared/widgets/task_released_dialog.dart';
 import '../../../shared/widgets/task_structured_info_card.dart';
@@ -100,6 +101,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
   final TextEditingController _stage1OtpCtrl = TextEditingController();
   final TextEditingController _galleryLinkCtrl = TextEditingController();
   String? _jobDoneOtpLocal;
+  bool _autoGeneratingCareOtp = false;
+  String? _careOtpError;
 
   bool _isStoreOrder(Task t) => t.isStoreDeliveryOrder && t.storeOrderId != null;
   bool _isDeliveryFlow(Task t) => _isStoreOrder(t) || t.isDeliveryCategory;
@@ -220,6 +223,31 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     });
 
     final status = currentTask.status;
+
+    if (currentTask.isCareService &&
+        _verifyPendingStatuses.contains(status) &&
+        !currentTask.hasJobDoneOtp &&
+        (currentTask.jobDoneOtp ?? _jobDoneOtpLocal ?? '').trim().isEmpty &&
+        !_autoGeneratingCareOtp &&
+        _careOtpError == null) {
+      _autoGeneratingCareOtp = true;
+      final tp = context.read<TaskProvider>();
+      unawaited(
+        tp.markJobDone(widget.taskId).then((otp) {
+          if (!mounted) return;
+          setState(() {
+            if (otp != null && otp.isNotEmpty) {
+              _jobDoneOtpLocal = otp;
+              _careOtpError = null;
+            } else {
+              _careOtpError = tp.error ??
+                  'Unable to generate OTP yet. Please ensure backend is updated.';
+            }
+            _autoGeneratingCareOtp = false;
+          });
+        }),
+      );
+    }
 
     // Start live GPS sharing once task is loaded (non-Professional categories only).
     if (!_locationUpdatesStarted &&
@@ -1237,6 +1265,65 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     }
   }
 
+  Future<void> _submitCareProofAndOtp() async {
+    if (_proofPath == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please capture a verification proof photo before submitting.'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
+    setState(() => _submitting = true);
+    final tp = context.read<TaskProvider>();
+    final proofOk = await tp.markCompleted(
+      widget.taskId,
+      proofPath: _proofPath,
+    );
+    if (!mounted) return;
+    if (!proofOk) {
+      setState(() => _submitting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(tp.error ?? 'Failed to upload verification proof'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+      return;
+    }
+    final otp = (tp.lastCompletionOtp?.isNotEmpty == true)
+        ? tp.lastCompletionOtp
+        : await tp.markJobDone(widget.taskId);
+    if (!mounted) return;
+    setState(() => _submitting = false);
+    if (otp != null && otp.isNotEmpty) {
+      setState(() {
+        _proofSubmitted = true;
+        _submittedProofPath = _proofPath;
+        _proofPath = null;
+        _jobDoneOtpLocal = otp;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Proof & OTP $otp ready! Share this OTP with the Poster to verify.',
+          ),
+          backgroundColor: AppColors.success,
+          duration: const Duration(seconds: 4),
+        ),
+      );
+      await _load();
+    } else {
+      setState(() {
+        _proofSubmitted = true;
+        _submittedProofPath = _proofPath;
+        _proofPath = null;
+      });
+      await _load();
+    }
+  }
+
   // ── Step 3: Helper confirms task after receiving payment ───────────────────
   Future<void> _finalMarkComplete() async {
     setState(() => _completing = true);
@@ -1939,6 +2026,14 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                 loading: _submitting,
                               ),
                             ],
+                          ] else if (task.isCareService) ...[
+                            _buildBottomActionButton(
+                              onPressed: busy ? null : _submitCareProofAndOtp,
+                              icon: Icons.verified_user_outlined,
+                              label: 'Submit Proof & OTP',
+                              color: const Color(0xFF16A34A),
+                              loading: _submitting,
+                            ),
                           ] else if (task.isHomeOrRepair) ...[
                             if (!_hasReachedServiceLocation)
                               _buildBottomActionButton(
@@ -3240,6 +3335,10 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                       const SizedBox(height: 12),
                     ],
                     TaskStructuredInfoCard(task: task, hideLocationRow: true),
+                    if (task.isCareService) ...[
+                      const SizedBox(height: 12),
+                      CareLivePanel(task: task, isPartner: true),
+                    ],
                   ],
                 ),
 
@@ -3268,9 +3367,16 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
 
               // ── Phase 2: Waiting for poster to verify ─────────────────
               else if (_isVerifyPending || _proofSubmitted) ...[
-                if (task.isHomeOrRepair)
-                  _buildHomeRepairOtpBanner(task)
-                else
+                if (task.usesJobDoneOtp) ...[
+                  _buildHomeRepairOtpBanner(task),
+                  if (task.isCareService &&
+                      (_cachedProofBytes != null ||
+                          _submittedProofPath != null ||
+                          (task.completionProof ?? '').isNotEmpty)) ...[
+                    const SizedBox(height: 12),
+                    _buildWaitingBanner(task),
+                  ],
+                ] else
                   _buildWaitingBanner(task),
               ]
 

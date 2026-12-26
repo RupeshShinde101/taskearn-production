@@ -154,18 +154,6 @@ class _GoogleAgeConsentScreenState extends State<GoogleAgeConsentScreen> {
       return;
     }
 
-    if (AppConfig.isPartnerApp && auth.user != null) {
-      if (auth.user!.isPartnerOnboardingPending ||
-          auth.user!.isPartnerOnboardingRejected) {
-        context.go('/partner-verification-pending',
-            extra: auth.user!.partnerCategory ?? 'Partner');
-        return;
-      }
-      if (!auth.user!.isPartnerOnboardingVerified) {
-        context.go('/partner-onboarding');
-        return;
-      }
-    }
     context.go('/home');
   }
 

@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../services/partner_api_service.dart';
@@ -51,13 +52,75 @@ class _PartnerHomeRepairOnboardingScreenState
 
   bool get _isGarage =>
       widget.serviceOption.id == 'garage' || widget.serviceOption.id == 'vehicle';
+  bool _aadhaarScanPassed = false;
+  bool _panScanPassed = false;
+
+  // Care Services partner onboarding state
+  bool get _isCarePartner => widget.partnerCategory.toLowerCase() == 'care';
+  String _careExperience = '1–3 years';
+  String _elderAssistanceLevel = 'Moderate Support';
+  final Set<String> _elderAgeGroups = {'60–70 yrs', '70–80 yrs'};
+  final Set<String> _careLanguages = {'English', 'Hindi'};
+  final Set<String> _careSpecializations = {};
+  final Set<String> _careServiceBasis = {'Hourly / Visit', 'Half-Day'};
+  bool _careSafetyConfirmed = false;
+
+  List<String> get _careSpecOptions {
+    switch (widget.serviceOption.id) {
+      case 'child_care':
+        return const [
+          'Babysitting',
+          'Nanny Care',
+          'Infant (0–1 yr)',
+          'Homework & Play',
+          'Food Prep',
+          'Overnight Care',
+        ];
+      case 'elder_care':
+        return const [
+          'Mobility Support',
+          'Companionship',
+          'Daily Activity Assistance',
+          'Meal Assistance',
+          'Medication Reminders',
+        ];
+      case 'pet_care':
+      default:
+        return const [
+          'Dog Walking',
+          'Drop-in Feeding',
+          'Home Pet Sitting',
+          'Basic Grooming',
+          'Large Breeds',
+        ];
+    }
+  }
+
+  String get _careSafetyText {
+    switch (widget.serviceOption.id) {
+      case 'child_care':
+        return 'I am 21+, have no criminal record (PCC ready), and agree to POCSO & parent-handover safety rules.';
+      case 'elder_care':
+        return 'I am 21+, PCC-ready, and understand this is non-medical care only (no injections/IVs).';
+      case 'pet_care':
+      default:
+        return 'I am 18+ and trained in safe pet handling, leash control, and emergency care.';
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     final user = context.read<AuthProvider>().user;
+    if (_isCarePartner && _careSpecOptions.isNotEmpty) {
+      _careSpecializations.add(_careSpecOptions.first);
+    }
     _nameCtrl = TextEditingController(text: user?.name ?? '');
-    _phoneCtrl = TextEditingController(text: user?.phone ?? '');
+    final rawDigits = (user?.phone ?? '').replaceAll(RegExp(r'\D'), '');
+    final initialPhone = rawDigits.length > 10
+        ? rawDigits.substring(rawDigits.length - 10)
+        : rawDigits;
+    _phoneCtrl = TextEditingController(text: initialPhone);
     _emailCtrl = TextEditingController(text: user?.email ?? '');
     _addressCtrl = TextEditingController(
       text: user?.partnerAddress ??
@@ -151,59 +214,121 @@ class _PartnerHomeRepairOnboardingScreenState
     return ok;
   }
 
-  Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
-    if (_aadhaarFront == null || _aadhaarBack == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please upload both Front and Back photos of your Aadhaar Card.'),
-          backgroundColor: OnboardingPalette.danger,
+  Future<void> _showMissingFieldPopup(String message) async {
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Row(
+          children: [
+            Icon(Icons.error_outline_rounded, color: OnboardingPalette.danger),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Required Field Missing',
+                style: TextStyle(
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w800,
+                  color: OnboardingPalette.black,
+                ),
+              ),
+            ),
+          ],
         ),
-      );
-      return;
+        content: Text(
+          message,
+          style: const TextStyle(
+            fontSize: 13.5,
+            color: OnboardingPalette.ink,
+            height: 1.4,
+          ),
+        ),
+        actions: [
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: OnboardingPalette.black,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String? _findFirstMissingFieldMessage() {
+    if (_nameCtrl.text.trim().length < 2) {
+      return 'Please fill in Full Legal Name.';
+    }
+    final phoneDigits = _phoneCtrl.text.replaceAll(RegExp(r'\D'), '');
+    if (phoneDigits.length != 10) {
+      return 'Please fill in a valid 10-digit Mobile Number.';
+    }
+    if (validateAlternateMobile(_altPhoneCtrl.text, primaryPhone: _phoneCtrl.text) != null) {
+      return 'Alternative Mobile must be a valid 10-digit number different from Mobile Number.';
+    }
+    if (!_emailCtrl.text.trim().contains('@')) {
+      return 'Please fill in a valid Email Address.';
+    }
+    if (_addressCtrl.text.trim().length < 8) {
+      return 'Please fill in your Full Residential Address.';
+    }
+    if (_pincodeCtrl.text.trim().length != 6) {
+      return 'Please fill in a valid 6-digit Pincode.';
+    }
+    if (_isCarePartner) {
+      if (_careSpecializations.isEmpty) {
+        return 'Please select at least one Specialization.';
+      }
+      if (_careServiceBasis.isEmpty) {
+        return 'Please select at least one Service Basis.';
+      }
+      if (widget.serviceOption.id == 'elder_care' && _elderAgeGroups.isEmpty) {
+        return 'Please select at least one Elder Age Group.';
+      }
+      if (!_careSafetyConfirmed) {
+        return 'Please confirm the Care Services eligibility & safety declaration.';
+      }
+    }
+    if (validateGovernmentIdNumber('Aadhaar Card', _aadhaarCtrl.text) != null) {
+      return 'Please fill in your 12-digit Aadhaar Number.';
+    }
+    if (_aadhaarFront == null) {
+      return 'Please upload the Front photo of your Aadhaar Card.';
+    }
+    if (_aadhaarBack == null) {
+      return 'Please upload the Back photo of your Aadhaar Card.';
+    }
+    if (validateGovernmentIdNumber('PAN Card', _panCtrl.text) != null) {
+      return 'Please fill in your 10-character PAN Number.';
     }
     if (_panFront == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please upload the Front photo of your PAN Card.'),
-          backgroundColor: OnboardingPalette.danger,
-        ),
-      );
-      return;
+      return 'Please upload the Front photo of your PAN Card.';
     }
     if (_livePhoto == null || !_photoConfirmed) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please capture and confirm your live photo using camera.'),
-          backgroundColor: OnboardingPalette.danger,
-        ),
-      );
-      return;
+      return 'Please capture and confirm your Live Photo.';
     }
     if (!_declarationAccepted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please accept the onboarding verification declaration.'),
-          backgroundColor: OnboardingPalette.danger,
-        ),
+      return 'Please accept the onboarding verification declaration.';
+    }
+    return null;
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    final formValid = _formKey.currentState?.validate() ?? false;
+    final missingMsg = _findFirstMissingFieldMessage();
+    if (!formValid || missingMsg != null) {
+      await _showMissingFieldPopup(
+        missingMsg ?? 'Please fill in all required fields before submitting.',
       );
       return;
     }
-
-    final aadhaarOk = await _verifyDocScan(
-      docType: 'Aadhaar Card',
-      ctrl: _aadhaarCtrl,
-      img: _aadhaarFront,
-      showFeedback: true,
-    );
-    if (!aadhaarOk || !mounted) return;
-    final panOk = await _verifyDocScan(
-      docType: 'PAN Card',
-      ctrl: _panCtrl,
-      img: _panFront,
-      showFeedback: true,
-    );
-    if (!panOk || !mounted) return;
 
     setState(() => _submitting = true);
     showPartnerAnimatedLoading(
@@ -211,6 +336,35 @@ class _PartnerHomeRepairOnboardingScreenState
       title: 'Submitting Verification Request…',
       subtitle: 'Sending your profile, Aadhaar, PAN & live photo to Workmate4u Admin',
     );
+
+    if (!_aadhaarScanPassed || !_panScanPassed) {
+      final scanResults = await Future.wait([
+        _aadhaarScanPassed
+            ? Future.value(true)
+            : _verifyDocScan(
+                docType: 'Aadhaar Card',
+                ctrl: _aadhaarCtrl,
+                img: _aadhaarFront,
+                showFeedback: true,
+              ),
+        _panScanPassed
+            ? Future.value(true)
+            : _verifyDocScan(
+                docType: 'PAN Card',
+                ctrl: _panCtrl,
+                img: _panFront,
+                showFeedback: true,
+              ),
+      ]);
+      if (!mounted) return;
+      if (scanResults.any((ok) => !ok)) {
+        Navigator.of(context, rootNavigator: true).pop();
+        setState(() => _submitting = false);
+        return;
+      }
+      _aadhaarScanPassed = true;
+      _panScanPassed = true;
+    }
 
     try {
       if (_isGarage && _garageVehicleTypes.isEmpty) {
@@ -257,7 +411,20 @@ class _PartnerHomeRepairOnboardingScreenState
         docFrontImage: _aadhaarFront!.dataUri,
         docBackImage: _aadhaarBack!.dataUri,
         livePhoto: _livePhoto!.dataUri,
-        notes: combinedNotes,
+        notes: _isCarePartner
+            ? [
+                'Care Role: ${widget.serviceOption.label}',
+                'Experience: $_careExperience',
+                if (widget.serviceOption.id == 'elder_care') ...[
+                  'Assistance Level: $_elderAssistanceLevel',
+                  'Elder Age Groups: ${_elderAgeGroups.join(', ')}',
+                ],
+                'Languages: ${_careLanguages.join(', ')}',
+                'Specializations: ${_careSpecializations.join(', ')}',
+                'Service Basis: ${_careServiceBasis.join(', ')}',
+                'Safety Confirmed: Yes',
+              ].join(' | ')
+            : combinedNotes,
       );
 
       if (_isGarage) {
@@ -338,15 +505,10 @@ class _PartnerHomeRepairOnboardingScreenState
                         ),
                         child: Row(
                           children: [
-                            Container(
-                              width: 42,
-                              height: 42,
-                              decoration: BoxDecoration(
-                                color: OnboardingPalette.bg,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Icon(widget.serviceOption.icon,
-                                  color: OnboardingPalette.black),
+                            partnerSubOptionLeading(
+                              widget.serviceOption,
+                              size: 44,
+                              radius: 12,
                             ),
                             const SizedBox(width: 12),
                             Expanded(
@@ -474,19 +636,32 @@ class _PartnerHomeRepairOnboardingScreenState
                             TextFormField(
                               controller: _phoneCtrl,
                               keyboardType: TextInputType.phone,
+                              maxLength: 10,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                                LengthLimitingTextInputFormatter(10),
+                              ],
                               decoration: const InputDecoration(
                                 labelText: 'Mobile Number *',
+                                counterText: '',
                                 prefixIcon: Icon(Icons.phone_outlined),
                               ),
-                              validator: (v) => (v == null || v.trim().length < 10)
-                                  ? 'Enter valid 10-digit mobile number'
-                                  : null,
+                              validator: (v) {
+                                final digits = (v ?? '').replaceAll(RegExp(r'\D'), '');
+                                return digits.length != 10
+                                    ? 'Enter valid 10-digit mobile number'
+                                    : null;
+                              },
                             ),
                             const SizedBox(height: 12),
                             TextFormField(
                               controller: _altPhoneCtrl,
                               keyboardType: TextInputType.phone,
                               maxLength: 10,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                                LengthLimitingTextInputFormatter(10),
+                              ],
                               decoration: const InputDecoration(
                                 labelText: 'Alternative Mobile (Optional)',
                                 hintText: 'Leave blank if none',
@@ -540,6 +715,11 @@ class _PartnerHomeRepairOnboardingScreenState
                       ),
                       const SizedBox(height: 14),
 
+                      if (_isCarePartner) ...[
+                        _buildCarePartnerDetailsCard(),
+                        const SizedBox(height: 14),
+                      ],
+
                       OnboardingCollapsibleCard(
                         title: '2. Identity Documents (Aadhaar & PAN)',
                         subtitle: 'Mandatory Aadhaar + PAN — OCR format & scan check',
@@ -580,15 +760,17 @@ class _PartnerHomeRepairOnboardingScreenState
                                 if (res != null && mounted) {
                                   setState(() {
                                     _aadhaarFront = res;
+                                    _aadhaarScanPassed = false;
                                     _scanStatusMessage = null;
                                     _scanMismatch = false;
                                   });
-                                  await _verifyDocScan(
+                                  final ok = await _verifyDocScan(
                                     docType: 'Aadhaar Card',
                                     ctrl: _aadhaarCtrl,
                                     img: _aadhaarFront,
                                     showFeedback: true,
                                   );
+                                  if (mounted) _aadhaarScanPassed = ok;
                                 }
                               },
                             ),
@@ -629,15 +811,17 @@ class _PartnerHomeRepairOnboardingScreenState
                                 if (res != null && mounted) {
                                   setState(() {
                                     _panFront = res;
+                                    _panScanPassed = false;
                                     _scanStatusMessage = null;
                                     _scanMismatch = false;
                                   });
-                                  await _verifyDocScan(
+                                  final ok = await _verifyDocScan(
                                     docType: 'PAN Card',
                                     ctrl: _panCtrl,
                                     img: _panFront,
                                     showFeedback: true,
                                   );
+                                  if (mounted) _panScanPassed = ok;
                                 }
                               },
                             ),
@@ -832,15 +1016,17 @@ class _PartnerHomeRepairOnboardingScreenState
                                 ),
                         ),
                       ),
-                      const SizedBox(height: 14),
-                      TextFormField(
-                        controller: _notesCtrl,
-                        maxLines: 2,
-                        decoration: const InputDecoration(
-                          labelText:
-                              'Experience / Tools / Trade Notes (Optional)',
+                      if (!_isCarePartner) ...[
+                        const SizedBox(height: 14),
+                        TextFormField(
+                          controller: _notesCtrl,
+                          maxLines: 2,
+                          decoration: const InputDecoration(
+                            labelText:
+                                'Experience / Tools / Trade Notes (Optional)',
+                          ),
                         ),
-                      ),
+                      ],
                       const SizedBox(height: 12),
                       Material(
                         type: MaterialType.transparency,
@@ -871,12 +1057,449 @@ class _PartnerHomeRepairOnboardingScreenState
               OnboardingBottomBar(
                 child: ElevatedButton(
                     onPressed: _submitting ? null : _submit,
-                    child: const Text('Confirm & Submit for Verification'),
+                    child: Text(
+                      _submitting
+                          ? 'Submitting Verification…'
+                          : 'Confirm & Submit for Verification',
+                    ),
                   ),
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Future<void> _openMultiSelectSheet({
+    required String title,
+    required List<String> options,
+    required Set<String> target,
+    bool requireAtLeastOne = true,
+  }) async {
+    final temp = Set<String>.from(target);
+    final result = await showModalBottomSheet<Set<String>>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            return SafeArea(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(ctx).size.height * 0.65,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                color: OnboardingPalette.black,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => Navigator.of(ctx).pop(temp),
+                            child: const Text(
+                              'Done',
+                              style: TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const Divider(height: 12),
+                      Flexible(
+                        child: SingleChildScrollView(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: options.map((opt) {
+                              final checked = temp.contains(opt);
+                              return CheckboxListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                controlAffinity: ListTileControlAffinity.leading,
+                                activeColor: OnboardingPalette.black,
+                                value: checked,
+                                title: Text(
+                                  opt,
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: OnboardingPalette.black,
+                                  ),
+                                ),
+                                onChanged: (v) {
+                                  setModalState(() {
+                                    if (v == true) {
+                                      temp.add(opt);
+                                    } else if (!requireAtLeastOne ||
+                                        temp.length > 1) {
+                                      temp.remove(opt);
+                                    }
+                                  });
+                                },
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+    if (result != null && mounted) {
+      setState(() {
+        target
+          ..clear()
+          ..addAll(result);
+      });
+    }
+  }
+
+  Widget _buildCareDropdownField({
+    required String label,
+    required String valueText,
+    required VoidCallback onTap,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            color: OnboardingPalette.black,
+          ),
+        ),
+        const SizedBox(height: 5),
+        InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(11),
+          child: Container(
+            height: 42,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: OnboardingPalette.bg,
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(color: OnboardingPalette.border),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    valueText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: OnboardingPalette.black,
+                    ),
+                  ),
+                ),
+                const Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 18,
+                  color: OnboardingPalette.subInk,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCareSingleDropdown({
+    required String label,
+    required String value,
+    required List<String> options,
+    required ValueChanged<String> onChanged,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            color: OnboardingPalette.black,
+          ),
+        ),
+        const SizedBox(height: 5),
+        Container(
+          height: 42,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: OnboardingPalette.bg,
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(color: OnboardingPalette.border),
+          ),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              value: value,
+              isExpanded: true,
+              dropdownColor: Colors.white,
+              icon: const Icon(
+                Icons.keyboard_arrow_down_rounded,
+                size: 18,
+                color: OnboardingPalette.subInk,
+              ),
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: OnboardingPalette.black,
+              ),
+              items: options
+                  .map((e) => DropdownMenuItem(
+                        value: e,
+                        child: Text(e,
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ))
+                  .toList(),
+              selectedItemBuilder: (ctx) => options
+                  .map((e) => Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(e,
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ))
+                  .toList(),
+              onChanged: (v) {
+                if (v != null) onChanged(v);
+              },
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _summarizeSelection(Set<String> items, String fallback) {
+    if (items.isEmpty) return fallback;
+    if (items.length == 1) return items.first;
+    return '${items.first} (+${items.length - 1})';
+  }
+
+  Widget _buildCarePartnerDetailsCard() {
+    const expOptions = ['Less than 1 year', '1–3 years', '3–5 years', '5+ years'];
+    const elderAssistOptions = [
+      'Light Support',
+      'Moderate Support',
+      'Full Support (Non-Medical)',
+    ];
+    const elderAgeOptions = ['60–70 yrs', '70–80 yrs', '80+ yrs'];
+    const langOptions = ['English', 'Hindi', 'Marathi', 'Other'];
+    const basisOptions = ['Hourly / Visit', 'Half-Day', 'Full-Day'];
+
+    final isChild = widget.serviceOption.id == 'child_care';
+    final isElder = widget.serviceOption.id == 'elder_care';
+    final subtitle = isChild
+        ? 'Age 21+ • Police verification (PCC), child safety & experience'
+        : isElder
+            ? 'Age 21+ • Non-medical care, mobility support & PCC verification'
+            : 'Age 18+ • Pet handling experience, sizes & vaccination safety';
+
+    return OnboardingCollapsibleCard(
+      title: '${widget.serviceOption.label} Details',
+      subtitle: subtitle,
+      icon: widget.serviceOption.icon,
+      badgeText: (_careSpecializations.isNotEmpty &&
+              _careServiceBasis.isNotEmpty &&
+              (!isElder || _elderAgeGroups.isNotEmpty) &&
+              _careSafetyConfirmed)
+          ? 'Ready'
+          : 'Required',
+      badgeOk: _careSpecializations.isNotEmpty &&
+          _careServiceBasis.isNotEmpty &&
+          (!isElder || _elderAgeGroups.isNotEmpty) &&
+          _careSafetyConfirmed,
+      initiallyExpanded: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: _buildCareSingleDropdown(
+                  label: 'Experience *',
+                  value: _careExperience,
+                  options: expOptions,
+                  onChanged: (v) => setState(() => _careExperience = v),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: isElder
+                    ? _buildCareSingleDropdown(
+                        label: 'Assistance Level *',
+                        value: _elderAssistanceLevel,
+                        options: elderAssistOptions,
+                        onChanged: (v) =>
+                            setState(() => _elderAssistanceLevel = v),
+                      )
+                    : _buildCareDropdownField(
+                        label: 'Service Basis *',
+                        valueText: _summarizeSelection(
+                            _careServiceBasis, 'Select basis'),
+                        onTap: () => _openMultiSelectSheet(
+                          title: 'Preferred Service Basis',
+                          options: basisOptions,
+                          target: _careServiceBasis,
+                        ),
+                      ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _buildCareDropdownField(
+                  label: 'Specializations *',
+                  valueText: _summarizeSelection(
+                      _careSpecializations, 'Select skills'),
+                  onTap: () => _openMultiSelectSheet(
+                    title: '${widget.serviceOption.label} Specializations',
+                    options: _careSpecOptions,
+                    target: _careSpecializations,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: isElder
+                    ? _buildCareDropdownField(
+                        label: 'Service Basis *',
+                        valueText: _summarizeSelection(
+                            _careServiceBasis, 'Select basis'),
+                        onTap: () => _openMultiSelectSheet(
+                          title: 'Preferred Service Basis',
+                          options: basisOptions,
+                          target: _careServiceBasis,
+                        ),
+                      )
+                    : _buildCareDropdownField(
+                        label: 'Languages Spoken',
+                        valueText: _summarizeSelection(
+                            _careLanguages, 'Select languages'),
+                        onTap: () => _openMultiSelectSheet(
+                          title: 'Languages Spoken',
+                          options: langOptions,
+                          target: _careLanguages,
+                          requireAtLeastOne: false,
+                        ),
+                      ),
+              ),
+            ],
+          ),
+          if (isElder) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: _buildCareDropdownField(
+                    label: 'Elder Age Groups *',
+                    valueText: _summarizeSelection(
+                        _elderAgeGroups, 'Select age groups'),
+                    onTap: () => _openMultiSelectSheet(
+                      title: 'Elder Age Groups Supported',
+                      options: elderAgeOptions,
+                      target: _elderAgeGroups,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _buildCareDropdownField(
+                    label: 'Languages Spoken',
+                    valueText: _summarizeSelection(
+                        _careLanguages, 'Select languages'),
+                    onTap: () => _openMultiSelectSheet(
+                      title: 'Languages Spoken',
+                      options: langOptions,
+                      target: _careLanguages,
+                      requireAtLeastOne: false,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 10),
+          InkWell(
+            onTap: () =>
+                setState(() => _careSafetyConfirmed = !_careSafetyConfirmed),
+            borderRadius: BorderRadius.circular(10),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              decoration: BoxDecoration(
+                color: _careSafetyConfirmed
+                    ? OnboardingPalette.bg
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: _careSafetyConfirmed
+                      ? OnboardingPalette.black
+                      : OnboardingPalette.border,
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: Checkbox(
+                      value: _careSafetyConfirmed,
+                      onChanged: (v) =>
+                          setState(() => _careSafetyConfirmed = v ?? false),
+                      activeColor: OnboardingPalette.black,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _careSafetyText,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: OnboardingPalette.black,
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

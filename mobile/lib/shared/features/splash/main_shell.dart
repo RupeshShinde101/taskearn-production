@@ -60,7 +60,7 @@ class _MainShellState extends State<MainShell> with TickerProviderStateMixin {
         await AppNavigationHandler.handleBackPress();
       },
       child: Scaffold(
-        extendBody: false,
+        extendBody: true,
         body: widget.child,
         bottomNavigationBar: _FloatingNavBar(
           selectedIndex: idx,

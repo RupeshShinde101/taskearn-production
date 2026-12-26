@@ -521,8 +521,22 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
 
   Future<void> _openCartScreen() async {
     if (_cartTotalUnits <= 0) return;
-    final activeStore = _selectedStore ??
-        (_multiCart.isNotEmpty ? _storeCache[_multiCart.keys.first] : null);
+    final bundles = _multiCart.entries
+        .where((e) => e.value.values.any((q) => q > 0) && _storeCache[e.key] != null)
+        .map((e) => {
+              'store': _storeCache[e.key]!,
+              'catalog': _catalogCache[e.key] ?? _catalog,
+              'cartQty': Map<int, int>.from(e.value),
+            })
+        .toList();
+    final selectedSid = parseSafeInt(_selectedStore?['id']) ?? 0;
+    final selectedHasItems = selectedSid > 0 &&
+        (_multiCart[selectedSid]?.values.any((q) => q > 0) ?? false);
+    final activeStore = selectedHasItems
+        ? _selectedStore!
+        : (bundles.isNotEmpty
+            ? bundles.first['store'] as Map<String, dynamic>
+            : _selectedStore);
     if (activeStore == null) return;
     if (_dropLat == null || _dropLng == null) {
       await _detectGpsSilently();
@@ -534,21 +548,18 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
     final addr = _resolvedDropAddress.isNotEmpty
         ? _resolvedDropAddress
         : 'Selected Delivery Location';
-    final bundles = _multiCart.entries
-        .where((e) => e.value.values.any((q) => q > 0) && _storeCache[e.key] != null)
-        .map((e) => {
-              'store': _storeCache[e.key]!,
-              'catalog': _catalogCache[e.key] ?? _catalog,
-              'cartQty': e.value,
-            })
-        .toList();
+    final activeSid = parseSafeInt(activeStore['id']) ?? 0;
+    final activeCatalog = _catalogCache[activeSid] ?? _catalog;
+    final activeInitialCart = (_multiCart[activeSid]?.isNotEmpty == true)
+        ? Map<int, int>.from(_multiCart[activeSid]!)
+        : Map<int, int>.from(_cartQty);
     Map<String, dynamic>? switchToStore;
     final updated = await Navigator.of(context).push<Map<int, int>>(
       MaterialPageRoute(
         builder: (_) => PartnerStoreCartScreen(
           store: activeStore,
-          catalog: _catalogCache[parseSafeInt(activeStore['id']) ?? 0] ?? _catalog,
-          initialCartQty: _cartQty,
+          catalog: activeCatalog,
+          initialCartQty: activeInitialCart,
           multiStoreBundles: bundles.length > 1 ? bundles : null,
           nearbyClusterStores: _nearbyClusterStores,
           onSelectNearbyStore: (store) {
@@ -562,16 +573,17 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
     );
     if (!mounted) return;
     if (updated != null) {
-      final sid = parseSafeInt(_selectedStore?['id']) ?? 0;
       setState(() {
-        _cartQty
-          ..clear()
-          ..addAll(updated);
-        if (sid > 0) {
-          if (updated.isEmpty) {
-            _multiCart.remove(sid);
+        if (_selectedStore == null || activeSid == selectedSid) {
+          _cartQty
+            ..clear()
+            ..addAll(updated);
+        }
+        if (activeSid > 0) {
+          if (updated.isEmpty || updated.values.every((q) => q <= 0)) {
+            _multiCart.remove(activeSid);
           } else {
-            _multiCart[sid] = Map<int, int>.from(updated);
+            _multiCart[activeSid] = Map<int, int>.from(updated);
           }
         }
       });

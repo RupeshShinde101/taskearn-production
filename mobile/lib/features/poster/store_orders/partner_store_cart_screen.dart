@@ -48,9 +48,18 @@ class _PartnerStoreCartScreenState extends State<PartnerStoreCartScreen> {
         widget.multiStoreBundles!.isNotEmpty) {
       _bundles = widget.multiStoreBundles!
           .map((b) => {
-                'store': Map<String, dynamic>.from(b['store'] as Map),
-                'catalog': List<Map<String, dynamic>>.from(b['catalog'] as List),
-                'cartQty': Map<int, int>.from(b['cartQty'] as Map),
+                'store': b['store'] is Map
+                    ? Map<String, dynamic>.from(b['store'] as Map)
+                    : <String, dynamic>{},
+                'catalog': (b['catalog'] is List)
+                    ? (b['catalog'] as List)
+                        .whereType<Map>()
+                        .map((e) => Map<String, dynamic>.from(e))
+                        .toList()
+                    : <Map<String, dynamic>>[],
+                'cartQty': b['cartQty'] is Map
+                    ? Map<int, int>.from(b['cartQty'] as Map)
+                    : <int, int>{},
               })
           .toList();
     } else {
@@ -156,8 +165,11 @@ class _PartnerStoreCartScreenState extends State<PartnerStoreCartScreen> {
     }).toList();
 
     final firstStore = activeBundles.first['store'] as Map<String, dynamic>;
-    final firstItems = List<Map<String, dynamic>>.from(
-        multiReqs.first['items'] as List);
+    final firstItems = (multiReqs.first['items'] is List)
+        ? (multiReqs.first['items'] as List)
+            .whereType<Map<String, dynamic>>()
+            .toList()
+        : <Map<String, dynamic>>[];
 
     await Navigator.of(context).push(
       MaterialPageRoute(
@@ -165,7 +177,7 @@ class _PartnerStoreCartScreenState extends State<PartnerStoreCartScreen> {
           store: firstStore,
           itemsPayload: firstItems,
           multiStoreRequests: multiReqs.length > 1 ? multiReqs : null,
-          multiStoreBundles: activeBundles.length > 1 ? activeBundles : null,
+          multiStoreBundles: activeBundles,
           dropAddress: widget.dropAddress,
           dropLat: widget.dropLat,
           dropLng: widget.dropLng,

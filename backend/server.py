@@ -2260,21 +2260,36 @@ def require_auth(f):
             return jsonify({'success': False, 'message': 'Invalid or expired token'}), 401
         
         user_id = payload['user_id']
+        user_email = payload.get('email', '')
         app_type = 'partner' if str(payload.get('app_type', 'poster')).lower() == 'partner' else 'poster'
         sess_col = _session_col_for_app(app_type)
-        # Only reject if this specific app session was explicitly logged out
+        # Verify user exists in DB and this specific app session wasn't logged out
         try:
             _ensure_partner_session_col()
             with get_db() as (cursor, conn):
-                cursor.execute(f'SELECT {sess_col} FROM users WHERE id = {PH}', (user_id,))
+                cursor.execute(f'SELECT id, {sess_col} FROM users WHERE id = {PH}', (user_id,))
                 row = cursor.fetchone()
-                if row and row[0] == 'LOGGED_OUT':
+                if not row and user_email:
+                    cursor.execute(
+                        f'SELECT id, {sess_col} FROM users WHERE LOWER(email) = LOWER({PH})',
+                        (user_email,),
+                    )
+                    row = cursor.fetchone()
+                if not row:
+                    return jsonify({
+                        'success': False,
+                        'message': 'Account session expired. Please login again.',
+                        'code': 'USER_NOT_FOUND',
+                    }), 401
+                row_dict = dict_from_row(row)
+                user_id = row_dict['id']
+                if row_dict.get(sess_col) == 'LOGGED_OUT':
                     return jsonify({'success': False, 'message': 'Session expired. Please login again.'}), 401
         except Exception:
             pass  # If DB check fails, allow request (don't lock out users on DB hiccup)
-        
+
         request.user_id = user_id
-        request.user_email = payload['email']
+        request.user_email = user_email
         request.app_type = app_type
         return f(*args, **kwargs)
     return decorated

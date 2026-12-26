@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
@@ -10,6 +11,7 @@ import '../../../core/network/app_socket_helper.dart';
 import '../../partner/services/partner_api_service.dart';
 import '../../../shared/providers/auth_provider.dart';
 import '../../../shared/providers/task_provider.dart';
+import '../../../core/location/location_service.dart';
 import '../../../core/network/api_service.dart';
 import '../../../core/storage/storage_service.dart';
 import '../../../core/theme/app_theme.dart';
@@ -56,6 +58,8 @@ class _PartnerStorePriceBreakdownScreenState
   bool _paying = false;
   String? _error;
   Map<String, dynamic>? _quote;
+  double? _roadDistanceKm;
+  late List<Map<String, dynamic>> _editableBundles;
   PaymentSuccessResponse? _pendingRazorpaySuccess;
   String? _activeRazorpayOrderId;
   bool _razorpayCallbackHandled = false;
@@ -66,11 +70,62 @@ class _PartnerStorePriceBreakdownScreenState
     super.initState();
     PartnerStorePriceBreakdownScreen.isActiveScreen = true;
     WidgetsBinding.instance.addObserver(this);
+    _editableBundles = _initEditableBundles();
     _razorpay = Razorpay();
     _razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, _onRazorpaySuccess);
     _razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _onRazorpayError);
     _razorpay.on(Razorpay.EVENT_EXTERNAL_WALLET, _onExternalWallet);
     _loadQuote();
+  }
+
+  List<Map<String, dynamic>> _initEditableBundles() {
+    if (widget.multiStoreBundles != null && widget.multiStoreBundles!.isNotEmpty) {
+      return widget.multiStoreBundles!
+          .map((b) => {
+                'store': b['store'] is Map
+                    ? Map<String, dynamic>.from(b['store'] as Map)
+                    : <String, dynamic>{},
+                'catalog': (b['catalog'] is List)
+                    ? (b['catalog'] as List)
+                        .whereType<Map>()
+                        .map((e) => Map<String, dynamic>.from(e))
+                        .toList()
+                    : <Map<String, dynamic>>[],
+                'cartQty': b['cartQty'] is Map
+                    ? Map<int, int>.from(b['cartQty'] as Map)
+                    : <int, int>{},
+              })
+          .toList();
+    }
+    final fallbackQty = <int, int>{};
+    for (final it in widget.itemsPayload) {
+      final pid = parseSafeInt(it['productId']);
+      final qty = parseSafeInt(it['quantity']) ?? 0;
+      if (pid != null && qty > 0) fallbackQty[pid] = qty;
+    }
+    return [
+      {
+        'store': Map<String, dynamic>.from(widget.store),
+        'catalog': <Map<String, dynamic>>[],
+        'cartQty': fallbackQty,
+      },
+    ];
+  }
+
+  List<Map<String, dynamic>> get _activeStoreRequests {
+    final reqs = <Map<String, dynamic>>[];
+    for (final b in _editableBundles) {
+      final sid = parseSafeInt((b['store'] as Map)['id']) ?? 0;
+      final qtyMap = b['cartQty'] as Map<int, int>;
+      final items = qtyMap.entries
+          .where((e) => e.value > 0)
+          .map((e) => {'productId': e.key, 'quantity': e.value})
+          .toList();
+      if (sid > 0 && items.isNotEmpty) {
+        reqs.add({'storeId': sid, 'items': items});
+      }
+    }
+    return reqs;
   }
 
   @override
@@ -98,47 +153,56 @@ class _PartnerStorePriceBreakdownScreenState
     }
   }
 
-  bool get _isMultiStore =>
-      widget.multiStoreRequests != null &&
-      widget.multiStoreRequests!.length > 1;
+  bool get _isMultiStore => _activeStoreRequests.length > 1;
 
   Future<void> _loadQuote() async {
+    final reqs = _activeStoreRequests;
+    if (reqs.isEmpty) {
+      if (mounted) Navigator.of(context).pop();
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
       Map<String, dynamic> res;
-      if (_isMultiStore) {
+      if (reqs.length > 1) {
         try {
           res = await PartnerApiService.quoteMultiStoreOrder(
-            stores: widget.multiStoreRequests!,
+            stores: reqs,
             dropLat: widget.dropLat,
             dropLng: widget.dropLng,
           );
         } catch (e) {
           final msg = e.toString().toLowerCase();
           if ((msg.contains('not found') || msg.contains('404')) &&
-              widget.multiStoreBundles != null &&
-              widget.multiStoreBundles!.isNotEmpty) {
+              _editableBundles.isNotEmpty) {
             res = {'quote': _buildLocalMultiStoreQuote()};
           } else {
             rethrow;
           }
         }
       } else {
+        final single = reqs.first;
         res = await PartnerApiService.quoteStoreOrder(
-          storeId: parseSafeInt(widget.store['id']) ?? 0,
-          items: widget.itemsPayload,
+          storeId: parseSafeInt(single['storeId']) ??
+              (parseSafeInt(widget.store['id']) ?? 0),
+          items: List<Map<String, dynamic>>.from(single['items'] as List),
           dropLat: widget.dropLat,
           dropLng: widget.dropLng,
         );
       }
       if (!mounted) return;
+      final rawQuote = res['quote'];
+      if (rawQuote is! Map) {
+        throw Exception(res['error']?.toString() ?? 'Unable to calculate quote');
+      }
       setState(() {
-        _quote = Map<String, dynamic>.from(res['quote'] as Map);
+        _quote = Map<String, dynamic>.from(rawQuote);
         _loading = false;
       });
+      unawaited(_computeRoadDistance());
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -148,8 +212,71 @@ class _PartnerStorePriceBreakdownScreenState
     }
   }
 
+  Future<void> _computeRoadDistance() async {
+    final waypoints = <LatLng>[];
+    final stops = _quote?['stops'];
+    if (stops is List && stops.isNotEmpty) {
+      for (final st in stops) {
+        if (st is Map) {
+          final sid = parseSafeInt(st['storeId'] ?? st['store_id']);
+          final bundle = _editableBundles.cast<Map<String, dynamic>?>().firstWhere(
+                (b) => parseSafeInt((b?['store'] as Map?)?['id']) == sid,
+                orElse: () => null,
+              );
+          final storeMap = (bundle?['store'] as Map?) ?? st;
+          final lat = _parseNum(storeMap['lat']);
+          final lng = _parseNum(storeMap['lng'] ?? storeMap['lon']);
+          if (lat != null && lng != null) waypoints.add(LatLng(lat, lng));
+        }
+      }
+    }
+    if (waypoints.isEmpty) {
+      for (final b in _editableBundles) {
+        final qtyMap = b['cartQty'] as Map<int, int>;
+        if (!qtyMap.values.any((q) => q > 0)) continue;
+        final st = b['store'] as Map<String, dynamic>;
+        final lat = _parseNum(st['lat']);
+        final lng = _parseNum(st['lng'] ?? st['lon']);
+        if (lat != null && lng != null) waypoints.add(LatLng(lat, lng));
+      }
+    }
+    if (waypoints.isEmpty) return;
+    waypoints.add(LatLng(widget.dropLat, widget.dropLng));
+
+    double totalKm = 0.0;
+    for (int i = 0; i < waypoints.length - 1; i++) {
+      totalKm += await LocationService.calculateRoadDistance(
+        waypoints[i],
+        waypoints[i + 1],
+      );
+    }
+    if (mounted && totalKm > 0) {
+      setState(() => _roadDistanceKm = double.parse(totalKm.toStringAsFixed(1)));
+    }
+  }
+
+  void _updateItemQty(int storeId, int productId, int nextQty) {
+    setState(() {
+      for (final b in _editableBundles) {
+        final sid = parseSafeInt((b['store'] as Map)['id']) ?? 0;
+        if (storeId == 0 || sid == storeId) {
+          final qtyMap = b['cartQty'] as Map<int, int>;
+          if (nextQty <= 0) {
+            qtyMap.remove(productId);
+          } else {
+            qtyMap[productId] = nextQty;
+          }
+          break;
+        }
+      }
+    });
+    _loadQuote();
+  }
+
   Map<String, dynamic> _buildLocalMultiStoreQuote() {
-    final bundles = widget.multiStoreBundles ?? const [];
+    final bundles = _editableBundles
+        .where((b) => (b['cartQty'] as Map<int, int>).values.any((q) => q > 0))
+        .toList();
     final remaining = List<Map<String, dynamic>>.from(bundles);
     final ordered = <Map<String, dynamic>>[];
     double curLat = widget.dropLat;
@@ -258,17 +385,23 @@ class _PartnerStorePriceBreakdownScreenState
       await _onRazorpaySuccess(_pendingRazorpaySuccess!);
       return;
     }
+    final reqs = _activeStoreRequests;
+    if (reqs.isEmpty) return;
     setState(() => _paying = true);
     try {
-      final orderRes = _isMultiStore
+      final firstReq = reqs.first;
+      final firstSid = parseSafeInt(firstReq['storeId']) ??
+          (parseSafeInt(widget.store['id']) ?? 0);
+      final firstItems = List<Map<String, dynamic>>.from(firstReq['items'] as List);
+      final orderRes = reqs.length > 1
           ? await PartnerApiService.createMultiStoreRazorpayOrder(
-              stores: widget.multiStoreRequests!,
+              stores: reqs,
               dropLat: widget.dropLat,
               dropLng: widget.dropLng,
             )
           : await PartnerApiService.createStoreRazorpayOrder(
-              storeId: parseSafeInt(widget.store['id']) ?? 0,
-              items: widget.itemsPayload,
+              storeId: firstSid,
+              items: firstItems,
               dropLat: widget.dropLat,
               dropLng: widget.dropLng,
             );
@@ -336,9 +469,16 @@ class _PartnerStorePriceBreakdownScreenState
     _activeRazorpayOrderId = null;
     _pendingRazorpaySuccess = resp;
     try {
-      final res = _isMultiStore
+      final reqs = _activeStoreRequests;
+      final firstReq = reqs.isNotEmpty ? reqs.first : null;
+      final firstSid = parseSafeInt(firstReq?['storeId']) ??
+          (parseSafeInt(widget.store['id']) ?? 0);
+      final firstItems = firstReq != null
+          ? List<Map<String, dynamic>>.from(firstReq['items'] as List)
+          : widget.itemsPayload;
+      final res = reqs.length > 1
           ? await PartnerApiService.checkoutMultiStoreOrder(
-              stores: widget.multiStoreRequests!,
+              stores: reqs,
               dropLat: widget.dropLat,
               dropLng: widget.dropLng,
               dropAddress: widget.dropAddress,
@@ -347,8 +487,8 @@ class _PartnerStorePriceBreakdownScreenState
               razorpaySignature: resp.signature,
             )
           : await PartnerApiService.checkoutStoreOrder(
-              storeId: parseSafeInt(widget.store['id']) ?? 0,
-              items: widget.itemsPayload,
+              storeId: firstSid,
+              items: firstItems,
               dropLat: widget.dropLat,
               dropLng: widget.dropLng,
               dropAddress: widget.dropAddress,
@@ -470,10 +610,144 @@ class _PartnerStorePriceBreakdownScreenState
     return '₹${d.toStringAsFixed(d % 1 == 0 ? 0 : 2)}';
   }
 
+  static double? _parseNum(dynamic v) =>
+      v == null ? null : double.tryParse(v.toString());
+
+  List<String> _resolveOrderedStoreNames() {
+    final names = <String>[];
+    void addName(dynamic raw) {
+      final s = raw?.toString().trim() ?? '';
+      if (s.isNotEmpty && !names.contains(s)) names.add(s);
+    }
+
+    final stops = _quote?['stops'];
+    if (stops is List) {
+      for (final st in stops) {
+        if (st is Map) addName(st['storeName'] ?? st['store_name'] ?? st['name']);
+      }
+    }
+    if (names.isEmpty) {
+      for (final b in _editableBundles) {
+        final qtyMap = b['cartQty'] as Map<int, int>;
+        if (!qtyMap.values.any((q) => q > 0)) continue;
+        final st = b['store'];
+        if (st is Map) addName(st['store_name'] ?? st['storeName'] ?? st['name']);
+      }
+    }
+    if (names.isEmpty) {
+      addName(widget.store['store_name'] ?? widget.store['name']);
+    }
+    return names.isEmpty ? const ['Partner Store'] : names;
+  }
+
+  String _resolveDistanceLabel() {
+    if (_roadDistanceKm != null && _roadDistanceKm! > 0) {
+      return '${_roadDistanceKm!.toStringAsFixed(1)} km';
+    }
+    final q = _quote;
+    double? km = _parseNum(q?['distanceKm']) ??
+        _parseNum(q?['totalDistanceKm']) ??
+        _parseNum(q?['routeDistanceKm']) ??
+        _parseNum(q?['distance_km']);
+    if (km == null && q?['stops'] is List) {
+      double sum = 0;
+      var any = false;
+      for (final st in (q!['stops'] as List)) {
+        if (st is Map) {
+          final d = _parseNum(st['distanceKm'] ?? st['legDistanceKm']);
+          if (d != null) {
+            sum += d;
+            any = true;
+          }
+        }
+      }
+      if (any) km = sum;
+    }
+    if (km == null) {
+      final lat = _parseNum(widget.store['lat']);
+      final lng = _parseNum(widget.store['lng']);
+      if (lat != null && lng != null) {
+        km = (Geolocator.distanceBetween(lat, lng, widget.dropLat, widget.dropLng) / 1000.0) * 1.26;
+      }
+    }
+    if (km == null) return '-- km';
+    return '${km.toStringAsFixed(1)} km';
+  }
+
+  List<Map<String, dynamic>> _buildSelectedItemsList() {
+    final result = <Map<String, dynamic>>[];
+    for (final b in _editableBundles) {
+      final st = b['store'] as Map<String, dynamic>;
+      final sid = parseSafeInt(st['id']) ?? 0;
+      final sName = (st['store_name'] ?? st['storeName'] ?? st['name'] ?? 'Store').toString();
+      final cat = (b['catalog'] as List).whereType<Map<String, dynamic>>().toList();
+      final qtyMap = b['cartQty'] as Map<int, int>;
+      final byId = <int, Map<String, dynamic>>{};
+      for (final p in cat) {
+        final pid = parseSafeInt(p['id']);
+        if (pid != null) byId[pid] = p;
+      }
+      for (final e in qtyMap.entries) {
+        if (e.value <= 0) continue;
+        final prod = byId[e.key];
+        final unitPrice = double.tryParse('${prod?['price'] ?? 0}') ?? 0.0;
+        result.add({
+          'storeId': sid,
+          'storeName': sName,
+          'productId': e.key,
+          'name': prod?['name']?.toString() ?? 'Item #${e.key}',
+          'unit': prod?['unit']?.toString() ?? '',
+          'quantity': e.value,
+          'lineTotal': unitPrice * e.value,
+          'editable': true,
+        });
+      }
+    }
+    // Enrich names/totals from quote['items'] when catalog was empty
+    final qItems = (_quote?['items'] is List)
+        ? (_quote!['items'] as List).whereType<Map>().toList()
+        : const <Map>[];
+    if (qItems.isNotEmpty) {
+      if (result.isEmpty) {
+        return qItems
+            .map((m) => {
+                  'storeId': parseSafeInt(m['storeId'] ?? m['store_id']) ?? 0,
+                  'storeName': (m['storeName'] ?? '').toString(),
+                  'productId': parseSafeInt(m['productId'] ?? m['product_id']) ?? 0,
+                  'name': (m['name'] ?? 'Item').toString(),
+                  'unit': (m['unit'] ?? '').toString(),
+                  'quantity': parseSafeInt(m['quantity']) ?? 1,
+                  'lineTotal': _parseNum(m['lineTotal']) ?? 0.0,
+                  'editable': parseSafeInt(m['productId'] ?? m['product_id']) != null,
+                })
+            .toList();
+      }
+      for (final r in result) {
+        final pid = r['productId'];
+        final match = qItems.cast<Map?>().firstWhere(
+              (m) => parseSafeInt(m?['productId'] ?? m?['product_id']) == pid,
+              orElse: () => null,
+            );
+        if (match != null) {
+          if ((r['name'] as String).startsWith('Item #') && match['name'] != null) {
+            r['name'] = match['name'].toString();
+          }
+          if ((r['unit'] as String).isEmpty && match['unit'] != null) {
+            r['unit'] = match['unit'].toString();
+          }
+          if ((r['lineTotal'] as double) == 0.0 && match['lineTotal'] != null) {
+            r['lineTotal'] = _parseNum(match['lineTotal']) ?? 0.0;
+          }
+        }
+      }
+    }
+    return result;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final storeName =
-        widget.store['store_name']?.toString() ?? 'Partner Store';
+    final storeNames = _resolveOrderedStoreNames();
+    final distanceLabel = _resolveDistanceLabel();
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -523,20 +797,52 @@ class _PartnerStorePriceBreakdownScreenState
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Icon(Icons.storefront_rounded,
-                                  color: AppColors.primary, size: 20),
+                              const Padding(
+                                padding: EdgeInsets.only(top: 2),
+                                child: Icon(Icons.storefront_rounded,
+                                    color: AppColors.primary, size: 20),
+                              ),
                               const SizedBox(width: 8),
                               Expanded(
-                                child: Text(
-                                  storeName,
-                                  style: const TextStyle(
-                                    fontSize: 15.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: Color(0xFF0F172A),
-                                  ),
-                                ),
+                                child: storeNames.length <= 1
+                                    ? Text(
+                                        storeNames.first,
+                                        style: const TextStyle(
+                                          fontSize: 15.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFF0F172A),
+                                        ),
+                                      )
+                                    : Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'Ordering from ${storeNames.length} Stores',
+                                            style: const TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: Color(0xFF64748B),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          for (int i = 0; i < storeNames.length; i++)
+                                            Padding(
+                                              padding: const EdgeInsets.only(bottom: 3),
+                                              child: Text(
+                                                '${i + 1}. ${storeNames[i]}',
+                                                style: const TextStyle(
+                                                  fontSize: 14.5,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: Color(0xFF0F172A),
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
                               ),
+                              const SizedBox(width: 8),
                               Container(
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 8, vertical: 4),
@@ -545,7 +851,7 @@ class _PartnerStorePriceBreakdownScreenState
                                   borderRadius: BorderRadius.circular(8),
                                 ),
                                 child: Text(
-                                  '${_quote!['distanceKm']} km',
+                                  distanceLabel,
                                   style: const TextStyle(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w800,
@@ -579,58 +885,129 @@ class _PartnerStorePriceBreakdownScreenState
                     ),
                     const SizedBox(height: 14),
 
-                    // Selected Items Card
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Selected Items (${(_quote!['items'] as List).length})',
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF0F172A),
+                    // Selected Items Card (editable)
+                    Builder(builder: (_) {
+                      final quoteItems = _buildSelectedItemsList();
+                      final totalUnits = quoteItems.fold<int>(
+                        0,
+                        (sum, it) => sum + ((it['quantity'] as int?) ?? 1),
+                      );
+                      return Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  'Selected Items ($totalUnits)',
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF0F172A),
+                                  ),
+                                ),
+                                TextButton.icon(
+                                  onPressed: () => Navigator.of(context).pop(),
+                                  icon: const Icon(Icons.add_rounded, size: 17),
+                                  label: const Text('Add More'),
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                ),
+                              ],
                             ),
-                          ),
-                          const SizedBox(height: 10),
-                          ...((_quote!['items'] as List).map((rawItem) {
-                            final item = rawItem as Map;
-                            return Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      '${item['name']} × ${item['quantity']} (${item['unit'] ?? ''})',
-                                      style: const TextStyle(
-                                        fontSize: 13.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: Color(0xFF1E293B),
+                            const SizedBox(height: 8),
+                            ...quoteItems.map((item) {
+                              final sid = (item['storeId'] as int?) ?? 0;
+                              final pid = (item['productId'] as int?) ?? 0;
+                              final qty = (item['quantity'] as int?) ?? 1;
+                              final unitStr = (item['unit'] as String?) ?? '';
+                              final sName = (item['storeName'] as String?) ?? '';
+                              final canEdit = (item['editable'] == true) && pid > 0;
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            unitStr.isNotEmpty
+                                                ? '${item['name']} ($unitStr)'
+                                                : '${item['name']}',
+                                            style: const TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: Color(0xFF1E293B),
+                                            ),
+                                          ),
+                                          if (storeNames.length > 1 && sName.isNotEmpty)
+                                            Text(
+                                              sName,
+                                              style: const TextStyle(
+                                                fontSize: 11.5,
+                                                color: Color(0xFF64748B),
+                                              ),
+                                            ),
+                                        ],
                                       ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    _fmtMoney(item['lineTotal']),
-                                    style: const TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: Color(0xFF0F172A),
+                                    if (canEdit) ...[
+                                      IconButton(
+                                        icon: Icon(
+                                          qty <= 1
+                                              ? Icons.delete_outline_rounded
+                                              : Icons.remove_circle_outline_rounded,
+                                          size: 20,
+                                          color: qty <= 1
+                                              ? AppColors.danger
+                                              : AppColors.primary,
+                                        ),
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed: () => _updateItemQty(sid, pid, qty - 1),
+                                      ),
+                                      Text(
+                                        '$qty',
+                                        style: const TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                      IconButton(
+                                        icon: const Icon(
+                                          Icons.add_circle_outline_rounded,
+                                          size: 20,
+                                          color: AppColors.primary,
+                                        ),
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed: () => _updateItemQty(sid, pid, qty + 1),
+                                      ),
+                                    ],
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      _fmtMoney(item['lineTotal']),
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: Color(0xFF0F172A),
+                                      ),
                                     ),
-                                  ),
-                                ],
-                              ),
-                            );
-                          })),
-                        ],
-                      ),
-                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                          ],
+                        ),
+                      );
+                    }),
                     const SizedBox(height: 14),
 
                     if (_isMultiStore &&

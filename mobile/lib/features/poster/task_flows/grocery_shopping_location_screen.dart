@@ -1267,7 +1267,7 @@ class _GroceryShoppingLocationScreenState
 
     final dist =
         (_calculatedDistanceKm ?? parseSafeDouble(currentStore['distanceKm']) ?? 1.2)
-            .clamp(0.1, 5.0);
+            .clamp(0.1, 15.0);
     final isSearchingQuery = _storeSearchCtrl.text.trim().isNotEmpty;
     var displayedStores =
         (isSearchingQuery ? _storeSearchResults : _suggestedStores).where((s) {

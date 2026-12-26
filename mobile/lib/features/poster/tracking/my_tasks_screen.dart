@@ -419,7 +419,7 @@ class _PostedTaskList extends StatelessWidget {
       onRefresh: () => context.read<TaskProvider>().fetchMyTasks(),
       child: ListView.builder(
         padding: EdgeInsets.only(
-            bottom: MediaQuery.of(context).viewPadding.bottom + 80),
+            bottom: MediaQuery.of(context).viewPadding.bottom + 104),
         itemCount: visibleTasks.length,
         itemBuilder: (_, i) {
           final t = visibleTasks[i];
@@ -1056,7 +1056,7 @@ class _CompletedTaskList extends StatelessWidget {
       onRefresh: () => context.read<TaskProvider>().fetchMyTasks(),
       child: ListView.builder(
         padding: EdgeInsets.only(
-            bottom: MediaQuery.of(context).viewPadding.bottom + 80),
+            bottom: MediaQuery.of(context).viewPadding.bottom + 104),
         itemCount: visible.length,
         itemBuilder: (_, i) {
           final t = visible[i];

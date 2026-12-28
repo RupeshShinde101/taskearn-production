@@ -615,7 +615,8 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                       ..._eligibleTasks.map((t) {
                         final tid = int.tryParse(t['id'].toString()) ?? 0;
                         final isStoreOrder =
-                            t['order_type'] == 'store_delivery';
+                            t['order_type'] == 'store_delivery' ||
+                                t['order_type'] == 'multi_store_delivery';
                         return Container(
                           margin: const EdgeInsets.only(bottom: 10),
                           padding: const EdgeInsets.all(14),

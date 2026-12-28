@@ -360,6 +360,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
     final task = _task!;
     final isGroceryOrEscrow = task.isPrepaid ||
         task.orderType == 'store_delivery' ||
+        task.orderType == 'multi_store_delivery' ||
         Task.isGroceryOrShoppingCategory(task.category);
     final taskTotal = isGroceryOrEscrow
         ? task.budget
@@ -367,7 +368,10 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
             ? task.effectiveFreelancerBudget(
                 timelineOverride: _hiredDeliveryTimeline)
             : task.totalTaskValue);
-    final commissionAmt = Task.commissionAmountFor(task.category, taskTotal);
+    final commissionBase = task.extraStopFee > 0 && taskTotal > task.extraStopFee
+        ? taskTotal - task.extraStopFee
+        : taskTotal;
+    final commissionAmt = Task.commissionAmountFor(task.category, commissionBase);
     final helperEarning = taskTotal - commissionAmt;
     final commissionLabel = Task.commissionTierLabel(task.category, taskTotal);
 

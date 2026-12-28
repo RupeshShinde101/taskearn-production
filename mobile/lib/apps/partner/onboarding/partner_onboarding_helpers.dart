@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../../screens/tasks/proof_camera_screen.dart';
+import '../../../theme/stitch_theme.dart';
 import '../../../widgets/document_camera_screen.dart';
 
 /// Shared Editorial #6395EE & #F2F0EF Design Tokens for Partner Onboarding
@@ -1447,6 +1449,677 @@ class _OnboardingCollapsibleCardState extends State<OnboardingCollapsibleCard> {
           ),
         ],
       ),
+    );
+  }
+}
+
+// ── Stitch Refined Cobalt Partner Onboarding UI Kit ──────────────────────────
+
+/// Theme overlay matching the Stitch Refined Cobalt Partner HTML design tokens.
+ThemeData partnerStitchThemeOverlay(BuildContext context) {
+  final base = Theme.of(context);
+  return base.copyWith(
+    scaffoldBackgroundColor: StitchColors.canvas,
+    colorScheme: base.colorScheme.copyWith(
+      primary: StitchColors.primary,
+      onPrimary: Colors.white,
+      secondary: StitchColors.secondary,
+      surface: StitchColors.surfaceLowest,
+      onSurface: StitchColors.onSurface,
+      error: StitchColors.error,
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: StitchColors.surfaceLow,
+      labelStyle: const TextStyle(
+        color: StitchColors.onSurfaceVariant,
+        fontSize: 13,
+        fontWeight: FontWeight.w500,
+      ),
+      hintStyle: const TextStyle(
+        color: StitchColors.onSurfaceVariant,
+        fontSize: 14,
+        fontWeight: FontWeight.w400,
+      ),
+      prefixIconColor: StitchColors.primary,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: StitchColors.outlineVariant, width: 1),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: StitchColors.outlineVariant, width: 1),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: StitchColors.primary, width: 1.5),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: StitchColors.error, width: 1.2),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: StitchColors.error, width: 1.6),
+      ),
+    ),
+    checkboxTheme: CheckboxThemeData(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+      side: const BorderSide(color: StitchColors.outline, width: 1.4),
+      fillColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) {
+          return StitchColors.primary;
+        }
+        return Colors.white;
+      }),
+      checkColor: const WidgetStatePropertyAll(Colors.white),
+    ),
+    textSelectionTheme: const TextSelectionThemeData(
+      cursorColor: StitchColors.primary,
+      selectionColor: Color(0x330046B8),
+      selectionHandleColor: StitchColors.primary,
+    ),
+  );
+}
+
+/// Sticky frosted contextual header used across all Partner Stitch screens.
+class PartnerStitchHeader extends StatelessWidget {
+  final String title;
+  final Color? titleColor;
+  final bool showBack;
+  final VoidCallback? onBack;
+  final bool showLogo;
+  final Widget? trailing;
+
+  const PartnerStitchHeader({
+    super.key,
+    required this.title,
+    this.titleColor,
+    this.showBack = true,
+    this.onBack,
+    this.showLogo = true,
+    this.trailing,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final topPad = MediaQuery.of(context).padding.top;
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+        child: Container(
+          padding: EdgeInsets.fromLTRB(16, topPad + 10, 16, 10),
+          decoration: BoxDecoration(
+            color: StitchColors.surfaceLowest.withValues(alpha: 0.95),
+            border: const Border(
+              bottom: BorderSide(color: StitchColors.outlineVariant, width: 1),
+            ),
+          ),
+          child: Row(
+            children: [
+              if (showBack) ...[
+                StitchPressScale(
+                  pressedScale: 0.95,
+                  onTap: onBack ?? () => Navigator.of(context).maybePop(),
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: StitchColors.surfaceLowest,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: StitchColors.outlineVariant,
+                        width: 1,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.05),
+                          blurRadius: 4,
+                          offset: const Offset(0, 1),
+                        ),
+                      ],
+                    ),
+                    child: const Icon(
+                      Icons.arrow_back_rounded,
+                      size: 20,
+                      color: StitchColors.primary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: titleColor ?? StitchColors.onSurface,
+                    letterSpacing: -0.1,
+                  ),
+                ),
+              ),
+              if (trailing != null) ...[
+                const SizedBox(width: 8),
+                trailing!,
+              ] else if (showLogo) ...[
+                const SizedBox(width: 8),
+                Image.asset(
+                  'assets/images/stitch/w4u_logo.png',
+                  height: 26,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const Text(
+                    'W4U',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: StitchColors.primary,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Pill eyebrow badge matching HTML `Step 1 of Onboarding` / `18+ Eligibility`.
+class PartnerStitchEyebrow extends StatelessWidget {
+  final String label;
+  final Color dotColor;
+  final Color textColor;
+  final Color backgroundColor;
+  final Color borderColor;
+
+  const PartnerStitchEyebrow({
+    super.key,
+    required this.label,
+    this.dotColor = StitchColors.primary,
+    this.textColor = StitchColors.primary,
+    this.backgroundColor = StitchColors.surfaceLowest,
+    this.borderColor = const Color(0x661A73E8),
+  });
+
+  const PartnerStitchEyebrow.mint({
+    super.key,
+    required this.label,
+  })  : dotColor = StitchColors.accentMintInk,
+        textColor = StitchColors.accentMintInk,
+        backgroundColor = StitchColors.accentMint,
+        borderColor = const Color(0x3300633C);
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: borderColor, width: 1),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 4,
+            offset: const Offset(0, 1),
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              color: dotColor,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: textColor,
+                letterSpacing: 0.25,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Primary pill cobalt-gradient CTA button matching all HTML partner screens.
+class PartnerStitchPrimaryButton extends StatelessWidget {
+  final String label;
+  final VoidCallback? onPressed;
+  final bool loading;
+  final IconData? leadingIcon;
+  final IconData? trailingIcon;
+
+  const PartnerStitchPrimaryButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.loading = false,
+    this.leadingIcon,
+    this.trailingIcon,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onPressed != null && !loading;
+    return StitchPressScale(
+      pressedScale: 0.98,
+      onTap: enabled ? onPressed : null,
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 120),
+        opacity: enabled || loading ? 1.0 : 0.5,
+        child: Container(
+          width: double.infinity,
+          height: 52,
+          decoration: BoxDecoration(
+            gradient: StitchColors.cobaltGradient,
+            borderRadius: BorderRadius.circular(999),
+            boxShadow: enabled
+                ? [
+                    BoxShadow(
+                      color: StitchColors.primary.withValues(alpha: 0.28),
+                      blurRadius: 14,
+                      offset: const Offset(0, 5),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(999),
+              onTap: enabled ? onPressed : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Center(
+                  child: loading
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.4,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (leadingIcon != null) ...[
+                              Icon(leadingIcon, size: 18, color: Colors.white),
+                              const SizedBox(width: 8),
+                            ],
+                            Flexible(
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white,
+                                  letterSpacing: 0.1,
+                                ),
+                              ),
+                            ),
+                            if (trailingIcon != null) ...[
+                              const SizedBox(width: 8),
+                              Icon(trailingIcon, size: 18, color: Colors.white),
+                            ],
+                          ],
+                        ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Sticky frosted bottom action bar for catalog / multi-section screens.
+class PartnerStitchBottomBar extends StatelessWidget {
+  final Widget child;
+
+  const PartnerStitchBottomBar({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomPad = MediaQuery.of(context).padding.bottom;
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+        child: Container(
+          padding: EdgeInsets.fromLTRB(16, 12, 16, bottomPad + 12),
+          decoration: BoxDecoration(
+            color: StitchColors.surfaceLowest.withValues(alpha: 0.95),
+            border: const Border(
+              top: BorderSide(color: StitchColors.outlineVariant, width: 1),
+            ),
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+/// Soft elevated white card container used across Partner Stitch forms & lists.
+class PartnerStitchCard extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final Color borderColor;
+  final double borderWidth;
+  final double radius;
+  final Color color;
+
+  const PartnerStitchCard({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(16),
+    this.borderColor = StitchColors.outlineVariant,
+    this.borderWidth = 1,
+    this.radius = 20,
+    this.color = StitchColors.surfaceLowest,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: padding,
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(color: borderColor, width: borderWidth),
+        boxShadow: StitchColors.softCardShadow,
+      ),
+      child: child,
+    );
+  }
+}
+
+/// Labeled form field matching HTML Partner Info / Store Setup / Vehicle KYC inputs.
+class PartnerStitchLabeledField extends StatelessWidget {
+  final String label;
+  final Widget? trailing;
+  final Widget field;
+
+  const PartnerStitchLabeledField({
+    super.key,
+    required this.label,
+    required this.field,
+    this.trailing,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Flexible(
+              child: Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: StitchColors.onSurfaceVariant,
+                  letterSpacing: 0.2,
+                ),
+              ),
+            ),
+            if (trailing != null) trailing!,
+          ],
+        ),
+        const SizedBox(height: 6),
+        field,
+      ],
+    );
+  }
+}
+
+/// Crisp animated toggle pill matching HTML peer-checked Cobalt switch.
+class PartnerStitchSwitch extends StatelessWidget {
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  const PartnerStitchSwitch({
+    super.key,
+    required this.value,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () => onChanged(!value),
+      behavior: HitTestBehavior.opaque,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        curve: const Cubic(0.2, 0.0, 0.0, 1.0),
+        width: 44,
+        height: 24,
+        padding: const EdgeInsets.all(2),
+        decoration: BoxDecoration(
+          color: value ? StitchColors.primary : StitchColors.outlineVariant,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: AnimatedAlign(
+          duration: const Duration(milliseconds: 160),
+          curve: const Cubic(0.2, 0.0, 0.0, 1.0),
+          alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+          child: Container(
+            width: 20,
+            height: 20,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.14),
+                  blurRadius: 3,
+                  offset: const Offset(0, 1),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Dashed border box painter for live selfie / store photo / document upload rows.
+class PartnerStitchDashedBox extends StatelessWidget {
+  final Widget child;
+  final Color color;
+  final Color borderColor;
+  final double borderRadius;
+  final double strokeWidth;
+  final EdgeInsetsGeometry padding;
+  final VoidCallback? onTap;
+  final bool showShadow;
+
+  const PartnerStitchDashedBox({
+    super.key,
+    required this.child,
+    this.color = StitchColors.surfaceLowest,
+    this.borderColor = const Color(0x991A73E8),
+    this.borderRadius = 20,
+    this.strokeWidth = 1.4,
+    this.padding = const EdgeInsets.all(24),
+    this.onTap,
+    this.showShadow = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final content = CustomPaint(
+      painter: _DashedRRectPainter(
+        color: borderColor,
+        radius: borderRadius,
+        strokeWidth: strokeWidth,
+      ),
+      child: Container(
+        width: double.infinity,
+        padding: padding,
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(borderRadius),
+          boxShadow: showShadow ? StitchColors.softCardShadow : null,
+        ),
+        child: child,
+      ),
+    );
+
+    if (onTap == null) return content;
+    return StitchPressScale(
+      pressedScale: 0.99,
+      onTap: onTap,
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(borderRadius),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(borderRadius),
+          onTap: onTap,
+          child: content,
+        ),
+      ),
+    );
+  }
+}
+
+class _DashedRRectPainter extends CustomPainter {
+  final Color color;
+  final double radius;
+  final double strokeWidth;
+
+  const _DashedRRectPainter({
+    required this.color,
+    required this.radius,
+    required this.strokeWidth,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = strokeWidth
+      ..style = PaintingStyle.stroke;
+
+    final rrect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(
+        strokeWidth / 2,
+        strokeWidth / 2,
+        size.width - strokeWidth,
+        size.height - strokeWidth,
+      ),
+      Radius.circular(radius),
+    );
+    final path = Path()..addRRect(rrect);
+    const dashWidth = 6.0;
+    const dashSpace = 4.5;
+    for (final metric in path.computeMetrics()) {
+      double distance = 0;
+      while (distance < metric.length) {
+        final next = (distance + dashWidth).clamp(0.0, metric.length);
+        canvas.drawPath(metric.extractPath(distance, next), paint);
+        distance += dashWidth + dashSpace;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DashedRRectPainter oldDelegate) =>
+      oldDelegate.color != color ||
+      oldDelegate.radius != radius ||
+      oldDelegate.strokeWidth != strokeWidth;
+}
+
+/// Modal entrance animation matching HTML `modalPop` (240ms cubic-bezier(0.16,1,0.3,1)).
+class PartnerStitchModalPop extends StatefulWidget {
+  final Widget child;
+
+  const PartnerStitchModalPop({super.key, required this.child});
+
+  @override
+  State<PartnerStitchModalPop> createState() => _PartnerStitchModalPopState();
+}
+
+class _PartnerStitchModalPopState extends State<PartnerStitchModalPop>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _curved;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 240),
+    );
+    _curved = CurvedAnimation(
+      parent: _ctrl,
+      curve: const Cubic(0.16, 1.0, 0.3, 1.0),
+    );
+    if (stitchIsTestBinding) {
+      _ctrl.value = 1.0;
+    } else {
+      _ctrl.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (stitchIsTestBinding ||
+        (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
+      return widget.child;
+    }
+    return AnimatedBuilder(
+      animation: _curved,
+      builder: (_, child) {
+        final v = _curved.value;
+        return Opacity(
+          opacity: v.clamp(0.0, 1.0),
+          child: Transform.translate(
+            offset: Offset(0, 8 * (1 - v)),
+            child: Transform.scale(
+              scale: 0.95 + 0.05 * v,
+              child: child,
+            ),
+          ),
+        );
+      },
+      child: widget.child,
     );
   }
 }

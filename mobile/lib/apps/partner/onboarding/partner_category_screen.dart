@@ -3,15 +3,15 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../../core/services/partner_api_service.dart';
 import '../../../providers/auth_provider.dart';
+import '../../../theme/stitch_theme.dart';
 import 'partner_delivery_flow_screens.dart';
 import 'partner_home_repair_onboarding_screen.dart';
 import 'partner_onboarding_helpers.dart';
 import 'partner_store_onboarding_screens.dart';
 
-/// Screen 1 after Partner account creation:
-/// Displays 4 Partner Categories with crisp 2D icons in Black & #F2F0EF styling.
-/// Store, Home, and Repair open a clean non-overlapping collapsible dropdown;
-/// Delivery navigates to the 3D Vehicle Selection screen (with Bike & Scooty).
+/// Screen 1 after Partner account creation (Stitch Refined Cobalt design):
+/// 2x2 Role Grid + full-width Freelancer row card, dynamic sub-category selector,
+/// and animated cobalt-gradient Continue pill CTA.
 class PartnerCategoryScreen extends StatefulWidget {
   const PartnerCategoryScreen({super.key});
 
@@ -21,7 +21,7 @@ class PartnerCategoryScreen extends StatefulWidget {
 
 class _PartnerCategoryScreenState extends State<PartnerCategoryScreen> {
   final ScrollController _scrollCtrl = ScrollController();
-  String? _selectedCategory; // 'store' | 'repair' | 'home' | 'delivery'
+  String? _selectedCategory; // 'store' | 'repair' | 'home' | 'delivery' | 'freelancer'
   String? _selectedSubcategory;
   bool _dropdownExpanded = false;
   bool _saving = false;
@@ -33,6 +33,13 @@ class _PartnerCategoryScreenState extends State<PartnerCategoryScreen> {
     if (user != null && user.hasSelectedPartnerCategory) {
       _selectedCategory = user.partnerCategory;
       _selectedSubcategory = user.partnerSubcategory;
+      if (_selectedCategory != 'delivery' && _selectedSubcategory == null) {
+        _dropdownExpanded = true;
+      }
+    } else {
+      // Match HTML default active role highlight (Store Partner)
+      _selectedCategory = 'store';
+      _dropdownExpanded = true;
     }
   }
 
@@ -72,6 +79,28 @@ class _PartnerCategoryScreenState extends State<PartnerCategoryScreen> {
     }
   }
 
+  String get _continueLabel {
+    if (_selectedCategory == 'delivery') {
+      return 'Continue to Select Vehicle';
+    }
+    if (_selectedCategory != null && _selectedSubcategory != null) {
+      final opt = _currentOptions.where((o) => o.id == _selectedSubcategory);
+      if (opt.isNotEmpty) return 'Continue with ${opt.first.label}';
+    }
+    switch (_selectedCategory) {
+      case 'store':
+        return 'Continue as Store Partner';
+      case 'repair':
+        return 'Continue as Repair Partner';
+      case 'home':
+        return 'Continue as Home Service';
+      case 'freelancer':
+        return 'Continue as Freelancer';
+      default:
+        return 'Continue';
+    }
+  }
+
   void _scrollToDropdown() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollCtrl.hasClients) {
@@ -106,7 +135,6 @@ class _PartnerCategoryScreenState extends State<PartnerCategoryScreen> {
   void _onSelectSubOption(PartnerSubOption option) {
     setState(() {
       _selectedSubcategory = option.id;
-      _dropdownExpanded = false;
     });
   }
 
@@ -117,7 +145,15 @@ class _PartnerCategoryScreenState extends State<PartnerCategoryScreen> {
   }
 
   Future<void> _onContinue() async {
-    if (!_canContinue || _saving) return;
+    if (!_canContinue || _saving) {
+      if (_selectedCategory != null &&
+          _selectedCategory != 'delivery' &&
+          _selectedSubcategory == null) {
+        setState(() => _dropdownExpanded = true);
+        _scrollToDropdown();
+      }
+      return;
+    }
     final cat = _selectedCategory!;
     final sub = _selectedSubcategory;
 
@@ -190,250 +226,193 @@ class _PartnerCategoryScreenState extends State<PartnerCategoryScreen> {
   @override
   Widget build(BuildContext context) {
     final user = context.watch<AuthProvider>().user;
-    final firstName = user?.name.trim().split(' ').first ?? 'Partner';
+    final rawFirst = user?.name.trim().split(' ').first ?? '';
+    final firstName = rawFirst.isNotEmpty ? rawFirst : 'Partner';
+    final bottomPad = MediaQuery.of(context).padding.bottom;
 
     return Theme(
-      data: OnboardingPalette.themeOverlay(context),
+      data: partnerStitchThemeOverlay(context),
       child: PopScope(
         canPop: false,
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) _handleSafeBack();
         },
         child: Scaffold(
-          backgroundColor: OnboardingPalette.bg,
-          appBar: AppBar(
-            backgroundColor: OnboardingPalette.bg,
-            elevation: 0,
-            leading: IconButton(
-              icon: const Icon(Icons.arrow_back_rounded,
-                  color: OnboardingPalette.black),
-              onPressed: _handleSafeBack,
-            ),
-            title: const FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'Choose Your Role',
-                maxLines: 1,
-                softWrap: false,
-              ),
-            ),
-          ),
-          body: SafeArea(
+          backgroundColor: StitchColors.canvas,
+          body: StitchMapCanvasBackground(
             child: Column(
               children: [
+                PartnerStitchHeader(
+                  title: 'Choose Your Role',
+                  onBack: _handleSafeBack,
+                  showLogo: true,
+                ),
                 Expanded(
                   child: SingleChildScrollView(
                     controller: _scrollCtrl,
-                    padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
+                    padding: EdgeInsets.fromLTRB(16, 16, 16, bottomPad + 32),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: OnboardingPalette.black,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: const Text(
-                            'STEP 1 OF ONBOARDING',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
-                              letterSpacing: 0.8,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          'Welcome, $firstName',
-                          style: const TextStyle(
-                            fontSize: 26,
-                            fontWeight: FontWeight.w900,
-                            color: OnboardingPalette.black,
-                            letterSpacing: -0.6,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        const Text(
-                          'Select your service category to unlock tailored onboarding, verification, and matching work.',
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: OnboardingPalette.subInk,
-                            height: 1.45,
+                        // Welcome Header
+                        StitchFadeSlideIn(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const PartnerStitchEyebrow(
+                                label: 'Step 1 of Onboarding',
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                'Welcome, $firstName',
+                                style: const TextStyle(
+                                  fontSize: 28,
+                                  fontWeight: FontWeight.w700,
+                                  color: StitchColors.onSurface,
+                                  letterSpacing: -0.32,
+                                  height: 1.21,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              const Text(
+                                'Select your service category to unlock tailored onboarding, verification, and matching work.',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w400,
+                                  color: StitchColors.onSurfaceVariant,
+                                  height: 1.43,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(height: 20),
+                        const SizedBox(height: 16),
 
-                        GridView.count(
-                          crossAxisCount: 2,
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          mainAxisSpacing: 12,
-                          crossAxisSpacing: 12,
-                          childAspectRatio: 0.68,
-                          children: [
-                            _Category2DCard(
-                              title: 'Store Partner',
-                              subtitle: 'Grocery, Veg, Dairy, Clothing, Garage',
-                              icon: Icons.storefront_outlined,
-                              selected: _selectedCategory == 'store',
-                              selectedBadge: _selectedCategory == 'store' &&
-                                      _selectedSubcategory != null
-                                  ? formatPartnerSubcategoryLabel(
-                                      _selectedSubcategory)
-                                  : null,
-                              onTap: () => _onTapCategory('store'),
-                            ),
-                            _Category2DCard(
-                              title: 'Repair Partner',
-                              subtitle: 'Electrician, Plumbing, Carpentry, Paint',
-                              icon: Icons.handyman_outlined,
-                              selected: _selectedCategory == 'repair',
-                              selectedBadge: _selectedCategory == 'repair' &&
-                                      _selectedSubcategory != null
-                                  ? formatPartnerSubcategoryLabel(
-                                      _selectedSubcategory)
-                                  : null,
-                              onTap: () => _onTapCategory('repair'),
-                            ),
-                            _Category2DCard(
-                              title: 'Home Service',
-                              subtitle: 'Cooking, Cleaning, Laundry, Beauty',
-                              icon: Icons.home_work_outlined,
-                              selected: _selectedCategory == 'home',
-                              selectedBadge: _selectedCategory == 'home' &&
-                                      _selectedSubcategory != null
-                                  ? formatPartnerSubcategoryLabel(
-                                      _selectedSubcategory)
-                                  : null,
-                              onTap: () => _onTapCategory('home'),
-                            ),
-                            _Category2DCard(
-                              title: 'Delivery Partner',
-                              subtitle: 'Bike, Scooty, Auto, Tempo & Truck',
-                              icon: Icons.two_wheeler_outlined,
-                              selected: _selectedCategory == 'delivery',
-                              selectedBadge: _selectedCategory == 'delivery'
-                                  ? 'Select Vehicle Next'
-                                  : null,
-                              onTap: () => _onTapCategory('delivery'),
-                            ),
-                            _Category2DCard(
-                              title: 'Freelancer',
-                              subtitle:
-                                  'Design, Web/Tech, Video, Photo, Art, Events',
-                              icon: Icons.work_outline_rounded,
-                              selected: _selectedCategory == 'freelancer',
-                              selectedBadge: _selectedCategory == 'freelancer' &&
-                                      _selectedSubcategory != null
-                                  ? formatPartnerSubcategoryLabel(
-                                      _selectedSubcategory)
-                                  : null,
-                              onTap: () => _onTapCategory('freelancer'),
-                            ),
-                          ],
+                        // 2x2 Role Grid
+                        StitchFadeSlideIn(
+                          delay: const Duration(milliseconds: 40),
+                          child: Column(
+                            children: [
+                              IntrinsicHeight(
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    Expanded(
+                                      child: _StitchRoleCard(
+                                        title: 'Store Partner',
+                                        subtitle:
+                                            'Grocery, Veg, Dairy, Clothing, Garage',
+                                        icon: Icons.storefront_outlined,
+                                        activeIcon: Icons.storefront_rounded,
+                                        iconBg: StitchColors.accentMint,
+                                        iconInk: StitchColors.accentMintInk,
+                                        selected: _selectedCategory == 'store',
+                                        onTap: () => _onTapCategory('store'),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: _StitchRoleCard(
+                                        title: 'Repair Partner',
+                                        subtitle:
+                                            'Electrician, Plumbing, Carpentry, Paint',
+                                        icon: Icons.handyman_outlined,
+                                        activeIcon: Icons.handyman_rounded,
+                                        iconBg: StitchColors.accentPeach,
+                                        iconInk: StitchColors.accentPeachInk,
+                                        selected: _selectedCategory == 'repair',
+                                        onTap: () => _onTapCategory('repair'),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              IntrinsicHeight(
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    Expanded(
+                                      child: _StitchRoleCard(
+                                        title: 'Home Service',
+                                        subtitle:
+                                            'Cooking, Cleaning, Laundry, Beauty',
+                                        icon: Icons.home_work_outlined,
+                                        activeIcon: Icons.home_work_rounded,
+                                        iconBg: StitchColors.accentMint,
+                                        iconInk: StitchColors.accentMintInk,
+                                        selected: _selectedCategory == 'home',
+                                        onTap: () => _onTapCategory('home'),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: _StitchRoleCard(
+                                        title: 'Delivery Partner',
+                                        subtitle:
+                                            'Bike, Scooty, Auto, Tempo & Truck',
+                                        icon: Icons.two_wheeler_outlined,
+                                        activeIcon: Icons.two_wheeler_rounded,
+                                        iconBg: StitchColors.accentCyan,
+                                        iconInk: StitchColors.accentCyanInk,
+                                        selected:
+                                            _selectedCategory == 'delivery',
+                                        onTap: () => _onTapCategory('delivery'),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              _StitchFreelancerRowCard(
+                                selected: _selectedCategory == 'freelancer',
+                                onTap: () => _onTapCategory('freelancer'),
+                              ),
+                            ],
+                          ),
                         ),
+                        const SizedBox(height: 16),
+
+                        // Dynamic Sub-Category Selector Card
+                        if (_selectedCategory != null)
+                          StitchFadeSlideIn(
+                            key: ValueKey('sub_$_selectedCategory'),
+                            child: _StitchSubTypeCard(
+                              eyebrow: _selectedCategory == 'delivery'
+                                  ? 'Delivery Vehicle Onboarding'
+                                  : _dropdownLabel,
+                              hint: _selectedCategory == 'delivery'
+                                  ? 'Tap Continue to choose Bike, Scooty, 3-Wheeler Auto, Tempo, or 14ft Truck.'
+                                  : 'Tap to select from list',
+                              expanded: _selectedCategory != 'delivery' &&
+                                  _dropdownExpanded,
+                              isDelivery: _selectedCategory == 'delivery',
+                              selectedId: _selectedSubcategory,
+                              options: _currentOptions,
+                              onToggleExpand: () {
+                                if (_selectedCategory == 'delivery') return;
+                                setState(
+                                  () => _dropdownExpanded = !_dropdownExpanded,
+                                );
+                                if (_dropdownExpanded) _scrollToDropdown();
+                              },
+                              onSelect: _onSelectSubOption,
+                            ),
+                          ),
+
                         const SizedBox(height: 18),
 
-                        if (_selectedCategory != null &&
-                            _selectedCategory != 'delivery')
-                          _CleanSubDropdown(
-                            label: _dropdownLabel,
-                            expanded: _dropdownExpanded,
-                            selectedId: _selectedSubcategory,
-                            options: _currentOptions,
-                            onToggleExpand: () {
-                              setState(
-                                () => _dropdownExpanded = !_dropdownExpanded,
-                              );
-                              if (_dropdownExpanded) _scrollToDropdown();
-                            },
-                            onSelect: _onSelectSubOption,
+                        // Primary Continue CTA
+                        StitchFadeSlideIn(
+                          delay: const Duration(milliseconds: 90),
+                          child: PartnerStitchPrimaryButton(
+                            label: _continueLabel,
+                            loading: _saving,
+                            trailingIcon: Icons.arrow_forward_rounded,
+                            onPressed: _canContinue ? _onContinue : null,
                           ),
-
-                        if (_selectedCategory == 'delivery')
-                          Container(
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              color: OnboardingPalette.card,
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(
-                                  color: OnboardingPalette.black, width: 1.4),
-                            ),
-                            child: const Row(
-                              children: [
-                                Icon(Icons.two_wheeler_rounded,
-                                    color: OnboardingPalette.black, size: 26),
-                                SizedBox(width: 12),
-                                Expanded(
-                                  child: Text(
-                                    'Tap Continue to choose Bike, Scooty, 3-Wheeler Auto, Tempo, or 14ft Truck.',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      color: OnboardingPalette.ink,
-                                      fontWeight: FontWeight.w600,
-                                      height: 1.4,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                        ),
                       ],
-                    ),
-                  ),
-                ),
-
-                // Fixed Bottom Continue CTA
-                Container(
-                  padding: EdgeInsets.fromLTRB(
-                    18,
-                    12,
-                    18,
-                    MediaQuery.of(context).padding.bottom + 14,
-                  ),
-                  decoration: const BoxDecoration(
-                    color: OnboardingPalette.card,
-                    border: Border(
-                      top: BorderSide(
-                          color: OnboardingPalette.border, width: 1),
-                    ),
-                  ),
-                  child: SizedBox(
-                    width: double.infinity,
-                    height: 54,
-                    child: ElevatedButton(
-                      onPressed:
-                          (_canContinue && !_saving) ? _onContinue : null,
-                      child: _saving
-                          ? const SizedBox(
-                              width: 22,
-                              height: 22,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.5,
-                                color: Colors.white,
-                              ),
-                            )
-                          : Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    _selectedCategory == 'delivery'
-                                        ? 'Continue to Select Vehicle'
-                                        : 'Continue',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                const Icon(Icons.arrow_forward_rounded,
-                                    size: 20),
-                              ],
-                            ),
                     ),
                   ),
                 ),
@@ -446,121 +425,111 @@ class _PartnerCategoryScreenState extends State<PartnerCategoryScreen> {
   }
 }
 
-class _Category2DCard extends StatelessWidget {
+class _StitchRoleCard extends StatelessWidget {
   final String title;
   final String subtitle;
   final IconData icon;
+  final IconData activeIcon;
+  final Color iconBg;
+  final Color iconInk;
   final bool selected;
-  final String? selectedBadge;
   final VoidCallback onTap;
 
-  const _Category2DCard({
+  const _StitchRoleCard({
     required this.title,
     required this.subtitle,
     required this.icon,
+    required this.activeIcon,
+    required this.iconBg,
+    required this.iconInk,
     required this.selected,
-    this.selectedBadge,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return StitchPressScale(
+      pressedScale: 0.98,
       onTap: onTap,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.all(12),
+        duration: const Duration(milliseconds: 120),
+        curve: const Cubic(0.2, 0.0, 0.0, 1.0),
+        padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color: selected ? OnboardingPalette.black : OnboardingPalette.card,
-          borderRadius: BorderRadius.circular(18),
+          gradient: selected
+              ? const LinearGradient(
+                  colors: [StitchColors.primary, StitchColors.primaryContainer],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                )
+              : null,
+          color: selected ? null : StitchColors.surfaceLowest,
+          borderRadius: BorderRadius.circular(20),
           border: Border.all(
             color:
-                selected ? OnboardingPalette.black : OnboardingPalette.border,
-            width: selected ? 2 : 1.2,
+                selected ? StitchColors.primary : StitchColors.outlineVariant,
+            width: 1,
           ),
           boxShadow: selected
-              ? const [
+              ? [
                   BoxShadow(
-                    color: Color(0x22000000),
-                    blurRadius: 14,
-                    offset: Offset(0, 6),
+                    color: StitchColors.primary.withValues(alpha: 0.24),
+                    blurRadius: 16,
+                    offset: const Offset(0, 6),
                   ),
                 ]
-              : null,
+              : StitchColors.softCardShadow,
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Container(
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
               width: 48,
               height: 48,
               decoration: BoxDecoration(
-                color: selected
-                    ? Colors.white.withValues(alpha: 0.14)
-                    : OnboardingPalette.bg,
+                color: selected ? StitchColors.surfaceLowest : iconBg,
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: selected
-                      ? Colors.white.withValues(alpha: 0.25)
-                      : OnboardingPalette.border,
-                ),
+                boxShadow: selected
+                    ? [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.08),
+                          blurRadius: 6,
+                          offset: const Offset(0, 2),
+                        ),
+                      ]
+                    : null,
               ),
               child: Icon(
-                icon,
-                size: 26,
-                color: selected ? Colors.white : OnboardingPalette.black,
+                selected ? activeIcon : icon,
+                size: 24,
+                color: selected ? StitchColors.primary : iconInk,
               ),
             ),
             const SizedBox(height: 10),
             Text(
               title,
               textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w800,
-                color: selected ? Colors.white : OnboardingPalette.black,
-                letterSpacing: -0.2,
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                color: selected ? Colors.white : StitchColors.onSurface,
+                height: 1.35,
               ),
             ),
-            const SizedBox(height: 5),
-            if (selectedBadge != null)
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: OnboardingPalette.bg,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  selectedBadge!,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w800,
-                    color: OnboardingPalette.black,
-                    height: 1.2,
-                  ),
-                ),
-              )
-            else
-              Text(
-                subtitle,
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: selected
-                      ? Colors.white.withValues(alpha: 0.78)
-                      : OnboardingPalette.subInk,
-                  height: 1.35,
-                ),
+            const SizedBox(height: 4),
+            Text(
+              subtitle,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: selected
+                    ? Colors.white.withValues(alpha: 0.94)
+                    : StitchColors.onSurfaceVariant,
+                height: 1.33,
               ),
+            ),
           ],
         ),
       ),
@@ -568,17 +537,125 @@ class _Category2DCard extends StatelessWidget {
   }
 }
 
-class _CleanSubDropdown extends StatelessWidget {
-  final String label;
+class _StitchFreelancerRowCard extends StatelessWidget {
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _StitchFreelancerRowCard({
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return StitchPressScale(
+      pressedScale: 0.99,
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        curve: const Cubic(0.2, 0.0, 0.0, 1.0),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          gradient: selected
+              ? const LinearGradient(
+                  colors: [StitchColors.primary, StitchColors.primaryContainer],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                )
+              : null,
+          color: selected ? null : StitchColors.surfaceLowest,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color:
+                selected ? StitchColors.primary : StitchColors.outlineVariant,
+            width: 1,
+          ),
+          boxShadow: selected
+              ? [
+                  BoxShadow(
+                    color: StitchColors.primary.withValues(alpha: 0.24),
+                    blurRadius: 16,
+                    offset: const Offset(0, 6),
+                  ),
+                ]
+              : StitchColors.softCardShadow,
+        ),
+        child: Row(
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: selected
+                    ? StitchColors.surfaceLowest
+                    : StitchColors.accentLavender,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Icon(
+                selected ? Icons.work_rounded : Icons.work_outline_rounded,
+                size: 24,
+                color: selected
+                    ? StitchColors.primary
+                    : StitchColors.accentLavenderInk,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Freelancer',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: selected ? Colors.white : StitchColors.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Design, Web/Tech, Video, Photo, Art, Events',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: selected
+                          ? Colors.white.withValues(alpha: 0.94)
+                          : StitchColors.onSurfaceVariant,
+                      height: 1.33,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 22,
+              color: selected ? Colors.white : StitchColors.onSurfaceVariant,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StitchSubTypeCard extends StatelessWidget {
+  final String eyebrow;
+  final String hint;
   final bool expanded;
+  final bool isDelivery;
   final String? selectedId;
   final List<PartnerSubOption> options;
   final VoidCallback onToggleExpand;
   final ValueChanged<PartnerSubOption> onSelect;
 
-  const _CleanSubDropdown({
-    required this.label,
+  const _StitchSubTypeCard({
+    required this.eyebrow,
+    required this.hint,
     required this.expanded,
+    required this.isDelivery,
     required this.selectedId,
     required this.options,
     required this.onToggleExpand,
@@ -595,156 +672,191 @@ class _CleanSubDropdown extends StatelessWidget {
       }
     }
 
-    return Container(
-      decoration: BoxDecoration(
-        color: OnboardingPalette.card,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: OnboardingPalette.black, width: 1.5),
-      ),
+    return PartnerStitchCard(
+      padding: const EdgeInsets.all(16),
+      borderColor: StitchColors.primary.withValues(alpha: 0.5),
+      borderWidth: 1,
+      radius: 20,
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
           InkWell(
-            borderRadius: BorderRadius.circular(18),
-            onTap: onToggleExpand,
+            onTap: isDelivery ? null : onToggleExpand,
+            borderRadius: BorderRadius.circular(12),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              padding: EdgeInsets.only(bottom: expanded ? 10 : 0),
               child: Row(
                 children: [
                   Container(
-                    width: 40,
-                    height: 40,
+                    width: 36,
+                    height: 36,
                     decoration: BoxDecoration(
-                      color: OnboardingPalette.bg,
+                      color: StitchColors.surfaceLow,
                       borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: StitchColors.outlineVariant,
+                        width: 1,
+                      ),
                     ),
                     child: Icon(
-                      selectedOpt?.icon ?? Icons.list_alt_rounded,
-                      color: OnboardingPalette.black,
-                      size: 20,
+                      isDelivery
+                          ? Icons.two_wheeler_rounded
+                          : (selectedOpt?.icon ?? Icons.list_alt_rounded),
+                      color: StitchColors.primary,
+                      size: 18,
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          label.toUpperCase(),
+                          eyebrow,
                           style: const TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w800,
-                            color: OnboardingPalette.subInk,
-                            letterSpacing: 0.6,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: StitchColors.primary,
+                            letterSpacing: 0.2,
                           ),
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          selectedOpt?.label ?? 'Tap to select from list',
+                          isDelivery
+                              ? hint
+                              : (selectedOpt?.label ?? hint),
                           style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: selectedOpt != null
-                                ? OnboardingPalette.black
-                                : OnboardingPalette.subInk,
+                            fontSize: isDelivery ? 13.5 : 14,
+                            fontWeight: selectedOpt != null && !isDelivery
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            color: selectedOpt != null && !isDelivery
+                                ? StitchColors.onSurface
+                                : StitchColors.onSurfaceVariant,
+                            height: 1.35,
                           ),
                         ),
                       ],
                     ),
                   ),
-                  Icon(
-                    expanded
-                        ? Icons.keyboard_arrow_up_rounded
-                        : Icons.keyboard_arrow_down_rounded,
-                    color: OnboardingPalette.black,
-                    size: 26,
-                  ),
+                  if (!isDelivery)
+                    AnimatedRotation(
+                      turns: expanded ? 0.5 : 0.0,
+                      duration: const Duration(milliseconds: 180),
+                      child: const Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 22,
+                        color: StitchColors.primary,
+                      ),
+                    ),
                 ],
               ),
             ),
           ),
-          ClipRect(
-            child: AnimatedSize(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              alignment: Alignment.topCenter,
-              child: expanded
-                  ? Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Divider(
-                          height: 1,
-                          color: OnboardingPalette.border,
-                        ),
-                        ...options.map((opt) {
-                          final isSel = opt.id == selectedId;
-                          return InkWell(
-                            onTap: () => onSelect(opt),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 12,
-                              ),
-                              color: isSel
-                                  ? OnboardingPalette.bg
-                                  : Colors.transparent,
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 38,
-                                    height: 38,
+          if (!isDelivery)
+            ClipRect(
+              child: AnimatedSize(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.topCenter,
+                child: expanded
+                    ? Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Divider(
+                            height: 1,
+                            color: StitchColors.outlineVariant,
+                          ),
+                          const SizedBox(height: 10),
+                          ...options.map((opt) {
+                            final isSel = opt.id == selectedId;
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: Material(
+                                color: isSel
+                                    ? StitchColors.surfaceLow
+                                    : StitchColors.surfaceLowest,
+                                borderRadius: BorderRadius.circular(14),
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(14),
+                                  onTap: () => onSelect(opt),
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 120),
+                                    padding: const EdgeInsets.all(10),
                                     decoration: BoxDecoration(
-                                      color: isSel
-                                          ? OnboardingPalette.black
-                                          : OnboardingPalette.bg,
-                                      borderRadius: BorderRadius.circular(10),
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: isSel
+                                            ? StitchColors.primary
+                                            : Colors.transparent,
+                                        width: 1,
+                                      ),
                                     ),
-                                    child: Icon(
-                                      opt.icon,
-                                      size: 19,
-                                      color: isSel
-                                          ? Colors.white
-                                          : OnboardingPalette.black,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
+                                    child: Row(
                                       children: [
-                                        Text(
-                                          opt.label,
-                                          style: const TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w800,
-                                            color: OnboardingPalette.black,
+                                        Container(
+                                          width: 36,
+                                          height: 36,
+                                          decoration: BoxDecoration(
+                                            color: StitchColors.surfaceLow,
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                            border: Border.all(
+                                              color: StitchColors.outlineVariant,
+                                            ),
+                                          ),
+                                          child: Icon(
+                                            opt.icon,
+                                            size: 18,
+                                            color: StitchColors.primary,
                                           ),
                                         ),
-                                        Text(
-                                          opt.subtitle,
-                                          style: const TextStyle(
-                                            fontSize: 11.5,
-                                            color: OnboardingPalette.subInk,
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                opt.label,
+                                                style: const TextStyle(
+                                                  fontSize: 14,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: StitchColors.primary,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 1),
+                                              Text(
+                                                opt.subtitle,
+                                                style: const TextStyle(
+                                                  fontSize: 12.5,
+                                                  color: StitchColors
+                                                      .onSurfaceVariant,
+                                                  height: 1.35,
+                                                ),
+                                              ),
+                                            ],
                                           ),
                                         ),
+                                        if (isSel)
+                                          const Icon(
+                                            Icons.check_circle_rounded,
+                                            color: StitchColors.primary,
+                                            size: 20,
+                                          ),
                                       ],
                                     ),
                                   ),
-                                  if (isSel)
-                                    const Icon(Icons.check_circle_rounded,
-                                        color: OnboardingPalette.black,
-                                        size: 20),
-                                ],
+                                ),
                               ),
-                            ),
-                          );
-                        }),
-                      ],
-                    )
-                  : const SizedBox(width: double.infinity, height: 0),
+                            );
+                          }),
+                        ],
+                      )
+                    : const SizedBox(width: double.infinity, height: 0),
+              ),
             ),
-          ),
         ],
       ),
     );

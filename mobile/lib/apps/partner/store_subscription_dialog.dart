@@ -1,9 +1,12 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 import '../../core/services/partner_api_service.dart';
 import '../../providers/auth_provider.dart';
 import '../../theme/app_theme.dart';
+import '../../theme/stitch_theme.dart';
+import 'onboarding/partner_onboarding_helpers.dart';
 
 /// Store Partner Subscription Popup:
 /// - 30-day free trial starts immediately on store registration.
@@ -488,8 +491,9 @@ class _PlanCard extends StatelessWidget {
   }
 }
 
-/// Shown immediately after creating a new Store Partner account.
-/// Informative welcome popup with Skip, top-right Close (X), and Upgrade Plan CTA.
+/// Shown immediately after creating a new Store Partner account (Stitch Cobalt design).
+/// Informative welcome popup with Skip, top-right Close (X), Upgrade Plan CTA,
+/// blurred scrim, and `modalPop` entrance animation.
 class StoreTrialActivatedDialog extends StatelessWidget {
   final String storeName;
 
@@ -506,132 +510,172 @@ class StoreTrialActivatedDialog extends StatelessWidget {
     return showDialog<bool>(
       context: context,
       barrierDismissible: true,
-      barrierColor: Colors.black.withValues(alpha: 0.55),
-      builder: (_) => StoreTrialActivatedDialog(storeName: storeName),
+      barrierColor: Colors.transparent,
+      builder: (_) => Stack(
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              onTap: () => Navigator.of(context).pop(false),
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 2.5, sigmaY: 2.5),
+                child: Container(
+                  color: StitchColors.onSurface.withValues(alpha: 0.35),
+                ),
+              ),
+            ),
+          ),
+          Center(
+            child: StoreTrialActivatedDialog(storeName: storeName),
+          ),
+        ],
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-      backgroundColor: Colors.white,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Align(
-              alignment: Alignment.topRight,
-              child: IconButton(
-                onPressed: () => Navigator.of(context).pop(false),
-                icon: const Icon(Icons.close_rounded,
-                    color: Color(0xFF64748B), size: 22),
-                tooltip: 'Close',
-                visualDensity: VisualDensity.compact,
-              ),
-            ),
-            Container(
-              width: 68,
-              height: 68,
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF059669), Color(0xFF10B981)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
+      elevation: 0,
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      child: PartnerStitchModalPop(
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: StitchColors.surfaceLowest,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: StitchColors.outlineVariant),
+            boxShadow: StitchColors.sheetShadow,
+          ),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              // Top-right close button
+              Positioned(
+                top: -10,
+                right: -10,
+                child: StitchPressScale(
+                  pressedScale: 0.94,
+                  onTap: () => Navigator.of(context).pop(false),
+                  child: Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      color: StitchColors.surfaceLow,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: StitchColors.outlineVariant),
+                    ),
+                    child: const Icon(
+                      Icons.close_rounded,
+                      color: StitchColors.onSurfaceVariant,
+                      size: 18,
+                    ),
+                  ),
                 ),
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFF10B981).withValues(alpha: 0.28),
-                    blurRadius: 14,
-                    offset: const Offset(0, 6),
+              ),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(height: 8),
+                  // Verified Trial Icon Badge
+                  Container(
+                    width: 64,
+                    height: 64,
+                    decoration: BoxDecoration(
+                      color: StitchColors.accentMint,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color:
+                            StitchColors.accentMintInk.withValues(alpha: 0.2),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.05),
+                          blurRadius: 6,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: const Icon(
+                      Icons.verified_rounded,
+                      color: StitchColors.accentMintInk,
+                      size: 34,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  // Pill Eyebrow
+                  const PartnerStitchEyebrow.mint(
+                    label: '90 Days Free Trial',
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    '90-Day Trial Activated!',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w600,
+                      color: StitchColors.onSurface,
+                      letterSpacing: -0.18,
+                      height: 1.27,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text.rich(
+                    TextSpan(
+                      style: const TextStyle(
+                        fontSize: 14,
+                        color: StitchColors.onSurfaceVariant,
+                        height: 1.43,
+                      ),
+                      children: [
+                        const TextSpan(text: 'Congratulations! Your store '),
+                        TextSpan(
+                          text: '"$storeName"',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: StitchColors.onSurface,
+                          ),
+                        ),
+                        const TextSpan(
+                          text:
+                              ' is now active with a 90-day free trial. You can upgrade your plan anytime in Account Settings.',
+                        ),
+                      ],
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 20),
+                  PartnerStitchPrimaryButton(
+                    label: 'Upgrade Plan',
+                    leadingIcon: Icons.upgrade_rounded,
+                    onPressed: () => Navigator.of(context).pop(true),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 44,
+                    child: TextButton(
+                      onPressed: () => Navigator.of(context).pop(false),
+                      style: TextButton.styleFrom(
+                        foregroundColor: StitchColors.onSurfaceVariant,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                      ),
+                      child: const Text(
+                        'Skip for now',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
                   ),
                 ],
               ),
-              child: const Icon(
-                Icons.verified_rounded,
-                color: Colors.white,
-                size: 36,
-              ),
-            ),
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-              decoration: BoxDecoration(
-                color: const Color(0xFFECFDF5),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: const Color(0xFFA7F3D0)),
-              ),
-              child: const Text(
-                '90 DAYS FREE TRIAL',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.7,
-                  color: Color(0xFF047857),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              '90-Day Trial Activated!',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w900,
-                color: Color(0xFF0F172A),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Congratulations! Your store "$storeName" is now active with a 90-day free trial. You can upgrade your plan anytime in Account Settings.',
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 13.5,
-                color: Color(0xFF475569),
-                height: 1.45,
-              ),
-            ),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: ElevatedButton.icon(
-                onPressed: () => Navigator.of(context).pop(true),
-                icon: const Icon(Icons.upgrade_rounded, size: 19),
-                label: const Text(
-                  'Upgrade Plan',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF059669),
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              height: 44,
-              child: TextButton(
-                onPressed: () => Navigator.of(context).pop(false),
-                child: const Text(
-                  'Skip',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF64748B),
-                  ),
-                ),
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

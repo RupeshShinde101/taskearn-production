@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
@@ -7,12 +8,11 @@ import 'package:provider/provider.dart';
 import '../../../core/services/partner_api_service.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../services/storage_service.dart';
-import '../../../theme/app_theme.dart';
+import '../../../theme/stitch_theme.dart';
 import '../store_subscription_dialog.dart';
 import 'partner_onboarding_helpers.dart';
 
-/// Store Step 2: Store Owner Name, Store Name, GST Toggle ON/OFF, Address + Pincode,
-/// GPS location, and Business Proof (Live Photo of Store & Owner Together).
+/// Store Step 2: Store Setup (Stitch Refined Cobalt design).
 class PartnerStoreDetailsScreen extends StatefulWidget {
   final String storeCategory;
 
@@ -51,12 +51,16 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
     final user = context.read<AuthProvider>().user;
     _ownerNameCtrl = TextEditingController(text: user?.name ?? '');
     _phoneCtrl = TextEditingController(text: user?.phone ?? '');
-    _addressCtrl.text =
-        user?.partnerAddress ?? StorageService.getString('partner_setup_address') ?? '';
-    _pincodeCtrl.text =
-        user?.partnerPincode ?? StorageService.getString('partner_setup_pincode') ?? '';
-    final savedLat = double.tryParse(StorageService.getString('partner_setup_lat') ?? '');
-    final savedLng = double.tryParse(StorageService.getString('partner_setup_lng') ?? '');
+    _addressCtrl.text = user?.partnerAddress ??
+        StorageService.getString('partner_setup_address') ??
+        '';
+    _pincodeCtrl.text = user?.partnerPincode ??
+        StorageService.getString('partner_setup_pincode') ??
+        '';
+    final savedLat =
+        double.tryParse(StorageService.getString('partner_setup_lat') ?? '');
+    final savedLng =
+        double.tryParse(StorageService.getString('partner_setup_lng') ?? '');
     if (savedLat != null && savedLng != null) {
       _lat = savedLat;
       _lng = savedLng;
@@ -132,7 +136,7 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
                       ? 'Store location pinned permanently • Pincode $resolvedPin filled.'
                       : 'Store location pinned permanently.',
                 ),
-                backgroundColor: OnboardingPalette.black,
+                backgroundColor: StitchColors.primary,
               ),
             );
           }
@@ -140,8 +144,9 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
       } else if (userInitiated && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Location permission is required to pin your store location.'),
-            backgroundColor: OnboardingPalette.danger,
+            content: Text(
+                'Location permission is required to pin your store location.'),
+            backgroundColor: StitchColors.error,
           ),
         );
       }
@@ -149,8 +154,9 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
       if (userInitiated && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Could not fetch GPS location. Please enable GPS and try again.'),
-            backgroundColor: OnboardingPalette.danger,
+            content: Text(
+                'Could not fetch GPS location. Please enable GPS and try again.'),
+            backgroundColor: StitchColors.error,
           ),
         );
       }
@@ -171,8 +177,9 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
     if (widget.storeCategory == 'garage' && _garageVehicleTypes.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Please select at least one vehicle type (Bike, Scooty, or Car).'),
-          backgroundColor: OnboardingPalette.danger,
+          content: Text(
+              'Please select at least one vehicle type (Bike, Scooty, or Car).'),
+          backgroundColor: StitchColors.error,
         ),
       );
       return;
@@ -182,7 +189,7 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
         const SnackBar(
           content: Text(
               'Please take a live business proof photo of your Store and Owner together.'),
-          backgroundColor: OnboardingPalette.danger,
+          backgroundColor: StitchColors.error,
         ),
       );
       return;
@@ -224,9 +231,11 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
   @override
   Widget build(BuildContext context) {
     final catTitle = formatPartnerSubcategoryLabel(widget.storeCategory);
+    final isGarage = widget.storeCategory == 'garage';
+    final bottomPad = MediaQuery.of(context).padding.bottom;
 
     return Theme(
-      data: OnboardingPalette.themeOverlay(context),
+      data: partnerStitchThemeOverlay(context),
       child: PopScope(
         canPop: false,
         onPopInvokedWithResult: (didPop, _) {
@@ -235,519 +244,784 @@ class _PartnerStoreDetailsScreenState extends State<PartnerStoreDetailsScreen> {
           }
         },
         child: Scaffold(
-          backgroundColor: OnboardingPalette.bg,
-          appBar: AppBar(
-            backgroundColor: OnboardingPalette.bg,
-            leading: IconButton(
-              icon: const Icon(Icons.arrow_back_rounded,
-                  color: OnboardingPalette.black),
-              onPressed: () {
-                if (Navigator.of(context).canPop()) {
-                  Navigator.of(context).pop();
-                }
-              },
-            ),
-            title: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text('$catTitle Setup', maxLines: 1, softWrap: false),
-            ),
-          ),
-        body: Form(
-          key: _formKey,
-          child: Column(
-            children: [
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(18, 10, 18, 28),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: OnboardingPalette.card,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                              color: OnboardingPalette.black, width: 1.4),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.storefront_outlined,
-                                color: OnboardingPalette.black),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                '$catTitle • Next: User KYC → Catalog',
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w800,
-                                  color: OnboardingPalette.black,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      TextFormField(
-                        controller: _ownerNameCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Business Owner Name *',
-                          prefixIcon: Icon(Icons.person_outline_rounded),
-                        ),
-                        validator: (v) => (v == null || v.trim().length < 2)
-                            ? 'Enter business owner name'
-                            : null,
-                      ),
-                      const SizedBox(height: 12),
-                      TextFormField(
-                        controller: _phoneCtrl,
-                        keyboardType: TextInputType.phone,
-                        decoration: const InputDecoration(
-                          labelText: 'Mobile Number *',
-                          hintText: '10-digit mobile number',
-                          prefixIcon: Icon(Icons.phone_outlined),
-                        ),
-                        validator: (v) {
-                          final digits = (v ?? '').replaceAll(RegExp(r'\D'), '');
-                          return digits.length < 10
-                              ? 'Enter valid 10-digit mobile number'
-                              : null;
-                        },
-                      ),
-                      const SizedBox(height: 12),
-                      TextFormField(
-                        controller: _storeNameCtrl,
-                        decoration: InputDecoration(
-                          labelText: widget.storeCategory == 'garage'
-                              ? 'Garage / Workshop Name *'
-                              : 'Store / Business Name *',
-                          hintText: widget.storeCategory == 'garage'
-                              ? 'e.g., Sai Auto Garage & Service'
-                              : 'e.g., FreshMart Super Kirana',
-                          prefixIcon: Icon(widget.storeCategory == 'garage'
-                              ? Icons.car_repair_outlined
-                              : Icons.store_mall_directory_outlined),
-                        ),
-                        validator: (v) => (v == null || v.trim().length < 2)
-                            ? (widget.storeCategory == 'garage'
-                                ? 'Enter garage name'
-                                : 'Enter store name')
-                            : null,
-                      ),
-                      if (widget.storeCategory == 'garage') ...[
-                        const SizedBox(height: 14),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: OnboardingPalette.card,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: OnboardingPalette.black,
-                              width: 1.4,
-                            ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Vehicle Types Serviced *',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w800,
-                                  color: OnboardingPalette.ink,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              const Text(
-                                'Select the vehicles your garage services (Bike, Scooty, Car, or All).',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: OnboardingPalette.subInk,
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  for (final opt in const [
-                                    ('bike', 'Bike', Icons.two_wheeler_rounded),
-                                    ('scooty', 'Scooty', Icons.moped_rounded),
-                                    ('car', 'Car', Icons.directions_car_rounded),
-                                  ])
-                                    FilterChip(
-                                      selected: _garageVehicleTypes.contains(opt.$1),
-                                      avatar: Icon(
-                                        opt.$3,
-                                        size: 17,
-                                        color: _garageVehicleTypes.contains(opt.$1)
-                                            ? Colors.white
-                                            : OnboardingPalette.ink,
-                                      ),
-                                      label: Text(
-                                        opt.$2,
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          color: _garageVehicleTypes.contains(opt.$1)
-                                              ? Colors.white
-                                              : OnboardingPalette.ink,
-                                        ),
-                                      ),
-                                      selectedColor: OnboardingPalette.black,
-                                      backgroundColor: OnboardingPalette.bg,
-                                      checkmarkColor: Colors.white,
-                                      onSelected: (sel) {
-                                        setState(() {
-                                          if (sel) {
-                                            _garageVehicleTypes.add(opt.$1);
-                                          } else {
-                                            _garageVehicleTypes.remove(opt.$1);
-                                          }
-                                        });
-                                      },
-                                    ),
-                                  ActionChip(
-                                    avatar: Icon(
-                                      Icons.done_all_rounded,
-                                      size: 17,
-                                      color: _garageVehicleTypes.length == 3
-                                          ? Colors.white
-                                          : OnboardingPalette.black,
-                                    ),
-                                    label: Text(
-                                      'All of the Above',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        color: _garageVehicleTypes.length == 3
-                                            ? Colors.white
-                                            : OnboardingPalette.black,
-                                      ),
-                                    ),
-                                    backgroundColor: _garageVehicleTypes.length == 3
-                                        ? OnboardingPalette.black
-                                        : OnboardingPalette.card,
-                                    side: const BorderSide(color: OnboardingPalette.black),
-                                    onPressed: () {
-                                      setState(() {
-                                        if (_garageVehicleTypes.length == 3) {
-                                          _garageVehicleTypes.clear();
-                                        } else {
-                                          _garageVehicleTypes
-                                            ..clear()
-                                            ..addAll(['bike', 'scooty', 'car']);
-                                        }
-                                      });
-                                    },
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 14),
-
-                      // GST Toggle Card
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: OnboardingPalette.card,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: _gstEnabled
-                                ? OnboardingPalette.black
-                                : OnboardingPalette.border,
-                            width: _gstEnabled ? 1.8 : 1.2,
-                          ),
-                        ),
-                        child: Column(
-                          children: [
-                            Material(
-                              type: MaterialType.transparency,
-                              child: SwitchListTile.adaptive(
-                                activeThumbColor: OnboardingPalette.black,
-                                contentPadding: EdgeInsets.zero,
-                                value: _gstEnabled,
-                                onChanged: (v) => setState(() => _gstEnabled = v),
-                                title: const Text(
-                                  'GST Registered Business',
-                                  style: TextStyle(
-                                    fontSize: 14.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: OnboardingPalette.black,
-                                  ),
-                                ),
-                                subtitle: Text(
-                                  _gstEnabled
-                                      ? 'GST will be added to your store prices.'
-                                      : 'Off — skip GST number.',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: OnboardingPalette.subInk,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            if (_gstEnabled) ...[
-                              const SizedBox(height: 10),
-                              TextFormField(
-                                controller: _gstNumberCtrl,
-                                textCapitalization:
-                                    TextCapitalization.characters,
-                                maxLength: 15,
-                                decoration: const InputDecoration(
-                                  labelText: '15-Digit GSTIN Number *',
-                                  hintText: 'e.g., 27AABCU9603R1ZM',
-                                ),
-                                validator: (v) {
-                                  if (!_gstEnabled) return null;
-                                  if (v == null || v.trim().length != 15) {
-                                    return 'Enter valid 15-character GSTIN';
-                                  }
-                                  return null;
-                                },
-                              ),
-                              const SizedBox(height: 8),
-                              DropdownButtonFormField<double>(
-                                initialValue: _gstRate,
-                                decoration: const InputDecoration(
-                                  labelText: 'Applicable GST Slab (%)',
-                                ),
-                                items: const [
-                                  DropdownMenuItem(
-                                      value: 5.0, child: Text('5% GST')),
-                                  DropdownMenuItem(
-                                      value: 12.0, child: Text('12% GST')),
-                                  DropdownMenuItem(
-                                      value: 18.0, child: Text('18% GST')),
-                                ],
-                                onChanged: (v) =>
-                                    setState(() => _gstRate = v ?? 5.0),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-
-                      TextFormField(
-                        controller: _addressCtrl,
-                        maxLines: 2,
-                        decoration: const InputDecoration(
-                          labelText:
-                              'Full Shop Address (Shop No, Street, Landmark) *',
-                          prefixIcon: Icon(Icons.location_on_outlined),
-                        ),
-                        validator: (v) => (v == null || v.trim().length < 8)
-                            ? 'Enter complete shop address'
-                            : null,
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
+          backgroundColor: StitchColors.canvas,
+          body: StitchMapCanvasBackground(
+            child: Form(
+              key: _formKey,
+              child: Column(
+                children: [
+                  PartnerStitchHeader(
+                    title: '$catTitle Setup',
+                    showLogo: true,
+                    onBack: () {
+                      if (Navigator.of(context).canPop()) {
+                        Navigator.of(context).pop();
+                      }
+                    },
+                  ),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: EdgeInsets.fromLTRB(16, 16, 16, bottomPad + 32),
+                      child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            child: TextFormField(
-                              controller: _pincodeCtrl,
-                              keyboardType: TextInputType.number,
-                              maxLength: 6,
-                              decoration: const InputDecoration(
-                                labelText: 'Pincode *',
-                                prefixIcon: Icon(Icons.pin_drop_outlined),
-                              ),
-                              validator: (v) =>
-                                  (v == null || v.trim().length != 6)
-                                      ? '6-digit pincode'
-                                      : null,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          SizedBox(
-                            height: 52,
-                            child: OutlinedButton.icon(
-                              onPressed: _locating ? null : () => _fetchGps(userInitiated: true),
-                              icon: _locating
-                                  ? const SizedBox(
-                                      width: 16,
-                                      height: 16,
-                                      child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: OnboardingPalette.black),
-                                    )
-                                  : Icon(
-                                      _gpsPinned
-                                          ? Icons.check_circle_rounded
-                                          : Icons.my_location_rounded,
-                                      size: 18,
-                                    ),
-                              label: Text(_gpsPinned ? 'Pinned' : 'Pin GPS'),
-                            ),
-                          ),
-                        ],
-                      ),
-                      Text(
-                        _gpsPinned
-                            ? (_pinnedAreaLabel.isNotEmpty
-                                ? 'Store location pinned permanently ($_pinnedAreaLabel)'
-                                : 'Store location pinned permanently')
-                            : 'Tap Pin GPS to save store location & auto-fill pincode',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          color: _gpsPinned
-                              ? OnboardingPalette.success
-                              : OnboardingPalette.subInk,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      const Text(
-                        'Business Proof: Live Photo of Store & Owner Together *',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                          color: OnboardingPalette.black,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      InkWell(
-                        onTap: _captureStoreOwnerPhoto,
-                        borderRadius: BorderRadius.circular(16),
-                        child: Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: OnboardingPalette.card,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: _storeOwnerPhoto != null
-                                  ? OnboardingPalette.black
-                                  : OnboardingPalette.border,
-                              width: _storeOwnerPhoto != null ? 2 : 1.2,
-                            ),
-                          ),
-                          child: _storeOwnerPhoto != null
-                              ? Row(
-                                  children: [
-                                    ClipRRect(
-                                      borderRadius: BorderRadius.circular(12),
-                                      child: Image.file(
-                                        File(_storeOwnerPhoto!.path),
-                                        width: 76,
-                                        height: 76,
-                                        fit: BoxFit.cover,
+                          // Store Category Flow Banner
+                          StitchFadeSlideIn(
+                            child: PartnerStitchCard(
+                              padding: const EdgeInsets.all(12),
+                              borderColor:
+                                  StitchColors.primary.withValues(alpha: 0.5),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 40,
+                                    height: 40,
+                                    decoration: BoxDecoration(
+                                      color: StitchColors.surfaceLow,
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: StitchColors.outlineVariant,
                                       ),
                                     ),
-                                    const SizedBox(width: 14),
-                                    const Expanded(
+                                    child: Icon(
+                                      isGarage
+                                          ? Icons.car_repair_outlined
+                                          : Icons.storefront_outlined,
+                                      size: 20,
+                                      color: StitchColors.primary,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Text(
+                                      '$catTitle • Next: User KYC → Catalog',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: StitchColors.primary,
+                                        letterSpacing: 0.2,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+
+                          // Store Details Form Card
+                          StitchFadeSlideIn(
+                            delay: const Duration(milliseconds: 50),
+                            child: PartnerStitchCard(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  PartnerStitchLabeledField(
+                                    label: 'Business Owner Name *',
+                                    field: TextFormField(
+                                      controller: _ownerNameCtrl,
+                                      decoration: const InputDecoration(
+                                        hintText: 'Enter business owner name',
+                                        prefixIcon: Icon(
+                                          Icons.person_outline_rounded,
+                                          size: 20,
+                                        ),
+                                      ),
+                                      validator: (v) =>
+                                          (v == null || v.trim().length < 2)
+                                              ? 'Enter business owner name'
+                                              : null,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 16),
+                                  PartnerStitchLabeledField(
+                                    label: 'Mobile Number *',
+                                    field: TextFormField(
+                                      controller: _phoneCtrl,
+                                      keyboardType: TextInputType.phone,
+                                      inputFormatters: [
+                                        FilteringTextInputFormatter.digitsOnly,
+                                        LengthLimitingTextInputFormatter(10),
+                                      ],
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w500,
+                                        fontFeatures: [
+                                          FontFeature.tabularFigures()
+                                        ],
+                                      ),
+                                      decoration: const InputDecoration(
+                                        hintText:
+                                            'Enter 10-digit mobile number',
+                                        prefixIcon: Icon(
+                                          Icons.call_outlined,
+                                          size: 20,
+                                        ),
+                                      ),
+                                      validator: (v) {
+                                        final digits = (v ?? '')
+                                            .replaceAll(RegExp(r'\D'), '');
+                                        return digits.length < 10
+                                            ? 'Enter valid 10-digit mobile number'
+                                            : null;
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(height: 16),
+                                  PartnerStitchLabeledField(
+                                    label: isGarage
+                                        ? 'Garage / Workshop Name *'
+                                        : 'Store / Business Name *',
+                                    field: TextFormField(
+                                      controller: _storeNameCtrl,
+                                      decoration: InputDecoration(
+                                        hintText: isGarage
+                                            ? 'Enter your garage name'
+                                            : 'Enter your store name',
+                                        prefixIcon: Icon(
+                                          isGarage
+                                              ? Icons.car_repair_outlined
+                                              : Icons.store_outlined,
+                                          size: 20,
+                                        ),
+                                      ),
+                                      validator: (v) =>
+                                          (v == null || v.trim().length < 2)
+                                              ? (isGarage
+                                                  ? 'Enter garage name'
+                                                  : 'Enter store name')
+                                              : null,
+                                    ),
+                                  ),
+                                  if (isGarage) ...[
+                                    const SizedBox(height: 16),
+                                    Container(
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color: StitchColors.surfaceLow,
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(
+                                          color: StitchColors.outlineVariant,
+                                        ),
+                                      ),
                                       child: Column(
                                         crossAxisAlignment:
                                             CrossAxisAlignment.start,
                                         children: [
-                                          Text(
-                                            'Store + Owner Photo Captured',
+                                          const Text(
+                                            'Vehicle Types Serviced *',
                                             style: TextStyle(
-                                              fontWeight: FontWeight.w800,
-                                              color: OnboardingPalette.black,
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: StitchColors.primary,
                                             ),
                                           ),
-                                          SizedBox(height: 4),
-                                          Text(
-                                            'Tap to retake photo',
+                                          const SizedBox(height: 2),
+                                          const Text(
+                                            'Select the vehicles your garage services (Bike, Scooty, Car, or All).',
                                             style: TextStyle(
                                               fontSize: 12,
-                                              color: OnboardingPalette.subInk,
+                                              color:
+                                                  StitchColors.onSurfaceVariant,
                                             ),
+                                          ),
+                                          const SizedBox(height: 10),
+                                          Wrap(
+                                            spacing: 8,
+                                            runSpacing: 8,
+                                            children: [
+                                              for (final opt in const [
+                                                (
+                                                  'bike',
+                                                  'Bike',
+                                                  Icons.two_wheeler_rounded
+                                                ),
+                                                (
+                                                  'scooty',
+                                                  'Scooty',
+                                                  Icons.moped_rounded
+                                                ),
+                                                (
+                                                  'car',
+                                                  'Car',
+                                                  Icons.directions_car_rounded
+                                                ),
+                                              ])
+                                                FilterChip(
+                                                  selected: _garageVehicleTypes
+                                                      .contains(opt.$1),
+                                                  avatar: Icon(
+                                                    opt.$3,
+                                                    size: 16,
+                                                    color: _garageVehicleTypes
+                                                            .contains(opt.$1)
+                                                        ? Colors.white
+                                                        : StitchColors.primary,
+                                                  ),
+                                                  label: Text(
+                                                    opt.$2,
+                                                    style: TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      color: _garageVehicleTypes
+                                                              .contains(opt.$1)
+                                                          ? Colors.white
+                                                          : StitchColors
+                                                              .onSurface,
+                                                    ),
+                                                  ),
+                                                  selectedColor:
+                                                      StitchColors.primary,
+                                                  backgroundColor: StitchColors
+                                                      .surfaceLowest,
+                                                  checkmarkColor: Colors.white,
+                                                  side: BorderSide(
+                                                    color: _garageVehicleTypes
+                                                            .contains(opt.$1)
+                                                        ? StitchColors.primary
+                                                        : StitchColors
+                                                            .outlineVariant,
+                                                  ),
+                                                  onSelected: (sel) {
+                                                    setState(() {
+                                                      if (sel) {
+                                                        _garageVehicleTypes
+                                                            .add(opt.$1);
+                                                      } else {
+                                                        _garageVehicleTypes
+                                                            .remove(opt.$1);
+                                                      }
+                                                    });
+                                                  },
+                                                ),
+                                              ActionChip(
+                                                avatar: Icon(
+                                                  Icons.done_all_rounded,
+                                                  size: 16,
+                                                  color:
+                                                      _garageVehicleTypes
+                                                                  .length ==
+                                                              3
+                                                          ? Colors.white
+                                                          : StitchColors
+                                                              .primary,
+                                                ),
+                                                label: Text(
+                                                  'All of the Above',
+                                                  style: TextStyle(
+                                                    fontWeight: FontWeight.w600,
+                                                    color: _garageVehicleTypes
+                                                                .length ==
+                                                            3
+                                                        ? Colors.white
+                                                        : StitchColors.primary,
+                                                  ),
+                                                ),
+                                                backgroundColor:
+                                                    _garageVehicleTypes
+                                                                .length ==
+                                                            3
+                                                        ? StitchColors.primary
+                                                        : StitchColors
+                                                            .surfaceLowest,
+                                                side: const BorderSide(
+                                                  color: StitchColors.primary,
+                                                ),
+                                                onPressed: () {
+                                                  setState(() {
+                                                    if (_garageVehicleTypes
+                                                            .length ==
+                                                        3) {
+                                                      _garageVehicleTypes
+                                                          .clear();
+                                                    } else {
+                                                      _garageVehicleTypes
+                                                        ..clear()
+                                                        ..addAll([
+                                                          'bike',
+                                                          'scooty',
+                                                          'car'
+                                                        ]);
+                                                    }
+                                                  });
+                                                },
+                                              ),
+                                            ],
                                           ),
                                         ],
                                       ),
                                     ),
-                                    const Icon(Icons.camera_alt_outlined,
-                                        color: OnboardingPalette.black),
                                   ],
-                                )
-                              : Column(
-                                  children: [
+                                  const SizedBox(height: 16),
+
+                                  // GST Registered Business Toggle Box
+                                  AnimatedContainer(
+                                    duration: const Duration(milliseconds: 160),
+                                    padding: const EdgeInsets.all(12),
+                                    decoration: BoxDecoration(
+                                      color: StitchColors.surfaceLow,
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: _gstEnabled
+                                            ? StitchColors.primary
+                                            : StitchColors.outlineVariant,
+                                        width: _gstEnabled ? 1.4 : 1,
+                                      ),
+                                    ),
+                                    child: Column(
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  const Text(
+                                                    'GST Registered Business',
+                                                    style: TextStyle(
+                                                      fontSize: 14,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      color:
+                                                          StitchColors.primary,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(height: 2),
+                                                  Text(
+                                                    _gstEnabled
+                                                        ? 'On — GSTIN required below'
+                                                        : 'Off — skip GST number',
+                                                    style: const TextStyle(
+                                                      fontSize: 12,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      color: StitchColors
+                                                          .onSurfaceVariant,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            const SizedBox(width: 12),
+                                            PartnerStitchSwitch(
+                                              value: _gstEnabled,
+                                              onChanged: (v) => setState(
+                                                  () => _gstEnabled = v),
+                                            ),
+                                          ],
+                                        ),
+                                        if (_gstEnabled) ...[
+                                          const SizedBox(height: 12),
+                                          TextFormField(
+                                            controller: _gstNumberCtrl,
+                                            textCapitalization:
+                                                TextCapitalization.characters,
+                                            maxLength: 15,
+                                            decoration: const InputDecoration(
+                                              fillColor:
+                                                  StitchColors.surfaceLowest,
+                                              counterText: '',
+                                              hintText:
+                                                  '15-Digit GSTIN (e.g. 27AABCU9603R1ZM)',
+                                            ),
+                                            validator: (v) {
+                                              if (!_gstEnabled) return null;
+                                              if (v == null ||
+                                                  v.trim().length != 15) {
+                                                return 'Enter valid 15-character GSTIN';
+                                              }
+                                              return null;
+                                            },
+                                          ),
+                                          const SizedBox(height: 10),
+                                          DropdownButtonFormField<double>(
+                                            initialValue: _gstRate,
+                                            decoration: const InputDecoration(
+                                              fillColor:
+                                                  StitchColors.surfaceLowest,
+                                              hintText:
+                                                  'Applicable GST Slab (%)',
+                                            ),
+                                            items: const [
+                                              DropdownMenuItem(
+                                                value: 5.0,
+                                                child: Text('5% GST'),
+                                              ),
+                                              DropdownMenuItem(
+                                                value: 12.0,
+                                                child: Text('12% GST'),
+                                              ),
+                                              DropdownMenuItem(
+                                                value: 18.0,
+                                                child: Text('18% GST'),
+                                              ),
+                                            ],
+                                            onChanged: (v) => setState(
+                                                () => _gstRate = v ?? 5.0),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(height: 16),
+
+                                  // Full Shop Address
+                                  PartnerStitchLabeledField(
+                                    label:
+                                        'Full Shop Address (Shop No, Street, Landmark) *',
+                                    field: TextFormField(
+                                      controller: _addressCtrl,
+                                      maxLines: 2,
+                                      decoration: const InputDecoration(
+                                        hintText:
+                                            'Shop No., Building, Street, Landmark',
+                                        prefixIcon: Icon(
+                                          Icons.location_on_outlined,
+                                          size: 20,
+                                        ),
+                                      ),
+                                      validator: (v) =>
+                                          (v == null || v.trim().length < 8)
+                                              ? 'Enter complete shop address'
+                                              : null,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 16),
+
+                                  // Pincode + Pinned Location
+                                  PartnerStitchLabeledField(
+                                    label: 'Pincode *',
+                                    trailing: ValueListenableBuilder<
+                                        TextEditingValue>(
+                                      valueListenable: _pincodeCtrl,
+                                      builder: (_, val, __) => Text(
+                                        '${val.text.length}/6',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w500,
+                                          color: StitchColors.onSurfaceVariant,
+                                          fontFeatures: [
+                                            FontFeature.tabularFigures()
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    field: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Expanded(
+                                          child: TextFormField(
+                                            controller: _pincodeCtrl,
+                                            keyboardType: TextInputType.number,
+                                            inputFormatters: [
+                                              FilteringTextInputFormatter
+                                                  .digitsOnly,
+                                              LengthLimitingTextInputFormatter(
+                                                  6),
+                                            ],
+                                            style: const TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w500,
+                                              fontFeatures: [
+                                                FontFeature.tabularFigures()
+                                              ],
+                                            ),
+                                            decoration: const InputDecoration(
+                                              hintText: '6-digit pincode',
+                                              prefixIcon: Icon(
+                                                Icons.pin_drop_outlined,
+                                                size: 20,
+                                              ),
+                                            ),
+                                            validator: (v) => (v == null ||
+                                                    v.trim().length != 6)
+                                                ? '6-digit pincode'
+                                                : null,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        StitchPressScale(
+                                          pressedScale: 0.96,
+                                          onTap: _locating
+                                              ? null
+                                              : () => _fetchGps(
+                                                    userInitiated: true,
+                                                  ),
+                                          child: Container(
+                                            height: 48,
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 14,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: StitchColors.surfaceLow,
+                                              borderRadius:
+                                                  BorderRadius.circular(14),
+                                              border: Border.all(
+                                                color: _gpsPinned
+                                                    ? StitchColors.primary
+                                                    : StitchColors
+                                                        .outlineVariant,
+                                                width: _gpsPinned ? 1.2 : 1,
+                                              ),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                if (_locating)
+                                                  const SizedBox(
+                                                    width: 16,
+                                                    height: 16,
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                      color:
+                                                          StitchColors.primary,
+                                                    ),
+                                                  )
+                                                else
+                                                  Icon(
+                                                    _gpsPinned
+                                                        ? Icons
+                                                            .check_circle_rounded
+                                                        : Icons
+                                                            .my_location_rounded,
+                                                    size: 18,
+                                                    color: StitchColors.primary,
+                                                  ),
+                                                const SizedBox(width: 6),
+                                                Text(
+                                                  _gpsPinned
+                                                      ? 'Pinned'
+                                                      : 'Pin GPS',
+                                                  style: const TextStyle(
+                                                    fontSize: 14,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: StitchColors.primary,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  if (_gpsPinned)
                                     Container(
-                                      width: 52,
-                                      height: 52,
-                                      decoration: const BoxDecoration(
-                                        color: OnboardingPalette.bg,
-                                        shape: BoxShape.circle,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 5,
                                       ),
-                                      child: const Icon(
-                                        Icons.add_a_photo_outlined,
-                                        color: OnboardingPalette.black,
-                                        size: 26,
+                                      decoration: BoxDecoration(
+                                        color: StitchColors.accentMint,
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                        border: Border.all(
+                                          color: StitchColors.accentMintInk
+                                              .withValues(alpha: 0.2),
+                                        ),
                                       ),
-                                    ),
-                                    const SizedBox(height: 10),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(
+                                            Icons.verified_rounded,
+                                            size: 14,
+                                            color: StitchColors.accentMintInk,
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Flexible(
+                                            child: Text(
+                                              _pinnedAreaLabel.isNotEmpty
+                                                  ? 'Store location pinned permanently ($_pinnedAreaLabel)'
+                                                  : 'Store location pinned permanently',
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                                color:
+                                                    StitchColors.accentMintInk,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    )
+                                  else
                                     const Text(
-                                      'Capture Live Store + Owner Photo',
-                                      style: TextStyle(
-                                        fontSize: 14.5,
-                                        fontWeight: FontWeight.w800,
-                                        color: OnboardingPalette.black,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    const Text(
-                                      'Stand in front of your store & click live photo',
-                                      textAlign: TextAlign.center,
+                                      'Tap Pin GPS to save store location & auto-fill pincode',
                                       style: TextStyle(
                                         fontSize: 12,
-                                        color: OnboardingPalette.subInk,
+                                        fontWeight: FontWeight.w500,
+                                        color: StitchColors.onSurfaceVariant,
                                       ),
                                     ),
-                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+
+                          // Business Proof Photo Card
+                          StitchFadeSlideIn(
+                            delay: const Duration(milliseconds: 100),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Business Proof: Live Photo of Store & Owner Together *',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600,
+                                    color: StitchColors.primary,
+                                  ),
                                 ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              Container(
-                padding: EdgeInsets.fromLTRB(
-                  18,
-                  12,
-                  18,
-                  MediaQuery.of(context).padding.bottom + 14,
-                ),
-                decoration: const BoxDecoration(
-                  color: OnboardingPalette.card,
-                  border: Border(
-                    top: BorderSide(color: OnboardingPalette.border, width: 1),
-                  ),
-                ),
-                child: SizedBox(
-                  width: double.infinity,
-                  height: 54,
-                  child: ElevatedButton(
-                    onPressed: _onContinue,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        widget.storeCategory == 'garage'
-                            ? 'Continue to Services'
-                            : 'Continue to Product Catalog',
+                                const SizedBox(height: 8),
+                                _storeOwnerPhoto != null
+                                    ? StitchPressScale(
+                                        pressedScale: 0.99,
+                                        onTap: _captureStoreOwnerPhoto,
+                                        child: PartnerStitchCard(
+                                          padding: const EdgeInsets.all(14),
+                                          borderColor: StitchColors.primary,
+                                          borderWidth: 1.6,
+                                          child: Row(
+                                            children: [
+                                              ClipRRect(
+                                                borderRadius:
+                                                    BorderRadius.circular(14),
+                                                child: Image.file(
+                                                  File(_storeOwnerPhoto!.path),
+                                                  width: 72,
+                                                  height: 72,
+                                                  fit: BoxFit.cover,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 14),
+                                              const Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      'Store + Owner Photo Captured',
+                                                      style: TextStyle(
+                                                        fontSize: 14.5,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                        color: StitchColors
+                                                            .primary,
+                                                      ),
+                                                    ),
+                                                    SizedBox(height: 3),
+                                                    Text(
+                                                      'Tap to retake photo',
+                                                      style: TextStyle(
+                                                        fontSize: 12,
+                                                        color: StitchColors
+                                                            .onSurfaceVariant,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              Container(
+                                                width: 36,
+                                                height: 36,
+                                                decoration: const BoxDecoration(
+                                                  color:
+                                                      StitchColors.surfaceLow,
+                                                  shape: BoxShape.circle,
+                                                ),
+                                                child: const Icon(
+                                                  Icons.camera_alt_outlined,
+                                                  color: StitchColors.primary,
+                                                  size: 18,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      )
+                                    : PartnerStitchDashedBox(
+                                        onTap: _captureStoreOwnerPhoto,
+                                        child: Column(
+                                          children: [
+                                            Container(
+                                              width: 48,
+                                              height: 48,
+                                              decoration: BoxDecoration(
+                                                color: StitchColors.surfaceLow,
+                                                shape: BoxShape.circle,
+                                                border: Border.all(
+                                                  color: StitchColors
+                                                      .outlineVariant,
+                                                ),
+                                              ),
+                                              child: const Icon(
+                                                Icons.add_a_photo_outlined,
+                                                color: StitchColors.primary,
+                                                size: 24,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 8),
+                                            const Text(
+                                              'Capture Live Store + Owner Photo',
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w600,
+                                                color: StitchColors.primary,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 3),
+                                            const Text(
+                                              'Stand in front of your store & click live photo',
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                                color: StitchColors
+                                                    .onSurfaceVariant,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+
+                          // Primary CTA
+                          StitchFadeSlideIn(
+                            delay: const Duration(milliseconds: 140),
+                            child: PartnerStitchPrimaryButton(
+                              label: isGarage
+                                  ? 'Continue to Services'
+                                  : 'Continue to Product Catalog',
+                              trailingIcon: Icons.arrow_forward_rounded,
+                              onPressed: _onContinue,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
-    ),
     );
   }
 }
 
-/// Store Step 4: Category-filtered Catalog Selection with Custom Pricing & GST Preview.
+/// Store Step 4: Store Catalog Selection (Stitch Refined Cobalt design).
 class PartnerStoreCatalogScreen extends StatefulWidget {
   final String storeCategory;
   final String ownerName;
@@ -809,6 +1083,8 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
     super.dispose();
   }
 
+  int get _selectedCount => _selected.values.where((v) => v).length;
+
   Future<void> _loadCatalog() async {
     setState(() => _loading = true);
     try {
@@ -818,11 +1094,14 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
       if (widget.storeCategory == 'garage' &&
           widget.garageVehicleTypes != null &&
           widget.garageVehicleTypes!.isNotEmpty) {
-        final allowed = widget.garageVehicleTypes!.map((e) => e.toLowerCase()).toSet();
+        final allowed =
+            widget.garageVehicleTypes!.map((e) => e.toLowerCase()).toSet();
         list = list.where((it) {
           final nm = (it['name'] ?? '').toString().toLowerCase();
           if (nm.startsWith('bike ') && !allowed.contains('bike')) return false;
-          if (nm.startsWith('scooty ') && !allowed.contains('scooty')) return false;
+          if (nm.startsWith('scooty ') && !allowed.contains('scooty')) {
+            return false;
+          }
           if (nm.startsWith('car ') && !allowed.contains('car')) return false;
           return true;
         }).toList();
@@ -851,117 +1130,142 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => Theme(
-        data: OnboardingPalette.themeOverlay(ctx),
-        child: AlertDialog(
-          backgroundColor: OnboardingPalette.card,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: const BorderSide(color: OnboardingPalette.border),
-          ),
-          titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
-          contentPadding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-          actionsPadding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
-          title: Row(
-            children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: OnboardingPalette.bg,
-                  borderRadius: BorderRadius.circular(11),
-                  border: Border.all(color: OnboardingPalette.border),
-                ),
-                child: const Icon(
-                  Icons.add_shopping_cart_rounded,
-                  color: OnboardingPalette.black,
-                  size: 20,
-                ),
-              ),
-              const SizedBox(width: 12),
-              const Expanded(
+        data: partnerStitchThemeOverlay(ctx),
+        child: Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 20),
+          child: PartnerStitchModalPop(
+            child: PartnerStitchCard(
+              radius: 24,
+              padding: const EdgeInsets.all(20),
+              child: SingleChildScrollView(
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      'Add Custom Item',
-                      style: TextStyle(
-                        fontSize: 16.5,
-                        fontWeight: FontWeight.w800,
-                        color: OnboardingPalette.ink,
+                    Row(
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: StitchColors.surfaceLow,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: StitchColors.outlineVariant,
+                            ),
+                          ),
+                          child: const Icon(
+                            Icons.add_shopping_cart_rounded,
+                            color: StitchColors.primary,
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Add Custom Item',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                  color: StitchColors.onSurface,
+                                ),
+                              ),
+                              Text(
+                                'Add any extra stock or service pricing',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: StitchColors.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    PartnerStitchLabeledField(
+                      label: 'Item / Service Name *',
+                      field: TextField(
+                        controller: nameCtrl,
+                        textCapitalization: TextCapitalization.words,
+                        decoration: const InputDecoration(
+                          hintText: 'e.g., Desi Cow Ghee',
+                        ),
                       ),
                     ),
-                    Text(
-                      'Add any extra stock or service pricing',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: OnboardingPalette.subInk,
-                        fontWeight: FontWeight.w500,
-                      ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: PartnerStitchLabeledField(
+                            label: 'Unit',
+                            field: TextField(
+                              controller: unitCtrl,
+                              decoration: const InputDecoration(
+                                hintText: '1 kg / 1 pc',
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: PartnerStitchLabeledField(
+                            label: 'Price (₹) *',
+                            field: TextField(
+                              controller: priceCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                prefixText: '₹ ',
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: SizedBox(
+                            height: 46,
+                            child: OutlinedButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: StitchColors.onSurfaceVariant,
+                                side: const BorderSide(
+                                  color: StitchColors.outlineVariant,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              ),
+                              child: const Text(
+                                'Cancel',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: SizedBox(
+                            height: 46,
+                            child: PartnerStitchPrimaryButton(
+                              label: 'Add Item',
+                              onPressed: () => Navigator.pop(ctx, true),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
               ),
-            ],
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(
-                    labelText: 'Item / Service Name *',
-                    hintText: 'e.g., Desi Cow Ghee',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: unitCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Unit',
-                          hintText: '1 kg / 1 pc',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: priceCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Price (₹) *',
-                          prefixText: '₹ ',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
             ),
           ),
-          actions: [
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => Navigator.pop(ctx, false),
-                    child: const Text('Cancel'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: () => Navigator.pop(ctx, true),
-                    child: const Text('Add Item'),
-                  ),
-                ),
-              ],
-            ),
-          ],
         ),
       ),
     );
@@ -991,8 +1295,7 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
     final chosenProducts = <Map<String, dynamic>>[];
     for (var i = 0; i < _items.length; i++) {
       if (_selected[i] != true) continue;
-      final basePrice =
-          double.tryParse(_priceCtrls[i]?.text.trim() ?? '') ?? 0;
+      final basePrice = double.tryParse(_priceCtrls[i]?.text.trim() ?? '') ?? 0;
       if (basePrice <= 0) continue;
       chosenProducts.add({
         if (_items[i]['id'] != null) 'masterProductId': _items[i]['id'],
@@ -1006,9 +1309,8 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
     if (chosenProducts.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content:
-              Text('Select at least one catalog item with a valid price.'),
-          backgroundColor: OnboardingPalette.danger,
+          content: Text('Select at least one catalog item with a valid price.'),
+          backgroundColor: StitchColors.error,
         ),
       );
       return;
@@ -1023,13 +1325,17 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
           kycSt != 'verified' && kycSt != 'approved' && kycSt != 'pending';
 
       final cleanPhone = widget.ownerPhone.trim();
-      if (cleanPhone.isNotEmpty && cleanPhone != (auth.user?.phone ?? '').trim()) {
+      if (cleanPhone.isNotEmpty &&
+          cleanPhone != (auth.user?.phone ?? '').trim()) {
         await auth.updateProfile(phone: cleanPhone);
       }
 
       final Map<String, dynamic> createRes;
       if (_submittedStoreId != null) {
-        createRes = {'storeId': _submittedStoreId, 'store': {'id': _submittedStoreId}};
+        createRes = {
+          'storeId': _submittedStoreId,
+          'store': {'id': _submittedStoreId}
+        };
       } else {
         createRes = await PartnerApiService.createStore(
           ownerName: widget.ownerName,
@@ -1065,7 +1371,6 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
       if (!mounted) return;
       setState(() => _submitting = false);
 
-      // Subscription / Upgrade Plan popup is NOT used for Garage & Vehicle Services
       if (widget.storeCategory.toLowerCase() != 'garage') {
         final wantUpgrade = await StoreTrialActivatedDialog.show(
           context,
@@ -1076,9 +1381,8 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
           final storeMap = createRes['store'] is Map
               ? Map<String, dynamic>.from(createRes['store'] as Map)
               : <String, dynamic>{};
-          final createdStoreId = parseSafeInt(
-                  createRes['storeId'] ?? storeMap['id']) ??
-              0;
+          final createdStoreId =
+              parseSafeInt(createRes['storeId'] ?? storeMap['id']) ?? 0;
           if (createdStoreId > 0) {
             final sub = storeMap['subscription'] is Map
                 ? Map<String, dynamic>.from(storeMap['subscription'] as Map)
@@ -1103,7 +1407,6 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
       }
 
       if (needsKyc) {
-        // Redirect to KYC verification screen right after catalog step
         await context.push('/kyc');
         if (!mounted) return;
         await auth.refreshUser();
@@ -1130,7 +1433,7 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Store submission failed: $e'),
-          backgroundColor: AppColors.danger,
+          backgroundColor: StitchColors.error,
         ),
       );
     }
@@ -1143,13 +1446,25 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
     final vTypesLabel = (widget.garageVehicleTypes != null &&
             widget.garageVehicleTypes!.isNotEmpty)
         ? widget.garageVehicleTypes!
-            .map((e) => e.isEmpty ? '' : '${e[0].toUpperCase()}${e.substring(1)}')
+            .map((e) =>
+                e.isEmpty ? '' : '${e[0].toUpperCase()}${e.substring(1)}')
             .where((e) => e.isNotEmpty)
             .join(', ')
         : 'Bike, Scooty, Car';
 
+    final kycSt =
+        (context.watch<AuthProvider>().user?.kycStatus ?? 'none').toLowerCase();
+    final needsKyc =
+        kycSt != 'verified' && kycSt != 'approved' && kycSt != 'pending';
+    final count = _selectedCount;
+    final ctaLabel = needsKyc
+        ? 'Continue to KYC Verification ($count)'
+        : (isGarage
+            ? 'Submit Garage Account ($count)'
+            : 'Submit Store & Catalog ($count)');
+
     return Theme(
-      data: OnboardingPalette.themeOverlay(context),
+      data: partnerStitchThemeOverlay(context),
       child: PopScope(
         canPop: false,
         onPopInvokedWithResult: (didPop, _) {
@@ -1158,418 +1473,626 @@ class _PartnerStoreCatalogScreenState extends State<PartnerStoreCatalogScreen> {
           }
         },
         child: Scaffold(
-          backgroundColor: OnboardingPalette.bg,
-          appBar: AppBar(
-            backgroundColor: OnboardingPalette.bg,
-            leading: IconButton(
-              icon: const Icon(Icons.arrow_back_rounded,
-                  color: OnboardingPalette.black),
-              onPressed: () {
-                if (Navigator.of(context).canPop()) {
-                  Navigator.of(context).pop();
-                }
-              },
-            ),
-            title: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(
-                isGarage ? 'Services & Pricing' : '$catTitle Catalog',
-                maxLines: 1,
-                softWrap: false,
-              ),
-            ),
-            actions: isGarage
-                ? null
-                : [
-                    TextButton.icon(
-                      onPressed: _addCustomItemDialog,
-                      icon: const Icon(Icons.add_rounded,
-                          size: 18, color: OnboardingPalette.black),
-                      label: const Text('Custom',
-                          style: TextStyle(
-                              color: OnboardingPalette.black,
-                              fontWeight: FontWeight.w800)),
-                    ),
-                  ],
-          ),
-        body: Column(
-          children: [
-            Container(
-              width: double.infinity,
-              margin: const EdgeInsets.fromLTRB(18, 8, 18, 6),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: OnboardingPalette.card,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: OnboardingPalette.black, width: 1.2),
-              ),
-              child: Text(
-                isGarage
-                    ? 'Services & fixed market rates you will provide as per Poster app ($vTypesLabel).'
-                    : widget.gstEnabled
-                        ? 'Select items & set base prices. +${widget.gstRate.toStringAsFixed(0)}% GST (${widget.gstNumber}) applies at checkout.'
-                        : 'Select items available in your $catTitle and set your selling price.',
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: OnboardingPalette.ink,
-                ),
-              ),
-            ),
-            Expanded(
-              child: _loading
-                  ? const Center(
-                      child: CircularProgressIndicator(
-                          color: OnboardingPalette.black))
-                  : isGarage
-                      ? GridView.builder(
-                          padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
-                          gridDelegate:
-                              const SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: 2,
-                            mainAxisSpacing: 10,
-                            crossAxisSpacing: 10,
-                            childAspectRatio: 0.88,
-                          ),
-                          itemCount: _items.length,
-                          itemBuilder: (_, i) {
-                            final item = _items[i];
-                            final nm = item['name'].toString();
-                            final def = double.tryParse(
-                                    item['default_price']?.toString() ?? '0') ??
-                                0;
-                            final nmLow = nm.toLowerCase();
-                            final vBadge = nmLow.startsWith('bike ')
-                                ? 'Bike'
-                                : nmLow.startsWith('scooty ')
-                                    ? 'Scooty'
-                                    : nmLow.startsWith('car ')
-                                        ? 'Car'
-                                        : 'All';
-                            return Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: OnboardingPalette.card,
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(
-                                    color: OnboardingPalette.border),
+          backgroundColor: StitchColors.canvas,
+          body: StitchMapCanvasBackground(
+            child: Column(
+              children: [
+                PartnerStitchHeader(
+                  title: isGarage ? 'Services & Pricing' : '$catTitle Catalog',
+                  showLogo: isGarage,
+                  onBack: () {
+                    if (Navigator.of(context).canPop()) {
+                      Navigator.of(context).pop();
+                    }
+                  },
+                  trailing: isGarage
+                      ? null
+                      : StitchPressScale(
+                          pressedScale: 0.96,
+                          onTap: _addCustomItemDialog,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: StitchColors.surfaceLow,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: StitchColors.outlineVariant,
                               ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.add_rounded,
+                                  size: 16,
+                                  color: StitchColors.primary,
+                                ),
+                                SizedBox(width: 4),
+                                Text(
+                                  'Custom',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: StitchColors.primary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                ),
+
+                // Instruction Banner
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+                  child: StitchFadeSlideIn(
+                    child: PartnerStitchCard(
+                      padding: const EdgeInsets.all(12),
+                      borderColor: StitchColors.primaryContainer
+                          .withValues(alpha: 0.4),
+                      child: Row(
+                        children: [
+                          Icon(
+                            isGarage
+                                ? Icons.build_circle_outlined
+                                : Icons.inventory_2_outlined,
+                            size: 18,
+                            color: StitchColors.primary,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              isGarage
+                                  ? 'Services & fixed market rates you will provide as per Poster app ($vTypesLabel).'
+                                  : widget.gstEnabled
+                                      ? 'Select items & set base prices. +${widget.gstRate.toStringAsFixed(0)}% GST (${widget.gstNumber}) applies at checkout.'
+                                      : 'Select items available in your $catTitle and set your selling price.',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: StitchColors.onSurface,
+                                height: 1.35,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+
+                Expanded(
+                  child: _loading
+                      ? const Center(
+                          child: CircularProgressIndicator(
+                            color: StitchColors.primary,
+                          ),
+                        )
+                      : isGarage
+                          ? GridView.builder(
+                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                              gridDelegate:
+                                  const SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: 2,
+                                mainAxisSpacing: 10,
+                                crossAxisSpacing: 10,
+                                childAspectRatio: 0.88,
+                              ),
+                              itemCount: _items.length,
+                              itemBuilder: (_, i) {
+                                final item = _items[i];
+                                final nm = item['name'].toString();
+                                final def = double.tryParse(
+                                        item['default_price']?.toString() ??
+                                            '0') ??
+                                    0;
+                                final nmLow = nm.toLowerCase();
+                                final vBadge = nmLow.startsWith('bike ')
+                                    ? 'Bike'
+                                    : nmLow.startsWith('scooty ')
+                                        ? 'Scooty'
+                                        : nmLow.startsWith('car ')
+                                            ? 'Car'
+                                            : 'All';
+                                return PartnerStitchCard(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      StoreProductThumbnail(
-                                        storeCategory: 'garage',
-                                        item: item,
-                                        size: 46,
-                                        borderRadius: 10,
-                                      ),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 7, vertical: 3),
-                                        decoration: BoxDecoration(
-                                          color: const Color(0xFFEFF6FF),
-                                          borderRadius:
-                                              BorderRadius.circular(8),
-                                        ),
-                                        child: Text(
-                                          vBadge,
-                                          style: const TextStyle(
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.w800,
-                                            color: Color(0xFF1D4ED8),
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          StoreProductThumbnail(
+                                            storeCategory: 'garage',
+                                            item: item,
+                                            size: 46,
+                                            borderRadius: 10,
                                           ),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 3,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: StitchColors.surfaceLow,
+                                              borderRadius:
+                                                  BorderRadius.circular(999),
+                                              border: Border.all(
+                                                color:
+                                                    StitchColors.outlineVariant,
+                                              ),
+                                            ),
+                                            child: Text(
+                                              vBadge,
+                                              style: const TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: StitchColors.primary,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const Spacer(),
+                                      Text(
+                                        nm,
+                                        maxLines: 3,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          height: 1.25,
+                                          fontWeight: FontWeight.w600,
+                                          color: StitchColors.onSurface,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 5),
+                                      Text(
+                                        '₹${def.toStringAsFixed(0)}',
+                                        style: const TextStyle(
+                                          fontSize: 15.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: StitchColors.primary,
+                                          fontFeatures: [
+                                            FontFeature.tabularFigures()
+                                          ],
                                         ),
                                       ),
                                     ],
                                   ),
-                                  const Spacer(),
-                                  Text(
-                                    nm,
-                                    maxLines: 3,
-                                    softWrap: true,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 12.5,
-                                      height: 1.25,
-                                      fontWeight: FontWeight.w700,
-                                      color: OnboardingPalette.ink,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 5),
-                                  Text(
-                                    '₹${def.toStringAsFixed(0)}',
-                                    style: const TextStyle(
-                                      fontSize: 15.5,
-                                      fontWeight: FontWeight.w900,
-                                      color: OnboardingPalette.ink,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        )
-                      : Builder(
-                      builder: (context) {
-                        final cats = <String>{'All'};
-                        for (final it in _items) {
-                          cats.add(storeProductCategoryLabel(
-                              it, widget.storeCategory));
-                        }
-                        final activeCat =
-                            cats.contains(_selectedCat) ? _selectedCat : 'All';
-                        final q = _searchQuery.trim().toLowerCase();
-                        final visibleIndices = <int>[
-                          for (var i = 0; i < _items.length; i++)
-                            if ((activeCat == 'All' ||
-                                    storeProductCategoryLabel(_items[i],
-                                            widget.storeCategory) ==
-                                        activeCat) &&
-                                (q.isEmpty ||
-                                    _items[i]['name']
-                                        .toString()
-                                        .toLowerCase()
-                                        .contains(q)))
-                              i,
-                        ];
+                                );
+                              },
+                            )
+                          : Builder(
+                              builder: (context) {
+                                final cats = <String>{'All'};
+                                for (final it in _items) {
+                                  cats.add(storeProductCategoryLabel(
+                                      it, widget.storeCategory));
+                                }
+                                final activeCat = cats.contains(_selectedCat)
+                                    ? _selectedCat
+                                    : 'All';
+                                final q = _searchQuery.trim().toLowerCase();
+                                final visibleIndices = <int>[
+                                  for (var i = 0; i < _items.length; i++)
+                                    if ((activeCat == 'All' ||
+                                            storeProductCategoryLabel(_items[i],
+                                                    widget.storeCategory) ==
+                                                activeCat) &&
+                                        (q.isEmpty ||
+                                            _items[i]['name']
+                                                .toString()
+                                                .toLowerCase()
+                                                .contains(q)))
+                                      i,
+                                ];
 
-                        return Column(
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(18, 4, 18, 6),
-                              child: TextField(
-                                onChanged: (v) =>
-                                    setState(() => _searchQuery = v),
-                                decoration: InputDecoration(
-                                  hintText: 'Search $catTitle items...',
-                                  prefixIcon:
-                                      const Icon(Icons.search_rounded, size: 20),
-                                  filled: true,
-                                  fillColor: OnboardingPalette.card,
-                                  isDense: true,
-                                  contentPadding:
-                                      const EdgeInsets.symmetric(vertical: 10),
-                                ),
-                              ),
-                            ),
-                            if (cats.length > 2)
-                              SizedBox(
-                                height: 38,
-                                child: ListView(
-                                  scrollDirection: Axis.horizontal,
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 18),
-                                  children: cats.map((c) {
-                                    final sel = c == activeCat;
-                                    return Padding(
-                                      padding: const EdgeInsets.only(right: 8),
-                                      child: ChoiceChip(
-                                        label: Text(
-                                          c,
-                                          style: TextStyle(
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: sel
-                                                ? Colors.white
-                                                : OnboardingPalette.ink,
-                                          ),
-                                        ),
-                                        selected: sel,
-                                        selectedColor: OnboardingPalette.black,
-                                        backgroundColor: OnboardingPalette.card,
-                                        onSelected: (_) =>
-                                            setState(() => _selectedCat = c),
-                                      ),
-                                    );
-                                  }).toList(),
-                                ),
-                              ),
-                            Expanded(
-                              child: visibleIndices.isEmpty
-                                  ? const Center(
-                                      child: Text(
-                                        'No matching catalog items.',
-                                        style: TextStyle(
-                                            color: OnboardingPalette.subInk),
-                                      ),
-                                    )
-                                  : ListView.builder(
+                                return Column(
+                                  children: [
+                                    // Pill Search Bar
+                                    Padding(
                                       padding: const EdgeInsets.fromLTRB(
-                                          18, 8, 18, 24),
-                                      itemCount: visibleIndices.length,
-                                      itemBuilder: (_, idx) {
-                                        final i = visibleIndices[idx];
-                                        final item = _items[i];
-                                        final checked = _selected[i] == true;
-                                        final ctrl = _priceCtrls[i]!;
-                                        final baseVal =
-                                            double.tryParse(ctrl.text.trim()) ??
-                                                0;
-                                        final withGst = widget.gstEnabled
-                                            ? baseVal *
-                                                (1 + widget.gstRate / 100.0)
-                                            : baseVal;
-
-                                        return Container(
-                                          margin:
-                                              const EdgeInsets.only(bottom: 10),
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 10, vertical: 10),
-                                          decoration: BoxDecoration(
-                                            color: OnboardingPalette.card,
-                                            borderRadius:
-                                                BorderRadius.circular(14),
-                                            border: Border.all(
-                                              color: checked
-                                                  ? OnboardingPalette.black
-                                                  : OnboardingPalette.border,
-                                              width: checked ? 1.8 : 1.1,
+                                          16, 0, 16, 10),
+                                      child: Container(
+                                        decoration: BoxDecoration(
+                                          color: StitchColors.surfaceLowest,
+                                          borderRadius:
+                                              BorderRadius.circular(999),
+                                          boxShadow:
+                                              StitchColors.softCardShadow,
+                                        ),
+                                        child: TextField(
+                                          onChanged: (v) =>
+                                              setState(() => _searchQuery = v),
+                                          decoration: InputDecoration(
+                                            filled: true,
+                                            fillColor:
+                                                StitchColors.surfaceLowest,
+                                            hintText:
+                                                'Search $catTitle items...',
+                                            prefixIcon: const Icon(
+                                              Icons.search_rounded,
+                                              size: 20,
+                                              color: StitchColors.primary,
+                                            ),
+                                            contentPadding:
+                                                const EdgeInsets.symmetric(
+                                              horizontal: 14,
+                                              vertical: 11,
+                                            ),
+                                            border: OutlineInputBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(999),
+                                              borderSide: const BorderSide(
+                                                color:
+                                                    StitchColors.outlineVariant,
+                                              ),
+                                            ),
+                                            enabledBorder: OutlineInputBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(999),
+                                              borderSide: const BorderSide(
+                                                color:
+                                                    StitchColors.outlineVariant,
+                                              ),
+                                            ),
+                                            focusedBorder: OutlineInputBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(999),
+                                              borderSide: const BorderSide(
+                                                color: StitchColors.primary,
+                                                width: 1.5,
+                                              ),
                                             ),
                                           ),
-                                            child: Row(
-                                              children: [
-                                                Checkbox(
-                                                  value: checked,
-                                                  visualDensity: VisualDensity.compact,
-                                                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                                  activeColor:
-                                                      OnboardingPalette.black,
-                                                  onChanged: (v) => setState(() =>
-                                                      _selected[i] = v == true),
-                                                ),
-                                                const SizedBox(width: 4),
-                                                StoreProductThumbnail(
-                                                  storeCategory:
-                                                      widget.storeCategory,
-                                                  item: item,
-                                                  size: 42,
-                                                  borderRadius: 10,
-                                                ),
-                                                const SizedBox(width: 10),
-                                                Expanded(
-                                                  child: Column(
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment.start,
+                                        ),
+                                      ),
+                                    ),
+
+                                    // Category Chips
+                                    if (cats.length > 1)
+                                      SizedBox(
+                                        height: 36,
+                                        child: ListView(
+                                          scrollDirection: Axis.horizontal,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 16,
+                                          ),
+                                          children: cats.map((c) {
+                                            final sel = c == activeCat;
+                                            final chipLabel = c == 'All'
+                                                ? 'All (${_items.length})'
+                                                : c;
+                                            return Padding(
+                                              padding: const EdgeInsets.only(
+                                                  right: 8),
+                                              child: StitchPressScale(
+                                                pressedScale: 0.96,
+                                                onTap: () => setState(
+                                                    () => _selectedCat = c),
+                                                child: AnimatedContainer(
+                                                  duration: const Duration(
+                                                      milliseconds: 120),
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                    horizontal: 12,
+                                                    vertical: 6,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    gradient: sel
+                                                        ? StitchColors
+                                                            .cobaltGradient
+                                                        : null,
+                                                    color: sel
+                                                        ? null
+                                                        : StitchColors
+                                                            .surfaceLowest,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            999),
+                                                    border: sel
+                                                        ? null
+                                                        : Border.all(
+                                                            color: StitchColors
+                                                                .outlineVariant,
+                                                          ),
+                                                  ),
+                                                  child: Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
                                                     children: [
-                                                      Text(
-                                                        item['name'].toString(),
-                                                        maxLines: 3,
-                                                        softWrap: true,
-                                                        overflow:
-                                                            TextOverflow.ellipsis,
-                                                        style: const TextStyle(
-                                                          fontSize: 13.5,
-                                                          fontWeight:
-                                                              FontWeight.w800,
-                                                          color: OnboardingPalette
-                                                              .ink,
+                                                      if (sel) ...[
+                                                        const Icon(
+                                                          Icons.check_rounded,
+                                                          size: 14,
+                                                          color: Colors.white,
                                                         ),
-                                                      ),
-                                                      const SizedBox(height: 2),
+                                                        const SizedBox(
+                                                            width: 4),
+                                                      ],
                                                       Text(
-                                                        'Unit: ${item['unit']}${widget.gstEnabled ? ' • Incl. GST: ₹${withGst.toStringAsFixed(2)}' : ''}',
-                                                        maxLines: 2,
-                                                        softWrap: true,
-                                                        overflow:
-                                                            TextOverflow.ellipsis,
-                                                        style: const TextStyle(
-                                                          fontSize: 11.5,
-                                                          color: OnboardingPalette
-                                                              .subInk,
+                                                        chipLabel,
+                                                        style: TextStyle(
+                                                          fontSize: 12,
+                                                          fontWeight:
+                                                              FontWeight.w600,
+                                                          color: sel
+                                                              ? Colors.white
+                                                              : StitchColors
+                                                                  .onSurface,
                                                         ),
                                                       ),
                                                     ],
                                                   ),
                                                 ),
-                                                const SizedBox(width: 8),
-                                                SizedBox(
-                                                  width: 78,
-                                                  child: TextField(
-                                                    controller: ctrl,
-                                                    keyboardType:
-                                                        TextInputType.number,
-                                                    onChanged: (_) =>
-                                                        setState(() {}),
-                                                    decoration:
-                                                        const InputDecoration(
-                                                      prefixText: '₹',
-                                                      isDense: true,
-                                                      contentPadding:
-                                                          EdgeInsets.symmetric(
-                                                              horizontal: 8,
-                                                              vertical: 8),
+                                              ),
+                                            );
+                                          }).toList(),
+                                        ),
+                                      ),
+                                    const SizedBox(height: 10),
+
+                                    // Catalog Checklist Rows
+                                    Expanded(
+                                      child: visibleIndices.isEmpty
+                                          ? const Center(
+                                              child: Text(
+                                                'No matching catalog items.',
+                                                style: TextStyle(
+                                                  color: StitchColors
+                                                      .onSurfaceVariant,
+                                                ),
+                                              ),
+                                            )
+                                          : ListView.builder(
+                                              padding:
+                                                  const EdgeInsets.fromLTRB(
+                                                      16, 2, 16, 20),
+                                              itemCount: visibleIndices.length,
+                                              itemBuilder: (_, idx) {
+                                                final i = visibleIndices[idx];
+                                                final item = _items[i];
+                                                final checked =
+                                                    _selected[i] == true;
+                                                final ctrl = _priceCtrls[i]!;
+                                                final baseVal = double.tryParse(
+                                                        ctrl.text.trim()) ??
+                                                    0;
+                                                final withGst =
+                                                    widget.gstEnabled
+                                                        ? baseVal *
+                                                            (1 +
+                                                                widget.gstRate /
+                                                                    100.0)
+                                                        : baseVal;
+
+                                                return Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                          bottom: 8),
+                                                  child: InkWell(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            20),
+                                                    onTap: () => setState(() =>
+                                                        _selected[i] =
+                                                            !checked),
+                                                    child: AnimatedContainer(
+                                                      duration: const Duration(
+                                                          milliseconds: 120),
+                                                      padding:
+                                                          const EdgeInsets.all(
+                                                              12),
+                                                      decoration: BoxDecoration(
+                                                        color: StitchColors
+                                                            .surfaceLowest,
+                                                        borderRadius:
+                                                            BorderRadius
+                                                                .circular(20),
+                                                        border: Border.all(
+                                                          color: checked
+                                                              ? StitchColors
+                                                                  .primary
+                                                              : StitchColors
+                                                                  .outlineVariant,
+                                                          width:
+                                                              checked ? 2 : 1,
+                                                        ),
+                                                        boxShadow: StitchColors
+                                                            .softCardShadow,
+                                                      ),
+                                                      child: Row(
+                                                        children: [
+                                                          SizedBox(
+                                                            width: 24,
+                                                            height: 24,
+                                                            child: Checkbox(
+                                                              value: checked,
+                                                              visualDensity:
+                                                                  VisualDensity
+                                                                      .compact,
+                                                              materialTapTargetSize:
+                                                                  MaterialTapTargetSize
+                                                                      .shrinkWrap,
+                                                              onChanged: (v) =>
+                                                                  setState(() =>
+                                                                      _selected[
+                                                                              i] =
+                                                                          v ==
+                                                                              true),
+                                                            ),
+                                                          ),
+                                                          const SizedBox(
+                                                              width: 8),
+                                                          StoreProductThumbnail(
+                                                            storeCategory: widget
+                                                                .storeCategory,
+                                                            item: item,
+                                                            size: 44,
+                                                            borderRadius: 8,
+                                                          ),
+                                                          const SizedBox(
+                                                              width: 10),
+                                                          Expanded(
+                                                            child: Column(
+                                                              crossAxisAlignment:
+                                                                  CrossAxisAlignment
+                                                                      .start,
+                                                              children: [
+                                                                Text(
+                                                                  item['name']
+                                                                      .toString(),
+                                                                  maxLines: 2,
+                                                                  overflow:
+                                                                      TextOverflow
+                                                                          .ellipsis,
+                                                                  style:
+                                                                      const TextStyle(
+                                                                    fontSize:
+                                                                        14,
+                                                                    fontWeight:
+                                                                        FontWeight
+                                                                            .w600,
+                                                                    color: StitchColors
+                                                                        .onSurface,
+                                                                  ),
+                                                                ),
+                                                                const SizedBox(
+                                                                    height: 2),
+                                                                Text(
+                                                                  'Unit: ${item['unit']}${widget.gstEnabled ? ' • Incl. GST: ₹${withGst.toStringAsFixed(2)}' : ''}',
+                                                                  maxLines: 2,
+                                                                  overflow:
+                                                                      TextOverflow
+                                                                          .ellipsis,
+                                                                  style:
+                                                                      const TextStyle(
+                                                                    fontSize:
+                                                                        12,
+                                                                    fontWeight:
+                                                                        FontWeight
+                                                                            .w600,
+                                                                    color: StitchColors
+                                                                        .onSurfaceVariant,
+                                                                  ),
+                                                                ),
+                                                              ],
+                                                            ),
+                                                          ),
+                                                          const SizedBox(
+                                                              width: 8),
+                                                          SizedBox(
+                                                            width: 74,
+                                                            child: TextField(
+                                                              controller: ctrl,
+                                                              keyboardType:
+                                                                  TextInputType
+                                                                      .number,
+                                                              textAlign:
+                                                                  TextAlign
+                                                                      .center,
+                                                              style:
+                                                                  const TextStyle(
+                                                                fontSize: 12.5,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w600,
+                                                                color: StitchColors
+                                                                    .onSurface,
+                                                                fontFeatures: [
+                                                                  FontFeature
+                                                                      .tabularFigures()
+                                                                ],
+                                                              ),
+                                                              onChanged: (_) =>
+                                                                  setState(
+                                                                      () {}),
+                                                              decoration:
+                                                                  InputDecoration(
+                                                                prefixText: '₹',
+                                                                prefixStyle:
+                                                                    const TextStyle(
+                                                                  fontSize:
+                                                                      12.5,
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .w600,
+                                                                  color: StitchColors
+                                                                      .onSurface,
+                                                                ),
+                                                                isDense: true,
+                                                                filled: true,
+                                                                fillColor:
+                                                                    StitchColors
+                                                                        .surfaceLow,
+                                                                contentPadding:
+                                                                    const EdgeInsets
+                                                                        .symmetric(
+                                                                  horizontal: 8,
+                                                                  vertical: 8,
+                                                                ),
+                                                                border:
+                                                                    OutlineInputBorder(
+                                                                  borderRadius:
+                                                                      BorderRadius
+                                                                          .circular(
+                                                                              14),
+                                                                  borderSide:
+                                                                      const BorderSide(
+                                                                    color: StitchColors
+                                                                        .outlineVariant,
+                                                                  ),
+                                                                ),
+                                                                enabledBorder:
+                                                                    OutlineInputBorder(
+                                                                  borderRadius:
+                                                                      BorderRadius
+                                                                          .circular(
+                                                                              14),
+                                                                  borderSide:
+                                                                      const BorderSide(
+                                                                    color: StitchColors
+                                                                        .outlineVariant,
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
                                                     ),
                                                   ),
-                                                ),
-                                              ],
+                                                );
+                                              },
                                             ),
-                                        );
-                                      },
                                     ),
+                                  ],
+                                );
+                              },
                             ),
-                          ],
-                        );
-                      },
-                    ),
-            ),
-            Container(
-              padding: EdgeInsets.fromLTRB(
-                18,
-                12,
-                18,
-                MediaQuery.of(context).padding.bottom + 14,
-              ),
-              decoration: const BoxDecoration(
-                color: OnboardingPalette.card,
-                border: Border(
-                  top: BorderSide(color: OnboardingPalette.border, width: 1),
                 ),
-              ),
-              child: SizedBox(
-                width: double.infinity,
-                height: 54,
-                child: ElevatedButton(
-                  onPressed: _submitting ? null : _submitStore,
-                  child: _submitting
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.5,
-                            color: Colors.white,
-                          ),
-                        )
-                      : Text(
-                          (() {
-                            final kycSt = (context
-                                        .watch<AuthProvider>()
-                                        .user
-                                        ?.kycStatus ??
-                                    'none')
-                                .toLowerCase();
-                            return (kycSt != 'verified' &&
-                                    kycSt != 'approved' &&
-                                    kycSt != 'pending')
-                                ? 'Continue to KYC Verification'
-                                : (isGarage
-                                    ? 'Submit Garage Account'
-                                    : 'Submit Store & Catalog');
-                          })(),
-                        ),
+
+                // Sticky Bottom CTA
+                PartnerStitchBottomBar(
+                  child: PartnerStitchPrimaryButton(
+                    label: ctaLabel,
+                    loading: _submitting,
+                    trailingIcon: Icons.arrow_forward_rounded,
+                    onPressed: _submitStore,
+                  ),
                 ),
-              ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
-    ),
     );
   }
 }

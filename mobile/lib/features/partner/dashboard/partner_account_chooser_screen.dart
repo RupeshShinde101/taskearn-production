@@ -87,7 +87,16 @@ class _PartnerAccountChooserScreenState
       );
       return;
     }
-    context.go('/home');
+    final u = auth.user;
+    if (u != null && u.isPartnerOnboardingVerified) {
+      context.go('/home');
+    } else if (u != null &&
+        (u.isPartnerOnboardingPending || u.isPartnerOnboardingRejected)) {
+      context.go('/partner-verification-pending',
+          extra: u.partnerCategory ?? 'Partner');
+    } else {
+      context.go('/partner-onboarding');
+    }
   }
 
   @override

@@ -545,7 +545,7 @@ String storeProductCategoryLabel(
     }
     return 'Men & Women Wear';
   }
-  if (sc == 'dairy') {
+  if (sc == 'dairy' || sc == 'dairy_milk' || sc == 'milk') {
     if (name.contains('milk') || name.contains('curd') || name.contains('dahi')) {
       return 'Milk & Curd';
     }
@@ -557,7 +557,10 @@ String storeProductCategoryLabel(
     }
     return 'Dairy & Beverages';
   }
-  if (sc == 'vegetable_shop') {
+  if (sc == 'vegetable_shop' ||
+      sc == 'vegetable' ||
+      sc == 'vegetables' ||
+      sc == 'fruits') {
     if (name.contains('apple') ||
         name.contains('banana') ||
         name.contains('pomegranate') ||

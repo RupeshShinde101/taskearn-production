@@ -868,9 +868,11 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
         : 'Bike • Scooty • Car';
     final storeCatLabel = isGroceryCat
         ? 'Grocery & Kirana'
-        : isShoppingCat
-            ? 'Shopping & Retail'
-            : formatPartnerSubcategoryLabel(storeCat);
+        : storeCat == 'clothing'
+            ? 'Clothing & Apparel'
+            : isShoppingCat
+                ? 'Shopping & Retail'
+                : formatPartnerSubcategoryLabel(storeCat);
     final ratingVal = double.tryParse(store['rating']?.toString() ?? '5.0') ?? 5.0;
     final storeEarnings = _orders.fold<double>(0.0, (sum, o) {
       final st = (o['status'] ?? '').toString().toLowerCase();
@@ -1363,13 +1365,13 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
       final st = (o['status'] ?? '').toString().toLowerCase();
       return st == 'pending_store_acceptance' ||
           st == 'accepted_packing' ||
-          st == 'packed';
+          st == 'packed' ||
+          st == 'delivery_reached_store' ||
+          st == 'otp_verified';
     }).toList();
     final completedOrders = _orders.where((o) {
       final st = (o['status'] ?? '').toString().toLowerCase();
-      return st != 'pending_store_acceptance' &&
-          st != 'accepted_packing' &&
-          st != 'packed';
+      return st == 'handed_over' || st == 'picked_up' || st == 'delivered';
     }).toList();
 
     final storeCategory =
@@ -1385,11 +1387,24 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
       final status = (ord['status'] ?? '').toString();
       final stLower = status.toLowerCase();
       final isPending = stLower == 'pending_store_acceptance';
+      final isCompletedSuccess = stLower == 'handed_over' ||
+          stLower == 'picked_up' ||
+          stLower == 'delivered';
       final isPacked = ord['packed_at'] != null || stLower == 'packed';
       final hasDp = (ord['delivery_partner_id'] ?? '').toString().isNotEmpty;
       final reachedStore = ord['reached_store_at'] != null;
-      final isPendingHandover = isPacked && (reachedStore || hasDp);
+      final isPendingHandover =
+          !isCompletedSuccess && isPacked && (reachedStore || hasDp);
 
+      if (isCompletedSuccess) {
+        return (
+          bg: const Color(0xFFECFDF5),
+          border: const Color(0xFF059669),
+          badgeBg: const Color(0xFFD1FAE5),
+          badgeText: const Color(0xFF065F46),
+          badgeLabel: 'HANDED OVER / DELIVERED',
+        );
+      }
       if (isPending) {
         return (
           bg: const Color(0xFFFFFBEB),
@@ -1484,11 +1499,12 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
       final hasDp = (ord['delivery_partner_id'] ?? '').toString().isNotEmpty;
       final reachedStore = ord['reached_store_at'] != null;
       final otpVerified = ord['otp_verified_at'] != null;
-      final isPendingHandover = isPacked && (reachedStore || hasDp);
       final isCompletedSuccess = stLower == 'handed_over' ||
           stLower == 'picked_up' ||
           stLower == 'delivered' ||
           taskStLower == 'completed';
+      final isPendingHandover =
+          !isCompletedSuccess && isPacked && (reachedStore || hasDp);
       final theme = isGarage
           ? (isPending
               ? (
@@ -1698,6 +1714,27 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                       ),
                     ),
                   ),
+                ] else if (isCompletedSuccess) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      const Icon(Icons.check_circle_rounded,
+                          size: 16, color: Color(0xFF059669)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Handed over & ₹${(parseSafeDouble(ord['items_total']) ?? 0).toStringAsFixed(0)} settled',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF065F46),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ] else if (!isGarage && isPendingHandover) ...[
                   const SizedBox(height: 10),
                   Row(
@@ -1717,12 +1754,49 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                         ),
                       ),
                       const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 7),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF0891B2),
-                          borderRadius: BorderRadius.circular(10),
+                      ElevatedButton(
+                        onPressed: () async {
+                          if (!otpVerified) {
+                            await openOrderDetail(ord);
+                            return;
+                          }
+                          try {
+                            final res =
+                                await PartnerApiService.handoverStoreOrder(
+                                    orderId);
+                            if (!mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Payment Received! ₹${res['storeCredited']} credited to your Store wallet.',
+                                ),
+                                backgroundColor: const Color(0xFF059669),
+                              ),
+                            );
+                            await _loadAll();
+                          } catch (e) {
+                            if (!mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(e
+                                    .toString()
+                                    .replaceFirst('Exception: ', '')),
+                                backgroundColor: AppColors.danger,
+                              ),
+                            );
+                          }
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF0891B2),
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 7),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
                         ),
                         child: Text(
                           otpVerified ? 'Handover' : 'Verify & Handover',
@@ -1751,37 +1825,6 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
                             color: Color(0xFF475569),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ] else if (isCompletedSuccess) ...[
-                  const SizedBox(height: 10),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'Completed • ${items.length} items',
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF475569),
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF059669),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          'Payout ₹${ord['items_total']}',
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
                           ),
                         ),
                       ),
@@ -2318,11 +2361,17 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
     final scLower = storeCategory.toLowerCase().trim();
     final isGrocery = scLower == 'grocery' || scLower == 'groceries';
     final isShopping = scLower == 'shopping' || scLower == 'clothing';
+    final isVegetable = scLower == 'vegetable_shop' ||
+        scLower == 'vegetable' ||
+        scLower == 'vegetables';
+    final isDairy = scLower == 'dairy' || scLower == 'dairy_milk';
     final catalogHeaderTitle = isGrocery
         ? 'Grocery & Kirana Catalog'
-        : isShopping
-            ? 'Shopping Store Catalog'
-            : '${formatPartnerSubcategoryLabel(scLower)} Catalog';
+        : scLower == 'clothing'
+            ? 'Clothing & Apparel Catalog'
+            : isShopping
+                ? 'Shopping Store Catalog'
+                : '${formatPartnerSubcategoryLabel(scLower)} Catalog';
     final inStockCount =
         _products.where((p) => p['in_stock'] != false).length;
 
@@ -2416,11 +2465,15 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
               decoration: InputDecoration(
                 hintText: isGrocery
                     ? 'Search Atta, Dal, Oil, Soap...'
-                    : isShopping
-                        ? 'Search Kurtis, Shirts, Accessories...'
-                        : scLower == 'garage'
-                            ? 'Search Bike, Scooty, Car services...'
-                            : 'Search your catalog...',
+                    : isVegetable
+                        ? 'Search Tomatoes, Onions, Fruits, Greens...'
+                        : isDairy
+                            ? 'Search Milk, Curd, Paneer, Butter, Ghee...'
+                            : isShopping
+                                ? 'Search Kurtis, Shirts, Accessories...'
+                                : scLower == 'garage'
+                                    ? 'Search Bike, Scooty, Car services...'
+                                    : 'Search your catalog...',
                 prefixIcon: const Icon(Icons.search_rounded, size: 20),
                 filled: true,
                 fillColor: Colors.white,

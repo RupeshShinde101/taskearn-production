@@ -90,6 +90,8 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
   bool _locationUpdatesStarted = false;
   bool _localReachedStore = false;
   bool _localPickedUp = false;
+  final Set<int> _localReachedStoreIds = <int>{};
+  final Set<int> _localPickedUpStoreIds = <int>{};
   bool _localReachedDelivery = false;
   bool _reachedServiceLocation = false;
   bool get _hasReachedServiceLocation =>
@@ -103,16 +105,82 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
 
   bool _isStoreOrder(Task t) => t.isStoreDeliveryOrder && t.storeOrderId != null;
   bool _isDeliveryFlow(Task t) => _isStoreOrder(t) || t.isDeliveryCategory;
-  bool _hasReachedStore(Task t) =>
-      _isStoreOrder(t)
-          ? (t.isDeliveryReachedStore || _localReachedStore)
-          : (t.isDeliveryReachedStore ||
-              _localReachedStore ||
-              t.isDeliveryOtpVerified);
-  bool _hasPickedUp(Task t) =>
-      _isStoreOrder(t)
-          ? (t.isStoreOrderPickedUp || _localPickedUp)
-          : (_localPickedUp || t.isDeliveryOtpVerified);
+
+  List<Map<String, dynamic>> _sortedStoreStops(Task t) {
+    final list = t.storeOrders;
+    if (list == null || list.isEmpty) return const [];
+    final sorted = List<Map<String, dynamic>>.from(list);
+    sorted.sort((a, b) =>
+        ((a['stop_sequence'] as num?)?.toInt() ?? 1)
+            .compareTo((b['stop_sequence'] as num?)?.toInt() ?? 1));
+    return sorted;
+  }
+
+  Map<String, dynamic>? _activeStoreStop(Task t) {
+    for (final s in _sortedStoreStops(t)) {
+      final sid = (s['id'] as num?)?.toInt();
+      final st = (s['status'] ?? '').toString().toLowerCase();
+      final locallyPicked = sid != null && _localPickedUpStoreIds.contains(sid);
+      if (st != 'picked_up' && st != 'delivered' && !locallyPicked) {
+        return s;
+      }
+    }
+    return null;
+  }
+
+  int? _activeStoreOrderId(Task t) =>
+      (_activeStoreStop(t)?['id'] as num?)?.toInt() ?? t.storeOrderId;
+
+  bool _isStopReached(Map<String, dynamic> stop) {
+    final sid = (stop['id'] as num?)?.toInt();
+    return (stop['reached_store_at'] ?? '').toString().trim().isNotEmpty ||
+        (sid != null && _localReachedStoreIds.contains(sid));
+  }
+
+  bool _isStopOtpVerified(Map<String, dynamic> stop) =>
+      (stop['otp_verified_at'] ?? '').toString().trim().isNotEmpty;
+
+  bool _isStopPickedUp(Map<String, dynamic> stop) {
+    final sid = (stop['id'] as num?)?.toInt();
+    final st = (stop['status'] ?? '').toString().toLowerCase();
+    return st == 'picked_up' ||
+        st == 'delivered' ||
+        (sid != null && _localPickedUpStoreIds.contains(sid));
+  }
+
+  bool _isActiveStoreOtpVerified(Task t) {
+    final stops = _sortedStoreStops(t);
+    if (stops.isNotEmpty) {
+      final active = _activeStoreStop(t);
+      if (active == null) return true;
+      return _isStopOtpVerified(active);
+    }
+    return t.isStoreOtpVerified;
+  }
+
+  bool _hasReachedStore(Task t) {
+    if (_isStoreOrder(t)) {
+      final stops = _sortedStoreStops(t);
+      if (stops.isNotEmpty) {
+        final active = _activeStoreStop(t);
+        if (active == null) return true;
+        return _isStopReached(active);
+      }
+      return t.isDeliveryReachedStore || _localReachedStore;
+    }
+    return t.isDeliveryReachedStore ||
+        _localReachedStore ||
+        t.isDeliveryOtpVerified;
+  }
+
+  bool _hasPickedUp(Task t) {
+    if (_isStoreOrder(t)) {
+      final stops = _sortedStoreStops(t);
+      if (stops.isNotEmpty) return _activeStoreStop(t) == null;
+      return t.isStoreOrderPickedUp || _localPickedUp;
+    }
+    return _localPickedUp || t.isDeliveryOtpVerified;
+  }
   bool _hasReachedDelivery(Task t) =>
       t.isDeliveryReachedLocation || _localReachedDelivery;
 
@@ -1483,7 +1551,10 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
       await PartnerApiService.markDeliveryReachedStore(storeOrderId);
       await _saveLocalDeliveryMilestone('delivery_reached_pickup');
       if (!mounted) return;
-      setState(() => _localReachedStore = true);
+      setState(() {
+        _localReachedStore = true;
+        _localReachedStoreIds.add(storeOrderId);
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Marked Reached Store! Pickup OTP & Delivery Address unlocked.'),
@@ -1491,7 +1562,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
         ),
       );
       _restoreLocalDeliveryMilestones();
-    _load();
+      _load();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1508,14 +1579,24 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
       await PartnerApiService.markOrderPickedUp(storeOrderId);
       await _saveLocalDeliveryMilestone('delivery_picked_up');
       if (!mounted) return;
+      final hasMoreStops = _sortedStoreStops(_task!).any((s) {
+        final sid = (s['id'] as num?)?.toInt();
+        return sid != null && sid != storeOrderId && !_isStopPickedUp(s);
+      });
+      setState(() {
+        _localPickedUpStoreIds.add(storeOrderId);
+        if (!hasMoreStops) _localPickedUp = true;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Order Picked Up! Proceed to delivery address & upload proof.'),
-          backgroundColor: Color(0xFF16A34A),
+        SnackBar(
+          content: Text(hasMoreStops
+              ? 'Stop Picked Up! Proceed to the next store stop.'
+              : 'Order Picked Up! Proceed to delivery address & upload proof.'),
+          backgroundColor: const Color(0xFF16A34A),
         ),
       );
       _restoreLocalDeliveryMilestones();
-    _load();
+      _load();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1822,88 +1903,176 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                         children: [
                           if (_isDeliveryFlow(task)) ...[
                             if (!_hasReachedStore(task)) ...[
-                              _buildBottomActionButton(
-                                onPressed: busy
-                                    ? null
-                                    : () {
-                                        if (task.storeOrderId != null) {
-                                          _markReachedStore(task.storeOrderId!);
-                                        } else {
-                                          final tid = int.tryParse(task.id);
-                                          if (tid != null) {
-                                            _markReachedPickupLocation(tid);
+                              Builder(builder: (_) {
+                                final activeStop = _activeStoreStop(task);
+                                final activeId = _activeStoreOrderId(task);
+                                final stopCount = _sortedStoreStops(task).length;
+                                final stopName =
+                                    (activeStop?['store_name'] ?? '').toString().trim();
+                                final sAddr =
+                                    (activeStop?['store_address'] ?? task.storeOrderAddress ?? '')
+                                        .toString()
+                                        .trim();
+                                final sLat =
+                                    ((activeStop?['lat'] ?? activeStop?['store_lat']) as num?)
+                                            ?.toDouble() ??
+                                        task.latitude;
+                                final sLng =
+                                    ((activeStop?['lng'] ?? activeStop?['store_lng']) as num?)
+                                            ?.toDouble() ??
+                                        task.longitude;
+                                final reachLabel = !_isStoreOrder(task)
+                                    ? 'Reach to Pick Up Location'
+                                    : (stopCount > 1 && stopName.isNotEmpty)
+                                        ? 'Reached • $stopName'
+                                        : 'Reached to Store';
+                                final reachBtn = _buildBottomActionButton(
+                                  onPressed: busy
+                                      ? null
+                                      : () {
+                                          if (activeId != null) {
+                                            _markReachedStore(activeId);
+                                          } else {
+                                            final tid = int.tryParse(task.id);
+                                            if (tid != null) {
+                                              _markReachedPickupLocation(tid);
+                                            } else {
+                                              _saveLocalDeliveryMilestone(
+                                                  'delivery_reached_pickup');
+                                              setState(
+                                                  () => _localReachedStore = true);
+                                            }
+                                          }
+                                        },
+                                  icon: _isStoreOrder(task)
+                                      ? Icons.store_mall_directory_rounded
+                                      : Icons.location_on_rounded,
+                                  label: reachLabel,
+                                  color: const Color(0xFF2563EB),
+                                );
+                                if (!_isStoreOrder(task)) return reachBtn;
+                                return Row(
+                                  children: [
+                                    Expanded(
+                                      child: SizedBox(
+                                        height: 50,
+                                        child: OutlinedButton.icon(
+                                          onPressed: () => _openNavigationTo(
+                                            sLat,
+                                            sLng,
+                                            sAddr,
+                                            isStorePickup: true,
+                                          ),
+                                          style: OutlinedButton.styleFrom(
+                                            foregroundColor: const Color(0xFF1D4ED8),
+                                            backgroundColor: const Color(0xFFEFF6FF),
+                                            side: const BorderSide(
+                                                color: Color(0xFF93C5FD), width: 1.3),
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius: BorderRadius.circular(14),
+                                            ),
+                                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                                          ),
+                                          icon: const Icon(Icons.navigation_rounded, size: 17),
+                                          label: Text(
+                                            stopCount > 1 && stopName.isNotEmpty
+                                                ? 'Go: $stopName'
+                                                : 'Navigate Store',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(flex: 1, child: reachBtn),
+                                  ],
+                                );
+                              }),
+                            ] else if (_isStoreOrder(task) &&
+                                !_isActiveStoreOtpVerified(task)) ...[
+                              Builder(builder: (_) {
+                                final activeStop = _activeStoreStop(task);
+                                final stopOtp = (activeStop?['pickup_otp'] ??
+                                        task.storePickupOtp ??
+                                        '')
+                                    .toString()
+                                    .trim();
+                                final stopName = (activeStop?['store_name'] ??
+                                        'Store Partner')
+                                    .toString()
+                                    .trim();
+                                return Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 14, vertical: 10),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFEFF6FF),
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: const Color(0xFF93C5FD),
+                                      width: 1.2,
+                                    ),
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      Text(
+                                        stopOtp.isNotEmpty
+                                            ? 'Pickup OTP: $stopOtp'
+                                            : 'Pickup OTP Pending',
+                                        style: const TextStyle(
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.w900,
+                                          letterSpacing: 2.0,
+                                          color: Color(0xFF1D4ED8),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        'Share this OTP with $stopName for verification',
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: Color(0xFF1E40AF),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }),
+                            ] else if (!_hasPickedUp(task)) ...[
+                              Builder(builder: (_) {
+                                final activeStop = _activeStoreStop(task);
+                                final activeId = _activeStoreOrderId(task);
+                                final stopCount = _sortedStoreStops(task).length;
+                                final stopName =
+                                    (activeStop?['store_name'] ?? '').toString().trim();
+                                final pickupLabel =
+                                    (_isStoreOrder(task) && stopCount > 1 && stopName.isNotEmpty)
+                                        ? 'Picked Up • $stopName'
+                                        : 'Order Picked Up';
+                                return _buildBottomActionButton(
+                                  onPressed: busy
+                                      ? null
+                                      : () {
+                                          if (activeId != null) {
+                                            _markOrderPickedUp(activeId);
                                           } else {
                                             _saveLocalDeliveryMilestone(
-                                                'delivery_reached_pickup');
-                                            setState(
-                                                () => _localReachedStore = true);
+                                                'delivery_picked_up');
+                                            setState(() => _localPickedUp = true);
                                           }
-                                        }
-                                      },
-                                icon: _isStoreOrder(task)
-                                    ? Icons.store_mall_directory_rounded
-                                    : Icons.location_on_rounded,
-                                label: _isStoreOrder(task)
-                                    ? 'Reached to Store'
-                                    : 'Reach to Pick Up Location',
-                                color: const Color(0xFF2563EB),
-                              ),
-                            ] else if (_isStoreOrder(task) && !task.isStoreOtpVerified) ...[
-                              Container(
-                                width: double.infinity,
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 14, vertical: 10),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFEFF6FF),
-                                  borderRadius: BorderRadius.circular(14),
-                                  border: Border.all(
-                                    color: const Color(0xFF93C5FD),
-                                    width: 1.2,
-                                  ),
-                                ),
-                                child: Column(
-                                  children: [
-                                    Text(
-                                      (task.storePickupOtp ?? '').isNotEmpty
-                                          ? 'Pickup OTP: ${task.storePickupOtp}'
-                                          : 'Pickup OTP Pending',
-                                      style: const TextStyle(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.w900,
-                                        letterSpacing: 2.0,
-                                        color: Color(0xFF1D4ED8),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    const Text(
-                                      'Share this OTP with Store Partner for verification',
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                        color: Color(0xFF1E40AF),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ] else if (!_hasPickedUp(task)) ...[
-                              _buildBottomActionButton(
-                                onPressed: busy
-                                    ? null
-                                    : () {
-                                        if (task.storeOrderId != null) {
-                                          _markOrderPickedUp(task.storeOrderId!);
-                                        } else {
-                                          _saveLocalDeliveryMilestone(
-                                              'delivery_picked_up');
-                                          setState(() => _localPickedUp = true);
-                                        }
-                                      },
-                                icon: Icons.inventory_2_rounded,
-                                label: 'Order Picked Up',
-                                color: const Color(0xFF16A34A),
-                              ),
+                                        },
+                                  icon: Icons.inventory_2_rounded,
+                                  label: pickupLabel,
+                                  color: const Color(0xFF16A34A),
+                                );
+                              }),
                             ] else if (!_hasReachedDelivery(task)) ...[
                               _buildBottomActionButton(
                                 onPressed: busy
@@ -2699,81 +2868,199 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                         ? Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              // STEP 1 • STORE / PICKUP
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  Container(
-                                    width: 34,
-                                    height: 34,
-                                    decoration: BoxDecoration(
-                                      color: isGrocery
+                              // STEP 1 • STORE / PICKUP (single or multi-store)
+                              if (_isStoreOrder(task) &&
+                                  _sortedStoreStops(task).length > 1) ...[
+                                ...() {
+                                  final stops = _sortedStoreStops(task);
+                                  return stops.asMap().entries.map((entry) {
+                                    final idx = entry.key;
+                                    final stop = entry.value;
+                                    final sName = (stop['store_name'] ?? 'Store ${idx + 1}')
+                                        .toString()
+                                        .trim();
+                                    final sAddr = (stop['store_address'] ?? '')
+                                        .toString()
+                                        .trim();
+                                    final sLat = ((stop['lat'] ?? stop['store_lat']) as num?)?.toDouble();
+                                    final sLng = ((stop['lng'] ?? stop['store_lng']) as num?)?.toDouble();
+                                    final sPicked = _isStopPickedUp(stop);
+                                    final isActive =
+                                        (_activeStoreStop(task)?['id'] == stop['id']);
+                                    final isUnlocked = idx == 0 ||
+                                        _isStopPickedUp(stops[idx - 1]) ||
+                                        sPicked ||
+                                        isActive;
+                                    return Padding(
+                                      padding: EdgeInsets.only(bottom: idx == stops.length - 1 ? 0 : 10),
+                                      child: Row(
+                                        crossAxisAlignment: CrossAxisAlignment.center,
+                                        children: [
+                                          Container(
+                                            width: 34,
+                                            height: 34,
+                                            decoration: BoxDecoration(
+                                              color: sPicked
+                                                  ? const Color(0xFFDCFCE7)
+                                                  : !isUnlocked
+                                                      ? const Color(0xFFF1F5F9)
+                                                      : isActive
+                                                          ? const Color(0xFFDBEAFE)
+                                                          : const Color(0xFFF1F5F9),
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: Icon(
+                                              sPicked
+                                                  ? Icons.check_rounded
+                                                  : !isUnlocked
+                                                      ? Icons.lock_outline_rounded
+                                                      : Icons.storefront_rounded,
+                                              size: 18,
+                                              color: sPicked
+                                                  ? const Color(0xFF15803D)
+                                                  : !isUnlocked
+                                                      ? const Color(0xFF94A3B8)
+                                                      : isActive
+                                                          ? const Color(0xFF1D4ED8)
+                                                          : const Color(0xFF64748B),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 11),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  isUnlocked
+                                                      ? 'STOP ${idx + 1} • $sName'
+                                                      : 'STOP ${idx + 1} • Locked',
+                                                  style: TextStyle(
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w800,
+                                                    letterSpacing: 0.5,
+                                                    color: isActive && isUnlocked
+                                                        ? const Color(0xFF1D4ED8)
+                                                        : const Color(0xFF64748B),
+                                                  ),
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                ),
+                                                const SizedBox(height: 2),
+                                                Text(
+                                                  !isUnlocked
+                                                      ? 'Unlocks after Stop $idx pickup'
+                                                      : sAddr.isNotEmpty
+                                                          ? sAddr
+                                                          : 'Store location',
+                                                  style: TextStyle(
+                                                    fontSize: 13,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: isUnlocked
+                                                        ? const Color(0xFF0F172A)
+                                                        : const Color(0xFF94A3B8),
+                                                    height: 1.3,
+                                                  ),
+                                                  maxLines: 2,
+                                                  overflow: TextOverflow.ellipsis,
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          if (isUnlocked && !sPicked) ...[
+                                            const SizedBox(width: 8),
+                                            _NavigatePillButton(
+                                              bgColor: const Color(0xFFDCFCE7),
+                                              fgColor: const Color(0xFF15803D),
+                                              onTap: () => _openNavigationTo(
+                                                sLat,
+                                                sLng,
+                                                sAddr,
+                                                isStorePickup: true,
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    );
+                                  });
+                                }(),
+                              ] else ...[
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.center,
+                                  children: [
+                                    Container(
+                                      width: 34,
+                                      height: 34,
+                                      decoration: BoxDecoration(
+                                        color: isGrocery
+                                            ? const Color(0xFFDCFCE7)
+                                            : const Color(0xFFE0E7FF),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: Icon(
+                                        isGrocery
+                                            ? Icons.storefront_rounded
+                                            : Icons.my_location_rounded,
+                                        size: 18,
+                                        color: isGrocery
+                                            ? const Color(0xFF15803D)
+                                            : AppColors.primary,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 11),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            isGrocery
+                                                ? 'STEP 1 • STORE'
+                                                : 'STEP 1 • PICKUP',
+                                            style: const TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w800,
+                                              letterSpacing: 0.6,
+                                              color: Color(0xFF64748B),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            pickupAddr,
+                                            style: const TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: Color(0xFF0F172A),
+                                              height: 1.3,
+                                            ),
+                                            maxLines: 3,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _NavigatePillButton(
+                                      bgColor: isGrocery
                                           ? const Color(0xFFDCFCE7)
                                           : const Color(0xFFE0E7FF),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: Icon(
-                                      isGrocery
-                                          ? Icons.storefront_rounded
-                                          : Icons.my_location_rounded,
-                                      size: 18,
-                                      color: isGrocery
+                                      fgColor: isGrocery
                                           ? const Color(0xFF15803D)
                                           : AppColors.primary,
+                                      onTap: () => _openNavigationTo(
+                                        task.latitude,
+                                        task.longitude,
+                                        pickupAddr,
+                                        isStorePickup: isGrocery,
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 11),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          isGrocery
-                                              ? 'STEP 1 • STORE'
-                                              : 'STEP 1 • PICKUP',
-                                          style: const TextStyle(
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w800,
-                                            letterSpacing: 0.6,
-                                            color: Color(0xFF64748B),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          pickupAddr,
-                                          style: const TextStyle(
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: Color(0xFF0F172A),
-                                            height: 1.3,
-                                          ),
-                                          maxLines: 3,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  _NavigatePillButton(
-                                    bgColor: isGrocery
-                                        ? const Color(0xFFDCFCE7)
-                                        : const Color(0xFFE0E7FF),
-                                    fgColor: isGrocery
-                                        ? const Color(0xFF15803D)
-                                        : AppColors.primary,
-                                    onTap: () => _openNavigationTo(
-                                      task.latitude,
-                                      task.longitude,
-                                      pickupAddr,
-                                      isStorePickup: isGrocery,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                                  ],
+                                ),
+                              ],
 
                               if (_isStoreOrder(task)
-                                  ? _hasReachedStore(task)
+                                  ? _hasPickedUp(task)
                                   : (_isDeliveryFlow(task)
                                       ? task.isDeliveryOtpVerified
                                       : true)) ...[
@@ -2880,7 +3167,7 @@ class _TaskInProgressScreenState extends State<TaskInProgressScreen>
                                   ),
                                   child: Text(
                                     _isStoreOrder(task)
-                                        ? 'Delivery address unlocks after you tap "Reached to Store"'
+                                        ? 'Delivery address unlocks after store pickup is completed'
                                         : 'Drop location unlocks after you verify the Delivery OTP',
                                     style: const TextStyle(
                                       fontSize: 12,

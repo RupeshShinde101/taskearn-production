@@ -4096,7 +4096,17 @@ def create_task():
         # Service charge removed completely (always 0.0; platform fee is handled separately)
         service_charge = 0.0
         print(f"   Total Display Value: ₹{float(data.get('price'))}")
-        
+
+        # Ensure optional metadata columns BEFORE opening the INSERT transaction
+        # so ALTER TABLE never deadlocks on a second DB connection.
+        if (
+            (_is_photography_category(data.get('category')) and float(data.get('price') or 0) >= 2000.0)
+            or bool(data.get('is_two_stage_escrow'))
+        ):
+            _ensure_photography_escrow_columns()
+        if _is_care_category(data.get('category')) or data.get('care_details'):
+            _ensure_care_service_columns()
+
         with get_db() as (cursor, conn):
             posted_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
             expires_at = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=24)).isoformat()
@@ -4213,7 +4223,6 @@ def create_task():
                     and float(data.get('price') or 0) >= 2000.0
                 )
                 if _is_photo_2s or bool(data.get('is_two_stage_escrow')):
-                    _ensure_photography_escrow_columns()
                     cursor.execute(
                         f'''
                         UPDATE tasks
@@ -4228,7 +4237,6 @@ def create_task():
             # Persist structured Care Services metadata (care_details & emergency_contact)
             try:
                 if _is_care_category(data.get('category')) or data.get('care_details'):
-                    _ensure_care_service_columns()
                     import json as _care_json
                     _raw_cd = data.get('care_details')
                     _cd_str = _care_json.dumps(_raw_cd) if isinstance(_raw_cd, dict) else (str(_raw_cd) if _raw_cd else None)

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:pinput/pinput.dart';
+import '../../core/app_config.dart';
 import '../../services/api_service.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/gradient_button.dart';
@@ -39,7 +40,7 @@ class _OtpScreenState extends State<OtpScreen> {
         'otp': _otp,
       });
       if (!mounted) return;
-      context.go('/home');
+      context.go(AppConfig.isPartnerApp ? '/partner-onboarding' : '/home');
     } on ApiException catch (e) {
       setState(() => _error = e.message);
     } finally {

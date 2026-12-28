@@ -145,7 +145,35 @@ class _Workmate4uAppState extends State<Workmate4uApp>
             return allowedConsentRoutes ? null : '/google-consent';
           }
           if (isAuthFlowRoute || loc == '/splash') {
-            return auth.pendingSuccessScreen ? '/auth-success' : '/home';
+            if (auth.pendingSuccessScreen) return '/auth-success';
+            if (AppConfig.isPartnerApp &&
+                auth.user != null &&
+                !auth.user!.isPartnerOnboardingVerified) {
+              return (auth.user!.isPartnerOnboardingPending ||
+                      auth.user!.isPartnerOnboardingRejected)
+                  ? '/partner-verification-pending'
+                  : '/partner-onboarding';
+            }
+            return '/home';
+          }
+          // Strict Partner Verification Lock:
+          // Until Admin approves verification, Partner goes through Choose Your Role -> KYC -> Verification Pending.
+          if (AppConfig.isPartnerApp && auth.user != null) {
+            final u = auth.user!;
+            if (!u.isPartnerOnboardingVerified) {
+              final allowedPending = loc == '/partner-verification-pending' ||
+                  loc.startsWith('/terms') ||
+                  loc.startsWith('/privacy');
+              final allowedSetup = loc == '/partner-onboarding' ||
+                  loc == '/kyc' ||
+                  loc.startsWith('/terms') ||
+                  loc.startsWith('/privacy');
+
+              if (u.isPartnerOnboardingPending || u.isPartnerOnboardingRejected) {
+                return allowedPending ? null : '/partner-verification-pending';
+              }
+              return allowedSetup ? null : '/partner-onboarding';
+            }
           }
         }
 

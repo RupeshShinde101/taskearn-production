@@ -686,6 +686,10 @@ extension _TaskInProgressSections on _TaskInProgressScreenState {
   }
 
   String _effectiveDeliveryOtp(Task task) {
+    final active = _activeStoreStop(task);
+    if (active != null) {
+      return (active['pickup_otp'] ?? '').toString().trim();
+    }
     return (task.storePickupOtp ?? '').trim();
   }
 
@@ -719,9 +723,15 @@ extension _TaskInProgressSections on _TaskInProgressScreenState {
 
     final bool reached = _hasReachedStore(task);
     final bool pickedUp = _hasPickedUp(task);
-    final bool otpVerified = isStore ? task.isStoreOtpVerified : pickedUp;
+    final bool otpVerified = isStore ? _isActiveStoreOtpVerified(task) : pickedUp;
     final bool delivered = _isVerifyPending || _isDone;
     final String otp = _effectiveDeliveryOtp(task);
+    final activeStop = _activeStoreStop(task);
+    final activeSeq = (activeStop?['stop_sequence'] as num?)?.toInt() ?? 1;
+    final activeName = (activeStop?['store_name'] ?? task.storeOrderName ?? 'Store').toString().trim();
+    final activeAddr = (activeStop?['store_address'] ?? task.storeOrderAddress ?? '').toString().trim();
+    final activeLat = ((activeStop?['lat'] ?? activeStop?['store_lat']) as num?)?.toDouble();
+    final activeLng = ((activeStop?['lng'] ?? activeStop?['store_lng']) as num?)?.toDouble();
 
     Widget stepPill(String numLabel, String title,
         {required bool done, required bool active}) {
@@ -895,27 +905,80 @@ extension _TaskInProgressSections on _TaskInProgressScreenState {
           if (!reached)
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
-                color: const Color(0xFFFFFBEB),
+                color: activeSeq > 1
+                    ? const Color(0xFFEFF6FF)
+                    : const Color(0xFFFFFBEB),
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: const Color(0xFFFDE68A)),
+                border: Border.all(
+                  color: activeSeq > 1
+                      ? const Color(0xFF93C5FD)
+                      : const Color(0xFFFDE68A),
+                ),
               ),
-              child: const Row(
+              child: Row(
                 children: [
-                  Icon(Icons.lock_outline_rounded,
-                      size: 18, color: Color(0xFFB45309)),
-                  SizedBox(width: 10),
+                  Icon(
+                    activeSeq > 1
+                        ? Icons.storefront_rounded
+                        : Icons.lock_outline_rounded,
+                    size: 18,
+                    color: activeSeq > 1
+                        ? const Color(0xFF1D4ED8)
+                        : const Color(0xFFB45309),
+                  ),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Pickup OTP & Delivery Address unlock after you reach the store and tap "Reached to Store"',
+                      activeSeq > 1
+                          ? 'Stop ${activeSeq - 1} picked up ✓ • Head to Stop $activeSeq ($activeName)'
+                          : 'Head to $activeName & tap "Reached to Store" for Pickup OTP',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
-                        color: Color(0xFF92400E),
+                        color: activeSeq > 1
+                            ? const Color(0xFF1E3A8A)
+                            : const Color(0xFF92400E),
                       ),
                     ),
                   ),
+                  if (activeLat != null || activeAddr.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    InkWell(
+                      onTap: () => _openNavigationTo(
+                        activeLat,
+                        activeLng,
+                        activeAddr,
+                        isStorePickup: true,
+                      ),
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF2563EB),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.navigation_rounded,
+                                size: 13, color: Colors.white),
+                            SizedBox(width: 4),
+                            Text(
+                              'Navigate',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             )
@@ -1007,19 +1070,46 @@ extension _TaskInProgressSections on _TaskInProgressScreenState {
   }
 
   Widget _buildStoreOrderDeliveryCard(Task task) {
-    final storeName = task.storeOrderName ?? 'Partner Store';
-    final storeAddr = (task.storeOrderAddress ?? '').trim().isNotEmpty
-        ? task.storeOrderAddress!.trim()
+    final stops = _sortedStoreStops(task);
+    final activeStop = _activeStoreStop(task);
+    final displayStop = activeStop ?? (stops.isNotEmpty ? stops.last : null);
+
+    final activeOrderId =
+        (displayStop?['id'] as num?)?.toInt() ?? task.storeOrderId;
+    final storeName = (displayStop?['store_name'] ??
+            task.storeOrderName ??
+            'Partner Store')
+        .toString();
+    final rawStopAddr =
+        (displayStop?['store_address'] ?? task.storeOrderAddress ?? '')
+            .toString()
+            .trim();
+    final storeAddr = rawStopAddr.isNotEmpty
+        ? rawStopAddr
         : (task.pickupAddress ?? '');
-    final storePhone = (task.storeOrderPhone ?? '').trim();
-    final otp = (task.storePickupOtp ?? '').trim();
-    final isPacked = task.isStoreOrderPacked;
-    final isReachedStore = task.isDeliveryReachedStore;
-    final isOtpVerified = task.isStoreOtpVerified;
-    final isPickedUp = task.isStoreOrderPickedUp;
+    final storePhone =
+        (displayStop?['store_phone'] ?? task.storeOrderPhone ?? '')
+            .toString()
+            .trim();
+    final isPacked = displayStop != null
+        ? (displayStop['packed_at'] ?? '').toString().trim().isNotEmpty ||
+            (displayStop['status'] ?? '').toString().toLowerCase() == 'packed'
+        : task.isStoreOrderPacked;
+    final isReachedStore = displayStop != null
+        ? _isStopReached(displayStop)
+        : task.isDeliveryReachedStore;
+    final isOtpVerified = displayStop != null
+        ? _isStopOtpVerified(displayStop)
+        : task.isStoreOtpVerified;
+    final isPickedUp = displayStop != null
+        ? _isStopPickedUp(displayStop)
+        : task.isStoreOrderPickedUp;
     final isDone = _isDone;
-    final items = _parseStoreOrderItems(task.storeItemsJson);
-    final itemsTotal = task.storeItemsTotal ?? 0.0;
+    final items = _parseStoreOrderItems(
+        displayStop?['items_json'] ?? task.storeItemsJson);
+    final itemsTotal = displayStop != null
+        ? ((displayStop['items_total'] as num?)?.toDouble() ?? 0.0)
+        : (task.storeItemsTotal ?? 0.0);
 
     final statusLabel = isDone
         ? 'Delivered'
@@ -1039,58 +1129,6 @@ extension _TaskInProgressSections on _TaskInProgressScreenState {
     final statusBg = (isPickedUp || isOtpVerified || isDone)
         ? const Color(0xFFDCFCE7)
         : const Color(0xFFDBEAFE);
-
-    Widget stepRow(String title, String sub, {required bool done, bool active = false}) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Row(
-          children: [
-            Container(
-              width: 22,
-              height: 22,
-              decoration: BoxDecoration(
-                color: done
-                    ? const Color(0xFF16A34A)
-                    : active
-                        ? const Color(0xFF2563EB)
-                        : const Color(0xFFE2E8F0),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                done ? Icons.check_rounded : Icons.circle,
-                size: done ? 14 : 8,
-                color: done || active ? Colors.white : const Color(0xFF94A3B8),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: done || active
-                          ? const Color(0xFF0F172A)
-                          : const Color(0xFF64748B),
-                    ),
-                  ),
-                  Text(
-                    sub,
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      color: Color(0xFF64748B),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
-    }
 
     return Container(
       width: double.infinity,
@@ -1170,7 +1208,7 @@ extension _TaskInProgressSections on _TaskInProgressScreenState {
               ),
               const Spacer(),
               Text(
-                'Order #${task.storeOrderId}',
+                'Order #$activeOrderId',
                 style: const TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,
@@ -1179,75 +1217,7 @@ extension _TaskInProgressSections on _TaskInProgressScreenState {
               ),
             ],
           ),
-          if (!isPickedUp && isReachedStore && otp.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
-              decoration: BoxDecoration(
-                color: isOtpVerified
-                    ? const Color(0xFFDCFCE7)
-                    : const Color(0xFFEFF6FF),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: isOtpVerified
-                      ? const Color(0xFF16A34A)
-                      : const Color(0xFF3B82F6),
-                  width: 1.4,
-                ),
-              ),
-              child: Column(
-                children: [
-                  Text(
-                    isOtpVerified ? 'OTP Verified ✓' : 'Pickup OTP: $otp',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w900,
-                      fontSize: 22,
-                      color: isOtpVerified
-                          ? const Color(0xFF15803D)
-                          : const Color(0xFF0F172A),
-                      letterSpacing: 1.2,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    isOtpVerified
-                        ? 'Store Partner verified OTP • Tap "Order Picked Up" below'
-                        : 'Share this 4-digit OTP with Store Partner to verify order',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: isOtpVerified
-                          ? const Color(0xFF15803D)
-                          : const Color(0xFF475569),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ] else if (!isPickedUp && !isReachedStore) ...[
-            const SizedBox(height: 10),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF8FAFC),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-              ),
-              child: const Text(
-                'Tap "Reached to Store" at the shop to reveal Pickup OTP & Delivery Address',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFF475569),
-                ),
-              ),
-            ),
-          ],
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
           if (task.storeOrders != null && task.storeOrders!.length > 1) ...[
             Container(
               width: double.infinity,
@@ -1297,16 +1267,20 @@ extension _TaskInProgressSections on _TaskInProgressScreenState {
                       final sName =
                           (so['store_name'] ?? 'Store #$seq').toString();
                       final sAddr = (so['store_address'] ?? '').toString();
-                      final sStatus =
-                          (so['status'] ?? '').toString().toLowerCase();
                       final sItemsTotal =
                           (so['items_total'] as num?)?.toDouble() ?? 0.0;
                       final sOtp = (so['pickup_otp'] ?? '').toString().trim();
-                      final sLat = (so['store_lat'] as num?)?.toDouble();
-                      final sLng = (so['store_lng'] as num?)?.toDouble();
-                      final stopPickedUp =
-                          sStatus == 'picked_up' || sStatus == 'delivered';
+                      final sLat =
+                          ((so['lat'] ?? so['store_lat']) as num?)?.toDouble();
+                      final sLng =
+                          ((so['lng'] ?? so['store_lng']) as num?)?.toDouble();
+                      final sReached = _isStopReached(so);
+                      final stopPickedUp = _isStopPickedUp(so);
                       final isActiveStop = idx == activeIdx;
+                      final isUnlocked = idx == 0 ||
+                          _isStopPickedUp(sorted[idx - 1]) ||
+                          stopPickedUp ||
+                          isActiveStop;
                       return Container(
                         margin: const EdgeInsets.only(bottom: 8),
                         padding: const EdgeInsets.all(10),
@@ -1329,13 +1303,17 @@ extension _TaskInProgressSections on _TaskInProgressScreenState {
                               children: [
                                 Expanded(
                                   child: Text(
-                                    'Stop $seq • $sName',
+                                    isUnlocked
+                                        ? 'Stop $seq • $sName'
+                                        : 'Stop $seq • Locked',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 12.5,
                                       fontWeight: FontWeight.w800,
-                                      color: Color(0xFF0F172A),
+                                      color: isUnlocked
+                                          ? const Color(0xFF0F172A)
+                                          : const Color(0xFF64748B),
                                     ),
                                   ),
                                 ),
@@ -1355,7 +1333,7 @@ extension _TaskInProgressSections on _TaskInProgressScreenState {
                                         ? '✅ Picked Up'
                                         : isActiveStop
                                             ? 'Next Stop'
-                                            : 'Queued',
+                                            : 'Locked',
                                     style: TextStyle(
                                       fontSize: 10.5,
                                       fontWeight: FontWeight.w800,
@@ -1369,7 +1347,17 @@ extension _TaskInProgressSections on _TaskInProgressScreenState {
                                 ),
                               ],
                             ),
-                            if (isActiveStop) ...[
+                            if (!isUnlocked) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                'Unlocks after Stop $idx pickup',
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  color: Color(0xFF94A3B8),
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ] else ...[
                               if (sAddr.isNotEmpty) ...[
                                 const SizedBox(height: 4),
                                 Text(
@@ -1394,7 +1382,9 @@ extension _TaskInProgressSections on _TaskInProgressScreenState {
                                         color: Color(0xFF0F172A),
                                       ),
                                     ),
-                                  if (sOtp.isNotEmpty && isReachedStore) ...[
+                                  if (sOtp.isNotEmpty &&
+                                      sReached &&
+                                      !stopPickedUp) ...[
                                     const SizedBox(width: 10),
                                     Container(
                                       padding: const EdgeInsets.symmetric(
@@ -1414,7 +1404,9 @@ extension _TaskInProgressSections on _TaskInProgressScreenState {
                                     ),
                                   ],
                                   const Spacer(),
-                                  if (sLat != null && sLng != null)
+                                  if (!stopPickedUp &&
+                                      ((sLat != null && sLng != null) ||
+                                          sAddr.isNotEmpty))
                                     TextButton.icon(
                                       style: TextButton.styleFrom(
                                         padding: const EdgeInsets.symmetric(
@@ -1423,15 +1415,12 @@ extension _TaskInProgressSections on _TaskInProgressScreenState {
                                         tapTargetSize:
                                             MaterialTapTargetSize.shrinkWrap,
                                       ),
-                                      onPressed: () async {
-                                        final uri = Uri.parse(
-                                            'https://www.google.com/maps/dir/?api=1&destination=$sLat,$sLng');
-                                        if (await canLaunchUrl(uri)) {
-                                          await launchUrl(uri,
-                                              mode: LaunchMode
-                                                  .externalApplication);
-                                        }
-                                      },
+                                      onPressed: () => _openNavigationTo(
+                                        sLat,
+                                        sLng,
+                                        sAddr,
+                                        isStorePickup: true,
+                                      ),
                                       icon: const Icon(
                                           Icons.navigation_rounded,
                                           size: 14),
@@ -1455,40 +1444,6 @@ extension _TaskInProgressSections on _TaskInProgressScreenState {
               ),
             ),
           ],
-          stepRow(
-            '1. Reached to Store',
-            isReachedStore
-                ? 'Arrived at $storeName'
-                : 'Navigate to $storeName & tap Reached to Store',
-            done: isReachedStore || isPickedUp || isDone,
-            active: !isReachedStore && !isPickedUp && !isDone,
-          ),
-          stepRow(
-            '2. Share Pickup OTP',
-            isOtpVerified
-                ? 'OTP verified by Store Partner ✓'
-                : isReachedStore
-                    ? 'Show Pickup OTP $otp to Store Partner'
-                    : 'Unlocks after Reached to Store',
-            done: isOtpVerified || isPickedUp || isDone,
-            active: isReachedStore && !isOtpVerified,
-          ),
-          stepRow(
-            '3. Order Picked Up',
-            isPickedUp
-                ? 'Collected from store — head to delivery address'
-                : isOtpVerified
-                    ? 'Tap "Order Picked Up" below'
-                    : 'Waiting for OTP verification',
-            done: isPickedUp || isDone,
-            active: isOtpVerified && !isPickedUp,
-          ),
-          stepRow(
-            '4. Delivered to Customer',
-            'Upload delivery proof photo & tap Delivered',
-            done: isDone,
-            active: isPickedUp && !isDone,
-          ),
           if (items.isNotEmpty) ...[
             const Divider(height: 18, color: Color(0xFFE2E8F0)),
             const Text(

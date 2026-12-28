@@ -224,54 +224,57 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         children: [
                           Selector<AuthProvider, String?>(
                             selector: (_, a) => a.user?.avatar,
-                            builder: (_, avatar, __) => Container(
-                              padding: const EdgeInsets.all(3),
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                gradient: StitchColors.cobaltGradient,
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: StitchColors.primary
-                                        .withValues(alpha: 0.22),
-                                    blurRadius: 14,
-                                    offset: const Offset(0, 6),
-                                  ),
-                                ],
-                              ),
-                              child: Container(
-                                width: 82,
-                                height: 82,
+                            builder: (_, avatar, __) {
+                              final avatarImg = avatarImage(avatar);
+                              return Container(
+                                padding: const EdgeInsets.all(3),
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
-                                  color: StitchColors.surfaceLow,
-                                  border: Border.all(
-                                    color: Colors.white,
-                                    width: 3,
-                                  ),
+                                  gradient: StitchColors.cobaltGradient,
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: StitchColors.primary
+                                          .withValues(alpha: 0.22),
+                                      blurRadius: 14,
+                                      offset: const Offset(0, 6),
+                                    ),
+                                  ],
                                 ),
-                                child: ClipOval(
-                                  child: avatar != null
-                                      ? Image(
-                                          image: avatarImage(avatar)!,
-                                          fit: BoxFit.cover,
-                                          width: 82,
-                                          height: 82,
-                                        )
-                                      : Center(
-                                          child: Text(
-                                            user?.name.isNotEmpty == true
-                                                ? user!.name[0].toUpperCase()
-                                                : 'V',
-                                            style: const TextStyle(
-                                              fontSize: 32,
-                                              fontWeight: FontWeight.w700,
-                                              color: StitchColors.primary,
+                                child: Container(
+                                  width: 82,
+                                  height: 82,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: StitchColors.surfaceLow,
+                                    border: Border.all(
+                                      color: Colors.white,
+                                      width: 3,
+                                    ),
+                                  ),
+                                  child: ClipOval(
+                                    child: avatarImg != null
+                                        ? Image(
+                                            image: avatarImg,
+                                            fit: BoxFit.cover,
+                                            width: 82,
+                                            height: 82,
+                                          )
+                                        : Center(
+                                            child: Text(
+                                              user?.name.isNotEmpty == true
+                                                  ? user!.name[0].toUpperCase()
+                                                  : 'V',
+                                              style: const TextStyle(
+                                                fontSize: 32,
+                                                fontWeight: FontWeight.w700,
+                                                color: StitchColors.primary,
+                                              ),
                                             ),
                                           ),
-                                        ),
+                                  ),
                                 ),
-                              ),
-                            ),
+                              );
+                            },
                           ),
                           Positioned(
                             bottom: 0,
@@ -2122,36 +2125,39 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   children: [
                     Selector<AuthProvider, String?>(
                       selector: (_, a) => a.user?.avatar,
-                      builder: (_, avatar, __) => Container(
-                        width: 76,
-                        height: 76,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: const Color(0xFFDBEAFE),
-                          border: Border.all(color: const Color(0xFFE2E8F0), width: 2),
-                        ),
-                        child: ClipOval(
-                          child: avatar != null
-                              ? Image(
-                                  image: avatarImage(avatar)!,
-                                  fit: BoxFit.cover,
-                                  width: 76,
-                                  height: 76,
-                                )
-                              : Center(
-                                  child: Text(
-                                    user?.name.isNotEmpty == true
-                                        ? user!.name[0].toUpperCase()
-                                        : 'P',
-                                    style: const TextStyle(
-                                      fontSize: 30,
-                                      fontWeight: FontWeight.w800,
-                                      color: Color(0xFF2563EB),
+                      builder: (_, avatar, __) {
+                        final avatarImg = avatarImage(avatar);
+                        return Container(
+                          width: 76,
+                          height: 76,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: const Color(0xFFDBEAFE),
+                            border: Border.all(color: const Color(0xFFE2E8F0), width: 2),
+                          ),
+                          child: ClipOval(
+                            child: avatarImg != null
+                                ? Image(
+                                    image: avatarImg,
+                                    fit: BoxFit.cover,
+                                    width: 76,
+                                    height: 76,
+                                  )
+                                : Center(
+                                    child: Text(
+                                      user?.name.isNotEmpty == true
+                                          ? user!.name[0].toUpperCase()
+                                          : 'P',
+                                      style: const TextStyle(
+                                        fontSize: 30,
+                                        fontWeight: FontWeight.w800,
+                                        color: Color(0xFF2563EB),
+                                      ),
                                     ),
                                   ),
-                                ),
-                        ),
-                      ),
+                          ),
+                        );
+                      },
                     ),
                     Positioned(
                       bottom: 0,

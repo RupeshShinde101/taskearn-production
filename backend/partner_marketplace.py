@@ -158,13 +158,13 @@ POSTER_PLATFORM_FEE = 12.0
 # Grocery & Shopping reduced pricing (incl. GST). Other categories stay at 12% / ₹12 flat.
 GROCERY_PARTNER_COMMISSION_RATE = 0.10
 GROCERY_POSTER_PLATFORM_FEE = 8.0
-GROCERY_DELIVERY_FEE_MIN = 25.0
-GROCERY_DELIVERY_FEE_BASE = 20.0
+GROCERY_DELIVERY_FEE_MIN = 30.0
+GROCERY_DELIVERY_FEE_BASE = 30.0
 GROCERY_DELIVERY_FEE_PER_KM = 10.0
 MULTI_STORE_CLUSTER_KM = 2.0
-MULTI_STORE_BASE_FEE = 15.0
-MULTI_STORE_PER_KM = 7.0
-MULTI_STORE_EXTRA_STOP_FEE = 7.0
+MULTI_STORE_BASE_FEE = 30.0
+MULTI_STORE_PER_KM = 10.0
+MULTI_STORE_EXTRA_STOP_FEE = 9.0
 MULTI_STORE_PLATFORM_FEE = 5.0
 AUTO_RELEASE_HOURS = 24
 
@@ -2287,7 +2287,7 @@ def _compute_multi_store_quote(cursor, stores_req: list, drop_lat: float, drop_l
     total_route_km += haversine_km(cur_lat, cur_lng, float(drop_lat), float(drop_lng)) * 1.25
     total_route_km = round(total_route_km, 2)
 
-    route_fee = round(max(GROCERY_DELIVERY_FEE_MIN, MULTI_STORE_BASE_FEE + total_route_km * MULTI_STORE_PER_KM), 2)
+    route_fee = round(max(MULTI_STORE_BASE_FEE, MULTI_STORE_BASE_FEE + total_route_km * MULTI_STORE_PER_KM), 2)
     extra_stop_fee = round(MULTI_STORE_EXTRA_STOP_FEE * (len(ordered) - 1), 2)
     delivery_fee = round(route_fee + extra_stop_fee, 2)
     poster_fee = MULTI_STORE_PLATFORM_FEE

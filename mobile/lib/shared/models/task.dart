@@ -1147,9 +1147,9 @@ class Task {
   static double calculateDistancePrice(double distanceKm, String category, {String vehicle = 'bike'}) {
     final cat = _normalizeCategoryKey(category);
     if (cat == 'groceries' || cat == 'grocery' || cat == 'shopping') {
-      // Grocery & Shopping: min ₹25, or ₹20 base + ₹10/km
-      const minFare = 25.0;
-      const base = 20.0;
+      // Grocery & Shopping: min ₹30, or ₹30 base + ₹10/km
+      const minFare = 30.0;
+      const base = 30.0;
       const perKm = 10.0;
       final safeKm = distanceKm > 0 ? distanceKm : 0.0;
       final raw = base + (safeKm * perKm);

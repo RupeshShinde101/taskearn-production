@@ -353,8 +353,8 @@ class _PartnerStorePriceBreakdownScreenState
       });
     }
 
-    final routeFee = math.max(25, (15 + 7 * totalKm).round()).toDouble();
-    final extraStopFee = (7 * math.max(0, ordered.length - 1)).toDouble();
+    final routeFee = math.max(30, (30 + 10 * totalKm).round()).toDouble();
+    final extraStopFee = (9 * math.max(0, ordered.length - 1)).toDouble();
     const posterPlatformFee = 5.0;
     final totalPaid = itemsSubtotal + routeFee + extraStopFee + posterPlatformFee;
     final deliveryEarning =
@@ -1139,7 +1139,7 @@ class _PartnerStorePriceBreakdownScreenState
                               ((double.tryParse('${_quote!['extraStopFee'] ?? 0}') ?? 0) > 0))
                             _BreakdownRow(
                               label:
-                                  'Extra Pickup Stops (${((_quote!['storeCount'] ?? 2) as num).toInt() - 1} × ₹7)',
+                                  'Extra Pickup Stops (${((_quote!['storeCount'] ?? 2) as num).toInt() - 1} × ₹9)',
                               value: _fmtMoney(_quote!['extraStopFee']),
                             ),
                           _BreakdownRow(

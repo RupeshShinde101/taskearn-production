@@ -318,15 +318,29 @@ class _StoreOrderDetailScreenState extends State<_StoreOrderDetailScreen> {
     final hasDp = (_ord['delivery_partner_id'] ?? '').toString().isNotEmpty;
     final reachedStore = _ord['reached_store_at'] != null;
     final otpVerified = _ord['otp_verified_at'] != null;
-    final isActivePrep = stLower == 'accepted_packing' || stLower == 'packed';
-    final isPendingHandover = isPacked && (reachedStore || hasDp);
+    final isCompletedSuccess = stLower == 'handed_over' ||
+        stLower == 'picked_up' ||
+        stLower == 'delivered';
+    final isActivePrep = !isCompletedSuccess &&
+        (stLower == 'accepted_packing' ||
+            stLower == 'packed' ||
+            stLower == 'delivery_reached_store' ||
+            stLower == 'otp_verified');
+    final isPendingHandover =
+        !isCompletedSuccess && isPacked && (reachedStore || hasDp);
 
     final Color bg;
     final Color border;
     final Color badgeBg;
     final Color badgeText;
     final String badgeLabel;
-    if (isPending) {
+    if (isCompletedSuccess) {
+      bg = const Color(0xFFECFDF5);
+      border = const Color(0xFF059669);
+      badgeBg = const Color(0xFFD1FAE5);
+      badgeText = const Color(0xFF065F46);
+      badgeLabel = 'HANDED OVER / DELIVERED';
+    } else if (isPending) {
       bg = const Color(0xFFFFFBEB);
       border = const Color(0xFFF59E0B);
       badgeBg = const Color(0xFFFEF3C7);

@@ -374,6 +374,13 @@ class AuthProvider extends ChangeNotifier {
 
   static bool isPartnerConsentMissing(User? user) {
     if (user == null || !AppConfig.isPartnerApp) return false;
+    // Existing onboarded/verified/pending/rejected partners must never be forced
+    // back into new-account consent/registration screens.
+    if (user.isPartnerOnboardingVerified ||
+        user.isPartnerOnboardingPending ||
+        user.isPartnerOnboardingRejected) {
+      return false;
+    }
     return user.dob == null || !user.locationTrackingConsent;
   }
 
@@ -737,9 +744,27 @@ class AuthProvider extends ChangeNotifier {
             (phySt == 'verified' || phySt == 'approved'))) {
       userJson['partnerOnboardingStatus'] = 'verified';
       await StorageService.setString('partner_setup_status', 'verified');
-    } else if (localCat == 'store') {
+    } else if (localCat == 'store' ||
+        localCat == 'vegetable_shop' ||
+        localCat == 'vegetables' ||
+        localCat == 'dairy' ||
+        localCat == 'milk' ||
+        localCat == 'clothing' ||
+        localCat == 'grocery' ||
+        (AppConfig.isPartnerApp && localCat.isEmpty && (srvSt == 'none' || srvSt.isEmpty))) {
       try {
         final stores = await PartnerApiService.getMyStores();
+        if (stores.isNotEmpty && localCat != 'store') {
+          userJson['partnerCategory'] = 'store';
+          await StorageService.setString('partner_setup_category', 'store');
+          final storeCat = (stores.first['category'] ?? '').toString().trim();
+          if (storeCat.isNotEmpty &&
+              (userJson['partnerSubcategory'] == null ||
+                  userJson['partnerSubcategory'].toString().trim().isEmpty)) {
+            userJson['partnerSubcategory'] = storeCat;
+            await StorageService.setString('partner_setup_subcategory', storeCat);
+          }
+        }
         final rejectedStore = stores.cast<Map<String, dynamic>?>().firstWhere(
               (s) =>
                   s != null &&
@@ -1259,8 +1284,12 @@ class AuthProvider extends ChangeNotifier {
         final partnerConsentDone =
             StorageService.getBool('partner_consent_accepted_${_user!.id}') ==
                 true;
+        final hasPartnerOnboarding = AppConfig.isPartnerApp &&
+            (_user!.isPartnerOnboardingVerified ||
+                _user!.isPartnerOnboardingPending ||
+                _user!.isPartnerOnboardingRejected);
         _googleAgeConsentRequired = isNewUser ||
-            _user!.dob == null ||
+            (!hasPartnerOnboarding && _user!.dob == null) ||
             isPartnerConsentMissing(_user) ||
             (AppConfig.isPartnerApp &&
                 _user!.partnerOnboardingStatus == 'none' &&

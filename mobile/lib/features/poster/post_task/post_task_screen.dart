@@ -3014,14 +3014,14 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
       lat: dropLoc.latitude,
       lng: dropLoc.longitude,
       isShopping: isShoppingCat,
-      radiusKm: 5.0,
+      radiusKm: 1.0,
     ).then((partnerStores) {
       if (!mounted || seq != _storeFetchSeq) return;
       setState(() {
         _loadingNearbyStores = false;
         _suggestedGroceryStoresList = partnerStores.where((s) {
           final d = parseSafeDouble(s['distanceKm'] ?? s['straightKm']) ?? 0.0;
-          return d <= 5.0;
+          return d <= 1.0;
         }).toList();
         if (!_userPickedStoreManually && _selectedGroceryStoreName == null && _suggestedGroceryStoresList.isNotEmpty) {
           _selectGroceryStore(_suggestedGroceryStoresList.first, isManual: false);

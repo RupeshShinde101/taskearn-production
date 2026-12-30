@@ -700,14 +700,14 @@ class _GroceryShoppingLocationScreenState
       lat: dropLoc.latitude,
       lng: dropLoc.longitude,
       isShopping: _isShopping,
-      radiusKm: 5.0,
+      radiusKm: 1.0,
     ).then((partnerStores) {
       if (!mounted || seq != _storeFetchSeq) return;
       setState(() {
         _loadingNearbyStores = false;
         _suggestedStores = partnerStores.where((s) {
           final d = parseSafeDouble(s['distanceKm'] ?? s['straightKm']) ?? 0.0;
-          return d <= 5.0;
+          return d <= 1.0;
         }).toList()
           ..sort((a, b) => (parseSafeDouble(b['rankScore']) ?? 0.0)
               .compareTo(parseSafeDouble(a['rankScore']) ?? 0.0));
@@ -1292,7 +1292,7 @@ class _GroceryShoppingLocationScreenState
       appBar: buildTaskFlowAppBar(
         context,
         title: 'Enter Location',
-        trailingText: '5 km Radius',
+        trailingText: '1 km Radius',
       ),
       body: Column(
         children: [
@@ -1591,7 +1591,7 @@ class _GroceryShoppingLocationScreenState
                                           child: Text(
                                             !_isShopping
                                                 ? (hasDropAddr
-                                                    ? 'All nearby store products (≤ 5 km) load on next screen'
+                                                    ? 'All nearby store products (≤ 1 km) load on next screen'
                                                     : 'Enter delivery address above and tap Continue')
                                                 : (hasDropAddr
                                                     ? '${dist.toStringAsFixed(1)} km bike transit • ~${(dist * 5 + 3).round()} mins'

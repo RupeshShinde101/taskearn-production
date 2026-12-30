@@ -982,7 +982,7 @@ class PartnerApiService {
     required double lat,
     required double lng,
     required bool isShopping,
-    double radiusKm = 5.0,
+    double radiusKm = 1.0,
   }) async {
     final raw = await getNearbyPartnerStores(
       lat: lat,

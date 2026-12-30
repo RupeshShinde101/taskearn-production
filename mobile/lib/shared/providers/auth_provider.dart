@@ -1169,7 +1169,13 @@ class AuthProvider extends ChangeNotifier {
         idToken = googleAuth.idToken;
       } catch (e) {
         debugPrint('[Google] account.authentication error: $e');
-        _error = 'Google authentication failed. Please try again.';
+        final errStr = e.toString().toLowerCase();
+        if (errStr.contains('masquerade') || errStr.contains('9510257')) {
+          _error =
+              'Google Sign-In is blocked in Dual/Cloned App mode. Please open the main Workmate4u Partner app or sign in with Email/OTP.';
+        } else {
+          _error = 'Google authentication failed. Please try again.';
+        }
         _loading = false;
         notifyListeners();
         return false;

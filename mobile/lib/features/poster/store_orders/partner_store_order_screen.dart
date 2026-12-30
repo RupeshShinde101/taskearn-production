@@ -1967,86 +1967,84 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                       ],
                     ),
                     const SizedBox(height: 8),
-                    GridView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: categoryList.length > 8
-                          ? 8
-                          : categoryList.length,
-                      gridDelegate:
-                          const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 4,
-                        mainAxisSpacing: 8,
-                        crossAxisSpacing: 8,
-                        childAspectRatio: 0.86,
-                      ),
-                      itemBuilder: (_, idx) {
-                        final cat = categoryList[idx];
-                        final selected = cat == activeCat;
-                        final sample = catSampleItem[cat];
-                        return InkWell(
-                          onTap: () =>
-                              setState(() => _selectedCatalogCategory = cat),
-                          borderRadius: BorderRadius.circular(14),
-                          child: Container(
-                            padding: const EdgeInsets.all(6),
-                            decoration: BoxDecoration(
-                              color: selected
-                                  ? const Color(0xFFDBEAFE).withValues(alpha: 0.7)
-                                  : Colors.white,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
+                    SizedBox(
+                      height: 98,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: categoryList.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 8),
+                        itemBuilder: (_, idx) {
+                          final cat = categoryList[idx];
+                          final selected = cat == activeCat;
+                          final sample = catSampleItem[cat];
+                          return InkWell(
+                            onTap: () =>
+                                setState(() => _selectedCatalogCategory = cat),
+                            borderRadius: BorderRadius.circular(14),
+                            child: Container(
+                              width: 90,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 7),
+                              decoration: BoxDecoration(
                                 color: selected
-                                    ? const Color(0xFF0046B8)
-                                    : const Color(0xFFDDE6F3),
-                                width: selected ? 1.8 : 1.0,
+                                    ? const Color(0xFFDBEAFE)
+                                        .withValues(alpha: 0.7)
+                                    : Colors.white,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: selected
+                                      ? const Color(0xFF0046B8)
+                                      : const Color(0xFFDDE6F3),
+                                  width: selected ? 1.8 : 1.0,
+                                ),
+                              ),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  if (cat == 'All' || sample == null)
+                                    Container(
+                                      width: 40,
+                                      height: 40,
+                                      decoration: BoxDecoration(
+                                        gradient: const LinearGradient(
+                                          colors: [
+                                            Color(0xFF0046B8),
+                                            Color(0xFF1A73E8),
+                                          ],
+                                        ),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: const Icon(Icons.apps_rounded,
+                                          color: Colors.white, size: 20),
+                                    )
+                                  else
+                                    StoreProductThumbnail(
+                                      storeCategory: sample.stCat,
+                                      item: sample.prod,
+                                      size: 40,
+                                      borderRadius: 10,
+                                    ),
+                                  const SizedBox(height: 5),
+                                  Text(
+                                    cat,
+                                    textAlign: TextAlign.center,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      height: 1.15,
+                                      fontWeight: FontWeight.w700,
+                                      color: selected
+                                          ? const Color(0xFF0046B8)
+                                          : const Color(0xFF0F172A),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                if (cat == 'All' || sample == null)
-                                  Container(
-                                    width: 40,
-                                    height: 40,
-                                    decoration: BoxDecoration(
-                                      gradient: const LinearGradient(
-                                        colors: [
-                                          Color(0xFF0046B8),
-                                          Color(0xFF1A73E8),
-                                        ],
-                                      ),
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: const Icon(Icons.apps_rounded,
-                                        color: Colors.white, size: 20),
-                                  )
-                                else
-                                  StoreProductThumbnail(
-                                    storeCategory: sample.stCat,
-                                    item: sample.prod,
-                                    size: 40,
-                                    borderRadius: 10,
-                                  ),
-                                const SizedBox(height: 5),
-                                Text(
-                                  cat,
-                                  textAlign: TextAlign.center,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: selected
-                                        ? const Color(0xFF0046B8)
-                                        : const Color(0xFF0F172A),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
+                          );
+                        },
+                      ),
                     ),
                   ],
                   const SizedBox(height: 14),
@@ -2139,33 +2137,33 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
                     child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Row(
-                          children: [
-                            Container(
-                              width: 28,
-                              height: 28,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFEDF3FC),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                    color: const Color(0xFFDDE6F3)),
-                              ),
-                              child: const Icon(Icons.category_rounded,
-                                  size: 15, color: Color(0xFF0046B8)),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              sec.key,
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                                color: Color(0xFF0F172A),
-                              ),
-                            ),
-                          ],
+                        Container(
+                          width: 28,
+                          height: 28,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEDF3FC),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                                color: const Color(0xFFDDE6F3)),
+                          ),
+                          child: const Icon(Icons.category_rounded,
+                              size: 15, color: Color(0xFF0046B8)),
                         ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            sec.key,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
                         Text(
                           '${sec.value.length} items',
                           style: const TextStyle(
@@ -2178,19 +2176,18 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                     ),
                   ),
                 ),
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-                  sliver: SliverGrid(
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 2,
-                      mainAxisSpacing: 10,
-                      crossAxisSpacing: 10,
-                      childAspectRatio: 0.56,
-                    ),
-                    delegate: SliverChildBuilderDelegate(
-                      (context, i) => buildUnifiedCard(sec.value[i]),
-                      childCount: sec.value.length,
+                SliverToBoxAdapter(
+                  child: SizedBox(
+                    height: 298,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                      itemCount: sec.value.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 10),
+                      itemBuilder: (context, i) => SizedBox(
+                        width: 176,
+                        child: buildUnifiedCard(sec.value[i]),
+                      ),
                     ),
                   ),
                 ),

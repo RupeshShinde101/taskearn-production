@@ -1398,6 +1398,7 @@ def _check_identity_duplicates(
     phone='',
     aadhaar_number='',
     pan_number='',
+    email='',
     app_type=None,
     target_category=None,
     check_phone=True,
@@ -1434,6 +1435,39 @@ def _check_identity_duplicates(
             return False
         # Legacy rows without kyc_app_scope: treat rows without partner_category as Poster
         return not str(r.get('partner_category') or '').strip()
+
+    clean_email = str(email or '').strip().lower()
+    if clean_email and scope_app == 'partner' and scope_cat:
+        if ex:
+            cursor.execute(
+                f"""SELECT u.id, u.partner_category, u.partner_onboarding_status,
+                           MAX(ps.id) AS store_id
+                    FROM users u
+                    LEFT JOIN partner_stores ps ON CAST(ps.owner_partner_id AS VARCHAR) = CAST(u.id AS VARCHAR)
+                    WHERE LOWER(TRIM(COALESCE(u.email, ''))) = {PH}
+                      AND CAST(u.id AS VARCHAR) != {PH}
+                    GROUP BY u.id, u.partner_category, u.partner_onboarding_status""",
+                (clean_email, ex),
+            )
+        else:
+            cursor.execute(
+                f"""SELECT u.id, u.partner_category, u.partner_onboarding_status,
+                           MAX(ps.id) AS store_id
+                    FROM users u
+                    LEFT JOIN partner_stores ps ON CAST(ps.owner_partner_id AS VARCHAR) = CAST(u.id AS VARCHAR)
+                    WHERE LOWER(TRIM(COALESCE(u.email, ''))) = {PH}
+                    GROUP BY u.id, u.partner_category, u.partner_onboarding_status""",
+                (clean_email,),
+            )
+        for raw_er in (cursor.fetchall() or []):
+            er = dict_from_row(raw_er)
+            pcat, pactive = _is_active_partner_row(er)
+            has_store = bool(er.get('store_id'))
+            if (pcat == scope_cat and pactive) or (scope_cat == 'store' and has_store):
+                return False, (
+                    f'An account with this email already exists in the {scope_cat.title()} Partner category. '
+                    'Please sign in to your existing account.'
+                )
 
     p10 = _normalize_phone_10(phone) if check_phone else ''
     if p10:
@@ -2002,10 +2036,33 @@ def get_min_price_for_category(category):
     return CATEGORY_MIN_PRICES.get(cat_lower, 100.0)
 
 
-def get_user_by_email(email):
-    """Get user by email"""
+def get_user_by_email(email, app_type=None):
+    """Get user by email, preferring active Partner rows when app_type=='partner'."""
+    clean_email = str(email or '').strip().lower()
+    if not clean_email:
+        return None
     with get_db() as (cursor, conn):
-        cursor.execute(f'SELECT * FROM users WHERE LOWER(email) = LOWER({PH})', (email,))
+        if str(app_type or '').lower() == 'partner':
+            cursor.execute(
+                f"""SELECT u.* FROM users u
+                    LEFT JOIN partner_stores ps ON CAST(ps.owner_partner_id AS VARCHAR) = CAST(u.id AS VARCHAR)
+                    WHERE LOWER(TRIM(COALESCE(u.email, ''))) = {PH}
+                    ORDER BY
+                        CASE LOWER(COALESCE(u.partner_onboarding_status, 'none'))
+                            WHEN 'verified' THEN 0
+                            WHEN 'approved' THEN 0
+                            WHEN 'pending' THEN 1
+                            WHEN 'rejected' THEN 2
+                            ELSE 3
+                        END,
+                        CASE WHEN ps.id IS NOT NULL THEN 0 ELSE 1 END,
+                        CASE WHEN COALESCE(u.partner_category, '') != '' THEN 0 ELSE 1 END,
+                        u.id DESC
+                    LIMIT 1""",
+                (clean_email,),
+            )
+        else:
+            cursor.execute(f"SELECT * FROM users WHERE LOWER(TRIM(COALESCE(email, ''))) = {PH} LIMIT 1", (clean_email,))
         row = cursor.fetchone()
         return dict_from_row(row)
 
@@ -2036,11 +2093,11 @@ def _normalize_partner_onboarding_status(user, app_type='poster'):
             resolved = 'verified'
         elif pcat in ('home', 'repair') and phy_st in ('verified', 'approved'):
             resolved = 'verified'
-        elif pcat == 'store':
+        elif pcat in ('store', '', 'vegetable_shop', 'vegetables', 'dairy', 'milk', 'clothing', 'grocery'):
             try:
                 with get_db() as (cursor, conn):
                     cursor.execute(
-                        f"SELECT is_verified, reject_reason FROM partner_stores WHERE CAST(owner_partner_id AS VARCHAR) = {PH} ORDER BY id DESC LIMIT 1",
+                        f"SELECT is_verified, reject_reason, category FROM partner_stores WHERE CAST(owner_partner_id AS VARCHAR) = {PH} ORDER BY id DESC LIMIT 1",
                         (str(user['id']),),
                     )
                     st = cursor.fetchone()
@@ -2052,6 +2109,19 @@ def _normalize_partner_onboarding_status(user, app_type='poster'):
                             resolved = 'rejected'
                         elif raw in ('none', '') and str(user.get('kyc_status') or 'none').strip().lower() in ('pending', 'verified', 'approved'):
                             resolved = 'pending'
+                        if pcat != 'store':
+                            st_cat = str(st_d.get('category') or '').strip().lower()
+                            try:
+                                cursor.execute(
+                                    f"UPDATE users SET partner_category = 'store', partner_subcategory = COALESCE(NULLIF(partner_subcategory, ''), {PH}) WHERE id = {PH}",
+                                    (st_cat or None, user['id']),
+                                )
+                                conn.commit()
+                                user['partner_category'] = 'store'
+                                if not user.get('partner_subcategory') and st_cat:
+                                    user['partner_subcategory'] = st_cat
+                            except Exception:
+                                pass
             except Exception:
                 pass
         if resolved == 'verified':
@@ -2101,7 +2171,10 @@ def _find_partner_accounts_for_user(user_row):
                     FROM users u
                     LEFT JOIN partner_stores ps ON CAST(ps.owner_partner_id AS VARCHAR) = CAST(u.id AS VARCHAR)
                     WHERE COALESCE(u.is_banned, FALSE) = FALSE
-                      AND LOWER(COALESCE(u.partner_category, '')) IN ('delivery', 'home', 'repair', 'store', 'freelancer')
+                      AND (
+                          LOWER(COALESCE(u.partner_category, '')) IN ('delivery', 'home', 'repair', 'store', 'freelancer', 'vegetable_shop', 'vegetables', 'dairy', 'milk', 'clothing', 'grocery')
+                          OR ps.id IS NOT NULL
+                      )
                       AND LOWER(TRIM(COALESCE(u.email, ''))) = {PH}""",
                 (email,),
             )
@@ -2753,7 +2826,7 @@ def register():
 
         # Check if email already exists (activate separate app profile if password matches)
         app_type = _extract_app_type(data)
-        existing_user = get_user_by_email(email)
+        existing_user = get_user_by_email(email, app_type=app_type)
         if existing_user and app_type == 'partner':
             ex_onb = (existing_user.get('partner_onboarding_status') or 'none').lower()
             if ex_onb in ('none', 'rejected'):
@@ -2874,8 +2947,9 @@ def login():
         return jsonify({'success': False, 'message': 'Email and password required'}), 400
 
     try:
-        # Get user
-        user = get_user_by_email(email)
+        app_type = _extract_app_type(data)
+        # Get user (preferring existing Partner account when logging in via Partner app)
+        user = get_user_by_email(email, app_type=app_type)
         if not user:
             return jsonify({'success': False, 'message': 'Invalid email or password'}), 401
 
@@ -2918,12 +2992,26 @@ def login():
             except Exception:
                 pass
         user = get_user_by_id(user['id'])
+        partner_accounts = _find_partner_accounts_for_user(user) if app_type == 'partner' else []
+        if (
+            app_type == 'partner'
+            and len(partner_accounts) == 1
+            and str(partner_accounts[0]['id']) != str(user['id'])
+            and _normalize_partner_onboarding_status(user, app_type='partner') == 'none'
+        ):
+            target_pid = partner_accounts[0]['id']
+            with get_db() as (cursor, conn):
+                cursor.execute(
+                    f'UPDATE users SET last_login = {PH}, {sess_col} = {PH} WHERE id = {PH}',
+                    (datetime.datetime.now(datetime.timezone.utc).isoformat(), secrets.token_hex(32), target_pid),
+                )
+                conn.commit()
+            user = get_user_by_id(target_pid)
         resp_user = user_to_response(user, app_type=app_type)
         if app_type != 'partner' or resp_user.get('partnerOnboardingStatus') == 'verified':
             _ensure_role_profile(user['id'], app_type, user.get('name'))
         token = generate_jwt_token(user['id'], email, app_type=app_type)
 
-        partner_accounts = _find_partner_accounts_for_user(user) if app_type == 'partner' else []
         return jsonify({
             'success': True,
             'message': 'Login successful',
@@ -18447,12 +18535,14 @@ def google_login():
             return jsonify({'success': False, 'message': 'Invalid token audience'}), 401
 
         google_id = google_data.get('sub')
-        email = google_data.get('email', '').lower()
+        email = google_data.get('email', '').strip().lower()
         name = google_data.get('name', '')
         picture = google_data.get('picture', '')
 
         if not google_id or not email:
             return jsonify({'success': False, 'message': 'Invalid Google token'}), 401
+
+        _g_req_app_type = _extract_app_type(data)
 
         # Retry DB block for transient startup/connectivity failures.
         user = None
@@ -18473,14 +18563,34 @@ def google_login():
                         # Block re-registration only for admin-deleted/banned accounts.
                         # Users who self-deleted (deleted_by='self') can freely re-register.
                         cursor.execute(
-                            f"SELECT email, deleted_by FROM deleted_accounts WHERE (email = {PH} OR google_id = {PH}) AND deleted_by != 'self'",
+                            f"SELECT email, deleted_by FROM deleted_accounts WHERE (LOWER(TRIM(COALESCE(email, ''))) = {PH} OR google_id = {PH}) AND deleted_by != 'self'",
                             (email, google_id)
                         )
                         if cursor.fetchone():
                             return jsonify({'success': False, 'message': 'This account has been removed. Contact support if you believe this is a mistake.'}), 403
 
-                        # Check if email already registered (link accounts — also no invite needed)
-                        cursor.execute(f'SELECT id FROM users WHERE email = {PH}', (email,))
+                        # Check if email already registered (case-insensitive, link accounts — also no invite needed)
+                        if _g_req_app_type == 'partner':
+                            cursor.execute(
+                                f"""SELECT u.id FROM users u
+                                    LEFT JOIN partner_stores ps ON CAST(ps.owner_partner_id AS VARCHAR) = CAST(u.id AS VARCHAR)
+                                    WHERE LOWER(TRIM(COALESCE(u.email, ''))) = {PH}
+                                    ORDER BY
+                                        CASE LOWER(COALESCE(u.partner_onboarding_status, 'none'))
+                                            WHEN 'verified' THEN 0
+                                            WHEN 'approved' THEN 0
+                                            WHEN 'pending' THEN 1
+                                            WHEN 'rejected' THEN 2
+                                            ELSE 3
+                                        END,
+                                        CASE WHEN ps.id IS NOT NULL THEN 0 ELSE 1 END,
+                                        CASE WHEN COALESCE(u.partner_category, '') != '' THEN 0 ELSE 1 END,
+                                        u.id DESC
+                                    LIMIT 1""",
+                                (email,),
+                            )
+                        else:
+                            cursor.execute(f"SELECT id FROM users WHERE LOWER(TRIM(COALESCE(email, ''))) = {PH} LIMIT 1", (email,))
                         email_user = cursor.fetchone()
 
                         if email_user:
@@ -18626,12 +18736,26 @@ def google_login():
             except Exception:
                 pass
         user = get_user_by_id(user_id)
+        partner_accounts = _find_partner_accounts_for_user(user) if app_type == 'partner' else []
+        if (
+            app_type == 'partner'
+            and len(partner_accounts) == 1
+            and str(partner_accounts[0]['id']) != str(user_id)
+            and _normalize_partner_onboarding_status(user, app_type='partner') == 'none'
+        ):
+            user_id = partner_accounts[0]['id']
+            with get_db() as (cursor, conn):
+                cursor.execute(
+                    f'UPDATE users SET last_login = {PH}, {sess_col} = {PH} WHERE id = {PH}',
+                    (datetime.datetime.now(datetime.timezone.utc).isoformat(), secrets.token_hex(32), user_id),
+                )
+                conn.commit()
+            user = get_user_by_id(user_id)
         resp_user = user_to_response(user, app_type=app_type)
         if app_type != 'partner' or resp_user.get('partnerOnboardingStatus') == 'verified':
             _ensure_role_profile(user_id, app_type, name)
         token = generate_jwt_token(user_id, email, app_type=app_type)
 
-        partner_accounts = _find_partner_accounts_for_user(user) if app_type == 'partner' else []
         return jsonify({
             'success': True,
             'message': 'Google login successful',

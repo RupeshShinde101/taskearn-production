@@ -706,22 +706,48 @@ def _select_partner_onboarding_category():
 
     with s.get_db() as (cursor, conn):
         cursor.execute(
-            f'SELECT aadhaar_number, pan_number, phone FROM users WHERE id = {PH}',
+            f'''SELECT email, partner_category, partner_onboarding_status,
+                       aadhaar_number, pan_number, phone
+                FROM users WHERE id = {PH}''',
             (str(request.user_id),),
         )
         u_id_row = s.dict_from_row(cursor.fetchone()) or {}
-        if u_id_row.get('aadhaar_number') or u_id_row.get('pan_number'):
-            ok_dup, dup_msg = s._check_identity_duplicates(
-                cursor,
-                str(request.user_id),
-                aadhaar_number=u_id_row.get('aadhaar_number') or '',
-                pan_number=u_id_row.get('pan_number') or '',
-                app_type='partner',
-                target_category=p_cat,
-                check_phone=False,
+        cur_cat = str(u_id_row.get('partner_category') or '').strip().lower()
+        cur_st = str(u_id_row.get('partner_onboarding_status') or 'none').strip().lower()
+        if cur_cat == p_cat and cur_st in ('verified', 'approved', 'pending'):
+            return jsonify({
+                'success': False,
+                'existingAccount': True,
+                'partnerCategory': p_cat,
+                'message': f'You already have an active {p_cat.title()} Partner account on this email.',
+            }), 409
+        if p_cat == 'store':
+            cursor.execute(
+                f"SELECT id, is_verified, reject_reason FROM partner_stores WHERE CAST(owner_partner_id AS VARCHAR) = {PH} ORDER BY id DESC LIMIT 1",
+                (str(request.user_id),),
             )
-            if not ok_dup:
-                return jsonify({'success': False, 'message': dup_msg}), 409
+            ex_st = cursor.fetchone()
+            if ex_st:
+                ex_st_d = s.dict_from_row(ex_st)
+                if ex_st_d.get('is_verified') or not (ex_st_d.get('reject_reason') or '').strip():
+                    return jsonify({
+                        'success': False,
+                        'existingAccount': True,
+                        'partnerCategory': 'store',
+                        'message': 'You already have a Store Partner account on this email.',
+                    }), 409
+        ok_dup, dup_msg = s._check_identity_duplicates(
+            cursor,
+            str(request.user_id),
+            aadhaar_number=u_id_row.get('aadhaar_number') or '',
+            pan_number=u_id_row.get('pan_number') or '',
+            email=u_id_row.get('email') or '',
+            app_type='partner',
+            target_category=p_cat,
+            check_phone=False,
+        )
+        if not ok_dup:
+            return jsonify({'success': False, 'existingAccount': True, 'message': dup_msg}), 409
         cursor.execute(
             f'''
             UPDATE users
@@ -1607,12 +1633,29 @@ def _create_or_update_store():
                 return jsonify({'success': False, 'message': sp['note'], 'ocrStatus': sp['ocrStatus']}), 400
 
     with s.get_db() as (cursor, conn):
+        cursor.execute(f'SELECT email FROM users WHERE id = {PH}', (uid,))
+        u_mail_row = s.dict_from_row(cursor.fetchone()) or {}
+        owner_email = (u_mail_row.get('email') or '').strip().lower()
+        cursor.execute(
+            f"SELECT id, is_verified, reject_reason FROM partner_stores WHERE CAST(owner_partner_id AS VARCHAR) = {PH} ORDER BY id DESC LIMIT 1",
+            (uid,),
+        )
+        existing_own_store = cursor.fetchone()
+        if existing_own_store:
+            ex_d = s.dict_from_row(existing_own_store)
+            if ex_d.get('is_verified') or not (ex_d.get('reject_reason') or '').strip():
+                return jsonify({
+                    'success': False,
+                    'existingAccount': True,
+                    'message': 'A Store Partner account already exists on this email. Please use your existing store account.',
+                }), 409
         ok_dup, dup_msg = s._check_identity_duplicates(
             cursor, uid, aadhaar_number=aadhaar_num, pan_number=pan_num,
+            email=owner_email,
             app_type='partner', target_category='store', check_phone=False,
         )
         if not ok_dup:
-            return jsonify({'success': False, 'message': dup_msg}), 409
+            return jsonify({'success': False, 'existingAccount': True, 'message': dup_msg}), 409
         _ensure_store_subscription_schema(cursor, conn)
         _now_dt = datetime.datetime.now(datetime.timezone.utc)
         _trial_end_iso = (_now_dt + datetime.timedelta(days=STORE_TRIAL_DAYS)).isoformat()

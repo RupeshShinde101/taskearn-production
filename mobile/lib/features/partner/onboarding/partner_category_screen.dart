@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import '../../../core/network/api_service.dart';
 import '../services/partner_api_service.dart';
 import '../../../shared/providers/auth_provider.dart';
 import 'partner_delivery_flow_screens.dart';
@@ -139,6 +140,18 @@ class _PartnerCategoryScreenState extends State<PartnerCategoryScreen> {
             ? 'vehicle'
             : (cat == 'store' ? 'store_details' : 'home_repair_info'),
       );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+      if (e.statusCode == 409) {
+        await context.read<AuthProvider>().refreshUser();
+        if (!mounted) return;
+        context.go('/home');
+      }
+      return;
     } catch (_) {
     } finally {
       if (mounted) setState(() => _saving = false);

@@ -512,7 +512,7 @@ class _PartnerStoreCartScreenState extends State<PartnerStoreCartScreen> {
                                       size: 16, color: AppColors.primary),
                                   SizedBox(width: 6),
                                   Text(
-                                    'Add from another nearby store (≤ 2 km)',
+                                    'Add from another nearby store (≤ 1 km)',
                                     style: TextStyle(
                                       fontSize: 12.5,
                                       fontWeight: FontWeight.w800,

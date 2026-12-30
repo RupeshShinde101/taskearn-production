@@ -820,7 +820,7 @@ class _StorePartnerHubScreenState extends State<StorePartnerHubScreen>
               ),
               const SizedBox(height: 8),
               const Text(
-                'Add your Grocery, Supermarket, Clothing, or Pharmacy store. Posters within 5 km will see your store & catalog, and you receive 100% of item prices with 0% store margin.',
+                'Add your Grocery, Supermarket, Clothing, or Pharmacy store. Posters within 1 km will see your store & catalog, and you receive 100% of item prices with 0% store margin.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: Color(0xFF64748B)),
               ),

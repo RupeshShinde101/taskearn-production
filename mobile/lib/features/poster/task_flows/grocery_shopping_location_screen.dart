@@ -706,7 +706,7 @@ class _GroceryShoppingLocationScreenState
       setState(() {
         _loadingNearbyStores = false;
         _suggestedStores = partnerStores.where((s) {
-          final d = parseSafeDouble(s['distanceKm'] ?? s['straightKm']) ?? 0.0;
+          final d = parseSafeDouble(s['distanceKm'] ?? s['straightKm']) ?? 999.0;
           return d <= 1.0;
         }).toList()
           ..sort((a, b) => (parseSafeDouble(b['rankScore']) ?? 0.0)
@@ -1250,7 +1250,7 @@ class _GroceryShoppingLocationScreenState
             : (_dropLocation == null
                 ? 'Set Delivery Address first'
                 : (_loadingNearbyStores
-                    ? 'Finding stores within 5 km...'
+                    ? 'Finding stores within 1 km...'
                     : 'Search or Pick a Partner Store')),
         'tag': _isShopping ? 'Shop' : 'Supermarket',
         'distanceKm': _calculatedDistanceKm ?? 0.0,
@@ -1259,8 +1259,8 @@ class _GroceryShoppingLocationScreenState
             : (_dropLocation == null
                 ? 'Nearby stores load automatically once you set Delivery Address'
                 : (_loadingNearbyStores
-                    ? 'Fetching Partner Stores within 5 km'
-                    : 'Select a verified Partner Store within 5 km')),
+                    ? 'Fetching Partner Stores within 1 km'
+                    : 'Select a verified Partner Store within 1 km')),
         'icon': Icons.storefront_rounded,
       },
     );
@@ -1271,8 +1271,8 @@ class _GroceryShoppingLocationScreenState
     final isSearchingQuery = _storeSearchCtrl.text.trim().isNotEmpty;
     var displayedStores =
         (isSearchingQuery ? _storeSearchResults : _suggestedStores).where((s) {
-      final d = parseSafeDouble(s['distanceKm'] ?? s['straightKm']) ?? 0.0;
-      return d <= 5.0 && (s['isPartnerStore'] == true || s['hasAllItems'] == true);
+      final d = parseSafeDouble(s['distanceKm'] ?? s['straightKm']) ?? 999.0;
+      return d <= 1.0 && (s['isPartnerStore'] == true || s['hasAllItems'] == true);
     }).toList()
       ..sort((a, b) => (parseSafeDouble(b['rankScore']) ?? 0.0)
           .compareTo(parseSafeDouble(a['rankScore']) ?? 0.0));

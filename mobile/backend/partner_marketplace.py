@@ -1579,6 +1579,8 @@ def _get_nearby_partner_stores():
         for st in rows:
             if (st.get('category') or '').lower() == 'garage':
                 st['garageVehicleTypes'] = _parse_garage_vehicle_types(st.get('garage_vehicle_types'))
+            if st.get('lat') is None or st.get('lng') is None:
+                continue
             dist = haversine_km(lat, lng, float(st['lat']), float(st['lng']))
             if dist <= MAX_STORE_RADIUS_KM:
                 rel = float(st.get('reliability_score') or 80.0)
@@ -1612,6 +1614,8 @@ def get_store_products_for_poster(store_id):
 def _get_store_products_for_poster(store_id):
     s = _srv()
     PH = s.PH
+    drop_lat = request.args.get('lat', type=float)
+    drop_lng = request.args.get('lng', type=float)
     with s.get_db() as (cursor, _):
         cursor.execute(
             f'SELECT * FROM partner_stores WHERE id = {PH} AND is_verified = TRUE',
@@ -1620,12 +1624,23 @@ def _get_store_products_for_poster(store_id):
         st = cursor.fetchone()
         if not st:
             return jsonify({'success': False, 'message': 'Verified partner store not found'}), 404
+        store_dict = s.dict_from_row(st)
+        if drop_lat is not None and drop_lng is not None:
+            if store_dict.get('lat') is None or store_dict.get('lng') is None:
+                return jsonify({'success': False, 'message': 'Store location unavailable.', 'products': []}), 403
+            dist = haversine_km(drop_lat, drop_lng, float(store_dict['lat']), float(store_dict['lng']))
+            if dist > MAX_STORE_RADIUS_KM:
+                return jsonify({
+                    'success': False,
+                    'message': f'Store is {dist:.1f} km away, outside the {MAX_STORE_RADIUS_KM:.0f} km delivery radius.',
+                    'products': [],
+                }), 403
         cursor.execute(
             f'SELECT * FROM store_products WHERE store_id = {PH} AND in_stock = TRUE ORDER BY name',
             (store_id,),
         )
         products = [s.dict_from_row(r) for r in cursor.fetchall()]
-    return jsonify({'success': True, 'store': s.dict_from_row(st), 'products': products})
+    return jsonify({'success': True, 'store': store_dict, 'products': products})
 
 
 # ==========================================================

@@ -1182,9 +1182,9 @@ extension _PostTaskLocationSections on _PostTaskScreenState {
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(_iconForLabel(loc['label'] as String), size: 14, color: AppColors.primary),
+                                  Icon(_iconForLabel((loc['label'] ?? '').toString()), size: 14, color: AppColors.primary),
                                   const SizedBox(width: 5),
-                                  Text(loc['label'] as String, style: const TextStyle(fontSize: 12, color: AppColors.primary, fontWeight: FontWeight.w600)),
+                                  Text((loc['label'] ?? '').toString(), style: const TextStyle(fontSize: 12, color: AppColors.primary, fontWeight: FontWeight.w600)),
                                 ],
                               ),
                             ),
@@ -1326,9 +1326,9 @@ extension _PostTaskLocationSections on _PostTaskScreenState {
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(_iconForLabel(loc['label'] as String), size: 14, color: AppColors.danger),
+                                  Icon(_iconForLabel((loc['label'] ?? '').toString()), size: 14, color: AppColors.danger),
                                   const SizedBox(width: 5),
-                                  Text(loc['label'] as String, style: const TextStyle(fontSize: 12, color: AppColors.danger, fontWeight: FontWeight.w600)),
+                                  Text((loc['label'] ?? '').toString(), style: const TextStyle(fontSize: 12, color: AppColors.danger, fontWeight: FontWeight.w600)),
                                 ],
                               ),
                             ),

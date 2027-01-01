@@ -994,8 +994,8 @@ class Task {
   /// Total base task value before helper commission.
   double get totalTaskValue => budget;
 
-  /// Total amount the poster pays: budget + distance service charge + ₹12 platform fee.
-  double get totalPosterCost => totalTaskValue + posterFee;
+  /// Total amount the poster pays: budget + distance service charge + platform fee.
+  double get totalPosterCost => totalTaskValue + (serviceCharge ?? 0.0) + posterFee;
 
   /// Legacy alias for total poster payment amount.
   double get totalAmount => totalPosterCost;

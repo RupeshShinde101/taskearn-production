@@ -373,6 +373,7 @@ class _RepairPriceBreakdownScreenState
 
     if (ok) {
       final createdTaskId = context.read<TaskProvider>().lastCreatedTaskId;
+      var navigated = false;
       await TaskPostedSuccessDialog.show(
         context: context,
         title: title,
@@ -380,13 +381,15 @@ class _RepairPriceBreakdownScreenState
         budget: visitPrice,
         taskId: createdTaskId,
         onViewTasks: () {
+          navigated = true;
           if (mounted) context.go('/my-tasks');
         },
         onGoHome: () {
+          navigated = true;
           if (mounted) context.go('/home');
         },
       );
-      if (mounted) {
+      if (!navigated && mounted) {
         context.go('/my-tasks');
       }
     } else {

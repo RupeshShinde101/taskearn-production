@@ -153,6 +153,16 @@ class AuthProvider extends ChangeNotifier {
       if (_localAvatarUri != null && _localAvatarUri!.isNotEmpty) {
         _user = _user!.copyWithAvatar(_localAvatarUri);
       }
+      final cachedConsentDone =
+          StorageService.getBool('partner_consent_accepted_${_user!.id}') == true;
+      final cachedPosterGate =
+          AppConfig.isPosterApp &&
+          StorageService.getBool('poster_profile_gate_pending') == true;
+      _googleAgeConsentRequired = cachedPosterGate ||
+          isPartnerConsentMissing(_user) ||
+          (AppConfig.isPartnerApp &&
+              _user!.partnerOnboardingStatus == 'none' &&
+              !cachedConsentDone);
       _status = AuthStatus.authenticated;
       notifyListeners(); // show the app immediately
     }
@@ -1429,14 +1439,10 @@ class AuthProvider extends ChangeNotifier {
         await StorageService.saveUserJson(_user!.toJson());
         await StorageService.touchSessionActivity();
         await StorageService.setBool('poster_profile_gate_pending', false);
+        if (AppConfig.isPartnerApp && _user != null) {
+          await StorageService.setBool('partner_consent_accepted_${_user!.id}', true);
+        }
         _applyMultiPartnerAccounts(data);
-        final partnerConsentDone =
-            StorageService.getBool('partner_consent_accepted_${_user!.id}') ==
-                true;
-        _googleAgeConsentRequired = isPartnerConsentMissing(_user) ||
-            (AppConfig.isPartnerApp &&
-                _user!.partnerOnboardingStatus == 'none' &&
-                !partnerConsentDone);
         _status = AuthStatus.authenticated;
         _pendingGoogleCredential = null;
         _pendingGoogleEmail = null;

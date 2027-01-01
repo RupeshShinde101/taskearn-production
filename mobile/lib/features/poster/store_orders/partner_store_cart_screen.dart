@@ -167,7 +167,8 @@ class _PartnerStoreCartScreenState extends State<PartnerStoreCartScreen> {
     final firstStore = activeBundles.first['store'] as Map<String, dynamic>;
     final firstItems = (multiReqs.first['items'] is List)
         ? (multiReqs.first['items'] as List)
-            .whereType<Map<String, dynamic>>()
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
             .toList()
         : <Map<String, dynamic>>[];
 

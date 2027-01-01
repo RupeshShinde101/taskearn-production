@@ -427,10 +427,17 @@ class _PartnerStorePriceBreakdownScreenState
       _activeRazorpayOrderId = rzpOrderId.isNotEmpty ? rzpOrderId : null;
       _razorpayCallbackHandled = false;
       if (_activeRazorpayOrderId != null) {
+        final activeReqs = _activeStoreRequests;
+        final recStoreId = activeReqs.isNotEmpty
+            ? (parseSafeInt(activeReqs.first['storeId']) ?? 0)
+            : (parseSafeInt(widget.store['id']) ?? 0);
+        final recItems = activeReqs.isNotEmpty
+            ? List<Map<String, dynamic>>.from(activeReqs.first['items'] as List)
+            : widget.itemsPayload;
         await StorageService.savePendingStoreCheckout({
-          'storeId': parseSafeInt(widget.store['id']) ?? 0,
+          'storeId': recStoreId,
           'storeName': widget.store['store_name']?.toString() ?? 'Partner Store',
-          'items': widget.itemsPayload,
+          'items': recItems,
           'dropLat': widget.dropLat,
           'dropLng': widget.dropLng,
           'dropAddress': widget.dropAddress,
@@ -516,6 +523,39 @@ class _PartnerStorePriceBreakdownScreenState
     }
   }
 
+  Future<void> _payWithWallet() async {
+    if (_quote == null || _paying || _isMultiStore) return;
+    final reqs = _activeStoreRequests;
+    if (reqs.isEmpty) return;
+    final firstReq = reqs.first;
+    final firstSid = parseSafeInt(firstReq['storeId']) ??
+        (parseSafeInt(widget.store['id']) ?? 0);
+    final firstItems = List<Map<String, dynamic>>.from(firstReq['items'] as List);
+    setState(() => _paying = true);
+    try {
+      final res = await PartnerApiService.checkoutStoreOrder(
+        storeId: firstSid,
+        items: firstItems,
+        dropLat: widget.dropLat,
+        dropLng: widget.dropLng,
+        dropAddress: widget.dropAddress,
+        paymentMethod: 'wallet',
+      );
+      if (!mounted) return;
+      setState(() => _paying = false);
+      await _finishSuccessfulStoreCheckout(res);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _paying = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
   Future<void> _finishSuccessfulStoreCheckout(Map<String, dynamic> res) async {
     unawaited(context.read<TaskProvider>().fetchMyTasks());
     final taskId = parseSafeInt(res['taskId']);
@@ -542,9 +582,16 @@ class _PartnerStorePriceBreakdownScreenState
     if (orderId == null || _recoveringOrder || _razorpayCallbackHandled) return;
     _recoveringOrder = true;
     try {
+      final activeReqs = _activeStoreRequests;
+      final recStoreId = activeReqs.isNotEmpty
+          ? (parseSafeInt(activeReqs.first['storeId']) ?? 0)
+          : (parseSafeInt(widget.store['id']) ?? 0);
+      final recItems = activeReqs.isNotEmpty
+          ? List<Map<String, dynamic>>.from(activeReqs.first['items'] as List)
+          : widget.itemsPayload;
       final res = await PartnerApiService.verifyOrRecoverStoreOrder(
-        storeId: parseSafeInt(widget.store['id']) ?? 0,
-        items: widget.itemsPayload,
+        storeId: recStoreId,
+        items: recItems,
         dropLat: widget.dropLat,
         dropLng: widget.dropLng,
         dropAddress: widget.dropAddress,
@@ -960,7 +1007,9 @@ class _PartnerStorePriceBreakdownScreenState
                                         ],
                                       ),
                                     ),
-                                    if (canEdit) ...[
+                                    if (canEdit &&
+                                        _pendingRazorpaySuccess == null &&
+                                        !_paying) ...[
                                       IconButton(
                                         icon: Icon(
                                           qty <= 1
@@ -1214,33 +1263,56 @@ class _PartnerStorePriceBreakdownScreenState
                   color: Colors.white,
                   boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 10)],
                 ),
-                child: SizedBox(
-                  width: double.infinity,
-                  height: 50,
-                  child: ElevatedButton.icon(
-                    onPressed: _paying ? null : _startRazorpayPayment,
-                    icon: _paying
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Icon(Icons.lock_rounded, size: 19),
-                    label: Text(
-                      _paying
-                          ? 'Processing Payment...'
-                          : _pendingRazorpaySuccess != null
-                              ? 'Confirm Paid Order'
-                              : 'Pay ${_fmtMoney(_quote!['totalPaid'])} with Razorpay',
-                      style: const TextStyle(
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w800,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: ElevatedButton.icon(
+                        onPressed: _paying ? null : _startRazorpayPayment,
+                        icon: _paying
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.lock_rounded, size: 19),
+                        label: Text(
+                          _paying
+                              ? 'Processing Payment...'
+                              : _pendingRazorpaySuccess != null
+                                  ? 'Confirm Paid Order'
+                                  : 'Pay ${_fmtMoney(_quote!['totalPaid'])} with Razorpay',
+                          style: const TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
+                    if (!_isMultiStore && _pendingRazorpaySuccess == null) ...[
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 44,
+                        child: OutlinedButton.icon(
+                          onPressed: _paying ? null : _payWithWallet,
+                          icon: const Icon(Icons.account_balance_wallet_rounded, size: 18),
+                          label: Text(
+                            'Pay ${_fmtMoney(_quote!['totalPaid'])} with Poster Wallet',
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ),
@@ -1377,6 +1449,19 @@ class _StoreAcceptanceWaitingDialogState
           soStatus == 'accepted_packing' ||
           soStatus == 'packed') {
         _completeAndClose();
+      } else if (status == 'cancelled' ||
+          soStatus == 'cancelled' ||
+          soStatus == 'rejected') {
+        if (!_navigated && mounted) {
+          _navigated = true;
+          Navigator.of(context).pop();
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Store could not accept the order. Amount refunded to your Poster Wallet.'),
+              backgroundColor: AppColors.danger,
+            ),
+          );
+        }
       }
     } catch (_) {}
   }

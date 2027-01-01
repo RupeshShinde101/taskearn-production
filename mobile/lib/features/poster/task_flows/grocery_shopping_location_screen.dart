@@ -1279,7 +1279,8 @@ class _GroceryShoppingLocationScreenState
 
     final seenNames = <String>{};
     displayedStores = displayedStores.where((s) {
-      final norm = (s['name'] as String)
+      final norm = (s['name'] ?? '')
+          .toString()
           .toLowerCase()
           .replaceAll(RegExp(r'[^a-z0-9]'), '');
       return seenNames.add(norm);
@@ -1946,13 +1947,15 @@ class _GroceryShoppingLocationScreenState
                                                 BorderRadius.circular(10),
                                             onTap: () {
                                               final stNorm =
-                                                  (store['name'] as String)
+                                                  (store['name'] ?? '')
+                                                      .toString()
                                                       .toLowerCase()
                                                       .replaceAll(
                                                           RegExp(r'[^a-z0-9]'),
                                                           '');
                                               if (!_suggestedStores.any((s) =>
-                                                  (s['name'] as String)
+                                                  (s['name'] ?? '')
+                                                      .toString()
                                                       .toLowerCase()
                                                       .replaceAll(
                                                           RegExp(r'[^a-z0-9]'),

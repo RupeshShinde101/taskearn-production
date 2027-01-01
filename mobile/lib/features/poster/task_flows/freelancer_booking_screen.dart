@@ -597,6 +597,16 @@ class _FreelancerBookingScreenState extends State<FreelancerBookingScreen> {
                       controller: _budgetCtrl,
                       keyboardType: TextInputType.number,
                       onChanged: (_) => setState(() {}),
+                      validator: (v) {
+                        final n = double.tryParse((v ?? '').trim());
+                        if (n == null || n < _minBudget) {
+                          return 'Minimum budget is ₹${_minBudget.toInt()}';
+                        }
+                        if (n > 50000) {
+                          return 'Maximum budget is ₹50,000';
+                        }
+                        return null;
+                      },
                       decoration: InputDecoration(
                         labelText: 'Project Budget (Min ₹${_minBudget.toInt()})',
                         prefixText: '₹ ',

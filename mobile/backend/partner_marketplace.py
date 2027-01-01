@@ -1840,6 +1840,19 @@ def _checkout_store_order():
             ).hexdigest()
             if not hmac.compare_digest(expected_sig, rzp_signature):
                 return jsonify({'success': False, 'message': 'Invalid Razorpay signature.'}), 400
+            cursor.execute(
+                f'SELECT task_id FROM task_escrow WHERE razorpay_payment_id = {PH} LIMIT 1',
+                (rzp_payment_id,),
+            )
+            dup = cursor.fetchone()
+            if dup:
+                dup_tid = s.dict_from_row(dup)['task_id']
+                return jsonify({
+                    'success': True,
+                    'alreadyProcessed': True,
+                    'taskId': dup_tid,
+                    'escrowHeld': total_paid,
+                }), 200
         elif payment_method == 'wallet':
             poster_wallet = s.get_or_create_wallet(request.user_id, wallet_role='poster')
             if float(poster_wallet['balance']) < total_paid:
@@ -1924,6 +1937,128 @@ def _checkout_store_order():
     )
     return jsonify({
         'success': True,
+        'taskId': task_id,
+        'storeOrderId': store_order_id,
+        'offerExpiresAt': offer_expires_at,
+        'escrowHeld': total_paid,
+    }), 201
+
+
+@partner_bp.route('/api/poster/store-orders/verify-or-recover', methods=['POST'])
+def verify_or_recover_store_order():
+    """Recover a store order if Razorpay UPI/wallet payment succeeded while SDK callback dropped."""
+    s = _srv()
+    return s.require_auth(s.require_app('poster')(_verify_or_recover_store_order))()
+
+
+def _verify_or_recover_store_order():
+    s = _srv()
+    PH = s.PH
+    data = request.get_json(silent=True) or {}
+    rzp_order_id = (data.get('razorpayOrderId') or '').strip()
+    store_id = int(data.get('storeId') or 0)
+    items = data.get('items') or []
+    drop_lat = data.get('dropLat')
+    drop_lng = data.get('dropLng')
+    drop_address = (data.get('dropAddress') or '').strip()
+
+    if not rzp_order_id:
+        return jsonify({'success': False, 'message': 'razorpayOrderId is required.'}), 400
+
+    with s.get_db() as (cursor, _):
+        cursor.execute(
+            f'SELECT task_id, total_paid FROM task_escrow WHERE razorpay_order_id = {PH} LIMIT 1',
+            (rzp_order_id,),
+        )
+        existing = cursor.fetchone()
+        if existing:
+            ex = s.dict_from_row(existing)
+            return jsonify({'success': True, 'recovered': True, 'taskId': ex['task_id'], 'escrowHeld': ex['total_paid']}), 200
+
+    try:
+        import razorpay
+        client = razorpay.Client(auth=(s.config.RAZORPAY_KEY_ID, s.config.RAZORPAY_KEY_SECRET))
+        payments_resp = client.order.payments(rzp_order_id)
+        paid_item = None
+        for p in (payments_resp.get('items') or []):
+            if str(p.get('status') or '').lower() in ('captured', 'authorized'):
+                paid_item = p
+                break
+        if not paid_item:
+            return jsonify({'success': False, 'recovered': False, 'message': 'Payment not captured yet.'}), 200
+        rzp_payment_id = paid_item['id']
+    except Exception as e:
+        return jsonify({'success': False, 'recovered': False, 'message': f'Unable to verify Razorpay order: {e}'}), 502
+
+    if not store_id or drop_lat is None or drop_lng is None or not drop_address or not items:
+        return jsonify({'success': False, 'recovered': False, 'message': 'Incomplete order recovery payload.'}), 400
+
+    with s.get_db() as (cursor, conn):
+        quote, err = _compute_quote(cursor, store_id, items, float(drop_lat), float(drop_lng))
+        if err:
+            return jsonify({'success': False, 'message': err}), 400
+        store = quote['store']
+        total_paid = quote['totalPaid']
+        now_dt = datetime.datetime.now(datetime.timezone.utc)
+        now = now_dt.isoformat()
+        expires_at = (now_dt + datetime.timedelta(hours=12)).isoformat()
+        offer_expires_at = (now_dt + datetime.timedelta(seconds=STORE_OFFER_TIMEOUT_SECONDS)).isoformat()
+        task_cat = store['category'] if store['category'] in ('grocery', 'shopping') else 'shopping'
+        title = f'{store["store_name"]} Order ({len(quote["items"])} items)'
+        desc = f'Deliver order from {store["store_name"]} to {drop_address}'
+        cursor.execute(
+            f'''
+            INSERT INTO tasks
+                (title, description, category, location_lat, location_lng, location_address,
+                 drop_location_lat, drop_location_lng, drop_location_address,
+                 price, service_charge, posted_by, posted_at, expires_at, status,
+                 store_id, order_type, is_prepaid, paid_at)
+            VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
+                    'pending_store_acceptance', {PH}, 'store_delivery', TRUE, {PH})
+            RETURNING id
+            ''',
+            (
+                title, desc, task_cat,
+                float(store['lat']), float(store['lng']), store['address'],
+                float(drop_lat), float(drop_lng), drop_address,
+                quote['deliveryFee'], quote['posterPlatformFee'],
+                str(request.user_id), now, expires_at,
+                store_id, now,
+            ),
+        )
+        task_id = s.dict_from_row(cursor.fetchone())['id']
+        cursor.execute(
+            f'''
+            INSERT INTO store_orders
+                (task_id, store_id, items_json, items_total, status, offer_expires_at,
+                 fallback_attempt, tried_store_ids_json, created_at, updated_at)
+            VALUES ({PH}, {PH}, {PH}, {PH}, 'pending_store_acceptance', {PH}, 0, {PH}, {PH}, {PH})
+            RETURNING id
+            ''',
+            (task_id, store_id, json.dumps(quote['items']), quote['itemsAmount'], offer_expires_at, json.dumps([store_id]), now, now),
+        )
+        store_order_id = s.dict_from_row(cursor.fetchone())['id']
+        cursor.execute(
+            f'''
+            INSERT INTO task_escrow
+                (task_id, poster_id, store_id, razorpay_order_id, razorpay_payment_id,
+                 total_paid, items_amount, delivery_fee, poster_platform_fee,
+                 partner_commission_pct, items_status, delivery_status, created_at, updated_at)
+            VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, 12.00, 'held', 'held', {PH}, {PH})
+            ''',
+            (
+                task_id, str(request.user_id), store_id, rzp_order_id, rzp_payment_id,
+                total_paid, quote['itemsAmount'], quote['deliveryFee'], quote['posterPlatformFee'], now, now,
+            ),
+        )
+        conn.commit()
+    _notify_store_new_order(
+        store['owner_partner_id'], store_id, store_order_id, task_id,
+        quote['items'], quote['itemsAmount'], offer_expires_at,
+    )
+    return jsonify({
+        'success': True,
+        'recovered': True,
         'taskId': task_id,
         'storeOrderId': store_order_id,
         'offerExpiresAt': offer_expires_at,

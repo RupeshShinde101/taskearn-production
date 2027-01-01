@@ -2371,7 +2371,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                           if (Navigator.of(context).canPop()) {
                             Navigator.of(context).pop();
                           } else {
-                            context.go('/tasks');
+                            context.go('/my-tasks');
                           }
                         },
                         child: Container(
@@ -2950,6 +2950,9 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
           validator: (v) {
             final n = double.tryParse(v ?? '');
             if (n == null || n <= 0) return 'Please enter a budget greater than ₹0';
+            final minB = Task.minBudgetForCategory(_selectedCategory, vehicle: _deliveryVehicle);
+            if (n < minB) return 'Minimum budget for this category is ₹${minB.toInt()}';
+            if (n > 50000) return 'Maximum budget is ₹50,000';
             return null;
           },
         ),

@@ -94,8 +94,6 @@ class _Workmate4uAppState extends State<Workmate4uApp>
         final status = auth.status;
         final loc = state.matchedLocation;
 
-        if (loc.startsWith('/grocery-picker')) return null;
-
         if (status == AuthStatus.unknown) {
           return loc == '/splash' ? null : '/splash';
         }

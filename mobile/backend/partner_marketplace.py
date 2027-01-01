@@ -1,4 +1,4 @@
-"""Partner verification, Store 5 km discovery, 120s alarm fallback, and two-stage Razorpay escrow."""
+"""Partner verification, Store 1 km discovery, 120s alarm fallback, and two-stage Razorpay escrow."""
 
 import datetime
 import hmac
@@ -53,7 +53,7 @@ SKILL_ALIASES = {
     'beauty': {'beauty'},
 }
 
-MAX_STORE_RADIUS_KM = 5.0
+MAX_STORE_RADIUS_KM = 1.0
 STORE_OFFER_TIMEOUT_SECONDS = 120
 MAX_STORE_FALLBACK_ATTEMPTS = 3
 PARTNER_COMMISSION_RATE = 0.12
@@ -1410,7 +1410,7 @@ def _admin_verify_store(store_id):
     s.send_fcm_to_user(
         owner_id,
         'Store Verification Approved! 🏪' if approved else 'Store Verification Rejected',
-        f'Your store "{store["store_name"]}" is now live! Customers within 5 km can order.'
+        f'Your store "{store["store_name"]}" is now live! Customers within {MAX_STORE_RADIUS_KM:.0f} km can order.'
         if approved
         else f'Your store "{store["store_name"]}" was rejected: {reason or "Check business proof & KYC."}',
         data={'type': 'store_verification', 'storeId': str(store_id), 'status': new_onb},
@@ -1545,7 +1545,7 @@ def _manage_store_products(store_id):
 
 @partner_bp.route('/api/poster/stores/nearby', methods=['GET'])
 def get_nearby_partner_stores():
-    """Strictly return verified, open partner stores within 5.0 km, ranked by acceptance score."""
+    """Strictly return verified, open partner stores within 1.0 km, ranked by acceptance score."""
     s = _srv()
     return s.require_auth(s.require_app('poster')(_get_nearby_partner_stores))()
 
@@ -2418,7 +2418,7 @@ def _fallback_or_refund_store_order(cursor, conn, order_row: dict, is_timeout: b
         INSERT INTO wallet_transactions (wallet_id, user_id, type, amount, balance_after, description, task_id, created_at)
         VALUES ({PH}, {PH}, 'refund', {PH}, {PH}, {PH}, {PH}, {PH})
         ''',
-        (poster_wallet['id'], str(escrow['poster_id']), refund_amount, new_bal, f'Auto-refund for task #{task_id} (no 5 km store accepted)', task_id, now),
+        (poster_wallet['id'], str(escrow['poster_id']), refund_amount, new_bal, f'Auto-refund for task #{task_id} (no {MAX_STORE_RADIUS_KM:.0f} km store accepted)', task_id, now),
     )
     cursor.execute(
         f"UPDATE store_orders SET status = 'cancelled', updated_at = {PH} WHERE id = {PH}",

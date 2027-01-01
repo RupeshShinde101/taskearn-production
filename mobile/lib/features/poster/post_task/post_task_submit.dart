@@ -432,6 +432,7 @@ extension _PostTaskSubmit on _PostTaskScreenState {
       final postedTitle = autoTitle;
       final postedBudget = double.tryParse(_budgetCtrl.text) ?? 0.0;
 
+      var navigated = false;
       await TaskPostedSuccessDialog.show(
         context: this.context,
         title: postedTitle,
@@ -439,14 +440,16 @@ extension _PostTaskSubmit on _PostTaskScreenState {
         budget: postedBudget,
         taskId: createdTaskId,
         onViewTasks: () {
+          navigated = true;
           if (this.mounted) this.context.go('/my-tasks');
         },
         onGoHome: () {
+          navigated = true;
           if (this.mounted) this.context.go('/home');
         },
       );
 
-      if (this.mounted) {
+      if (!navigated && this.mounted) {
         this.context.go('/my-tasks');
       }
     } else {

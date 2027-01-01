@@ -389,7 +389,7 @@ class _PosterTaskInProgressScreenState
           completedRedirectStatuses.contains(fresh.status);
       final nonHomeBecamePaid =
           !fresh.usesJobDoneOtp && !wasPaidOrDone && _paidStatuses.contains(fresh.status);
-      if (becameCompleted || nonHomeBecamePaid) {
+      if ((becameCompleted || nonHomeBecamePaid) && !_paying) {
         context.read<TaskProvider>().fetchMyTasks();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -947,9 +947,9 @@ class _PosterTaskInProgressScreenState
     if (ok) {
       unawaited(wallet.fetchWallet());
       unawaited(taskProvider.fetchMyTasks());
-      await _pollTaskStatusOnly();
-      if (!mounted) return;
-      final total = t.totalPosterCost;
+      final total = (t.isPhotographyTwoStageEscrow && t.isStage1Released)
+          ? (t.budget * 0.5) + t.posterFee
+          : t.totalPosterCost;
       final goHome = await PaymentCompletedDialog.show(
         context,
         title: 'Payment Successful!',
@@ -959,6 +959,8 @@ class _PosterTaskInProgressScreenState
         primaryLabel: 'Stay on Task Screen',
         secondaryLabel: 'Back to Home',
       );
+      if (!mounted) return;
+      await _pollTaskStatusOnly();
       if (!mounted) return;
       if (goHome == false) {
         context.go('/home');
@@ -1151,6 +1153,11 @@ class _PosterTaskInProgressScreenState
         !_hasAssignedDeliveryPartner ||
         _effectiveDeliveryOtp(task).isNotEmpty ||
         _generatingDeliveryOtp) {
+      return;
+    }
+    if (task.isPrepaid ||
+        task.orderType == 'store_delivery' ||
+        task.orderType == 'multi_store_delivery') {
       return;
     }
     final tid = int.tryParse(task.id);
@@ -1958,7 +1965,7 @@ class _PosterTaskInProgressScreenState
                           if (isPrepaidOrStore) {
                             setState(() => _paying = true);
                             try {
-                              await PartnerApiService.posterVerifyProofGenerateOtp(
+                              await PartnerApiService.confirmOrderReceived(
                                   int.parse(task.id));
                               await _loadAll();
                             } catch (e) {

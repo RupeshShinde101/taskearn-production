@@ -192,6 +192,7 @@ class WalletProvider extends ChangeNotifier {
         'accountNumber': bankAccount,
         'ifscCode': ifscCode,
         'accountHolder': accountHolder,
+        'role': _activeRole,
       });
       if (refreshAfter) {
         await fetchWallet();

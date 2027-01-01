@@ -971,6 +971,7 @@ class _DeliveryLocationSheetState extends State<DeliveryLocationSheet> {
       } catch (_) {
         _pickupCtrl.text = 'Current Location';
       }
+      if (!mounted) return;
       setState(() {
         _gettingPickupGps = false;
         _errorMessage = null;
@@ -1006,6 +1007,7 @@ class _DeliveryLocationSheetState extends State<DeliveryLocationSheet> {
       } catch (_) {
         _dropCtrl.text = 'Current Location';
       }
+      if (!mounted) return;
       setState(() {
         _gettingDropGps = false;
         _errorMessage = null;

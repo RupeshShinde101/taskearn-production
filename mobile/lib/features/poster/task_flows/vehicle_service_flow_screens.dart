@@ -1321,16 +1321,23 @@ class _VehicleBookSlotScreenState extends State<VehicleBookSlotScreen> {
     setState(() => _submitting = false);
 
     if (posted) {
+      var navigated = false;
       await TaskPostedSuccessDialog.show(
         context: context,
         title: _title,
         category: widget.category.id,
         budget: _budget,
         taskId: context.read<TaskProvider>().lastCreatedTaskId,
-        onViewTasks: () => mounted ? context.go('/my-tasks') : null,
-        onGoHome: () => mounted ? context.go('/home') : null,
+        onViewTasks: () {
+          navigated = true;
+          if (mounted) context.go('/my-tasks');
+        },
+        onGoHome: () {
+          navigated = true;
+          if (mounted) context.go('/home');
+        },
       );
-      if (mounted) context.go('/my-tasks');
+      if (!navigated && mounted) context.go('/my-tasks');
     } else {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(

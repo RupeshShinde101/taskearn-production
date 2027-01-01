@@ -370,6 +370,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       debugPrint('[ChatScreen] Send message failed: $e');
       final errMsg = e is ApiException ? e.message : 'Failed to deliver message. Please check connection.';
       if (mounted) {
+        setState(() {
+          _messages.removeWhere((m) => m.id == optimisticMsg.id);
+        });
+        _persistCachedMessages(_messages);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(errMsg),
@@ -378,12 +382,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             action: SnackBarAction(
               label: 'Retry',
               textColor: Colors.white,
-              onPressed: () {
-                setState(() {
-                  _messages.removeWhere((m) => m.id == optimisticMsg.id);
-                });
-                _send(text);
-              },
+              onPressed: () => _send(text),
             ),
           ),
         );
@@ -456,7 +455,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         titleSpacing: 0,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: () => Navigator.of(context).maybePop(),
         ),
         title: Row(
           children: [

@@ -587,7 +587,11 @@ class _EditTaskScreenState extends State<EditTaskScreen> {
           backgroundColor: AppColors.success,
         ),
       );
-      context.pop(true);
+      if (Navigator.of(context).canPop()) {
+        Navigator.of(context).pop(true);
+      } else {
+        context.go('/my-tasks');
+      }
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

@@ -180,70 +180,81 @@ class _WalletScreenState extends State<WalletScreen> with WidgetsBindingObserver
 
   void _showAddMoney() {
     final amtCtrl = TextEditingController();
+    String? inlineError;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) => SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(
-            24, 24, 24, MediaQuery.of(ctx).viewInsets.bottom + 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Add Money to Wallet',
-                style:
-                    TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 16),
-            // Quick amounts
-            Wrap(
-              spacing: 8,
-              children: [100, 200, 500, 1000].map((amt) {
-                return GestureDetector(
-                  onTap: () => amtCtrl.text = '$amt',
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: AppColors.light,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: AppColors.border),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+              24, 24, 24, MediaQuery.of(ctx).viewInsets.bottom + 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Add Money to Wallet',
+                  style:
+                      TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 16),
+              // Quick amounts
+              Wrap(
+                spacing: 8,
+                children: [100, 200, 500, 1000].map((amt) {
+                  return GestureDetector(
+                    onTap: () {
+                      amtCtrl.text = '$amt';
+                      if (inlineError != null) {
+                        setModalState(() => inlineError = null);
+                      }
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: AppColors.light,
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: AppColors.border),
+                      ),
+                      child: Text('₹$amt',
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w600)),
                     ),
-                    child: Text('₹$amt',
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w600)),
-                  ),
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: amtCtrl,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Amount (₹)',
-                prefixIcon: Icon(Icons.currency_rupee),
+                  );
+                }).toList(),
               ),
-            ),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: () async {
-                  final amt = double.tryParse(amtCtrl.text);
-                  if (amt == null || amt < 1) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Enter a valid amount')),
-                    );
-                    return;
+              const SizedBox(height: 16),
+              TextField(
+                controller: amtCtrl,
+                keyboardType: TextInputType.number,
+                onChanged: (_) {
+                  if (inlineError != null) {
+                    setModalState(() => inlineError = null);
                   }
-                  Navigator.pop(ctx);
+                },
+                decoration: InputDecoration(
+                  labelText: 'Amount (₹)',
+                  prefixIcon: const Icon(Icons.currency_rupee),
+                  errorText: inlineError,
+                ),
+              ),
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () async {
+                    final amt = double.tryParse(amtCtrl.text);
+                    if (amt == null || amt < 1) {
+                      setModalState(() => inlineError = 'Enter a valid amount (min ₹1)');
+                      return;
+                    }
+                    Navigator.pop(ctx);
 
-                  final wallet = context.read<WalletProvider>();
-                  final auth = context.read<AuthProvider>();
-                  final order = await wallet.createTopUpOrder(amt);
+                    final wallet = context.read<WalletProvider>();
+                    final auth = context.read<AuthProvider>();
+                    final order = await wallet.createTopUpOrder(amt);
                   if (order == null) {
                     if (!mounted) return;
                     ScaffoldMessenger.of(context).showSnackBar(
@@ -308,10 +319,11 @@ class _WalletScreenState extends State<WalletScreen> with WidgetsBindingObserver
                 child: const Text('Proceed to Pay'),
               ),
             ),
-          ],
+            ],
+          ),
         ),
       ),
-    );
+    ).whenComplete(amtCtrl.dispose);
   }
 
   void _showWithdraw() async {

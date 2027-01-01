@@ -125,6 +125,7 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
         setState(() {
           _selectedStore = null;
           _cartQty.clear();
+          _multiCart.clear();
         });
         return true;
       }

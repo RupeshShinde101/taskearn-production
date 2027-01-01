@@ -286,6 +286,7 @@ class _CategoryLocationSheetState extends State<CategoryLocationSheet> {
       } catch (_) {
         _addressCtrl.text = 'Current Location';
       }
+      if (!mounted) return;
       setState(() {
         _gettingGps = false;
         _errorMessage = null;

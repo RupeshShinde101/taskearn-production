@@ -186,7 +186,7 @@ extension _PostTaskSavedLocations on _PostTaskScreenState {
     if (action == 'edit') {
       await _editSavedLocation(loc);
     } else if (action == 'delete') {
-      await StorageService.deleteSavedLocation(loc['id'] as String);
+      await StorageService.deleteSavedLocation((loc['id'] ?? '').toString());
       _loadSavedLocations();
     }
   }
@@ -596,6 +596,7 @@ extension _PostTaskSavedLocations on _PostTaskScreenState {
                                 icon: const Icon(Icons.edit_outlined, size: 18, color: Color(0xFF2563EB)),
                                 onPressed: () async {
                                   await _editSavedLocation(loc);
+                                  if (!this.mounted) return;
                                   setSheetState(() {});
                                   this._updateState(() {});
                                 },
@@ -603,7 +604,7 @@ extension _PostTaskSavedLocations on _PostTaskScreenState {
                               IconButton(
                                 icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Color(0xFFDC2626)),
                                 onPressed: () async {
-                                  await StorageService.deleteSavedLocation(loc['id'] as String);
+                                  await StorageService.deleteSavedLocation((loc['id'] ?? '').toString());
                                   _loadSavedLocations();
                                   if (_selectedGrocerySavedLocId == loc['id']?.toString()) {
                                     _selectedGrocerySavedLocId = null;

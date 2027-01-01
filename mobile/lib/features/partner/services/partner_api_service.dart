@@ -1036,8 +1036,17 @@ class PartnerApiService {
     return normalized;
   }
 
-  static Future<Map<String, dynamic>> getPosterStoreCatalog(int storeId) async {
-    final res = await ApiService.get('/poster/stores/$storeId/products');
+  static Future<Map<String, dynamic>> getPosterStoreCatalog(
+    int storeId, {
+    double? dropLat,
+    double? dropLng,
+  }) async {
+    final res = await ApiService.get(
+      '/poster/stores/$storeId/products',
+      queryParams: (dropLat != null && dropLng != null)
+          ? {'lat': dropLat.toString(), 'lng': dropLng.toString()}
+          : null,
+    );
     return Map<String, dynamic>.from(res as Map);
   }
 

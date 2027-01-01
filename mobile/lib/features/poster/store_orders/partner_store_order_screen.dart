@@ -237,7 +237,11 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
     final storeId = parseSafeInt(st['id']) ?? 0;
     if (storeId <= 0) return;
     try {
-      final res = await PartnerApiService.getPosterStoreCatalog(storeId);
+      final res = await PartnerApiService.getPosterStoreCatalog(
+        storeId,
+        dropLat: _dropLat,
+        dropLng: _dropLng,
+      );
       if (!mounted || _selectedStore == null) return;
       final products = ((res['products'] as List?) ?? const [])
           .map((e) => Map<String, dynamic>.from(e as Map))
@@ -292,13 +296,21 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
         category: fetchAllCategories ? 'all' : widget.category,
         radiusKm: 1.0,
       );
-      final strict5Km = raw.where((s) {
-        final d = parseSafeDouble(s['distanceKm']) ?? 0.0;
+      final strict1Km = raw.where((s) {
+        var d = parseSafeDouble(s['distanceKm']);
+        if (d == null) {
+          final sLat = parseSafeDouble(s['lat']);
+          final sLng = parseSafeDouble(s['lng'] ?? s['lon']);
+          if (sLat == null || sLng == null || _dropLat == null || _dropLng == null) {
+            return false;
+          }
+          d = Geolocator.distanceBetween(_dropLat!, _dropLng!, sLat, sLng) / 1000.0;
+        }
         return d <= 1.0;
       }).toList();
       if (!mounted) return;
       setState(() {
-        _stores = strict5Km;
+        _stores = strict1Km;
         _loadingStores = false;
       });
     } catch (e) {
@@ -311,6 +323,23 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
   }
 
   Future<void> _selectStore(Map<String, dynamic> store) async {
+    final sLat = parseSafeDouble(store['lat']);
+    final sLng = parseSafeDouble(store['lng'] ?? store['lon']);
+    var d = parseSafeDouble(store['distanceKm']);
+    if (d == null && sLat != null && sLng != null && _dropLat != null && _dropLng != null) {
+      d = Geolocator.distanceBetween(_dropLat!, _dropLng!, sLat, sLng) / 1000.0;
+    }
+    if (d != null && d > 1.0) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('This store is outside the 1 km delivery radius.'),
+            backgroundColor: StitchColors.error,
+          ),
+        );
+      }
+      return;
+    }
     final storeId = parseSafeInt(store['id']) ?? 0;
     _storeCache[storeId] = store;
     final savedQty = _multiCart[storeId];
@@ -325,7 +354,11 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
     });
     _connectStoreCatalogSocket(storeId);
     try {
-      final res = await PartnerApiService.getPosterStoreCatalog(storeId);
+      final res = await PartnerApiService.getPosterStoreCatalog(
+        storeId,
+        dropLat: _dropLat,
+        dropLng: _dropLng,
+      );
       if (!mounted) return;
       final updatedStore = res['store'] is Map
           ? Map<String, dynamic>.from(res['store'] as Map)
@@ -342,7 +375,19 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
         _loadingCatalog = false;
       });
     } catch (e) {
-      if (mounted) setState(() => _loadingCatalog = false);
+      if (mounted) {
+        setState(() {
+          _selectedStore = null;
+          _catalog = [];
+          _loadingCatalog = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.toString().replaceFirst('Exception: ', '')),
+            backgroundColor: StitchColors.error,
+          ),
+        );
+      }
     }
   }
 
@@ -353,9 +398,7 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
       _loadingUnified = true;
     });
     try {
-      if (_stores.isEmpty) {
-        await _fetchNearbyStores(fetchAllCategories: true);
-      }
+      await _fetchNearbyStores(fetchAllCategories: true);
       final storesToLoad = List<Map<String, dynamic>>.from(_stores);
       final futures = storesToLoad.map((s) async {
         final sid = parseSafeInt(s['id']) ?? 0;
@@ -364,8 +407,11 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
         try {
           final cached = _catalogCache[sid];
           final prods = cached ??
-              ((await PartnerApiService.getPosterStoreCatalog(sid))['products']
-                          as List? ??
+              ((await PartnerApiService.getPosterStoreCatalog(
+                        sid,
+                        dropLat: _dropLat,
+                        dropLng: _dropLng,
+                      ))['products'] as List? ??
                       const [])
                   .map((e) => Map<String, dynamic>.from(e as Map))
                   .toList();

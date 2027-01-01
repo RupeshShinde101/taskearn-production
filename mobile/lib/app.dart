@@ -30,6 +30,7 @@ import 'shared/features/auth/register_screen.dart';
 import 'shared/features/auth/otp_screen.dart';
 import 'shared/features/auth/forgot_password_screen.dart';
 import 'shared/features/home/home_screen.dart';
+import 'shared/features/services/explore_services_screen.dart';
 import 'features/partner/browse_jobs/browse_screen.dart';
 import 'features/partner/browse_jobs/task_detail_screen.dart';
 import 'features/poster/post_task/post_task_screen.dart';
@@ -232,6 +233,10 @@ class _Workmate4uAppState extends State<Workmate4uApp>
               builder: (_, state) => PartnerStoreOrderScreen(
                 category: state.uri.queryParameters['category'] ?? 'grocery',
               ),
+            ),
+            GoRoute(
+              path: '/services',
+              builder: (_, __) => const ExploreServicesScreen(),
             ),
             GoRoute(
               path: '/my-tasks',
@@ -604,7 +609,7 @@ class _Workmate4uAppState extends State<Workmate4uApp>
     };
     // Shell tab routes must use go() not push() — push() on an already-mounted
     // ShellRoute child throws '!keyReservation.contains(key)'.
-    const shellTabRoutes = {'/my-tasks', '/home', '/browse', '/partner-stores', '/profile'};
+    const shellTabRoutes = {'/my-tasks', '/home', '/browse', '/partner-stores', '/services', '/profile'};
 
     if ((type == 'new_store_order' || type == 'store_otp_verified') &&
         AppConfig.isPartnerApp) {

@@ -17,12 +17,12 @@ class MainShell extends StatefulWidget {
 class _MainShellState extends State<MainShell> with TickerProviderStateMixin {
   static List<String> get _tabs => AppConfig.isPartnerApp
       ? const ['/home', '/browse', '/my-tasks', '/profile']
-      : const ['/home', '/partner-stores', '/my-tasks', '/profile'];
+      : const ['/home', '/services', '/my-tasks', '/profile'];
   void _onTap(int index) {
     if (AppConfig.isPartnerApp) {
       final user = context.read<AuthProvider>().user;
       if (user?.isStorePartner == true) {
-        const storeTabs = ['/home', '/store-hub', '/store-catalog', '/profile'];
+        const storeTabs = ['/services', '/store-hub', '/store-catalog', '/profile'];
         context.go(storeTabs[index]);
         return;
       }
@@ -31,6 +31,12 @@ class _MainShellState extends State<MainShell> with TickerProviderStateMixin {
   }
 
   int _indexForPath(String location) {
+    final authUser = context.read<AuthProvider>().user;
+    final isStorePartner =
+        AppConfig.isPartnerApp && (authUser?.isStorePartner == true);
+    if (location.startsWith('/services')) {
+      return isStorePartner ? 0 : 1;
+    }
     if (location.startsWith('/browse') ||
         location.startsWith('/partner-stores') ||
         location.startsWith('/store-hub')) {
@@ -115,14 +121,14 @@ class _FloatingNavBar extends StatelessWidget {
         }
         if (partnerSubcategory == 'clothing' || partnerSubcategory == 'shopping') {
           return const [
-            (Icons.shopping_bag_rounded, 'Shop'),
+            (Icons.grid_view_rounded, 'Services'),
             (Icons.receipt_long_rounded, 'Orders'),
             (Icons.inventory_2_rounded, 'Catalog'),
             (Icons.person_rounded, 'Profile'),
           ];
         }
         return const [
-          (Icons.storefront_rounded, 'Store'),
+          (Icons.grid_view_rounded, 'Services'),
           (Icons.receipt_long_rounded, 'Orders'),
           (Icons.inventory_2_rounded, 'Catalog'),
           (Icons.person_rounded, 'Profile'),
@@ -137,7 +143,7 @@ class _FloatingNavBar extends StatelessWidget {
     }
     return const [
       (Icons.home_rounded, 'Home'),
-      (Icons.storefront_rounded, 'Stores'),
+      (Icons.grid_view_rounded, 'Services'),
       (Icons.checklist_rounded, 'Tasks'),
       (Icons.person_rounded, 'Profile'),
     ];

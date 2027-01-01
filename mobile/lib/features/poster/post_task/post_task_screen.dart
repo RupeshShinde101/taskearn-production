@@ -1307,7 +1307,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                                                       letterSpacing: -0.2,
                                                       height: 1.2,
                                                     ),
-                                                    maxLines: 1,
+                                                    maxLines: 2,
                                                     overflow:
                                                         TextOverflow.ellipsis,
                                                   ),
@@ -1379,7 +1379,7 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                                     ),
                                   ),
                                   child: Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment: CrossAxisAlignment.center,
                                     children: [
                                       Icon(
                                         (parentGroup != null ||
@@ -1389,17 +1389,17 @@ class _PostTaskScreenState extends State<PostTaskScreen> {
                                         size: 15,
                                         color: StitchColors.primary,
                                       ),
-                                      const SizedBox(width: 7),
-                                      Flexible(
+                                      const SizedBox(width: 8),
+                                      Expanded(
                                         child: Text(
                                           theme.footerNote,
                                           style: const TextStyle(
                                             fontSize: 12,
                                             fontWeight: FontWeight.w500,
                                             color: StitchColors.onSurfaceVariant,
+                                            height: 1.3,
                                           ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
+                                          softWrap: true,
                                         ),
                                       ),
                                     ],

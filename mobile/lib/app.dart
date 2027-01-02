@@ -2,57 +2,58 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
-import 'core/app_config.dart';
-import 'apps/partner/partner_account_chooser_screen.dart';
-import 'apps/partner/partner_dashboard_screen.dart';
-import 'apps/partner/partner_verification_hub_screen.dart';
-import 'apps/partner/store_partner_hub_screen.dart';
-import 'apps/partner/onboarding/partner_category_screen.dart';
-import 'apps/partner/onboarding/partner_verification_pending_screen.dart';
-import 'apps/partner/store_order_alarm_dialog.dart';
-import 'apps/poster/partner_store_order_screen.dart';
-import 'apps/poster/partner_store_price_breakdown_screen.dart';
-import 'core/services/partner_api_service.dart';
-import 'widgets/payment_completed_dialog.dart';
-import 'theme/app_theme.dart';
-import 'providers/auth_provider.dart';
-import 'providers/notification_provider.dart';
-import 'providers/task_provider.dart';
-import 'services/delivery_acceptance_monitor.dart';
-import 'services/notification_service.dart';
-import 'services/storage_service.dart';
-import 'services/task_offer_queue_service.dart';
-import 'services/time_slot_reminder_service.dart';
-import 'widgets/task_offer_overlay.dart';
-import 'screens/splash/splash_screen.dart';
-import 'screens/auth/login_screen.dart';
-import 'screens/auth/register_screen.dart';
-import 'screens/auth/otp_screen.dart';
-import 'screens/auth/forgot_password_screen.dart';
-import 'screens/home/home_screen.dart';
-import 'screens/browse/browse_screen.dart';
-import 'screens/browse/task_detail_screen.dart';
-import 'screens/tasks/post_task_screen.dart';
-import 'screens/tasks/my_tasks_screen.dart';
-import 'screens/tasks/task_in_progress_screen.dart';
-import 'screens/tasks/poster_task_in_progress_screen.dart';
-import 'screens/chat/chat_screen.dart';
-import 'screens/wallet/wallet_screen.dart';
-import 'screens/profile/profile_screen.dart';
-import 'screens/profile/kyc_screen.dart';
-import 'screens/profile/physical_onboarding_screen.dart';
-import 'screens/profile/vehicle_verification_screen.dart';
-import 'screens/notifications/notifications_screen.dart';
-import 'screens/referral/referral_screen.dart';
-import 'screens/shell/main_shell.dart';
-import 'screens/tutorial/tutorial_screen.dart';
-import 'screens/help/faq_screen.dart';
-import 'screens/help/support_chat_screen.dart';
-import 'screens/legal/terms_screen.dart';
-import 'screens/legal/privacy_screen.dart';
-import 'screens/auth/auth_success_screen.dart';
-import 'screens/auth/google_age_consent_screen.dart';
-import 'navigation/app_back_button_dispatcher.dart';
+import 'core/config/app_config.dart';
+import 'features/partner/dashboard/partner_account_chooser_screen.dart';
+import 'features/partner/dashboard/partner_dashboard_screen.dart';
+import 'features/partner/verification/partner_verification_hub_screen.dart';
+import 'features/partner/store_hub/store_partner_hub_screen.dart';
+import 'features/partner/onboarding/partner_category_screen.dart';
+import 'features/partner/onboarding/partner_verification_pending_screen.dart';
+import 'features/partner/store_hub/store_order_alarm_dialog.dart';
+import 'features/poster/store_orders/partner_store_order_screen.dart';
+import 'features/poster/store_orders/partner_store_price_breakdown_screen.dart';
+import 'features/partner/services/partner_api_service.dart';
+import 'shared/widgets/payment_completed_dialog.dart';
+import 'core/theme/app_theme.dart';
+import 'shared/providers/auth_provider.dart';
+import 'shared/providers/notification_provider.dart';
+import 'shared/providers/task_provider.dart';
+import 'features/partner/services/delivery_acceptance_monitor.dart';
+import 'core/notifications/notification_service.dart';
+import 'core/storage/storage_service.dart';
+import 'features/partner/services/task_offer_queue_service.dart';
+import 'features/partner/services/time_slot_reminder_service.dart';
+import 'features/partner/execution/task_offer_overlay.dart';
+import 'shared/features/splash/splash_screen.dart';
+import 'shared/features/auth/login_screen.dart';
+import 'shared/features/auth/register_screen.dart';
+import 'shared/features/auth/otp_screen.dart';
+import 'shared/features/auth/forgot_password_screen.dart';
+import 'shared/features/home/home_screen.dart';
+import 'shared/features/services/explore_services_screen.dart';
+import 'features/partner/browse_jobs/browse_screen.dart';
+import 'features/partner/browse_jobs/task_detail_screen.dart';
+import 'features/poster/post_task/post_task_screen.dart';
+import 'features/poster/tracking/my_tasks_screen.dart';
+import 'features/partner/execution/task_in_progress_screen.dart';
+import 'features/poster/tracking/poster_task_in_progress_screen.dart';
+import 'shared/features/chat/chat_screen.dart';
+import 'shared/features/wallet/wallet_screen.dart';
+import 'shared/features/profile/profile_screen.dart';
+import 'features/partner/verification/kyc_screen.dart';
+import 'features/partner/verification/physical_onboarding_screen.dart';
+import 'features/partner/verification/vehicle_verification_screen.dart';
+import 'shared/features/notifications/notifications_screen.dart';
+import 'shared/features/referral/referral_screen.dart';
+import 'shared/features/splash/main_shell.dart';
+import 'shared/features/tutorial/tutorial_screen.dart';
+import 'shared/features/help/faq_screen.dart';
+import 'shared/features/help/support_chat_screen.dart';
+import 'shared/features/legal/terms_screen.dart';
+import 'shared/features/legal/privacy_screen.dart';
+import 'shared/features/auth/auth_success_screen.dart';
+import 'shared/features/auth/google_age_consent_screen.dart';
+import 'core/navigation/app_back_button_dispatcher.dart';
 
 class Workmate4uApp extends StatefulWidget {
   const Workmate4uApp({super.key});
@@ -92,8 +93,6 @@ class _Workmate4uAppState extends State<Workmate4uApp>
         final auth = context.read<AuthProvider>();
         final status = auth.status;
         final loc = state.matchedLocation;
-
-        if (loc.startsWith('/grocery-picker')) return null;
 
         if (status == AuthStatus.unknown) {
           return loc == '/splash' ? null : '/splash';
@@ -145,10 +144,19 @@ class _Workmate4uAppState extends State<Workmate4uApp>
             return allowedConsentRoutes ? null : '/google-consent';
           }
           if (isAuthFlowRoute || loc == '/splash') {
-            return auth.pendingSuccessScreen ? '/auth-success' : '/home';
+            if (auth.pendingSuccessScreen) return '/auth-success';
+            if (AppConfig.isPartnerApp &&
+                auth.user != null &&
+                !auth.user!.isPartnerOnboardingVerified) {
+              return (auth.user!.isPartnerOnboardingPending ||
+                      auth.user!.isPartnerOnboardingRejected)
+                  ? '/partner-verification-pending'
+                  : '/partner-onboarding';
+            }
+            return '/home';
           }
           // Strict Partner Verification Lock:
-          // Until Admin approves verification, Partner cannot enter /home or any app tab.
+          // Until Admin approves verification, Partner goes through Choose Your Role -> KYC -> Verification Pending.
           if (AppConfig.isPartnerApp && auth.user != null) {
             final u = auth.user!;
             if (!u.isPartnerOnboardingVerified) {
@@ -223,6 +231,10 @@ class _Workmate4uAppState extends State<Workmate4uApp>
               builder: (_, state) => PartnerStoreOrderScreen(
                 category: state.uri.queryParameters['category'] ?? 'grocery',
               ),
+            ),
+            GoRoute(
+              path: '/services',
+              builder: (_, __) => const ExploreServicesScreen(),
             ),
             GoRoute(
               path: '/my-tasks',
@@ -595,7 +607,7 @@ class _Workmate4uAppState extends State<Workmate4uApp>
     };
     // Shell tab routes must use go() not push() — push() on an already-mounted
     // ShellRoute child throws '!keyReservation.contains(key)'.
-    const shellTabRoutes = {'/my-tasks', '/home', '/browse', '/partner-stores', '/profile'};
+    const shellTabRoutes = {'/my-tasks', '/home', '/browse', '/partner-stores', '/services', '/profile'};
 
     if ((type == 'new_store_order' || type == 'store_otp_verified') &&
         AppConfig.isPartnerApp) {

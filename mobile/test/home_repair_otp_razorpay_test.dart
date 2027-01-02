@@ -3,13 +3,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:workmate4u/models/task.dart';
-import 'package:workmate4u/providers/auth_provider.dart';
-import 'package:workmate4u/providers/task_provider.dart';
-import 'package:workmate4u/providers/wallet_provider.dart';
-import 'package:workmate4u/screens/tasks/poster_task_in_progress_screen.dart';
-import 'package:workmate4u/screens/tasks/task_in_progress_screen.dart';
-import 'package:workmate4u/services/storage_service.dart';
+import 'package:workmate4u/shared/models/task.dart';
+import 'package:workmate4u/shared/providers/auth_provider.dart';
+import 'package:workmate4u/shared/providers/task_provider.dart';
+import 'package:workmate4u/shared/providers/wallet_provider.dart';
+import 'package:workmate4u/features/poster/tracking/poster_task_in_progress_screen.dart';
+import 'package:workmate4u/features/partner/execution/task_in_progress_screen.dart';
+import 'package:workmate4u/core/storage/storage_service.dart';
 
 class _FakeTaskProvider extends TaskProvider {
   Task? fakeTask;

@@ -2,21 +2,22 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:workmate4u/models/task.dart';
-import 'package:workmate4u/providers/task_provider.dart';
-import 'package:workmate4u/screens/legal/privacy_screen.dart';
-import 'package:workmate4u/screens/legal/terms_screen.dart';
-import 'package:workmate4u/screens/tasks/task_in_progress_screen.dart';
-import 'package:workmate4u/services/storage_service.dart';
-import 'package:workmate4u/widgets/confirm_payment_dialog.dart';
-import 'package:workmate4u/widgets/task_price_breakdown_card.dart';
+import 'package:workmate4u/shared/models/task.dart';
+import 'package:workmate4u/shared/providers/task_provider.dart';
+import 'package:workmate4u/shared/features/legal/privacy_screen.dart';
+import 'package:workmate4u/shared/features/legal/terms_screen.dart';
+import 'package:workmate4u/features/partner/execution/task_in_progress_screen.dart';
+import 'package:workmate4u/core/storage/storage_service.dart';
+import 'package:workmate4u/features/poster/widgets/confirm_payment_dialog.dart';
+import 'package:workmate4u/shared/widgets/task_price_breakdown_card.dart';
 
 class _FakePaymentReleasedTaskProvider extends TaskProvider {
   final Task fakeTask;
   _FakePaymentReleasedTaskProvider(this.fakeTask);
 
   @override
-  Future<Task?> getTaskDetail(String id) async => fakeTask;
+  Future<Task?> getTaskDetail(String id, {bool forceRefresh = false}) async =>
+      fakeTask;
 
   @override
   Future<void> fetchMyTasks() async {}

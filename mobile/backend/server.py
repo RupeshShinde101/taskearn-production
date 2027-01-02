@@ -1607,19 +1607,34 @@ def require_auth(f):
         if not payload:
             return jsonify({'success': False, 'message': 'Invalid or expired token'}), 401
         
-        # Verify session is still active (not logged out)
+        # Verify user exists and session is still active (not logged out)
         user_id = payload['user_id']
+        user_email = payload.get('email', '')
         try:
             with get_db() as (cursor, conn):
-                cursor.execute(f'SELECT session_token FROM users WHERE id = {PH}', (user_id,))
+                cursor.execute(f'SELECT id, session_token FROM users WHERE id = {PH}', (user_id,))
                 row = cursor.fetchone()
-                if row and row[0] is None:
+                if not row and user_email:
+                    cursor.execute(
+                        f'SELECT id, session_token FROM users WHERE LOWER(email) = LOWER({PH})',
+                        (user_email,),
+                    )
+                    row = cursor.fetchone()
+                if not row:
+                    return jsonify({
+                        'success': False,
+                        'message': 'Account session expired. Please login again.',
+                        'code': 'USER_NOT_FOUND',
+                    }), 401
+                row_dict = dict_from_row(row)
+                user_id = row_dict['id']
+                if row_dict.get('session_token') is None:
                     return jsonify({'success': False, 'message': 'Session expired. Please login again.'}), 401
         except Exception:
             pass  # If DB check fails, allow request (don't lock out users on DB hiccup)
-        
+
         request.user_id = user_id
-        request.user_email = payload['email']
+        request.user_email = user_email
         request.app_type = 'partner' if str(payload.get('app_type', 'poster')).lower() == 'partner' else 'poster'
         return f(*args, **kwargs)
     return decorated
@@ -3945,6 +3960,45 @@ def abandon_task(task_id):
         return jsonify({'success': False, 'message': f'Error abandoning task: {str(e)}'}), 500
 
 
+def _refund_held_escrow_before_delete(cursor, task_id):
+    """Refund held prepaid/store_delivery escrow to Poster wallet before task deletion.
+    Returns (ok, error_message)."""
+    cursor.execute(f'SELECT * FROM task_escrow WHERE task_id = {PH} FOR UPDATE', (task_id,))
+    row = cursor.fetchone()
+    if not row:
+        return True, None
+    escrow = dict_from_row(row)
+    items_status = (escrow.get('items_status') or '').lower()
+    deliv_status = (escrow.get('delivery_status') or '').lower()
+    if items_status == 'released_to_store':
+        return False, 'Order has already been picked up from the store and cannot be cancelled.'
+    if deliv_status == 'released_to_partner':
+        return False, 'Delivery payout has already been released.'
+    refund_amt = 0.0
+    if items_status == 'held':
+        refund_amt += float(escrow.get('items_amount') or 0)
+    if deliv_status == 'held':
+        refund_amt += float(escrow.get('delivery_fee') or 0) + float(escrow.get('poster_platform_fee') or 0)
+    refund_amt = round(refund_amt, 2)
+    if refund_amt > 0:
+        poster_id = str(escrow['poster_id'])
+        poster_wallet = get_or_create_wallet(poster_id, wallet_role='poster')
+        new_bal = round(float(poster_wallet['balance']) + refund_amt, 2)
+        now_r = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        cursor.execute(
+            f'UPDATE wallets SET balance = {PH}, updated_at = {PH} WHERE id = {PH}',
+            (new_bal, now_r, poster_wallet['id']),
+        )
+        cursor.execute(
+            f'''INSERT INTO wallet_transactions
+                (wallet_id, user_id, type, amount, balance_after, description, created_at)
+                VALUES ({PH}, {PH}, 'refund', {PH}, {PH}, {PH}, {PH})''',
+            (poster_wallet['id'], poster_id, refund_amt, new_bal,
+             f'Refund for cancelled prepaid task #{task_id}', now_r),
+        )
+    return True, None
+
+
 @app.route('/api/tasks/<int:task_id>/poster-cancel', methods=['POST'])
 @require_auth
 def poster_cancel_accepted_task(task_id):
@@ -3979,6 +4033,10 @@ def poster_cancel_accepted_task(task_id):
 
             helper_id = task['accepted_by']
             task_title = task['title']
+
+            esc_ok, esc_err = _refund_held_escrow_before_delete(cursor, task_id)
+            if not esc_ok:
+                return jsonify({'success': False, 'message': esc_err}), 409
 
             # Permanently delete task and clean up FK references
             # NOTE: helper + poster DB notifications are inserted AFTER this cleanup.
@@ -4175,6 +4233,21 @@ def update_task(task_id):
     """Update a task (only poster can edit, only while active)"""
     try:
         with get_db() as (cursor, conn):
+            try:
+                cursor.execute('''
+                    CREATE TABLE IF NOT EXISTS task_applications (
+                        id SERIAL PRIMARY KEY,
+                        task_id INTEGER NOT NULL,
+                        partner_id VARCHAR(50) NOT NULL,
+                        proposal_note TEXT,
+                        delivery_timeline VARCHAR(100),
+                        portfolio_url TEXT,
+                        status VARCHAR(20) DEFAULT 'pending',
+                        created_at TIMESTAMP
+                    )
+                ''')
+            except Exception:
+                pass
             cursor.execute(f'SELECT posted_by, status FROM tasks WHERE id = {PH}', (task_id,))
             task = cursor.fetchone()
 
@@ -4226,15 +4299,29 @@ def update_task(task_id):
             location_lng = location.get('lng') or data.get('longitude') or data.get('location_lng')
             location_address = location.get('address') or data.get('address') or data.get('location_address') or ''
 
+            drop_loc = location.get('dropLocation') if isinstance(location, dict) else {}
+            if not isinstance(drop_loc, dict):
+                drop_loc = {}
+            drop_lat = drop_loc.get('lat') if drop_loc.get('lat') is not None else data.get('drop_location_lat')
+            drop_lng = drop_loc.get('lng') if drop_loc.get('lng') is not None else data.get('drop_location_lng')
+            drop_address = drop_loc.get('address') if drop_loc.get('address') is not None else data.get('drop_location_address')
+            service_charge = data.get('serviceCharge') if data.get('serviceCharge') is not None else data.get('service_charge')
+            vehicle = data.get('vehicle')
+
             cursor.execute(f'''
                 UPDATE tasks
                 SET title = {PH}, description = {PH}, category = {PH},
                     location_lat = {PH}, location_lng = {PH}, location_address = {PH},
-                    price = {PH}
+                    price = {PH},
+                    drop_location_lat = COALESCE({PH}, drop_location_lat),
+                    drop_location_lng = COALESCE({PH}, drop_location_lng),
+                    drop_location_address = COALESCE({PH}, drop_location_address),
+                    service_charge = COALESCE({PH}, service_charge),
+                    vehicle = COALESCE({PH}, vehicle)
                 WHERE id = {PH}
             ''', (data['title'], data['description'], data['category'],
                   location_lat, location_lng, location_address,
-                  price, task_id))
+                  price, drop_lat, drop_lng, drop_address, service_charge, vehicle, task_id))
             conn.commit()
 
         print(f"✅ Task {task_id} updated by user {request.user_id}")
@@ -4267,6 +4354,10 @@ def delete_task(task_id):
                 return jsonify({'success': False, 'message': f"Cannot delete task with status '{task['status']}'"}), 400
 
             task_title = task.get('title', '')
+
+            esc_ok, esc_err = _refund_held_escrow_before_delete(cursor, task_id)
+            if not esc_ok:
+                return jsonify({'success': False, 'message': esc_err}), 409
 
             # Clean up all FK references then delete the task
             _safe_delete_tasks(cursor, task_id)
@@ -5124,6 +5215,214 @@ def create_payment_order(task_id):
         return jsonify({'success': False, 'message': f'Server error: {str(e)}'}), 500
 
 
+@app.route('/api/tasks/<int:task_id>/photography/stage1-verify', methods=['POST'])
+@require_auth
+def photography_stage1_verify(task_id):
+    """Release Stage 1 (50%) of a 2-stage Photography escrow upon OTP verification."""
+    try:
+        body = request.get_json(silent=True) or {}
+        otp = str(body.get('otp') or '').strip()
+        if not otp:
+            return jsonify({'success': False, 'message': 'OTP is required'}), 400
+        with get_db() as (cursor, conn):
+            for col_sql in (
+                "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS stage1_released_at TEXT",
+                "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS stage1_amount DECIMAL(10,2) DEFAULT 0",
+                "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS photography_gallery_link TEXT",
+            ):
+                try:
+                    cursor.execute(col_sql)
+                except Exception:
+                    pass
+            cursor.execute(f'SELECT * FROM tasks WHERE id = {PH}', (task_id,))
+            row = cursor.fetchone()
+            if not row:
+                return jsonify({'success': False, 'message': 'Task not found'}), 404
+            task = dict_from_row(row)
+            if str(task['posted_by']) != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Only the task poster can verify Stage 1'}), 403
+            if task.get('stage1_released_at'):
+                return jsonify({'success': True, 'alreadyReleased': True, 'stage1Amount': float(task.get('stage1_amount') or 0)}), 200
+            expected_otp = str(task.get('job_done_otp') or task.get('delivery_otp') or '').strip()
+            if expected_otp and otp != expected_otp:
+                return jsonify({'success': False, 'message': 'Invalid verification OTP'}), 400
+            helper_id = task.get('accepted_by')
+            if not helper_id:
+                return jsonify({'success': False, 'message': 'No partner assigned to this task'}), 400
+            stage1_gross = round(float(task['price']) * 0.5, 2)
+            commission = round(stage1_gross * 0.12, 2)
+            helper_net = round(stage1_gross - commission, 2)
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            partner_wallet = get_or_create_wallet(str(helper_id), wallet_role='partner')
+            new_bal = round(float(partner_wallet['balance']) + helper_net, 2)
+            cursor.execute(
+                f'UPDATE wallets SET balance = {PH}, total_earned = total_earned + {PH}, updated_at = {PH} WHERE id = {PH}',
+                (new_bal, helper_net, now, partner_wallet['id']),
+            )
+            cursor.execute(
+                f'''INSERT INTO wallet_transactions (wallet_id, user_id, type, amount, balance_after, description, task_id, created_at)
+                    VALUES ({PH}, {PH}, 'credit', {PH}, {PH}, {PH}, {PH}, {PH})''',
+                (partner_wallet['id'], str(helper_id), helper_net, new_bal,
+                 f'Photography Stage 1 (50%) payout for task #{task_id}', task_id, now),
+            )
+            cursor.execute(
+                f'UPDATE tasks SET stage1_released_at = {PH}, stage1_amount = {PH} WHERE id = {PH}',
+                (now, stage1_gross, task_id),
+            )
+            conn.commit()
+        return jsonify({'success': True, 'stage1Amount': stage1_gross, 'helperNet': helper_net}), 200
+    except Exception as e:
+        return jsonify({'success': False, 'message': f'Stage 1 verification error: {e}'}), 500
+
+
+@app.route('/api/tasks/<int:task_id>/photography/submit-gallery', methods=['POST'])
+@require_auth
+def photography_submit_gallery(task_id):
+    """Partner submits edited photography gallery link for Stage 2 verification."""
+    try:
+        body = request.get_json(silent=True) or {}
+        gallery_link = str(body.get('galleryLink') or request.form.get('galleryLink') or '').strip()
+        if not gallery_link:
+            return jsonify({'success': False, 'message': 'galleryLink is required'}), 400
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        with get_db() as (cursor, conn):
+            try:
+                cursor.execute("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS photography_gallery_link TEXT")
+            except Exception:
+                pass
+            cursor.execute(f'SELECT accepted_by FROM tasks WHERE id = {PH}', (task_id,))
+            row = cursor.fetchone()
+            if not row:
+                return jsonify({'success': False, 'message': 'Task not found'}), 404
+            task = dict_from_row(row)
+            if str(task.get('accepted_by') or '') != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Only the assigned partner can submit gallery'}), 403
+            cursor.execute(
+                f"UPDATE tasks SET photography_gallery_link = {PH}, status = 'verify_pending', completed_at = {PH} WHERE id = {PH}",
+                (gallery_link, now, task_id),
+            )
+            conn.commit()
+        return jsonify({'success': True, 'galleryLink': gallery_link}), 200
+    except Exception as e:
+        return jsonify({'success': False, 'message': f'Gallery submit error: {e}'}), 500
+
+
+@app.route('/api/tasks/<int:task_id>/applications/<int:app_id>/accept', methods=['POST'])
+@require_auth
+def accept_task_application(task_id, app_id):
+    """Poster hires a selected Freelancer applicant."""
+    try:
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        with get_db() as (cursor, conn):
+            try:
+                cursor.execute('''
+                    CREATE TABLE IF NOT EXISTS task_applications (
+                        id SERIAL PRIMARY KEY,
+                        task_id INTEGER NOT NULL,
+                        partner_id VARCHAR(50) NOT NULL,
+                        proposal_note TEXT,
+                        delivery_timeline VARCHAR(100),
+                        portfolio_url TEXT,
+                        status VARCHAR(20) DEFAULT 'pending',
+                        created_at TIMESTAMP
+                    )
+                ''')
+            except Exception:
+                pass
+            cursor.execute(f'SELECT posted_by, status FROM tasks WHERE id = {PH}', (task_id,))
+            t_row = cursor.fetchone()
+            if not t_row:
+                return jsonify({'success': False, 'message': 'Task not found'}), 404
+            t = dict_from_row(t_row)
+            if str(t['posted_by']) != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Only the task poster can accept applicants'}), 403
+            cursor.execute(f'SELECT * FROM task_applications WHERE id = {PH} AND task_id = {PH}', (app_id, task_id))
+            a_row = cursor.fetchone()
+            if not a_row:
+                return jsonify({'success': False, 'message': 'Application not found'}), 404
+            app_d = dict_from_row(a_row)
+            partner_id = str(app_d['partner_id'])
+            cursor.execute(f"UPDATE task_applications SET status = 'accepted' WHERE id = {PH}", (app_id,))
+            cursor.execute(f"UPDATE task_applications SET status = 'rejected' WHERE task_id = {PH} AND id != {PH}", (task_id, app_id))
+            cursor.execute(
+                f"UPDATE tasks SET status = 'accepted', accepted_by = {PH}, accepted_at = {PH} WHERE id = {PH}",
+                (partner_id, now, task_id),
+            )
+            conn.commit()
+        return jsonify({'success': True, 'acceptedBy': partner_id}), 200
+    except Exception as e:
+        return jsonify({'success': False, 'message': f'Accept applicant error: {e}'}), 500
+
+
+@app.route('/api/tasks/<int:task_id>/applications/<int:app_id>/reject', methods=['POST'])
+@require_auth
+def reject_task_application(task_id, app_id):
+    """Poster rejects a pending Freelancer applicant."""
+    try:
+        with get_db() as (cursor, conn):
+            try:
+                cursor.execute('''
+                    CREATE TABLE IF NOT EXISTS task_applications (
+                        id SERIAL PRIMARY KEY,
+                        task_id INTEGER NOT NULL,
+                        partner_id VARCHAR(50) NOT NULL,
+                        proposal_note TEXT,
+                        delivery_timeline VARCHAR(100),
+                        portfolio_url TEXT,
+                        status VARCHAR(20) DEFAULT 'pending',
+                        created_at TIMESTAMP
+                    )
+                ''')
+            except Exception:
+                pass
+            cursor.execute(f'SELECT posted_by FROM tasks WHERE id = {PH}', (task_id,))
+            t_row = cursor.fetchone()
+            if not t_row:
+                return jsonify({'success': False, 'message': 'Task not found'}), 404
+            if str(dict_from_row(t_row)['posted_by']) != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Only the task poster can reject applicants'}), 403
+            cursor.execute(f"UPDATE task_applications SET status = 'rejected' WHERE id = {PH} AND task_id = {PH}", (app_id, task_id))
+            conn.commit()
+        return jsonify({'success': True}), 200
+    except Exception as e:
+        return jsonify({'success': False, 'message': f'Reject applicant error: {e}'}), 500
+
+
+@app.route('/api/tasks/<int:task_id>/request-revision', methods=['POST'])
+@require_auth
+def request_task_revision(task_id):
+    """Poster requests a revision on a Freelancer deliverable before payment."""
+    try:
+        body = request.get_json(silent=True) or {}
+        note = str(body.get('note') or '').strip()
+        if not note:
+            return jsonify({'success': False, 'message': 'Revision note is required'}), 400
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        with get_db() as (cursor, conn):
+            for col_sql in (
+                "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS revision_note TEXT",
+                "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS revision_requested_at TEXT",
+            ):
+                try:
+                    cursor.execute(col_sql)
+                except Exception:
+                    pass
+            cursor.execute(f'SELECT posted_by FROM tasks WHERE id = {PH}', (task_id,))
+            t_row = cursor.fetchone()
+            if not t_row:
+                return jsonify({'success': False, 'message': 'Task not found'}), 404
+            if str(dict_from_row(t_row)['posted_by']) != str(request.user_id):
+                return jsonify({'success': False, 'message': 'Only the task poster can request revisions'}), 403
+            cursor.execute(
+                f"UPDATE tasks SET status = 'accepted', revision_note = {PH}, revision_requested_at = {PH} WHERE id = {PH}",
+                (note, now, task_id),
+            )
+            conn.commit()
+        return jsonify({'success': True, 'message': 'Revision requested'}), 200
+    except Exception as e:
+        return jsonify({'success': False, 'message': f'Revision request error: {e}'}), 500
+
+
 @app.route('/api/tasks/<int:task_id>/pay-helper', methods=['POST'])
 @require_auth
 def pay_helper(task_id):
@@ -5171,6 +5470,8 @@ def pay_helper(task_id):
 
             helper_id = task['accepted_by']
             task_amount = float(task['price'])
+            if task.get('stage1_released_at'):
+                task_amount = round(task_amount * 0.5, 2)
             # Only apply service_charge for delivery-type tasks (new pricing model: non-delivery sc=0)
             _DELIVERY_CATS = {'delivery', 'pickup', 'transport', 'moving'}
             _category = task.get('category', 'other')
@@ -8451,6 +8752,57 @@ def create_wallet_topup_order():
         import traceback
         traceback.print_exc()
         return jsonify({'success': False, 'message': f'Failed to create order: {str(e)}'}), 500
+
+
+@app.route('/api/payments/wallet-topup-recover', methods=['POST'])
+@require_auth
+def recover_wallet_topup():
+    """Recover a wallet top-up if Razorpay payment captured while SDK callback dropped."""
+    try:
+        data = request.get_json(silent=True) or {}
+        order_id = str(data.get('orderId') or '').strip()
+        if not order_id:
+            return jsonify({'success': False, 'message': 'orderId is required'}), 400
+        payments_resp = razorpay_client.order.payments(order_id)
+        paid_item = None
+        for p in (payments_resp.get('items') or []):
+            if str(p.get('status') or '').lower() in ('captured', 'authorized'):
+                paid_item = p
+                break
+        if not paid_item:
+            return jsonify({'success': False, 'message': 'Payment not captured yet'}), 200
+        payment_id = paid_item['id']
+        amount_paise = float(paid_item.get('amount') or 0)
+        if amount_paise <= 0:
+            return jsonify({'success': False, 'message': 'Invalid captured amount'}), 400
+        wallet_role = _resolve_wallet_role(data)
+        with get_db() as (cursor, conn):
+            cursor.execute(
+                f'SELECT id FROM wallet_transactions WHERE reference_id = {PH} AND user_id = {PH} AND type = {PH}',
+                (payment_id, request.user_id, 'razorpay_topup'),
+            )
+            if cursor.fetchone():
+                wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
+                return jsonify({'success': True, 'newBalance': float(wallet.get('balance', 0)), 'transactionId': payment_id}), 200
+            wallet = get_or_create_wallet(request.user_id, wallet_role=wallet_role)
+            credit_amount = round(amount_paise / 100.0, 2)
+            new_balance = round(float(wallet.get('balance', 0)) + credit_amount, 2)
+            now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            cursor.execute(
+                f'UPDATE wallets SET balance = {PH}, total_added = total_added + {PH} WHERE id = {PH}',
+                (new_balance, credit_amount, wallet['id']),
+            )
+            cursor.execute(
+                f'''INSERT INTO wallet_transactions
+                    (wallet_id, user_id, type, amount, balance_after, description, reference_id, created_at)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})''',
+                (wallet['id'], request.user_id, 'razorpay_topup', credit_amount, new_balance,
+                 f'Wallet top-up recovered via Razorpay: ₹{credit_amount:.2f}', payment_id, now),
+            )
+            conn.commit()
+        return jsonify({'success': True, 'newBalance': new_balance, 'transactionId': payment_id}), 200
+    except Exception as e:
+        return jsonify({'success': False, 'message': f'Top-up recovery error: {e}'}), 500
 
 
 @app.route('/api/payments/wallet-topup-verify', methods=['POST'])

@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#3b6dff" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#0b1020" media="(prefers-color-scheme: dark)">
+    <title>Task Chat - Workmate4u</title>
+    <link rel="manifest" href="manifest.json">
+    <meta name="robots" content="noindex, nofollow">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" crossorigin="anonymous">
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Poppins', sans-serif;
+            background: #f5f5f5;
+            height: 100vh;
+            display: flex;
+        }
+
+        .chat-container {
+            width: 100%;
+            max-width: 600px;
+            background: white;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+        }
+
+        /* Header */
+        .chat-header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+
+        .header-title h2 {
+            font-size: 18px;
+            margin-bottom: 5px;
+        }
+
+        .header-title p {
+            font-size: 12px;
+            opacity: 0.9;
+        }
+
+        .header-buttons {
+            display: flex;
+            gap: 10px;
+        }
+
+        .header-btn {
+            background: rgba(255,255,255,0.2);
+            border: none;
+            color: white;
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            cursor: pointer;
+            font-size: 18px;
+            transition: all 0.3s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .header-btn:hover {
+            background: rgba(255,255,255,0.3);
+            transform: scale(1.1);
+        }
+
+        /* Status indicator */
+        .status-indicator {
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: #4caf50;
+            margin-left: 8px;
+        }
+
+        .status-indicator.offline {
+            background: #999;
+        }
+
+        /* Messages area */
+        .messages-container {
+            flex: 1;
+            overflow-y: auto;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+
+        .message {
+            display: flex;
+            gap: 10px;
+            animation: slideIn 0.3s ease-out;
+        }
+
+        .message.sent {
+            justify-content: flex-end;
+        }
+
+        .message.received {
+            justify-content: flex-start;
+        }
+
+        @keyframes slideIn {
+            from {
+                opacity: 0;
+                transform: translateY(10px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .message-bubble {
+            max-width: 70%;
+            padding: 12px 16px;
+            border-radius: 12px;
+            word-wrap: break-word;
+        }
+
+        .message.sent .message-bubble {
+            background: #667eea;
+            color: white;
+            border-bottom-right-radius: 4px;
+        }
+
+        .message.received .message-bubble {
+            background: #f0f0f0;
+            color: #333;
+            border-bottom-left-radius: 4px;
+        }
+
+        .message-sender {
+            font-size: 12px;
+            color: #999;
+            margin-bottom: 5px;
+            font-weight: 600;
+        }
+
+        .message.sent .message-sender {
+            text-align: right;
+        }
+
+        .message.received .message-sender {
+            text-align: left;
+        }
+
+        .message-time {
+            font-size: 11px;
+            color: #bbb;
+            margin-top: 5px;
+        }
+
+        .message.sent .message-time {
+            text-align: right;
+        }
+
+        .message.received .message-time {
+            text-align: left;
+        }
+
+        /* System messages */
+        .system-message {
+            text-align: center;
+            color: #999;
+            font-size: 12px;
+            padding: 10px;
+            background: #f9f9f9;
+            border-radius: 8px;
+        }
+
+        /* Input area */
+        .input-area {
+            border-top: 1px solid #eee;
+            padding: 15px;
+            display: flex;
+            gap: 10px;
+            align-items: flex-end;
+            background: white;
+        }
+
+        .input-wrapper {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            background: #f5f5f5;
+            border-radius: 24px;
+            padding: 0 15px;
+            border: 1px solid #ddd;
+        }
+
+        .input-wrapper:focus-within {
+            border-color: #667eea;
+            box-shadow: 0 0 0 2px rgba(102, 126, 234, 0.1);
+        }
+
+        #messageInput {
+            flex: 1;
+            border: none;
+            background: transparent;
+            padding: 12px 0;
+            font-size: 14px;
+            outline: none;
+            font-family: 'Poppins', sans-serif;
+        }
+
+        .send-btn {
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            border: none;
+            color: white;
+            cursor: pointer;
+            font-size: 16px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.3s;
+        }
+
+        .send-btn:hover {
+            transform: scale(1.1);
+            box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3);
+        }
+
+        .send-btn:active {
+            transform: scale(0.95);
+        }
+
+        /* Modal */
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.5);
+            z-index: 1000;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .modal.active {
+            display: flex;
+        }
+
+        .modal-content {
+            background: white;
+            padding: 30px;
+            border-radius: 12px;
+            text-align: center;
+            max-width: 300px;
+        }
+
+        .modal-buttons {
+            display: flex;
+            gap: 10px;
+            margin-top: 20px;
+        }
+
+        .modal-btn {
+            flex: 1;
+            padding: 10px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: 600;
+            transition: all 0.3s;
+        }
+
+        .modal-btn-confirm {
+            background: #667eea;
+            color: white;
+        }
+
+        .modal-btn-cancel {
+            background: #f0f0f0;
+            color: #333;
+        }
+
+        /* Scrollbar */
+        .messages-container::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        .messages-container::-webkit-scrollbar-thumb {
+            background: #bbb;
+            border-radius: 3px;
+        }
+
+        @media (max-width: 768px) {
+            .chat-container {
+                max-width: 100%;
+            }
+
+            .message-bubble {
+                max-width: 85%;
+            }
+        }
+    
+        /* Dark mode overrides — auto-injected for cross-theme readability */
+        [data-theme="dark"] body { background: #0f172a !important; color: #f1f5f9 !important; }
+        [data-theme="dark"] .container,
+        [data-theme="dark"] .card,
+        [data-theme="dark"] .modal-content,
+        [data-theme="dark"] .panel,
+        [data-theme="dark"] .info-card,
+        [data-theme="dark"] .qr-card,
+        [data-theme="dark"] .qr-container,
+        [data-theme="dark"] .payment-info,
+        [data-theme="dark"] .chat-header,
+        [data-theme="dark"] .chat-container,
+        [data-theme="dark"] .chat-messages,
+        [data-theme="dark"] .message-input-container,
+        [data-theme="dark"] .messages,
+        [data-theme="dark"] .message.received,
+        [data-theme="dark"] .sidebar,
+        [data-theme="dark"] .map-card,
+        [data-theme="dark"] .info-panel,
+        [data-theme="dark"] .status-card,
+        [data-theme="dark"] .call-container,
+        [data-theme="dark"] .call-card,
+        [data-theme="dark"] .header,
+        [data-theme="dark"] .section { background: #1e293b !important; color: #f1f5f9 !important; border-color: #334155 !important; }
+        [data-theme="dark"] h1, [data-theme="dark"] h2, [data-theme="dark"] h3,
+        [data-theme="dark"] h4, [data-theme="dark"] h5, [data-theme="dark"] h6,
+        [data-theme="dark"] .label, [data-theme="dark"] .title { color: #f1f5f9 !important; }
+        [data-theme="dark"] p, [data-theme="dark"] span, [data-theme="dark"] li,
+        [data-theme="dark"] .subtitle, [data-theme="dark"] .meta,
+        [data-theme="dark"] .timestamp, [data-theme="dark"] .hint { color: #cbd5e1 !important; }
+        [data-theme="dark"] input, [data-theme="dark"] textarea, [data-theme="dark"] select {
+            background: #0f172a !important; color: #f1f5f9 !important; border-color: #334155 !important;
+        }
+        [data-theme="dark"] .btn.outline { background: #1e293b !important; color: #93c5fd !important; border-color: #1e3a8a !important; }
+        <!-- darkmode-injected-v1 -->
+    </style>
+<script src="mobile-enhancements.js?v=20260502_findtasks" defer></script>
+</head>
+<body>
+<script>if(localStorage.getItem('theme')==='dark'||(!localStorage.getItem('theme')&&window.matchMedia('(prefers-color-scheme:dark)').matches)){document.documentElement.setAttribute('data-theme','dark');}</script>
+    <div class="chat-container">
+        <!-- Chat Header -->
+        <div class="chat-header">
+            <div class="header-title">
+                <h2 id="taskTitle">Task Chat</h2>
+                <p>Connected <span class="status-indicator" id="statusIndicator"></span></p>
+            </div>
+            <div class="header-buttons">
+                <button class="header-btn" onclick="goBack()" title="Back">
+                    <i class="fas fa-arrow-left"></i>
+                </button>
+            </div>
+        </div>
+
+        <!-- Messages -->
+        <div class="messages-container" id="messagesContainer">
+            <div class="system-message">
+                💬 Chat initialized - Messages are live
+            </div>
+        </div>
+
+        <!-- Input -->
+        <div class="input-area">
+            <div class="input-wrapper">
+                <input 
+                    type="text" 
+                    id="messageInput" 
+                    placeholder="Type a message..."
+                    onkeypress="handleEnter(event)"
+                >
+            </div>
+            <button class="send-btn" onclick="sendMessage()" title="Send Message">
+                <i class="fas fa-paper-plane"></i>
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // Configuration
+        const API_URL = 'https://taskearn-production-production.up.railway.app';
+        const PROXY_URL = '/.netlify/functions/api-proxy';
+        async function apiFetch(path, options) {
+            try { return await fetch(API_URL + path, options); }
+            catch (e) {
+                console.warn('Direct API failed, falling back to proxy:', e && e.message);
+                return await fetch(PROXY_URL + path, options);
+            }
+        }
+        const POLL_INTERVAL = 3000; // Poll every 3 seconds
+        
+        // Get URL parameters
+        const urlParams = new URLSearchParams(window.location.search);
+        const taskId = urlParams.get('taskId') || urlParams.get('task') || '1';
+        
+        // User info from localStorage
+        let currentUser = {
+            id: localStorage.getItem('userId') || 'user_' + Math.random().toString(36).substr(2, 9),
+            name: localStorage.getItem('userName') || 'User'
+        };
+
+        let pollTimer = null;
+        let lastMessageCount = 0;
+
+        // Initialize chat with REST API polling
+        function initializeChat() {
+            document.getElementById('statusIndicator').classList.remove('offline');
+            loadChatHistory();
+            // Start polling for new messages
+            pollTimer = setInterval(pollMessages, POLL_INTERVAL);
+        }
+
+        // Poll for new messages
+        function pollMessages() {
+            const token = localStorage.getItem('authToken') || '';
+            
+            apiFetch('/api/chat/' + taskId + '/messages', {
+                headers: { 'Authorization': 'Bearer ' + token }
+            })
+            .then(res => res.json())
+            .then(data => {
+                if (data.success && data.messages && data.messages.length !== lastMessageCount) {
+                    renderMessages(data.messages);
+                    lastMessageCount = data.messages.length;
+                }
+                document.getElementById('statusIndicator').classList.remove('offline');
+            })
+            .catch(() => {
+                document.getElementById('statusIndicator').classList.add('offline');
+            });
+        }
+
+        // Load chat history (initial load)
+        function loadChatHistory() {
+            const token = localStorage.getItem('authToken') || '';
+            
+            apiFetch('/api/chat/' + taskId + '/messages', {
+                headers: { 'Authorization': 'Bearer ' + token }
+            })
+            .then(res => res.json())
+            .then(data => {
+                if (data.success && data.messages) {
+                    renderMessages(data.messages);
+                    lastMessageCount = data.messages.length;
+                }
+            })
+            .catch(err => console.error('Error loading chat:', err));
+        }
+
+        // Render all messages (replaces container content)
+        function renderMessages(messages) {
+            const container = document.getElementById('messagesContainer');
+            const wasAtBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 50;
+            container.innerHTML = '';
+            
+            messages.forEach(msg => {
+                displayMessage(msg.user_name || 'User', msg.message, msg.timestamp, msg.user_id === currentUser.id);
+            });
+
+            if (wasAtBottom) {
+                container.scrollTop = container.scrollHeight;
+            }
+        }
+
+        // Display a single message
+        function displayMessage(name, text, timestamp, isSent) {
+            const container = document.getElementById('messagesContainer');
+            const msgDiv = document.createElement('div');
+            msgDiv.className = 'message ' + (isSent ? 'sent' : 'received');
+            
+            const time = new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            
+            msgDiv.innerHTML = `
+                <div>
+                    <div class="message-sender">${escapeHtml(name)}</div>
+                    <div class="message-bubble">${escapeHtml(text)}</div>
+                    <div class="message-time">${time}</div>
+                </div>
+            `;
+            
+            container.appendChild(msgDiv);
+        }
+
+        // Send message via REST API
+        function sendMessage() {
+            const input = document.getElementById('messageInput');
+            const message = input.value.trim();
+            
+            if (!message) return;
+
+            const token = localStorage.getItem('authToken') || '';
+            input.value = '';
+
+            // Optimistic: show message immediately
+            displayMessage(currentUser.name, message, new Date().toISOString(), true);
+            const container = document.getElementById('messagesContainer');
+            container.scrollTop = container.scrollHeight;
+            lastMessageCount++;
+
+            apiFetch('/api/chat/' + taskId + '/send', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': 'Bearer ' + token
+                },
+                body: JSON.stringify({ message: message })
+            })
+            .then(res => res.json())
+            .then(data => {
+                if (!data.success) {
+                    showSystemMessage('Failed to send message');
+                    lastMessageCount--;
+                }
+            })
+            .catch(() => {
+                showSystemMessage('Network error - message may not have been sent');
+                lastMessageCount--;
+            });
+        }
+
+        // Handle Enter key
+        function handleEnter(event) {
+            if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault();
+                sendMessage();
+            }
+        }
+
+        // Show system message
+        function showSystemMessage(text) {
+            const container = document.getElementById('messagesContainer');
+            const sysMsg = document.createElement('div');
+            sysMsg.className = 'system-message';
+            sysMsg.textContent = text;
+            container.appendChild(sysMsg);
+            container.scrollTop = container.scrollHeight;
+        }
+
+        // Go back
+        function goBack() {
+            if (pollTimer) clearInterval(pollTimer);
+            window.history.back();
+        }
+
+        // Utilities
+        function escapeHtml(text) {
+            const map = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' };
+            return text.replace(/[&<>"']/g, m => map[m]);
+        }
+
+        // Initialize
+        window.addEventListener('load', initializeChat);
+        window.addEventListener('beforeunload', () => {
+            if (pollTimer) clearInterval(pollTimer);
+        });
+    </script>
+<script src="sw-register.js?v=20260420_recovery"></script>
+    <script src="back-button.js?v=20260506_hideWorker"></script>
+</body>
+</html>

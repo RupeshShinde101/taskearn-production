@@ -2,16 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:workmate4u/apps/partner/onboarding/partner_category_screen.dart';
-import 'package:workmate4u/apps/partner/onboarding/partner_delivery_flow_screens.dart';
-import 'package:workmate4u/apps/partner/onboarding/partner_store_onboarding_screens.dart';
-import 'package:workmate4u/apps/partner/onboarding/partner_verification_pending_screen.dart';
-import 'package:workmate4u/apps/partner/store_subscription_dialog.dart';
-import 'package:workmate4u/core/app_config.dart';
-import 'package:workmate4u/providers/auth_provider.dart';
-import 'package:workmate4u/screens/auth/google_age_consent_screen.dart';
-import 'package:workmate4u/screens/profile/kyc_screen.dart';
-import 'package:workmate4u/services/storage_service.dart';
+import 'package:workmate4u/features/partner/onboarding/partner_category_screen.dart';
+import 'package:workmate4u/features/partner/onboarding/partner_delivery_flow_screens.dart';
+import 'package:workmate4u/features/partner/onboarding/partner_store_onboarding_screens.dart';
+import 'package:workmate4u/features/partner/onboarding/partner_verification_pending_screen.dart';
+import 'package:workmate4u/features/partner/store_hub/store_subscription_dialog.dart';
+import 'package:workmate4u/core/config/app_config.dart';
+import 'package:workmate4u/shared/providers/auth_provider.dart';
+import 'package:workmate4u/shared/features/auth/google_age_consent_screen.dart';
+import 'package:workmate4u/features/partner/verification/kyc_screen.dart';
+import 'package:workmate4u/core/storage/storage_service.dart';
 
 void main() {
   setUp(() async {

@@ -1,0 +1,63 @@
+# Git and version control
+.git
+.gitignore
+.github
+
+# Python
+.venv
+__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+.coverage
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+taskearn.db
+
+# Environment
+.env
+.env.example
+
+# Frontend - EXPLICITLY EXCLUDE
+index.html
+wallet.html
+chat.html
+help.html
+privacy.html
+safety.html
+terms.html
+admin.html
+tracking.html
+quick-test.html
+test-api.html
+api-diagnostic.html
+*.css
+*.js
+!backend/*.js
+netlify.toml
+netlify/
+vercel.json
+
+# Documentation
+*.md
+SETUP_GUIDE.md
+QUICK_START.md
+README_PRODUCTION.md
+PRODUCTION_CHECKLIST.md
+
+# Temp files
+temp/
+tmp/
+test_*.py
+*.zip
+*.log
+.DS_Store
+.idea
+.vscode
+
+# Other
+node_modules
+server_old.py

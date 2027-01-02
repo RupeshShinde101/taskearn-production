@@ -3,14 +3,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:workmate4u/models/task.dart';
-import 'package:workmate4u/providers/auth_provider.dart';
-import 'package:workmate4u/providers/task_provider.dart';
-import 'package:workmate4u/screens/tasks/category_price_breakdown_screen.dart';
-import 'package:workmate4u/screens/tasks/post_task_screen.dart';
-import 'package:workmate4u/screens/tasks/repair_location_screen.dart';
-import 'package:workmate4u/services/storage_service.dart';
-import 'package:workmate4u/widgets/wallet_balance_guard.dart';
+import 'package:workmate4u/shared/models/task.dart';
+import 'package:workmate4u/shared/providers/auth_provider.dart';
+import 'package:workmate4u/shared/providers/task_provider.dart';
+import 'package:workmate4u/features/poster/task_flows/category_price_breakdown_screen.dart';
+import 'package:workmate4u/features/poster/post_task/post_task_screen.dart';
+import 'package:workmate4u/features/poster/task_flows/repair_location_screen.dart';
+import 'package:workmate4u/core/storage/storage_service.dart';
+import 'package:workmate4u/shared/widgets/wallet_balance_guard.dart';
 
 void main() {
   group('Professional & Care Services updated flows', () {

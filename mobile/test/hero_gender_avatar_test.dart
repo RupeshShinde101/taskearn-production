@@ -2,15 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:workmate4u/models/task.dart';
-import 'package:workmate4u/providers/auth_provider.dart';
-import 'package:workmate4u/providers/notification_provider.dart';
-import 'package:workmate4u/providers/task_provider.dart';
-import 'package:workmate4u/providers/wallet_provider.dart';
-import 'package:workmate4u/screens/home/home_screen.dart';
-import 'package:workmate4u/screens/tasks/post_task_screen.dart';
-import 'package:workmate4u/services/storage_service.dart';
-import 'package:workmate4u/widgets/hero_map_background.dart';
+import 'package:workmate4u/shared/models/task.dart';
+import 'package:workmate4u/shared/providers/auth_provider.dart';
+import 'package:workmate4u/shared/providers/notification_provider.dart';
+import 'package:workmate4u/shared/providers/task_provider.dart';
+import 'package:workmate4u/shared/providers/wallet_provider.dart';
+import 'package:workmate4u/shared/features/home/home_screen.dart';
+import 'package:workmate4u/features/poster/post_task/post_task_screen.dart';
+import 'package:workmate4u/core/storage/storage_service.dart';
+import 'package:workmate4u/shared/widgets/hero_map_background.dart';
 
 void main() {
   test('heroAvatarAssetForGender resolves female vs male/default cleanly', () {

@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
-import 'package:workmate4u/models/photography_pricing_option.dart';
-import 'package:workmate4u/models/task.dart';
-import 'package:workmate4u/screens/tasks/category_price_breakdown_screen.dart';
-import 'package:workmate4u/widgets/task_structured_info_card.dart';
+import 'package:workmate4u/shared/models/photography_pricing_option.dart';
+import 'package:workmate4u/shared/models/task.dart';
+import 'package:workmate4u/features/poster/task_flows/category_price_breakdown_screen.dart';
+import 'package:workmate4u/shared/widgets/task_structured_info_card.dart';
 
 void main() {
   group('Photography Pricing Model & Sliding Commission', () {

@@ -691,6 +691,7 @@ def _ensure_verify_columns():
                 ('job_done_otp', 'TEXT'),
                 ('job_done_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
                 ('job_otp_verified_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
+                ('service_reached_at', 'TIMESTAMP' if PH == '%s' else 'TEXT'),
             ])
         _verify_columns_ensured = True
         print("✅ Verify flow columns verified")
@@ -729,6 +730,43 @@ def _is_photography_category(category):
     return c in ('photography', 'photo')
 
 
+_care_service_columns_ensured = False
+
+
+def _ensure_care_service_columns():
+    """Ensure Care Services metadata columns exist on tasks table."""
+    global _care_service_columns_ensured
+    if _care_service_columns_ensured:
+        return
+    try:
+        with get_db() as (cursor, conn):
+            _ensure_table_columns(cursor, conn, 'tasks', [
+                ('care_details', 'TEXT'),
+                ('emergency_contact', 'VARCHAR(32)' if PH == '%s' else 'TEXT'),
+                ('care_logs', 'TEXT'),
+            ])
+        _care_service_columns_ensured = True
+    except Exception as e:
+        print(f"⚠️ _ensure_care_service_columns error: {e}")
+
+
+def _parse_care_json(raw, default=None):
+    if raw is None or raw == '':
+        return default
+    if isinstance(raw, (dict, list)):
+        return raw
+    try:
+        import json as _cj
+        return _cj.loads(raw)
+    except Exception:
+        return default
+
+
+def _is_care_category(category):
+    c = str(category or '').strip().lower().replace('-', '_').replace(' ', '_')
+    return c in ('child_care', 'elder_care', 'pet_care', 'care_services', 'care')
+
+
 def calculate_helper_commission(category, total_task_value):
     """Return (effective_rate, commission_amount, tier_label) inclusive of GST.
 
@@ -743,7 +781,11 @@ def calculate_helper_commission(category, total_task_value):
     if val <= 0:
         return 0.0, 0.0, '0%'
     cat_norm = str(category or '').strip().lower()
-    if cat_norm in ('grocery', 'groceries', 'shopping'):
+    if cat_norm in (
+        'grocery', 'groceries', 'shopping',
+        'vegetable_shop', 'vegetables', 'dairy', 'milk',
+        'clothing', 'apparel', 'bakery', 'supermarket',
+    ):
         amt = round(val * 0.10, 2)
         return 0.10, amt, '10%'
     if _is_photography_category(cat_norm):
@@ -757,6 +799,15 @@ def calculate_helper_commission(category, total_task_value):
         amt = round(min(raw, 1200.0), 2)
         eff_rate = amt / val
         label = '7% (capped ₹1,200)' if raw > 1200.0 else '7%'
+        return eff_rate, amt, label
+    if _is_care_category(cat_norm):
+        if val <= 1500.0:
+            amt = round(val * 0.12, 2)
+            return 0.12, amt, '12%'
+        raw = val * 0.10
+        amt = round(min(raw, 250.0), 2)
+        eff_rate = amt / val
+        label = '10% (capped ₹250)' if raw > 250.0 else '10%'
         return eff_rate, amt, label
     amt = round(val * 0.12, 2)
     return 0.12, amt, '12%'
@@ -1347,6 +1398,7 @@ def _check_identity_duplicates(
     phone='',
     aadhaar_number='',
     pan_number='',
+    email='',
     app_type=None,
     target_category=None,
     check_phone=True,
@@ -1383,6 +1435,39 @@ def _check_identity_duplicates(
             return False
         # Legacy rows without kyc_app_scope: treat rows without partner_category as Poster
         return not str(r.get('partner_category') or '').strip()
+
+    clean_email = str(email or '').strip().lower()
+    if clean_email and scope_app == 'partner' and scope_cat:
+        if ex:
+            cursor.execute(
+                f"""SELECT u.id, u.partner_category, u.partner_onboarding_status,
+                           MAX(ps.id) AS store_id
+                    FROM users u
+                    LEFT JOIN partner_stores ps ON CAST(ps.owner_partner_id AS VARCHAR) = CAST(u.id AS VARCHAR)
+                    WHERE LOWER(TRIM(COALESCE(u.email, ''))) = {PH}
+                      AND CAST(u.id AS VARCHAR) != {PH}
+                    GROUP BY u.id, u.partner_category, u.partner_onboarding_status""",
+                (clean_email, ex),
+            )
+        else:
+            cursor.execute(
+                f"""SELECT u.id, u.partner_category, u.partner_onboarding_status,
+                           MAX(ps.id) AS store_id
+                    FROM users u
+                    LEFT JOIN partner_stores ps ON CAST(ps.owner_partner_id AS VARCHAR) = CAST(u.id AS VARCHAR)
+                    WHERE LOWER(TRIM(COALESCE(u.email, ''))) = {PH}
+                    GROUP BY u.id, u.partner_category, u.partner_onboarding_status""",
+                (clean_email,),
+            )
+        for raw_er in (cursor.fetchall() or []):
+            er = dict_from_row(raw_er)
+            pcat, pactive = _is_active_partner_row(er)
+            has_store = bool(er.get('store_id'))
+            if (pcat == scope_cat and pactive) or (scope_cat == 'store' and has_store):
+                return False, (
+                    f'An account with this email already exists in the {scope_cat.title()} Partner category. '
+                    'Please sign in to your existing account.'
+                )
 
     p10 = _normalize_phone_10(phone) if check_phone else ''
     if p10:
@@ -1805,6 +1890,14 @@ def flag_task_content(title, description):
     return False, ''
 
 
+def get_poster_platform_fee(category):
+    """Flat poster platform fee: ₹8 for Grocery & Shopping, ₹12 otherwise."""
+    cat = str(category or '').strip().lower().replace('-', '_').replace(' ', '_')
+    if cat in ('grocery', 'groceries', 'shopping'):
+        return 8.0
+    return 12.0
+
+
 def get_service_charge(category):
     """Return service charge for the given category.
     Service charge ONLY applies to Delivery/Pick&Drop categories (delivery, pickup, transport, moving).
@@ -1943,10 +2036,33 @@ def get_min_price_for_category(category):
     return CATEGORY_MIN_PRICES.get(cat_lower, 100.0)
 
 
-def get_user_by_email(email):
-    """Get user by email"""
+def get_user_by_email(email, app_type=None):
+    """Get user by email, preferring active Partner rows when app_type=='partner'."""
+    clean_email = str(email or '').strip().lower()
+    if not clean_email:
+        return None
     with get_db() as (cursor, conn):
-        cursor.execute(f'SELECT * FROM users WHERE LOWER(email) = LOWER({PH})', (email,))
+        if str(app_type or '').lower() == 'partner':
+            cursor.execute(
+                f"""SELECT u.* FROM users u
+                    LEFT JOIN partner_stores ps ON CAST(ps.owner_partner_id AS VARCHAR) = CAST(u.id AS VARCHAR)
+                    WHERE LOWER(TRIM(COALESCE(u.email, ''))) = {PH}
+                    ORDER BY
+                        CASE LOWER(COALESCE(u.partner_onboarding_status, 'none'))
+                            WHEN 'verified' THEN 0
+                            WHEN 'approved' THEN 0
+                            WHEN 'pending' THEN 1
+                            WHEN 'rejected' THEN 2
+                            ELSE 3
+                        END,
+                        CASE WHEN ps.id IS NOT NULL THEN 0 ELSE 1 END,
+                        CASE WHEN COALESCE(u.partner_category, '') != '' THEN 0 ELSE 1 END,
+                        u.id DESC
+                    LIMIT 1""",
+                (clean_email,),
+            )
+        else:
+            cursor.execute(f"SELECT * FROM users WHERE LOWER(TRIM(COALESCE(email, ''))) = {PH} LIMIT 1", (clean_email,))
         row = cursor.fetchone()
         return dict_from_row(row)
 
@@ -1977,11 +2093,11 @@ def _normalize_partner_onboarding_status(user, app_type='poster'):
             resolved = 'verified'
         elif pcat in ('home', 'repair') and phy_st in ('verified', 'approved'):
             resolved = 'verified'
-        elif pcat == 'store':
+        elif pcat in ('store', '', 'vegetable_shop', 'vegetables', 'dairy', 'milk', 'clothing', 'grocery'):
             try:
                 with get_db() as (cursor, conn):
                     cursor.execute(
-                        f"SELECT is_verified, reject_reason FROM partner_stores WHERE CAST(owner_partner_id AS VARCHAR) = {PH} ORDER BY id DESC LIMIT 1",
+                        f"SELECT is_verified, reject_reason, category FROM partner_stores WHERE CAST(owner_partner_id AS VARCHAR) = {PH} ORDER BY id DESC LIMIT 1",
                         (str(user['id']),),
                     )
                     st = cursor.fetchone()
@@ -1993,6 +2109,19 @@ def _normalize_partner_onboarding_status(user, app_type='poster'):
                             resolved = 'rejected'
                         elif raw in ('none', '') and str(user.get('kyc_status') or 'none').strip().lower() in ('pending', 'verified', 'approved'):
                             resolved = 'pending'
+                        if pcat != 'store':
+                            st_cat = str(st_d.get('category') or '').strip().lower()
+                            try:
+                                cursor.execute(
+                                    f"UPDATE users SET partner_category = 'store', partner_subcategory = COALESCE(NULLIF(partner_subcategory, ''), {PH}) WHERE id = {PH}",
+                                    (st_cat or None, user['id']),
+                                )
+                                conn.commit()
+                                user['partner_category'] = 'store'
+                                if not user.get('partner_subcategory') and st_cat:
+                                    user['partner_subcategory'] = st_cat
+                            except Exception:
+                                pass
             except Exception:
                 pass
         if resolved == 'verified':
@@ -2042,7 +2171,10 @@ def _find_partner_accounts_for_user(user_row):
                     FROM users u
                     LEFT JOIN partner_stores ps ON CAST(ps.owner_partner_id AS VARCHAR) = CAST(u.id AS VARCHAR)
                     WHERE COALESCE(u.is_banned, FALSE) = FALSE
-                      AND LOWER(COALESCE(u.partner_category, '')) IN ('delivery', 'home', 'repair', 'store', 'freelancer')
+                      AND (
+                          LOWER(COALESCE(u.partner_category, '')) IN ('delivery', 'home', 'repair', 'store', 'freelancer', 'vegetable_shop', 'vegetables', 'dairy', 'milk', 'clothing', 'grocery')
+                          OR ps.id IS NOT NULL
+                      )
                       AND LOWER(TRIM(COALESCE(u.email, ''))) = {PH}""",
                 (email,),
             )
@@ -2247,21 +2379,36 @@ def require_auth(f):
             return jsonify({'success': False, 'message': 'Invalid or expired token'}), 401
         
         user_id = payload['user_id']
+        user_email = payload.get('email', '')
         app_type = 'partner' if str(payload.get('app_type', 'poster')).lower() == 'partner' else 'poster'
         sess_col = _session_col_for_app(app_type)
-        # Only reject if this specific app session was explicitly logged out
+        # Verify user exists in DB and this specific app session wasn't logged out
         try:
             _ensure_partner_session_col()
             with get_db() as (cursor, conn):
-                cursor.execute(f'SELECT {sess_col} FROM users WHERE id = {PH}', (user_id,))
+                cursor.execute(f'SELECT id, {sess_col} FROM users WHERE id = {PH}', (user_id,))
                 row = cursor.fetchone()
-                if row and row[0] == 'LOGGED_OUT':
+                if not row and user_email:
+                    cursor.execute(
+                        f'SELECT id, {sess_col} FROM users WHERE LOWER(email) = LOWER({PH})',
+                        (user_email,),
+                    )
+                    row = cursor.fetchone()
+                if not row:
+                    return jsonify({
+                        'success': False,
+                        'message': 'Account session expired. Please login again.',
+                        'code': 'USER_NOT_FOUND',
+                    }), 401
+                row_dict = dict_from_row(row)
+                user_id = row_dict['id']
+                if row_dict.get(sess_col) == 'LOGGED_OUT':
                     return jsonify({'success': False, 'message': 'Session expired. Please login again.'}), 401
         except Exception:
             pass  # If DB check fails, allow request (don't lock out users on DB hiccup)
-        
+
         request.user_id = user_id
-        request.user_email = payload['email']
+        request.user_email = user_email
         request.app_type = app_type
         return f(*args, **kwargs)
     return decorated
@@ -2679,7 +2826,7 @@ def register():
 
         # Check if email already exists (activate separate app profile if password matches)
         app_type = _extract_app_type(data)
-        existing_user = get_user_by_email(email)
+        existing_user = get_user_by_email(email, app_type=app_type)
         if existing_user and app_type == 'partner':
             ex_onb = (existing_user.get('partner_onboarding_status') or 'none').lower()
             if ex_onb in ('none', 'rejected'):
@@ -2800,8 +2947,9 @@ def login():
         return jsonify({'success': False, 'message': 'Email and password required'}), 400
 
     try:
-        # Get user
-        user = get_user_by_email(email)
+        app_type = _extract_app_type(data)
+        # Get user (preferring existing Partner account when logging in via Partner app)
+        user = get_user_by_email(email, app_type=app_type)
         if not user:
             return jsonify({'success': False, 'message': 'Invalid email or password'}), 401
 
@@ -2844,12 +2992,26 @@ def login():
             except Exception:
                 pass
         user = get_user_by_id(user['id'])
+        partner_accounts = _find_partner_accounts_for_user(user) if app_type == 'partner' else []
+        if (
+            app_type == 'partner'
+            and len(partner_accounts) == 1
+            and str(partner_accounts[0]['id']) != str(user['id'])
+            and _normalize_partner_onboarding_status(user, app_type='partner') == 'none'
+        ):
+            target_pid = partner_accounts[0]['id']
+            with get_db() as (cursor, conn):
+                cursor.execute(
+                    f'UPDATE users SET last_login = {PH}, {sess_col} = {PH} WHERE id = {PH}',
+                    (datetime.datetime.now(datetime.timezone.utc).isoformat(), secrets.token_hex(32), target_pid),
+                )
+                conn.commit()
+            user = get_user_by_id(target_pid)
         resp_user = user_to_response(user, app_type=app_type)
         if app_type != 'partner' or resp_user.get('partnerOnboardingStatus') == 'verified':
             _ensure_role_profile(user['id'], app_type, user.get('name'))
         token = generate_jwt_token(user['id'], email, app_type=app_type)
 
-        partner_accounts = _find_partner_accounts_for_user(user) if app_type == 'partner' else []
         return jsonify({
             'success': True,
             'message': 'Login successful',
@@ -3841,6 +4003,8 @@ def get_tasks():
                         'price': _norm_p,
                         'service_charge': float(task.get('service_charge') or 0),
                         'is_two_stage_escrow': _is_2s,
+                        'care_details': _parse_care_json(task.get('care_details')),
+                        'care_logs': _parse_care_json(task.get('care_logs'), []),
                         'postedBy': {
                             'id': task.get('posted_by'),
                             'name': task['poster_name'],
@@ -4017,22 +4181,20 @@ def create_task():
         print(f"   Price: {data.get('price')}")
         print(f"   Location: {data.get('location')}")
         
-        # Service charge: prefer client-supplied value (distance-aware for
-        # ride/delivery/moving categories) when it is a sane number; otherwise
-        # fall back to the category-only default.
-        client_sc = data.get('serviceCharge', data.get('service_charge'))
-        try:
-            client_sc_val = float(client_sc) if client_sc is not None else None
-        except (TypeError, ValueError):
-            client_sc_val = None
-        if client_sc_val is not None and 0 <= client_sc_val <= 500:
-            service_charge = client_sc_val
-            print(f"   Service Charge (from client): ₹{service_charge}")
-        else:
-            service_charge = get_service_charge(data.get('category', 'other'))
-            print(f"   Service Charge (default): ₹{service_charge}")
-        print(f"   Total Display Value: ₹{float(data.get('price')) + service_charge}")
-        
+        # Service charge removed completely (always 0.0; platform fee is handled separately)
+        service_charge = 0.0
+        print(f"   Total Display Value: ₹{float(data.get('price'))}")
+
+        # Ensure optional metadata columns BEFORE opening the INSERT transaction
+        # so ALTER TABLE never deadlocks on a second DB connection.
+        if (
+            (_is_photography_category(data.get('category')) and float(data.get('price') or 0) >= 2000.0)
+            or bool(data.get('is_two_stage_escrow'))
+        ):
+            _ensure_photography_escrow_columns()
+        if _is_care_category(data.get('category')) or data.get('care_details'):
+            _ensure_care_service_columns()
+
         with get_db() as (cursor, conn):
             posted_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
             expires_at = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=24)).isoformat()
@@ -4149,7 +4311,6 @@ def create_task():
                     and float(data.get('price') or 0) >= 2000.0
                 )
                 if _is_photo_2s or bool(data.get('is_two_stage_escrow')):
-                    _ensure_photography_escrow_columns()
                     cursor.execute(
                         f'''
                         UPDATE tasks
@@ -4160,6 +4321,25 @@ def create_task():
                     )
             except Exception as _pe_e:
                 print(f'⚠️ photography 2-stage init skipped: {_pe_e}')
+
+            # Persist structured Care Services metadata (care_details & emergency_contact)
+            try:
+                if _is_care_category(data.get('category')) or data.get('care_details'):
+                    import json as _care_json
+                    _raw_cd = data.get('care_details')
+                    _cd_str = _care_json.dumps(_raw_cd) if isinstance(_raw_cd, dict) else (str(_raw_cd) if _raw_cd else None)
+                    _ec = str(data.get('emergency_contact') or (_raw_cd.get('emergency_contact') if isinstance(_raw_cd, dict) else '') or '').strip() or None
+                    if _cd_str or _ec:
+                        cursor.execute(
+                            f'''
+                            UPDATE tasks
+                            SET care_details = {PH}, emergency_contact = {PH}
+                            WHERE id = {PH}
+                            ''',
+                            (_cd_str, _ec, task_id),
+                        )
+            except Exception as _ce_e:
+                print(f'⚠️ care_details persistence skipped: {_ce_e}')
             
             # Update user's tasks_posted count
             print('   Updating user tasks_posted count...')
@@ -4972,49 +5152,57 @@ def _fetch_store_order_dict(cursor, conn, task_id, task_row, user_id):
         ensure_store_order_milestone_cols(cursor, conn)
         cursor.execute(f'''
             SELECT so.*, ps.store_name, ps.address AS store_address,
+                   ps.lat AS store_lat, ps.lng AS store_lng,
                    ps.owner_partner_id, su.phone AS store_phone
             FROM store_orders so
             LEFT JOIN partner_stores ps ON ps.id = so.store_id
             LEFT JOIN users su ON su.id = ps.owner_partner_id
             WHERE so.task_id = {PH}
-            LIMIT 1
+            ORDER BY COALESCE(so.stop_sequence, 1) ASC, so.id ASC
         ''', (task_id,))
-        so_r = cursor.fetchone()
-        if not so_r:
+        all_rows = [dict_from_row(r) for r in cursor.fetchall()]
+        if not all_rows:
             return None
-        so_d = dict_from_row(so_r)
         t_d = dict_from_row(task_row) if not isinstance(task_row, dict) else task_row
         is_assigned_delivery = str(t_d.get('accepted_by') or '') == str(user_id)
-        pickup_otp_val = str(so_d.get('pickup_otp') or '').strip()
-        if is_assigned_delivery and not pickup_otp_val and so_d.get('id'):
-            pickup_otp_val = generate_unique_pickup_otp(cursor)
-            try:
-                cursor.execute(
-                    f"UPDATE store_orders SET pickup_otp = {PH} WHERE id = {PH} AND (pickup_otp IS NULL OR pickup_otp = '')",
-                    (pickup_otp_val, so_d.get('id')),
-                )
-                conn.commit()
-            except Exception:
-                pass
-        return {
-            'id': so_d.get('id'),
-            'store_id': so_d.get('store_id'),
-            'store_name': so_d.get('store_name'),
-            'store_address': so_d.get('store_address'),
-            'store_phone': so_d.get('store_phone') or '',
-            'status': so_d.get('status'),
-            'items_total': float(so_d.get('items_total') or 0),
-            'items_json': so_d.get('items_json'),
-            'accepted_at': _iso(so_d.get('accepted_at')),
-            'packed_at': _iso(so_d.get('packed_at')),
-            'reached_store_at': _iso(so_d.get('reached_store_at')),
-            'otp_verified_at': _iso(so_d.get('otp_verified_at')),
-            'picked_up_at': _iso(so_d.get('picked_up_at')),
-            'reached_delivery_at': _iso(so_d.get('reached_delivery_at') or t_d.get('reached_delivery_at')),
-            'delivery_otp_verified_at': _iso(so_d.get('delivery_otp_verified_at') or t_d.get('delivery_otp_verified_at')),
-            'offer_expires_at': _iso(so_d.get('offer_expires_at')),
-            'pickup_otp': pickup_otp_val if is_assigned_delivery else None,
-        }
+        stops = []
+        for so_d in all_rows:
+            pickup_otp_val = str(so_d.get('pickup_otp') or '').strip()
+            if is_assigned_delivery and not pickup_otp_val and so_d.get('id'):
+                pickup_otp_val = generate_unique_pickup_otp(cursor)
+                try:
+                    cursor.execute(
+                        f"UPDATE store_orders SET pickup_otp = {PH} WHERE id = {PH} AND (pickup_otp IS NULL OR pickup_otp = '')",
+                        (pickup_otp_val, so_d.get('id')),
+                    )
+                    conn.commit()
+                except Exception:
+                    pass
+            stops.append({
+                'id': so_d.get('id'),
+                'store_id': so_d.get('store_id'),
+                'store_name': so_d.get('store_name'),
+                'store_address': so_d.get('store_address'),
+                'store_phone': so_d.get('store_phone') or '',
+                'stop_sequence': int(so_d.get('stop_sequence') or 1),
+                'lat': float(so_d.get('store_lat')) if so_d.get('store_lat') is not None else None,
+                'lng': float(so_d.get('store_lng')) if so_d.get('store_lng') is not None else None,
+                'status': so_d.get('status'),
+                'items_total': float(so_d.get('items_total') or 0),
+                'items_json': so_d.get('items_json'),
+                'accepted_at': _iso(so_d.get('accepted_at')),
+                'packed_at': _iso(so_d.get('packed_at')),
+                'reached_store_at': _iso(so_d.get('reached_store_at')),
+                'otp_verified_at': _iso(so_d.get('otp_verified_at')),
+                'picked_up_at': _iso(so_d.get('picked_up_at')),
+                'reached_delivery_at': _iso(so_d.get('reached_delivery_at') or t_d.get('reached_delivery_at')),
+                'delivery_otp_verified_at': _iso(so_d.get('delivery_otp_verified_at') or t_d.get('delivery_otp_verified_at')),
+                'offer_expires_at': _iso(so_d.get('offer_expires_at')),
+                'pickup_otp': pickup_otp_val if is_assigned_delivery else None,
+            })
+        primary = dict(stops[0])
+        primary['store_orders'] = stops
+        return primary
     except Exception as _so_err:
         print(f"[store_order lookup task={task_id}] error: {_so_err}")
         return None
@@ -5120,6 +5308,8 @@ def get_task(task_id):
                 'store_id': task.get('store_id'),
                 'store_order_id': store_order_dict.get('id') if store_order_dict else None,
                 'store_order': store_order_dict,
+                'store_orders': store_order_dict.get('store_orders') if store_order_dict else None,
+                'extra_stop_fee': float(task.get('extra_stop_fee') or 0),
                 'reached_delivery_at': _iso(task.get('reached_delivery_at')) or (store_order_dict.get('reached_delivery_at') if store_order_dict else None),
                 'has_delivery_otp': bool(str(task.get('delivery_otp') or '').strip()),
                 'delivery_otp': str(task.get('delivery_otp') or '').strip() if show_helper_phone else None,
@@ -5133,10 +5323,14 @@ def get_task(task_id):
                 'stage2_partner_net': float(task.get('stage2_partner_net')) if task.get('stage2_partner_net') is not None else None,
                 'gallery_link': task.get('gallery_link'),
                 'gallery_submitted_at': _iso(task.get('gallery_submitted_at')),
+                'care_details': _parse_care_json(task.get('care_details')),
+                'emergency_contact': task.get('emergency_contact'),
+                'care_logs': _parse_care_json(task.get('care_logs'), []),
                 'has_job_done_otp': bool(str(task.get('job_done_otp') or '').strip()),
                 'job_done_otp': str(task.get('job_done_otp') or '').strip() if show_poster_phone else None,
                 'job_done_at': _iso(task.get('job_done_at')),
                 'job_otp_verified_at': _iso(task.get('job_otp_verified_at')),
+                'service_reached_at': _iso(task.get('service_reached_at')),
                 'postedAt': _iso(task.get('posted_at')),
                 'expiresAt': _iso(task.get('expires_at')),
                 'accepted_at': _iso(task.get('accepted_at')),
@@ -5147,6 +5341,110 @@ def get_task(task_id):
         print(f"[GET /api/tasks/{task_id}] Error: {e}")
         import traceback; traceback.print_exc()
         return jsonify({'success': False, 'message': 'Failed to load task.'}), 500
+
+
+@app.route('/api/tasks/<int:task_id>/care-log', methods=['POST'])
+@require_auth
+def add_care_task_log(task_id):
+    """Append a timestamped Care Services milestone update and notify the poster."""
+    try:
+        _ensure_care_service_columns()
+        data = request.get_json() or {}
+        label = str(data.get('label') or '').strip()[:80]
+        note = str(data.get('note') or '').strip()[:240]
+        if not label:
+            return jsonify({'success': False, 'message': 'Milestone label is required.'}), 400
+
+        with get_db() as (cursor, conn):
+            cursor.execute(f'SELECT * FROM tasks WHERE id = {PH}', (task_id,))
+            task = cursor.fetchone()
+            if not task:
+                return jsonify({'success': False, 'message': 'Task not found'}), 404
+            task = dict(task)
+            if request.user_id not in (task.get('posted_by'), task.get('accepted_by')):
+                return jsonify({'success': False, 'message': 'Not authorized for this task.'}), 403
+
+            import datetime, json as _cj
+            now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            logs = _parse_care_json(task.get('care_logs'), [])
+            if not isinstance(logs, list):
+                logs = []
+            entry = {
+                'label': label,
+                'note': note,
+                'at': now_iso,
+                'by': request.user_id,
+            }
+            logs.append(entry)
+            cursor.execute(
+                f'UPDATE tasks SET care_logs = {PH} WHERE id = {PH}',
+                (_cj.dumps(logs), task_id),
+            )
+            target_uid = task.get('posted_by') if request.user_id == task.get('accepted_by') else task.get('accepted_by')
+            if target_uid:
+                cursor.execute(
+                    f'''INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, created_at)
+                        VALUES ({PH}, {PH}, 'care_log', {PH}, {PH}, 'unread', {PH})''',
+                    (
+                        target_uid,
+                        task_id,
+                        f'Care Update: {label}',
+                        note or f'{label} logged for "{task.get("title") or "Care Task"}".',
+                        now_iso,
+                    ),
+                )
+            conn.commit()
+
+        try:
+            socketio.emit('task_updated', {'task_id': task_id, 'care_logs': logs})
+        except Exception:
+            pass
+        return jsonify({'success': True, 'care_logs': logs}), 200
+    except Exception as e:
+        print(f'[POST /api/tasks/{task_id}/care-log] Error: {e}')
+        return jsonify({'success': False, 'message': 'Failed to save care update.'}), 500
+
+
+@app.route('/api/tasks/<int:task_id>/care-sos', methods=['POST'])
+@require_auth
+def trigger_care_sos(task_id):
+    """Trigger a high-priority Care Services SOS alert for the task participants."""
+    try:
+        _ensure_care_service_columns()
+        data = request.get_json() or {}
+        reason = str(data.get('reason') or 'Emergency assistance requested').strip()[:240]
+        with get_db() as (cursor, conn):
+            cursor.execute(f'SELECT * FROM tasks WHERE id = {PH}', (task_id,))
+            task = cursor.fetchone()
+            if not task:
+                return jsonify({'success': False, 'message': 'Task not found'}), 404
+            task = dict(task)
+            if request.user_id not in (task.get('posted_by'), task.get('accepted_by')):
+                return jsonify({'success': False, 'message': 'Not authorized for this task.'}), 403
+
+            import datetime, json as _cj
+            now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            logs = _parse_care_json(task.get('care_logs'), [])
+            if not isinstance(logs, list):
+                logs = []
+            logs.append({'label': 'SOS Alert Triggered', 'note': reason, 'at': now_iso, 'by': request.user_id})
+            cursor.execute(f'UPDATE tasks SET care_logs = {PH} WHERE id = {PH}', (_cj.dumps(logs), task_id))
+            other_uid = task.get('posted_by') if request.user_id == task.get('accepted_by') else task.get('accepted_by')
+            if other_uid:
+                cursor.execute(
+                    f'''INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, created_at)
+                        VALUES ({PH}, {PH}, 'care_sos', 'Care SOS Alert', {PH}, 'unread', {PH})''',
+                    (other_uid, task_id, reason, now_iso),
+                )
+            conn.commit()
+        return jsonify({
+            'success': True,
+            'emergency_contact': task.get('emergency_contact'),
+            'care_logs': logs,
+        }), 200
+    except Exception as e:
+        print(f'[POST /api/tasks/{task_id}/care-sos] Error: {e}')
+        return jsonify({'success': False, 'message': 'Failed to trigger SOS alert.'}), 500
 
 
 @app.route('/api/tasks/<int:task_id>', methods=['PUT'])
@@ -5465,6 +5763,8 @@ def get_task_details(task_id):
                 'store_id': task.get('store_id'),
                 'store_order_id': store_order_dict.get('id') if store_order_dict else None,
                 'store_order': store_order_dict,
+                'store_orders': store_order_dict.get('store_orders') if store_order_dict else None,
+                'extra_stop_fee': float(task.get('extra_stop_fee') or 0),
                 'reached_delivery_at': str(task.get('reached_delivery_at')) if task.get('reached_delivery_at') else (store_order_dict.get('reached_delivery_at') if store_order_dict else None),
                 'has_delivery_otp': bool(str(task.get('delivery_otp') or '').strip()),
                 'delivery_otp': str(task.get('delivery_otp') or '').strip() if str(task.get('posted_by') or '') == str(request.user_id) else None,
@@ -5473,6 +5773,7 @@ def get_task_details(task_id):
                 'job_done_otp': str(task.get('job_done_otp') or '').strip() if str(task.get('accepted_by') or '') == str(request.user_id) else None,
                 'job_done_at': str(task.get('job_done_at')) if task.get('job_done_at') else None,
                 'job_otp_verified_at': str(task.get('job_otp_verified_at')) if task.get('job_otp_verified_at') else None,
+                'service_reached_at': str(task.get('service_reached_at')) if task.get('service_reached_at') else None,
                 'poster_phone': task.get('provider_phone') or '',
                 'postedAt': _iso(task.get('posted_at')),
                 'accepted_at': _iso(task.get('accepted_at')),
@@ -5637,8 +5938,8 @@ def complete_task(task_id):
         with get_db() as (cursor, conn):
             # Check if task exists and is accepted by current user (the helper)
             cursor.execute(f'''
-                SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH} AND status = {PH}
-            ''', (task_id, request.user_id, 'accepted'))
+                SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH} AND status IN ({PH}, {PH})
+            ''', (task_id, request.user_id, 'accepted', 'verify_pending'))
             task = cursor.fetchone()
             
             if not task:
@@ -5663,11 +5964,10 @@ def complete_task(task_id):
                 }), 400
             
             # Calculate amounts for notification display
-            _is_grocery_cat = str(task.get('category') or '').strip().lower() in ('grocery', 'groceries', 'shopping')
             _commission_rate, helper_total_deduction, _comm_label = calculate_helper_commission(
                 task.get('category'), total_task_value
             )
-            poster_fee = 8.0 if _is_grocery_cat else 12.0
+            poster_fee = get_poster_platform_fee(task.get('category'))
             total_poster_cost = total_task_value + poster_fee
             helper_net_receives = round(total_task_value - helper_total_deduction, 2)
             
@@ -5706,6 +6006,21 @@ def complete_task(task_id):
                 ''', (now, proof_data_uri, deliverable_file_name, deliverable_url, deliverable_note, task_id))
 
             _cat_norm = str(task.get('category') or '').strip().lower()
+            is_care_cat = _cat_norm in ('child_care', 'elder_care', 'pet_care', 'child care', 'elder care', 'pet care')
+            care_otp = None
+            if is_care_cat:
+                care_otp = str(task.get('job_done_otp') or '').strip() or str(secrets.randbelow(9000) + 1000)
+                cursor.execute(
+                    f'''
+                    UPDATE tasks
+                    SET status = 'verify_pending',
+                        verified_at = COALESCE(verified_at, {PH}),
+                        job_done_at = COALESCE(job_done_at, {PH}),
+                        job_done_otp = {PH}
+                    WHERE id = {PH}
+                    ''',
+                    (now, now, care_otp, task_id),
+                )
             is_prepaid_store = (
                 bool(task.get('is_prepaid'))
                 or task.get('order_type') == 'store_delivery'
@@ -5827,7 +6142,8 @@ def complete_task(task_id):
                 'success': True,
                 'message': 'Task marked as completed. Poster has been notified to pay.',
                 'taskId': task_id,
-                'status': 'completed',
+                'status': 'verify_pending' if care_otp else 'completed',
+                'jobDoneOtp': care_otp,
                 'totalPosterCost': total_poster_cost,
                 'helperWillReceive': helper_net_receives
             }), 200
@@ -5853,8 +6169,8 @@ def verify_task(task_id):
         _ensure_photography_escrow_columns()
         with get_db() as (cursor, conn):
             cursor.execute(f'''
-                SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH} AND status = {PH}
-            ''', (task_id, request.user_id, 'accepted'))
+                SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH} AND status IN ({PH}, {PH})
+            ''', (task_id, request.user_id, 'accepted', 'verify_pending'))
             task = cursor.fetchone()
             if not task:
                 return jsonify({'success': False, 'message': 'Task not found or not accepted by you'}), 404
@@ -5874,11 +6190,10 @@ def verify_task(task_id):
             now = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
             # Calculate amounts for notification
-            _is_grocery_cat = str(task.get('category') or '').strip().lower() in ('grocery', 'groceries', 'shopping')
             _commission_rate, helper_total_deduction, _comm_label = calculate_helper_commission(
                 task.get('category'), total_task_value
             )
-            poster_fee = 8.0 if _is_grocery_cat else 12.0
+            poster_fee = get_poster_platform_fee(task.get('category'))
             total_poster_cost = total_task_value + poster_fee
             helper_net_receives = round(total_task_value - helper_total_deduction, 2)
 
@@ -5964,6 +6279,72 @@ def verify_task(task_id):
         return jsonify({'success': False, 'message': f'Failed to verify task: {str(e)}'}), 500
 
 
+@app.route('/api/tasks/<int:task_id>/reach-location', methods=['POST'])
+@require_auth
+def mark_service_reached_location(task_id):
+    """Home & Repair / Garage flow: Partner clicks 'Reach to Location' to notify Poster."""
+    _ensure_verify_columns()
+    with get_db() as (cursor, conn):
+        cursor.execute(f'SELECT * FROM tasks WHERE id = {PH}', (task_id,))
+        row = cursor.fetchone()
+        if not row:
+            return jsonify({'success': False, 'message': 'Task not found'}), 404
+        task = dict_from_row(row)
+        if str(task.get('accepted_by') or '') != str(request.user_id):
+            return jsonify({'success': False, 'message': 'Only the assigned partner can mark reached'}), 403
+
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        reached_at = task.get('service_reached_at') or now
+        if not task.get('service_reached_at'):
+            cursor.execute(
+                f'UPDATE tasks SET service_reached_at = COALESCE(service_reached_at, {PH}) WHERE id = {PH}',
+                (now, task_id),
+            )
+            poster_id = task['posted_by']
+            cursor.execute(f'SELECT name FROM users WHERE id = {PH}', (request.user_id,))
+            helper_row = cursor.fetchone()
+            helper_name = (dict_from_row(helper_row) if helper_row else {}).get('name', 'Your partner')
+
+            import json
+            payload_json = json.dumps({'type': 'partner_reached_location', 'taskId': task_id})
+            cursor.execute(f'''
+                INSERT INTO notifications (user_id, task_id, notification_type, title, message, status, data, created_at)
+                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH})
+            ''', (
+                poster_id,
+                task_id,
+                'partner_reached_location',
+                'Partner Reached Location 📍',
+                f'{helper_name} has reached your location for "{task["title"]}".',
+                'unread',
+                payload_json,
+                now,
+            ))
+            conn.commit()
+            try:
+                send_fcm_to_user(
+                    poster_id,
+                    'Partner Reached Location 📍',
+                    f'{helper_name} has reached your location for "{task["title"]}".',
+                    data={'type': 'partner_reached_location', 'task_id': str(task_id)},
+                    channel='workmate4u_main',
+                    app_type='poster',
+                )
+            except Exception:
+                pass
+            try:
+                socketio.emit('task_updated', {'taskId': task_id, 'serviceReachedAt': str(reached_at)}, room=f'task_{task_id}')
+            except Exception:
+                pass
+
+        return jsonify({
+            'success': True,
+            'message': 'Poster notified that you reached the location.',
+            'taskId': task_id,
+            'serviceReachedAt': str(reached_at),
+        }), 200
+
+
 @app.route('/api/tasks/<int:task_id>/job-done', methods=['POST'])
 @require_auth
 def mark_job_done(task_id):
@@ -5977,8 +6358,8 @@ def mark_job_done(task_id):
         _ensure_verify_columns()
         with get_db() as (cursor, conn):
             cursor.execute(f'''
-                SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH} AND status IN ({PH}, {PH})
-            ''', (task_id, request.user_id, 'accepted', 'verify_pending'))
+                SELECT * FROM tasks WHERE id = {PH} AND accepted_by = {PH} AND status IN ({PH}, {PH}, {PH})
+            ''', (task_id, request.user_id, 'accepted', 'verify_pending', 'completed'))
             task = cursor.fetchone()
             if not task:
                 return jsonify({'success': False, 'message': 'Task not found or not accepted by you'}), 404
@@ -5989,7 +6370,7 @@ def mark_job_done(task_id):
             otp = existing_otp if existing_otp else str(secrets.randbelow(9000) + 1000)
             job_done_at = task.get('job_done_at') or now
 
-            if not existing_otp or task.get('status') == 'accepted':
+            if not existing_otp or task.get('status') in ('accepted', 'completed'):
                 cursor.execute(f'''
                     UPDATE tasks
                     SET status = 'verify_pending',
@@ -6863,7 +7244,7 @@ def create_payment_order(task_id):
             _category = str(task.get('category', 'other')).lower()
             _raw_sc = float(task.get('service_charge', 0) or 0)
             service_charge = _raw_sc if _category in _DELIVERY_CATS else 0.0
-            poster_fee = 8.0 if _category in ('grocery', 'groceries', 'shopping') else 12.0
+            poster_fee = get_poster_platform_fee(_category)
             _total_val = task_amount + service_charge
             _is_two_stage_stage2 = (
                 _is_photography_category(_category)
@@ -7007,11 +7388,10 @@ def pay_helper(task_id):
             # Commission rates: Grocery & Shopping use 10% helper fee & ₹8 flat poster fee;
             # Photography uses sliding/capped commission (12% <= ₹3k, 9% ₹3k-₹10k, 7% cap ₹1.2k > ₹10k);
             # all other categories stay at 12% helper fee & flat ₹12 poster fee (incl. GST).
-            _is_grocery_cat = str(_category or '').strip().lower() in ('grocery', 'groceries', 'shopping')
             _commission_rate, helper_total_deduction, _comm_label = calculate_helper_commission(
                 _category, total_task_value
             )
-            poster_deduction = 8.0 if _is_grocery_cat else 12.0
+            poster_deduction = get_poster_platform_fee(_category)
 
             _is_two_stage_stage2 = (
                 _is_photography_category(_category)
@@ -16838,21 +17218,49 @@ def request_helper_physical_verification():
             )
             if not ok_dup:
                 return jsonify({'success': False, 'message': dup_msg}), 409
+            # Prevent duplicate pending physical onboarding rows for the same user & category
             cursor.execute(f'''
-                INSERT INTO physical_onboarding_requests
-                (user_id, user_name, address, primary_phone, alternative_phone, skills, govt_id_type, govt_id_number, preferred_slot, notes,
-                 pincode, email, doc_front_image, doc_back_image, live_photo, partner_category,
-                 aadhaar_number, aadhaar_front_image, aadhaar_back_image, pan_number, pan_front_image,
-                 ocr_status, ocr_detected_type, ocr_detected_number, ocr_flag_reason, status, created_at)
-                VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
-                        {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
-                        {PH}, {PH}, {PH}, {PH}, {PH},
-                        {PH}, {PH}, {PH}, {PH}, 'pending', {PH})
-                RETURNING id
-            ''', (uid, name, address, primary_phone, (alternative_phone or None), skills_str, govt_id_type, govt_id_number, preferred_slot, notes,
-                  pincode or None, email or None, doc_front_image, doc_back_image, live_photo, partner_cat or None,
-                  aadhaar_num or None, aadhaar_front, aadhaar_back, pan_num or None, pan_front,
-                  scan_res.get('ocrStatus'), scan_res.get('detectedType'), scan_res.get('detectedNumber'), scan_res.get('note'), now))
+                SELECT id FROM physical_onboarding_requests
+                WHERE CAST(user_id AS VARCHAR) = {PH}
+                  AND LOWER(COALESCE(partner_category, '')) = LOWER(COALESCE({PH}, ''))
+                  AND LOWER(COALESCE(status, 'pending')) = 'pending'
+                ORDER BY id DESC
+                LIMIT 1
+            ''', (uid, partner_cat or ''))
+            existing_pending = cursor.fetchone()
+            if existing_pending:
+                existing_id = (dict_from_row(existing_pending).get('id') if (isinstance(existing_pending, dict) or hasattr(existing_pending, 'keys')) else existing_pending[0])
+                cursor.execute(f'''
+                    UPDATE physical_onboarding_requests
+                    SET user_name = {PH}, address = {PH}, primary_phone = {PH}, alternative_phone = {PH},
+                        skills = {PH}, govt_id_type = {PH}, govt_id_number = {PH}, preferred_slot = {PH}, notes = {PH},
+                        pincode = {PH}, email = {PH}, doc_front_image = {PH}, doc_back_image = {PH}, live_photo = {PH},
+                        aadhaar_number = {PH}, aadhaar_front_image = {PH}, aadhaar_back_image = {PH},
+                        pan_number = {PH}, pan_front_image = {PH},
+                        ocr_status = {PH}, ocr_detected_type = {PH}, ocr_detected_number = {PH}, ocr_flag_reason = {PH},
+                        updated_at = {PH}
+                    WHERE id = {PH}
+                    RETURNING id
+                ''', (name, address, primary_phone, (alternative_phone or None), skills_str, govt_id_type, govt_id_number, preferred_slot, notes,
+                      pincode or None, email or None, doc_front_image, doc_back_image, live_photo,
+                      aadhaar_num or None, aadhaar_front, aadhaar_back, pan_num or None, pan_front,
+                      scan_res.get('ocrStatus'), scan_res.get('detectedType'), scan_res.get('detectedNumber'), scan_res.get('note'), now, existing_id))
+            else:
+                cursor.execute(f'''
+                    INSERT INTO physical_onboarding_requests
+                    (user_id, user_name, address, primary_phone, alternative_phone, skills, govt_id_type, govt_id_number, preferred_slot, notes,
+                     pincode, email, doc_front_image, doc_back_image, live_photo, partner_category,
+                     aadhaar_number, aadhaar_front_image, aadhaar_back_image, pan_number, pan_front_image,
+                     ocr_status, ocr_detected_type, ocr_detected_number, ocr_flag_reason, status, created_at)
+                    VALUES ({PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
+                            {PH}, {PH}, {PH}, {PH}, {PH}, {PH},
+                            {PH}, {PH}, {PH}, {PH}, {PH},
+                            {PH}, {PH}, {PH}, {PH}, 'pending', {PH})
+                    RETURNING id
+                ''', (uid, name, address, primary_phone, (alternative_phone or None), skills_str, govt_id_type, govt_id_number, preferred_slot, notes,
+                      pincode or None, email or None, doc_front_image, doc_back_image, live_photo, partner_cat or None,
+                      aadhaar_num or None, aadhaar_front, aadhaar_back, pan_num or None, pan_front,
+                      scan_res.get('ocrStatus'), scan_res.get('detectedType'), scan_res.get('detectedNumber'), scan_res.get('note'), now))
             row = cursor.fetchone()
             req_id = (dict_from_row(row).get('id') if (isinstance(row, dict) or hasattr(row, 'keys')) else row[0]) if row else None
 
@@ -18127,12 +18535,14 @@ def google_login():
             return jsonify({'success': False, 'message': 'Invalid token audience'}), 401
 
         google_id = google_data.get('sub')
-        email = google_data.get('email', '').lower()
+        email = google_data.get('email', '').strip().lower()
         name = google_data.get('name', '')
         picture = google_data.get('picture', '')
 
         if not google_id or not email:
             return jsonify({'success': False, 'message': 'Invalid Google token'}), 401
+
+        _g_req_app_type = _extract_app_type(data)
 
         # Retry DB block for transient startup/connectivity failures.
         user = None
@@ -18153,14 +18563,34 @@ def google_login():
                         # Block re-registration only for admin-deleted/banned accounts.
                         # Users who self-deleted (deleted_by='self') can freely re-register.
                         cursor.execute(
-                            f"SELECT email, deleted_by FROM deleted_accounts WHERE (email = {PH} OR google_id = {PH}) AND deleted_by != 'self'",
+                            f"SELECT email, deleted_by FROM deleted_accounts WHERE (LOWER(TRIM(COALESCE(email, ''))) = {PH} OR google_id = {PH}) AND deleted_by != 'self'",
                             (email, google_id)
                         )
                         if cursor.fetchone():
                             return jsonify({'success': False, 'message': 'This account has been removed. Contact support if you believe this is a mistake.'}), 403
 
-                        # Check if email already registered (link accounts — also no invite needed)
-                        cursor.execute(f'SELECT id FROM users WHERE email = {PH}', (email,))
+                        # Check if email already registered (case-insensitive, link accounts — also no invite needed)
+                        if _g_req_app_type == 'partner':
+                            cursor.execute(
+                                f"""SELECT u.id FROM users u
+                                    LEFT JOIN partner_stores ps ON CAST(ps.owner_partner_id AS VARCHAR) = CAST(u.id AS VARCHAR)
+                                    WHERE LOWER(TRIM(COALESCE(u.email, ''))) = {PH}
+                                    ORDER BY
+                                        CASE LOWER(COALESCE(u.partner_onboarding_status, 'none'))
+                                            WHEN 'verified' THEN 0
+                                            WHEN 'approved' THEN 0
+                                            WHEN 'pending' THEN 1
+                                            WHEN 'rejected' THEN 2
+                                            ELSE 3
+                                        END,
+                                        CASE WHEN ps.id IS NOT NULL THEN 0 ELSE 1 END,
+                                        CASE WHEN COALESCE(u.partner_category, '') != '' THEN 0 ELSE 1 END,
+                                        u.id DESC
+                                    LIMIT 1""",
+                                (email,),
+                            )
+                        else:
+                            cursor.execute(f"SELECT id FROM users WHERE LOWER(TRIM(COALESCE(email, ''))) = {PH} LIMIT 1", (email,))
                         email_user = cursor.fetchone()
 
                         if email_user:
@@ -18306,12 +18736,26 @@ def google_login():
             except Exception:
                 pass
         user = get_user_by_id(user_id)
+        partner_accounts = _find_partner_accounts_for_user(user) if app_type == 'partner' else []
+        if (
+            app_type == 'partner'
+            and len(partner_accounts) == 1
+            and str(partner_accounts[0]['id']) != str(user_id)
+            and _normalize_partner_onboarding_status(user, app_type='partner') == 'none'
+        ):
+            user_id = partner_accounts[0]['id']
+            with get_db() as (cursor, conn):
+                cursor.execute(
+                    f'UPDATE users SET last_login = {PH}, {sess_col} = {PH} WHERE id = {PH}',
+                    (datetime.datetime.now(datetime.timezone.utc).isoformat(), secrets.token_hex(32), user_id),
+                )
+                conn.commit()
+            user = get_user_by_id(user_id)
         resp_user = user_to_response(user, app_type=app_type)
         if app_type != 'partner' or resp_user.get('partnerOnboardingStatus') == 'verified':
             _ensure_role_profile(user_id, app_type, name)
         token = generate_jwt_token(user_id, email, app_type=app_type)
 
-        partner_accounts = _find_partner_accounts_for_user(user) if app_type == 'partner' else []
         return jsonify({
             'success': True,
             'message': 'Google login successful',

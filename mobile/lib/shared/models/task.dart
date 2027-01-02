@@ -877,6 +877,11 @@ class Task {
     return c == 'photography' || c == 'photo';
   }
 
+  static bool isDrawingCategory(String categoryId) {
+    final c = _normalizeCategoryKey(categoryId);
+    return c == 'drawing';
+  }
+
   static bool isGroceryOrShoppingCategory(String categoryId) {
     final c = _normalizeCategoryKey(categoryId);
     return isGroceryCategory(categoryId) ||

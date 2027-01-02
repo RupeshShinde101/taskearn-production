@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
@@ -239,10 +239,12 @@ class _StitchContourLinesPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-/// Gentle vertical bobbing matching Stitch CSS `heroBob` / `floatSoft` keyframes.
+/// Gentle vertical bobbing (+ optional subtle zoom & tilt) matching Stitch CSS `heroBob`.
 class StitchHeroBob extends StatefulWidget {
   final Widget child;
   final double offset;
+  final double scaleEnd;
+  final double rotateDegEnd;
   final Duration duration;
   final Duration delay;
 
@@ -250,6 +252,8 @@ class StitchHeroBob extends StatefulWidget {
     super.key,
     required this.child,
     this.offset = 4.5,
+    this.scaleEnd = 1.0,
+    this.rotateDegEnd = 0.0,
     this.duration = const Duration(milliseconds: 4500),
     this.delay = Duration.zero,
   });
@@ -295,13 +299,446 @@ class _StitchHeroBobState extends State<StitchHeroBob>
     }
     return AnimatedBuilder(
       animation: _anim,
-      builder: (_, child) => Transform.translate(
-        offset: Offset(0, -widget.offset * _anim.value),
-        child: child,
-      ),
+      builder: (_, child) {
+        final t = _anim.value;
+        final scale = 1.0 + (widget.scaleEnd - 1.0) * t;
+        final angleRad = (widget.rotateDegEnd * t) * math.pi / 180.0;
+        return Transform(
+          alignment: Alignment.center,
+          transform: Matrix4.identity()
+            ..translateByDouble(0.0, -widget.offset * t, 0.0, 1.0)
+            ..rotateZ(angleRad)
+            ..scaleByDouble(scale, scale, 1.0, 1.0),
+          child: child,
+        );
+      },
       child: widget.child,
     );
   }
+}
+
+/// Diagonal translucent light sweep matching Stitch CSS `cardSheen` keyframes.
+class StitchCardSheen extends StatefulWidget {
+  final Duration duration;
+
+  const StitchCardSheen({
+    super.key,
+    this.duration = const Duration(milliseconds: 2800),
+  });
+
+  @override
+  State<StitchCardSheen> createState() => _StitchCardSheenState();
+}
+
+class _StitchCardSheenState extends State<StitchCardSheen>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(vsync: this, duration: widget.duration);
+    if (!_stitchRunningInTestBinding) {
+      _ctrl.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_stitchRunningInTestBinding ||
+        (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
+      return const SizedBox.shrink();
+    }
+    return IgnorePointer(
+      child: LayoutBuilder(
+        builder: (_, constraints) {
+          final w = constraints.maxWidth > 0 ? constraints.maxWidth : 340.0;
+          return AnimatedBuilder(
+            animation: _ctrl,
+            builder: (_, __) {
+              final t = _ctrl.value;
+              if (t > 0.45) return const SizedBox.shrink();
+              final p = Curves.easeInOut.transform(t / 0.45);
+              final x = -115.0 + (w + 220.0) * p;
+              final opacity = t < 0.15
+                  ? (t / 0.15) * 0.55
+                  : (1.0 - (t - 0.15) / 0.30).clamp(0.0, 1.0) * 0.55;
+              return Stack(
+                children: [
+                  Positioned(
+                    top: -20,
+                    bottom: -20,
+                    left: x,
+                    width: 96,
+                    child: Transform(
+                      alignment: Alignment.center,
+                      transform: Matrix4.skewX(-0.32),
+                      child: Opacity(
+                        opacity: opacity,
+                        child: const DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [
+                                Colors.transparent,
+                                Color(0xB3FFFFFF),
+                                Colors.transparent,
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Pulsing live status dot matching Stitch CSS `statusDotPulse`.
+class StitchPulsingDot extends StatefulWidget {
+  final Color color;
+  final double size;
+
+  const StitchPulsingDot({
+    super.key,
+    this.color = const Color(0xFF059669),
+    this.size = 6.0,
+  });
+
+  @override
+  State<StitchPulsingDot> createState() => _StitchPulsingDotState();
+}
+
+class _StitchPulsingDotState extends State<StitchPulsingDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _anim;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 750),
+    );
+    if (!_stitchRunningInTestBinding) {
+      _ctrl.repeat(reverse: true);
+    }
+    _anim = CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dot = Container(
+      width: widget.size,
+      height: widget.size,
+      decoration: BoxDecoration(
+        color: widget.color,
+        shape: BoxShape.circle,
+      ),
+    );
+    if (_stitchRunningInTestBinding ||
+        (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
+      return dot;
+    }
+    return AnimatedBuilder(
+      animation: _anim,
+      builder: (_, child) {
+        final t = _anim.value;
+        return Opacity(
+          opacity: 1.0 - (0.4 * t),
+          child: Transform.scale(
+            scale: 1.0 + (0.4 * t),
+            child: child,
+          ),
+        );
+      },
+      child: dot,
+    );
+  }
+}
+
+/// Soft pulsing radial aura matching Stitch CSS `glowPulse`.
+class StitchGlowPulse extends StatefulWidget {
+  final Color color;
+  final double size;
+
+  const StitchGlowPulse({
+    super.key,
+    this.color = StitchColors.brandCyan,
+    this.size = 86,
+  });
+
+  @override
+  State<StitchGlowPulse> createState() => _StitchGlowPulseState();
+}
+
+class _StitchGlowPulseState extends State<StitchGlowPulse>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _anim;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
+    if (!_stitchRunningInTestBinding) {
+      _ctrl.repeat(reverse: true);
+    }
+    _anim = CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget circle(double opacity, double scale) {
+      return Transform.scale(
+        scale: scale,
+        child: Container(
+          width: widget.size,
+          height: widget.size,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: RadialGradient(
+              colors: [
+                widget.color.withValues(alpha: 0.42 * opacity),
+                widget.color.withValues(alpha: 0.0),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (_stitchRunningInTestBinding ||
+        (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
+      return circle(0.65, 1.0);
+    }
+    return AnimatedBuilder(
+      animation: _anim,
+      builder: (_, __) {
+        final t = _anim.value;
+        return circle(0.45 + 0.45 * t, 0.90 + 0.28 * t);
+      },
+    );
+  }
+}
+
+/// Expanding concentric sonar ring matching Stitch CSS `walletRing`.
+class StitchExpandingRing extends StatefulWidget {
+  final Color color;
+  final double size;
+
+  const StitchExpandingRing({
+    super.key,
+    this.color = StitchColors.primaryContainer,
+    this.size = 80,
+  });
+
+  @override
+  State<StitchExpandingRing> createState() => _StitchExpandingRingState();
+}
+
+class _StitchExpandingRingState extends State<StitchExpandingRing>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _anim;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    );
+    if (!_stitchRunningInTestBinding) {
+      _ctrl.repeat();
+    }
+    _anim = CurvedAnimation(
+      parent: _ctrl,
+      curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+    );
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_stitchRunningInTestBinding ||
+        (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
+      return Container(
+        width: widget.size,
+        height: widget.size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: widget.color.withValues(alpha: 0.28),
+            width: 2,
+          ),
+        ),
+      );
+    }
+    return AnimatedBuilder(
+      animation: _anim,
+      builder: (_, __) {
+        final t = _anim.value;
+        final fade = t < 0.8 ? 0.65 * (1.0 - (t / 0.8)) : 0.0;
+        final scale = 0.75 + (0.67 * t);
+        return Transform.scale(
+          scale: scale,
+          child: Opacity(
+            opacity: fade.clamp(0.0, 1.0),
+            child: Container(
+              width: widget.size,
+              height: widget.size,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: widget.color.withValues(alpha: 0.45),
+                  width: 2,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Twinkling 4-point star matching Stitch CSS `sparklePop` keyframes.
+class StitchTwinkleSparkle extends StatefulWidget {
+  final Color color;
+  final double size;
+  final Duration delay;
+
+  const StitchTwinkleSparkle({
+    super.key,
+    required this.color,
+    this.size = 16,
+    this.delay = Duration.zero,
+  });
+
+  @override
+  State<StitchTwinkleSparkle> createState() => _StitchTwinkleSparkleState();
+}
+
+class _StitchTwinkleSparkleState extends State<StitchTwinkleSparkle>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _anim;
+  Timer? _delayTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 700),
+    );
+    if (!_stitchRunningInTestBinding) {
+      if (widget.delay == Duration.zero) {
+        _ctrl.repeat(reverse: true);
+      } else {
+        _delayTimer = Timer(widget.delay, () {
+          if (mounted) _ctrl.repeat(reverse: true);
+        });
+      }
+    }
+    _anim = CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut);
+  }
+
+  @override
+  void dispose() {
+    _delayTimer?.cancel();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final star = CustomPaint(
+      size: Size.square(widget.size),
+      painter: _StitchSparklePainter(widget.color),
+    );
+    if (_stitchRunningInTestBinding ||
+        (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
+      return Opacity(opacity: 0.85, child: star);
+    }
+    return AnimatedBuilder(
+      animation: _anim,
+      builder: (_, child) {
+        final t = _anim.value;
+        return Opacity(
+          opacity: 0.4 + 0.6 * t,
+          child: Transform(
+            alignment: Alignment.center,
+            transform: Matrix4.identity()
+              ..rotateZ((18.0 * t) * math.pi / 180.0)
+              ..scaleByDouble(0.7 + 0.5 * t, 0.7 + 0.5 * t, 1.0, 1.0),
+            child: child,
+          ),
+        );
+      },
+      child: star,
+    );
+  }
+}
+
+class _StitchSparklePainter extends CustomPainter {
+  final Color color;
+
+  const _StitchSparklePainter(this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sx = size.width / 16.0;
+    final sy = size.height / 16.0;
+    final path = Path()
+      ..moveTo(8 * sx, 0)
+      ..lineTo(9.8 * sx, 6.2 * sy)
+      ..lineTo(16 * sx, 8 * sy)
+      ..lineTo(9.8 * sx, 9.8 * sy)
+      ..lineTo(8 * sx, 16 * sy)
+      ..lineTo(6.2 * sx, 9.8 * sy)
+      ..lineTo(0, 8 * sy)
+      ..lineTo(6.2 * sx, 6.2 * sy)
+      ..close();
+    canvas.drawPath(path, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(covariant _StitchSparklePainter oldDelegate) =>
+      oldDelegate.color != color;
 }
 
 
@@ -1186,8 +1623,65 @@ class _StitchStorefrontPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-/// Crisp vector clipboard (+ skyline & clock badge for Completed) matching `workmate4u_my_tasks`.
-class StitchClipboardIllustration extends StatelessWidget {
+/// Crisp city skyline silhouette backdrop used in `workmate4u_my_tasks` Completed empty card.
+class StitchCitySkylineSilhouette extends StatelessWidget {
+  final double height;
+  final Color color;
+
+  const StitchCitySkylineSilhouette({
+    super.key,
+    this.height = 96,
+    this.color = const Color(0x73E3ECFA),
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size(double.infinity, height),
+      painter: _StitchSkylineSilhouettePainter(color),
+    );
+  }
+}
+
+class _StitchSkylineSilhouettePainter extends CustomPainter {
+  final Color color;
+
+  const _StitchSkylineSilhouettePainter(this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sx = size.width / 320.0;
+    final sy = size.height / 90.0;
+    final paint = Paint()..color = color;
+    for (final rect in const [
+      Rect.fromLTWH(24, 56, 20, 34),
+      Rect.fromLTWH(44, 38, 22, 52),
+      Rect.fromLTWH(74, 48, 22, 42),
+      Rect.fromLTWH(96, 64, 16, 26),
+      Rect.fromLTWH(208, 60, 20, 30),
+      Rect.fromLTWH(228, 40, 24, 50),
+      Rect.fromLTWH(260, 52, 26, 38),
+    ]) {
+      canvas.drawRect(
+        Rect.fromLTWH(
+          rect.left * sx,
+          rect.top * sy,
+          rect.width * sx,
+          rect.height * sy,
+        ),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _StitchSkylineSilhouettePainter oldDelegate) =>
+      oldDelegate.color != color;
+}
+
+/// Animated vector clipboard (+ radar ring, pulsing checklist, `+` badge, or
+/// completed skyline/motion streaks/check-draw/spinning clock) matching `workmate4u_my_tasks`.
+class StitchClipboardIllustration extends StatefulWidget {
   final bool completedVariant;
   final double size;
 
@@ -1198,32 +1692,147 @@ class StitchClipboardIllustration extends StatelessWidget {
   });
 
   @override
+  State<StitchClipboardIllustration> createState() =>
+      _StitchClipboardIllustrationState();
+}
+
+class _StitchClipboardIllustrationState
+    extends State<StitchClipboardIllustration> with TickerProviderStateMixin {
+  late final AnimationController _loopCtrl; // 2400ms continuous clock
+  late final AnimationController _bobCtrl; // 1800ms halo / radar / bob / badge
+
+  @override
+  void initState() {
+    super.initState();
+    _loopCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2400),
+    );
+    _bobCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    );
+    if (!_stitchRunningInTestBinding) {
+      _loopCtrl.repeat();
+      _bobCtrl.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _loopCtrl.dispose();
+    _bobCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return CustomPaint(
-      size: Size(size, size * 0.92),
-      painter: _StitchClipboardPainter(completedVariant: completedVariant),
+    final disabled = _stitchRunningInTestBinding ||
+        (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+    final w = widget.completedVariant ? widget.size * (140 / 128) : widget.size;
+    final h = widget.size * 0.92;
+
+    if (disabled) {
+      return SizedBox(
+        width: w,
+        height: h,
+        child: CustomPaint(
+          size: Size(w, h),
+          painter: _StitchClipboardPainter(
+            completedVariant: widget.completedVariant,
+            bobPhase: 0.0,
+            spinPhase: 0.0,
+            animate: false,
+          ),
+        ),
+      );
+    }
+
+    return SizedBox(
+      width: w,
+      height: h,
+      child: AnimatedBuilder(
+        animation: Listenable.merge([_bobCtrl, _loopCtrl]),
+        builder: (_, __) {
+          return CustomPaint(
+            size: Size(w, h),
+            painter: _StitchClipboardPainter(
+              completedVariant: widget.completedVariant,
+              bobPhase: _bobCtrl.value,
+              spinPhase: _loopCtrl.value,
+              animate: true,
+            ),
+          );
+        },
+      ),
     );
   }
 }
 
 class _StitchClipboardPainter extends CustomPainter {
   final bool completedVariant;
+  final double bobPhase;
+  final double spinPhase;
+  final bool animate;
 
-  const _StitchClipboardPainter({required this.completedVariant});
+  const _StitchClipboardPainter({
+    required this.completedVariant,
+    required this.bobPhase,
+    required this.spinPhase,
+    required this.animate,
+  });
+
+  double _tri(double phase) =>
+      phase <= 0.5 ? (phase * 2.0) : (2.0 - phase * 2.0);
+
+  double _wave(double phase, double offset) =>
+      0.5 - 0.5 * math.cos(2 * math.pi * ((phase + offset) % 1.0));
 
   @override
   void paint(Canvas canvas, Size size) {
+    final bobT = animate ? Curves.easeInOut.transform(_tri(bobPhase)) : 0.0;
+    final haloT = animate ? Curves.easeInOut.transform(_tri(bobPhase)) : 0.35;
+    final badgeT =
+        animate ? Curves.easeInOut.transform(_wave(bobPhase, 0.12)) : 0.0;
+
+    // Soft pulsing halo behind the clipboard
+    final haloCenter = Offset(size.width * 0.5, size.height * 0.52);
+    final haloRadius = size.width * (0.34 + 0.07 * haloT);
+    canvas.drawCircle(
+      haloCenter,
+      haloRadius,
+      Paint()
+        ..color = StitchColors.surfaceLow
+            .withValues(alpha: animate ? (0.55 + 0.35 * haloT) : 0.65)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
+    );
+
     canvas.save();
+    // Gentle floatBob (-8px, 1.02x scale) anchored around center
+    if (animate) {
+      final scale = 1.0 + 0.02 * bobT;
+      canvas.translate(size.width / 2, size.height / 2 - (6.0 * bobT));
+      canvas.scale(scale, scale);
+      canvas.translate(-size.width / 2, -size.height / 2);
+    }
+
     if (completedVariant) {
       canvas.scale(size.width / 140.0, size.height / 128.0);
-      // Motion accent lines
+
+      // Animated motion accent streaks (motionStreak)
+      final streakT =
+          animate ? Curves.easeInOut.transform(_wave(bobPhase, 0.0)) : 0.5;
       final motion = Paint()
         ..color = StitchColors.primaryContainer
+            .withValues(alpha: animate ? (0.45 + 0.55 * streakT) : 0.85)
         ..strokeWidth = 2.6
         ..strokeCap = StrokeCap.round;
+      canvas.save();
+      canvas.translate(animate ? -5.0 * streakT : 0.0, 0.0);
       canvas.drawLine(const Offset(18, 48), const Offset(28, 53), motion);
       canvas.drawLine(const Offset(16, 60), const Offset(27, 60), motion);
       canvas.drawLine(const Offset(20, 71), const Offset(29, 66), motion);
+      canvas.restore();
 
       // Clipboard Body
       final body = RRect.fromRectAndRadius(
@@ -1255,34 +1864,56 @@ class _StitchClipboardPainter extends CustomPainter {
         Paint()..color = Colors.white.withValues(alpha: 0.85),
       );
 
-      // Checkmarks & bars
-      final chk = Paint()
-        ..color = StitchColors.primaryContainer
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.4
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round;
-      final rows = [(47.0, 30.0, true), (63.0, 24.0, false), (79.0, 18.0, false)];
+      // Animated checkmarks + breathing bars
+      const rows = [
+        (47.0, 30.0, Color(0xFF93C5FD), 0.0),
+        (63.0, 24.0, StitchColors.surfaceHighest, 0.16),
+        (79.0, 18.0, StitchColors.surfaceHigh, 0.32),
+      ];
       for (final row in rows) {
         final y = row.$1;
-        final p = Path()
+        final wT = animate ? _wave(bobPhase, row.$4) : 1.0;
+        final drawCycle = animate ? ((bobPhase + row.$4) % 1.0) : 0.6;
+        final drawProgress = drawCycle < 0.35
+            ? (drawCycle / 0.35)
+            : drawCycle <= 0.80
+                ? 1.0
+                : (1.0 - (drawCycle - 0.80) / 0.20);
+        final checkAlpha = 0.4 + 0.6 * drawProgress;
+        final checkPath = Path()
           ..moveTo(47, y + 2)
           ..lineTo(50, y + 5)
           ..lineTo(56, y - 1);
-        canvas.drawPath(p, chk);
+        final metric = checkPath.computeMetrics().first;
+        final partial = metric.extractPath(0, metric.length * drawProgress);
+        canvas.drawPath(
+          partial,
+          Paint()
+            ..color = StitchColors.primaryContainer.withValues(alpha: checkAlpha)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.4
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round,
+        );
+        final barWidth = row.$2 * (animate ? (1.0 + 0.08 * wT) : 1.0);
         canvas.drawRRect(
           RRect.fromRectAndRadius(
-            Rect.fromLTWH(62, y, row.$2, 4.5),
+            Rect.fromLTWH(62, y, barWidth, 4.5),
             const Radius.circular(2.25),
           ),
           Paint()
-            ..color = row.$3
-                ? StitchColors.surfaceHighest
-                : StitchColors.surfaceHigh,
+            ..color = row.$3.withValues(alpha: animate ? (0.75 + 0.25 * wT) : 1.0),
         );
       }
 
-      // Cobalt Clock Badge
+      // Bouncing Cobalt Clock Badge + spinning minute hand
+      canvas.save();
+      if (animate) {
+        final bScale = 1.0 + 0.08 * badgeT;
+        canvas.translate(100, 94 - (5.0 * badgeT));
+        canvas.scale(bScale, bScale);
+        canvas.translate(-100, -94);
+      }
       canvas.drawCircle(
           const Offset(100, 94), 19, Paint()..color = StitchColors.primary);
       canvas.drawCircle(
@@ -1293,21 +1924,55 @@ class _StitchClipboardPainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = 3.5,
       );
-      final hands = Path()
-        ..moveTo(100, 84)
-        ..lineTo(100, 94)
-        ..lineTo(107, 97.5);
-      canvas.drawPath(
-        hands,
+      canvas.drawLine(
+        const Offset(100, 94),
+        const Offset(107, 97.5),
+        Paint()
+          ..color = const Color(0xFF93C5FD)
+          ..strokeWidth = 2.4
+          ..strokeCap = StrokeCap.round,
+      );
+      final minuteAngle = (animate ? spinPhase : 0.0) * 2 * math.pi - math.pi / 2;
+      canvas.drawLine(
+        const Offset(100, 94),
+        Offset(100 + 11 * math.cos(minuteAngle), 94 + 11 * math.sin(minuteAngle)),
         Paint()
           ..color = Colors.white
-          ..style = PaintingStyle.stroke
           ..strokeWidth = 2.6
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round,
+          ..strokeCap = StrokeCap.round,
       );
+      canvas.drawCircle(
+          const Offset(100, 94), 2.0, Paint()..color = Colors.white);
+      canvas.restore();
     } else {
       canvas.scale(size.width / 128.0, size.height / 128.0);
+
+      // Pulsing Radar Ring (radarRing)
+      if (animate) {
+        final rT = Curves.easeOut.transform(bobPhase);
+        final rAlpha = bobPhase < 0.80 ? (0.65 * (1.0 - bobPhase / 0.80)) : 0.0;
+        final rRadius = 48.0 * (0.82 + 0.56 * rT);
+        canvas.drawCircle(
+          const Offset(64, 64),
+          rRadius,
+          Paint()
+            ..color = StitchColors.brandSky
+                .withValues(alpha: (0.35 * rAlpha).clamp(0.0, 1.0))
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.0,
+        );
+      } else {
+        canvas.drawCircle(
+          const Offset(64, 64),
+          48.0,
+          Paint()
+            ..color = StitchColors.brandSky.withValues(alpha: 0.25)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2.0,
+        );
+      }
+
+      // Clipboard Body
       final body = RRect.fromRectAndRadius(
         const Rect.fromLTWH(26, 22, 76, 90),
         const Radius.circular(14),
@@ -1327,6 +1992,7 @@ class _StitchClipboardPainter extends CustomPainter {
         ),
         Paint()..color = StitchColors.canvas.withValues(alpha: 0.55),
       );
+
       // Clip
       canvas.drawRRect(
         RRect.fromRectAndRadius(
@@ -1342,30 +2008,70 @@ class _StitchClipboardPainter extends CustomPainter {
         ),
         Paint()..color = Colors.white.withValues(alpha: 0.85),
       );
-      // Checklist lines
-      final items = [
-        (52.0, 34.0, StitchColors.primary, StitchColors.surfaceHighest),
-        (69.0, 28.0, StitchColors.primaryContainer, StitchColors.surfaceHigh),
-        (86.0, 20.0, StitchColors.brandSky, StitchColors.surfaceHigh),
+
+      // Animated Checklist Lines
+      const items = [
+        (52.0, 34.0, StitchColors.primary, Color(0xFF93C5FD), 0.0),
+        (69.0, 28.0, StitchColors.primaryContainer, StitchColors.surfaceHighest, 0.16),
+        (86.0, 20.0, StitchColors.brandSky, StitchColors.surfaceHigh, 0.32),
       ];
       for (final item in items) {
+        final wT = animate ? _wave(bobPhase, item.$5) : 0.0;
+        final dotRadius = 3.2 * (animate ? (1.0 + 0.35 * wT) : 1.0);
         canvas.drawCircle(
-            Offset(44, item.$1), 3.0, Paint()..color = item.$3);
+          Offset(44, item.$1),
+          dotRadius,
+          Paint()
+            ..color = item.$3
+                .withValues(alpha: animate ? (0.85 + 0.15 * wT) : 1.0),
+        );
+        final barWidth = item.$2 * (animate ? (1.0 + 0.08 * wT) : 1.0);
         canvas.drawRRect(
           RRect.fromRectAndRadius(
-            Rect.fromLTWH(54, item.$1 - 2.5, item.$2, 5),
+            Rect.fromLTWH(54, item.$1 - 2.5, barWidth, 5),
             const Radius.circular(2.5),
           ),
-          Paint()..color = item.$4,
+          Paint()
+            ..color = item.$4
+                .withValues(alpha: animate ? (0.75 + 0.25 * wT) : 1.0),
         );
       }
+
+      // Bouncing Cobalt + Action Badge (badgeBounce)
+      canvas.save();
+      if (animate) {
+        final bScale = 1.0 + 0.08 * badgeT;
+        canvas.translate(96, 96 - (5.0 * badgeT));
+        canvas.scale(bScale, bScale);
+        canvas.translate(-96, -96);
+      }
+      canvas.drawCircle(
+          const Offset(96, 96), 16, Paint()..color = StitchColors.primary);
+      canvas.drawCircle(
+        const Offset(96, 96),
+        16,
+        Paint()
+          ..color = Colors.white
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3.0,
+      );
+      final plusPaint = Paint()
+        ..color = Colors.white
+        ..strokeWidth = 2.6
+        ..strokeCap = StrokeCap.round;
+      canvas.drawLine(const Offset(96, 89), const Offset(96, 103), plusPaint);
+      canvas.drawLine(const Offset(89, 96), const Offset(103, 96), plusPaint);
+      canvas.restore();
     }
     canvas.restore();
   }
 
   @override
   bool shouldRepaint(covariant _StitchClipboardPainter oldDelegate) =>
-      oldDelegate.completedVariant != completedVariant;
+      oldDelegate.completedVariant != completedVariant ||
+      oldDelegate.bobPhase != bobPhase ||
+      oldDelegate.spinPhase != spinPhase ||
+      oldDelegate.animate != animate;
 }
 
 /// Shared Stitch sticky top header matching `workmate4u_home_refined_cobalt`,
@@ -1384,6 +2090,10 @@ class StitchBrandTopBar extends StatelessWidget {
   final int? cartCount;
   final VoidCallback? onCartTap;
   final Widget? trailingOverride;
+  final Color? backgroundColor;
+  final Gradient? backgroundGradient;
+  final bool showBottomBorder;
+  final bool includeStatusBarPadding;
 
   const StitchBrandTopBar({
     super.key,
@@ -1399,22 +2109,35 @@ class StitchBrandTopBar extends StatelessWidget {
     this.cartCount,
     this.onCartTap,
     this.trailingOverride,
+    this.backgroundColor,
+    this.backgroundGradient,
+    this.showBottomBorder = false,
+    this.includeStatusBarPadding = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    final topPad = includeStatusBarPadding
+        ? MediaQuery.of(context).padding.top + 8.0
+        : 10.0;
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+      padding: EdgeInsets.fromLTRB(16, topPad, 16, 10),
       decoration: BoxDecoration(
-        color: StitchColors.surfaceLowest.withValues(alpha: 0.95),
-        border: const Border(
-          bottom: BorderSide(color: StitchColors.outlineVariant),
-        ),
+        color: backgroundGradient == null
+            ? (backgroundColor ?? Colors.transparent)
+            : null,
+        gradient: backgroundGradient,
+        border: showBottomBorder
+            ? const Border(
+                bottom: BorderSide(color: StitchColors.outlineVariant),
+              )
+            : null,
       ),
       child: Row(
         children: [
           if (showBack)
-            GestureDetector(
+            StitchPressScale(
+              pressedScale: 0.94,
               onTap: onBackTap ?? () => Navigator.of(context).maybePop(),
               child: Container(
                 width: 36,
@@ -1438,9 +2161,11 @@ class StitchBrandTopBar extends StatelessWidget {
               child: Container(
                 width: 36,
                 height: 36,
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   gradient: StitchColors.cobaltGradient,
+                  border: Border.all(color: Colors.white, width: 1.5),
+                  boxShadow: StitchColors.softCardShadow,
                 ),
                 child: avatarImage != null
                     ? CircleAvatar(
@@ -1482,7 +2207,8 @@ class StitchBrandTopBar extends StatelessWidget {
             trailingOverride!
           else ...[
             if (walletBalanceText != null)
-              GestureDetector(
+              StitchPressScale(
+                pressedScale: 0.96,
                 onTap: onWalletTap,
                 child: Container(
                   padding:
@@ -1511,6 +2237,7 @@ class StitchBrandTopBar extends StatelessWidget {
                           fontSize: 12.5,
                           fontWeight: FontWeight.w700,
                           color: StitchColors.accentMintInk,
+                          fontFeatures: [FontFeature.tabularFigures()],
                         ),
                       ),
                     ],
@@ -1522,7 +2249,8 @@ class StitchBrandTopBar extends StatelessWidget {
               Stack(
                 clipBehavior: Clip.none,
                 children: [
-                  GestureDetector(
+                  StitchPressScale(
+                    pressedScale: 0.94,
                     onTap: onCartTap,
                     child: Container(
                       width: 36,
@@ -1532,6 +2260,7 @@ class StitchBrandTopBar extends StatelessWidget {
                         shape: BoxShape.circle,
                         border:
                             Border.all(color: StitchColors.outlineVariant),
+                        boxShadow: StitchColors.softCardShadow,
                       ),
                       child: const Icon(
                         Icons.shopping_cart_outlined,
@@ -1544,21 +2273,28 @@ class StitchBrandTopBar extends StatelessWidget {
                     Positioned(
                       right: -3,
                       top: -4,
-                      child: Container(
-                        constraints: const BoxConstraints(minWidth: 18),
-                        height: 18,
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        decoration: BoxDecoration(
-                          color: StitchColors.error,
-                          borderRadius: BorderRadius.circular(9),
-                        ),
-                        alignment: Alignment.center,
-                        child: Text(
-                          '$cartCount',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 180),
+                        transitionBuilder: (child, anim) =>
+                            ScaleTransition(scale: anim, child: child),
+                        child: Container(
+                          key: ValueKey(cartCount),
+                          constraints: const BoxConstraints(minWidth: 18),
+                          height: 18,
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          decoration: BoxDecoration(
+                            color: StitchColors.error,
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            '$cartCount',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
                           ),
                         ),
                       ),
@@ -1580,6 +2316,7 @@ class StitchBrandTopBar extends StatelessWidget {
                         shape: BoxShape.circle,
                         border:
                             Border.all(color: StitchColors.outlineVariant),
+                        boxShadow: StitchColors.softCardShadow,
                       ),
                       child: const Icon(
                         Icons.notifications_outlined,

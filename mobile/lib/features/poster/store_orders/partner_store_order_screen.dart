@@ -688,10 +688,14 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
       backgroundColor: StitchColors.canvas,
       body: StitchMapCanvasBackground(
         child: SafeArea(
+          top: false,
           bottom: false,
           child: Column(
             children: [
               StitchBrandTopBar(
+                includeStatusBarPadding: true,
+                backgroundColor: Colors.transparent,
+                showBottomBorder: false,
                 userInitial: firstName,
                 avatarImage: avatarImage(auth?.user?.avatar),
                 onAvatarTap: () => _safeGo(context, '/profile'),
@@ -808,8 +812,12 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
           .compareTo(b['store_name'].toString().toLowerCase()));
     }
 
+    final double listBottomPad =
+        widget.initialStore != null || Navigator.of(context).canPop()
+            ? 24
+            : MediaQuery.of(context).viewPadding.bottom + 88;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+      padding: EdgeInsets.fromLTRB(16, 8, 16, listBottomPad),
       children: [
         _buildModeSwitcher(),
         const SizedBox(height: 12),
@@ -2267,6 +2275,18 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
     final storeCatLabel = formatPartnerSubcategoryLabel(storeCategory);
     final storeDist = parseSafeDouble(_selectedStore?['distanceKm']);
     final storeRating = parseSafeDouble(_selectedStore?['rating']);
+    final rawReviewCount = parseSafeInt(
+      _selectedStore?['reviews_count'] ??
+          _selectedStore?['review_count'] ??
+          _selectedStore?['total_orders'],
+    );
+    final subRatingLabel = rawReviewCount != null && rawReviewCount > 0
+        ? (rawReviewCount >= 1000
+            ? '${(rawReviewCount / 1000).toStringAsFixed(1)}K+'
+            : '$rawReviewCount+')
+        : storeDist != null
+            ? '${storeDist.toStringAsFixed(1)} km'
+            : 'Verified';
 
     final categories = <String>{'All'};
     for (final p in _catalog) {
@@ -2312,6 +2332,14 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
           .compareTo(b['name'].toString().toLowerCase()));
     }
 
+    final bool hasShellBottomNav =
+        widget.initialStore == null && !Navigator.of(context).canPop();
+    final double gridBottomPad = _cartTotalUnits > 0
+        ? 16
+        : hasShellBottomNav
+            ? MediaQuery.of(context).viewPadding.bottom + 88
+            : 20;
+
     return RefreshIndicator(
       color: StitchColors.primary,
       onRefresh: _refreshCatalogSilently,
@@ -2324,120 +2352,162 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
               children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                  child: Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [
-                  StitchColors.surfaceLowest,
-                  StitchColors.surfaceLow,
-                  StitchColors.surfaceContainer,
-                ],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: StitchColors.outlineVariant),
-              boxShadow: StitchColors.softCardShadow,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      width: 46,
-                      height: 46,
+                  child: StitchFadeSlideIn(
+                    child: Container(
                       decoration: BoxDecoration(
-                        color: StitchColors.surfaceLowest,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: StitchColors.outlineVariant),
+                        gradient: const LinearGradient(
+                          colors: [
+                            StitchColors.surfaceLowest,
+                            StitchColors.surfaceLow,
+                            StitchColors.surfaceContainer,
+                          ],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        borderRadius: BorderRadius.circular(20),
+                        border:
+                            Border.all(color: StitchColors.outlineVariant),
                         boxShadow: StitchColors.softCardShadow,
                       ),
-                      child: const Icon(Icons.storefront_rounded,
-                          color: StitchColors.primary, size: 24),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            storeName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                              color: StitchColors.onSurface,
-                              letterSpacing: -0.3,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(19),
+                        child: Stack(
+                          children: [
+                            const Positioned.fill(
+                              child: IgnorePointer(
+                                child: CustomPaint(
+                                  painter: _StorefrontIdentityMapPainter(),
+                                ),
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 3),
-                          Row(
-                            children: [
-                              const Icon(Icons.verified_rounded,
-                                  size: 14, color: StitchColors.primary),
-                              const SizedBox(width: 4),
-                              Expanded(
-                                child: Text(
-                                  'Partner Store • $storeCatLabel',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: StitchColors.onSurfaceVariant,
+                            Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Container(
+                                        width: 48,
+                                        height: 48,
+                                        decoration: BoxDecoration(
+                                          color: StitchColors.surfaceLowest,
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                          border: Border.all(
+                                              color:
+                                                  StitchColors.outlineVariant),
+                                          boxShadow:
+                                              StitchColors.softCardShadow,
+                                        ),
+                                        child: const Icon(
+                                            Icons.storefront_rounded,
+                                            color: StitchColors.primary,
+                                            size: 24),
+                                      ),
+                                      const SizedBox(width: 11),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              storeName,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontSize: 20,
+                                                fontWeight: FontWeight.w700,
+                                                color: StitchColors.onSurface,
+                                                letterSpacing: -0.25,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 3),
+                                            Row(
+                                              children: [
+                                                const Icon(
+                                                    Icons.verified_rounded,
+                                                    size: 15,
+                                                    color:
+                                                        StitchColors.primary),
+                                                const SizedBox(width: 5),
+                                                Expanded(
+                                                  child: Text(
+                                                    'Partner Store • $storeCatLabel',
+                                                    maxLines: 2,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: const TextStyle(
+                                                      fontSize: 12,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      color: StitchColors
+                                                          .onSurfaceVariant,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 10, vertical: 6),
+                                        decoration: BoxDecoration(
+                                          color: StitchColors.surfaceLowest,
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                          border: Border.all(
+                                              color:
+                                                  StitchColors.outlineVariant),
+                                          boxShadow:
+                                              StitchColors.softCardShadow,
+                                        ),
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                const StitchStarIcon(size: 14),
+                                                const SizedBox(width: 4),
+                                                Text(
+                                                  (storeRating ?? 4.8)
+                                                      .toStringAsFixed(1),
+                                                  style: const TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w700,
+                                                    color:
+                                                        StitchColors.onSurface,
+                                                    fontFeatures: [
+                                                      FontFeature
+                                                          .tabularFigures(),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            Text(
+                                              subRatingLabel,
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w600,
+                                                color: StitchColors
+                                                    .onSurfaceVariant,
+                                                fontFeatures: [
+                                                  FontFeature.tabularFigures(),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: StitchColors.surfaceLowest,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: StitchColors.outlineVariant),
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const StitchStarIcon(size: 13),
-                              const SizedBox(width: 3),
-                              Text(
-                                (storeRating ?? 4.8).toStringAsFixed(1),
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: StitchColors.onSurface,
-                                ),
-                              ),
-                            ],
-                          ),
-                          if (storeDist != null)
-                            Text(
-                              '${storeDist.toStringAsFixed(1)} km',
-                              style: const TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w600,
-                                color: StitchColors.onSurfaceVariant,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
                 const SizedBox(height: 12),
                 if (_nearbyClusterStores.length > 1) ...[
                   const Row(
@@ -2587,59 +2657,76 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                     ),
                   ),
                 ),
-              ],
-            ),
-          ),
-        ),
-        if (categories.length > 2)
-          SizedBox(
-            height: 40,
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+        StitchFadeSlideIn(
+          delay: const Duration(milliseconds: 40),
+          child: SizedBox(
+            height: 44,
             child: ListView(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
               children: categories.map((cat) {
                 final selected = cat == activeCat;
+                final icon = selected
+                    ? Icons.check_rounded
+                    : _catalogCategoryIcon(cat);
                 return Padding(
                   padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    avatar: Icon(
-                      selected
-                          ? Icons.check_rounded
-                          : (cat == 'All'
-                              ? Icons.apps_rounded
-                              : Icons.grid_view_rounded),
-                      size: 15,
-                      color: selected ? Colors.white : StitchColors.primary,
-                    ),
-                    label: Text(
-                      cat,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: selected
-                            ? Colors.white
-                            : StitchColors.onSurface,
-                      ),
-                    ),
-                    selected: selected,
-                    showCheckmark: false,
-                    selectedColor: StitchColors.primary,
-                    backgroundColor: StitchColors.surfaceLowest,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(999),
-                      side: BorderSide(
-                        color: selected
-                            ? StitchColors.primary
-                            : StitchColors.outlineVariant,
-                      ),
-                    ),
-                    onSelected: (_) =>
+                  child: StitchPressScale(
+                    pressedScale: 0.96,
+                    onTap: () =>
                         setState(() => _selectedCatalogCategory = cat),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 8),
+                      decoration: BoxDecoration(
+                        gradient:
+                            selected ? StitchColors.cobaltGradient : null,
+                        color: selected ? null : StitchColors.surfaceLowest,
+                        borderRadius: BorderRadius.circular(999),
+                        border: selected
+                            ? null
+                            : Border.all(color: StitchColors.outlineVariant),
+                        boxShadow: StitchColors.softCardShadow,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            icon,
+                            size: 16,
+                            color:
+                                selected ? Colors.white : StitchColors.primary,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            cat,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: selected
+                                  ? Colors.white
+                                  : StitchColors.onSurface,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 );
               }).toList(),
             ),
           ),
+        ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
           child: Row(
@@ -2647,9 +2734,10 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
               Text(
                 '${filtered.length} ${filtered.length == 1 ? 'Item' : 'Items'}',
                 style: const TextStyle(
-                  fontSize: 15,
+                  fontSize: 16,
                   fontWeight: FontWeight.w700,
                   color: StitchColors.onSurface,
+                  fontFeatures: [FontFeature.tabularFigures()],
                 ),
               ),
               const Spacer(),
@@ -2748,13 +2836,13 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
             )
           else
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+              padding: EdgeInsets.fromLTRB(16, 8, 16, gridBottomPad),
               sliver: SliverGrid(
                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 2,
                   mainAxisSpacing: 12,
                   crossAxisSpacing: 12,
-                  childAspectRatio: 0.60,
+                  childAspectRatio: 0.56,
                 ),
                 delegate: SliverChildBuilderDelegate(
                   (_, i) {
@@ -2775,7 +2863,8 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                           : 0;
                       return StitchFadeSlideIn(
                         delay: Duration(milliseconds: (i.clamp(0, 6)) * 24),
-                        child: Container(
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
                             color: StitchColors.surfaceLowest,
@@ -2793,35 +2882,31 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                             children: [
                               Stack(
                                 children: [
-                                  Container(
-                                    width: double.infinity,
-                                    padding: const EdgeInsets.symmetric(
-                                        vertical: 12),
-                                    decoration: BoxDecoration(
-                                      color: StitchColors.surfaceLow,
-                                      borderRadius: BorderRadius.circular(14),
-                                    ),
-                                    alignment: Alignment.center,
+                                  AspectRatio(
+                                    aspectRatio: 4 / 3,
                                     child: StoreProductThumbnail(
                                       storeCategory: storeCategory,
                                       item: p,
-                                      size: 64,
-                                      borderRadius: 12,
+                                      width: double.infinity,
+                                      height: double.infinity,
+                                      borderRadius: 14,
+                                      showBorder: false,
                                     ),
                                   ),
                                   if (isBestseller || inStock)
                                     Positioned(
-                                      top: 6,
-                                      left: 6,
+                                      top: 7,
+                                      left: 7,
                                       child: Container(
                                         padding: const EdgeInsets.symmetric(
-                                            horizontal: 6, vertical: 2.5),
+                                            horizontal: 7, vertical: 3),
                                         decoration: BoxDecoration(
                                           color: isBestseller
                                               ? StitchColors.accentLavender
                                               : StitchColors.accentMint,
                                           borderRadius:
                                               BorderRadius.circular(999),
+                                          boxShadow: StitchColors.softCardShadow,
                                         ),
                                         child: Row(
                                           mainAxisSize: MainAxisSize.min,
@@ -2843,8 +2928,8 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                                                   ? 'Bestseller'
                                                   : 'In Stock',
                                               style: TextStyle(
-                                                fontSize: 9.5,
-                                                fontWeight: FontWeight.w700,
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w600,
                                                 color: isBestseller
                                                     ? StitchColors
                                                         .accentLavenderInk
@@ -2857,9 +2942,10 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                                       ),
                                     ),
                                   Positioned(
-                                    top: 6,
-                                    right: 6,
-                                    child: InkWell(
+                                    top: 7,
+                                    right: 7,
+                                    child: StitchPressScale(
+                                      pressedScale: 0.86,
                                       onTap: () {
                                         setState(() {
                                           if (isFav) {
@@ -2869,26 +2955,35 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                                           }
                                         });
                                       },
-                                      borderRadius: BorderRadius.circular(999),
                                       child: Container(
-                                        width: 26,
-                                        height: 26,
+                                        width: 28,
+                                        height: 28,
                                         decoration: BoxDecoration(
                                           color: StitchColors.surfaceLowest
-                                              .withValues(alpha: 0.94),
+                                              .withValues(alpha: 0.95),
                                           shape: BoxShape.circle,
                                           border: Border.all(
                                               color:
                                                   StitchColors.outlineVariant),
+                                          boxShadow:
+                                              StitchColors.softCardShadow,
                                         ),
-                                        child: Icon(
-                                          isFav
-                                              ? Icons.favorite_rounded
-                                              : Icons.favorite_border_rounded,
-                                          size: 14,
-                                          color: isFav
-                                              ? StitchColors.error
-                                              : StitchColors.onSurfaceVariant,
+                                        child: AnimatedSwitcher(
+                                          duration:
+                                              const Duration(milliseconds: 160),
+                                          transitionBuilder: (child, anim) =>
+                                              ScaleTransition(
+                                                  scale: anim, child: child),
+                                          child: Icon(
+                                            isFav
+                                                ? Icons.favorite_rounded
+                                                : Icons.favorite_border_rounded,
+                                            key: ValueKey(isFav),
+                                            size: 15,
+                                            color: isFav
+                                                ? StitchColors.error
+                                                : StitchColors.onSurfaceVariant,
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -2902,9 +2997,9 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
                                   fontSize: 13.5,
-                                  fontWeight: FontWeight.w700,
+                                  fontWeight: FontWeight.w600,
                                   color: StitchColors.onSurface,
-                                  height: 1.2,
+                                  height: 1.22,
                                 ),
                               ),
                               const SizedBox(height: 2),
@@ -2913,32 +3008,38 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
-                                  fontSize: 11.5,
+                                  fontSize: 12,
                                   color: StitchColors.onSurfaceVariant,
-                                  fontWeight: FontWeight.w500,
+                                  fontWeight: FontWeight.w400,
                                 ),
                               ),
                               const Spacer(),
                               Wrap(
                                 spacing: 5,
-                                runSpacing: 2,
+                                runSpacing: 3,
                                 crossAxisAlignment: WrapCrossAlignment.center,
                                 children: [
                                   Text(
-                                    '₹${p['price']}',
+                                    '₹${priceVal.toStringAsFixed(2)}',
                                     style: const TextStyle(
                                       fontSize: 14,
-                                      fontWeight: FontWeight.w800,
+                                      fontWeight: FontWeight.w700,
                                       color: StitchColors.onSurface,
+                                      fontFeatures: [
+                                        FontFeature.tabularFigures(),
+                                      ],
                                     ),
                                   ),
                                   if (hasDiscount) ...[
                                     Text(
-                                      '₹${mrpVal.toStringAsFixed(0)}',
+                                      '₹${mrpVal.toStringAsFixed(2)}',
                                       style: const TextStyle(
-                                        fontSize: 11,
-                                        color: StitchColors.onSurfaceMuted,
+                                        fontSize: 11.5,
+                                        color: StitchColors.onSurfaceVariant,
                                         decoration: TextDecoration.lineThrough,
+                                        fontFeatures: [
+                                          FontFeature.tabularFigures(),
+                                        ],
                                       ),
                                     ),
                                     Container(
@@ -2946,27 +3047,30 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                                           horizontal: 5, vertical: 1.5),
                                       decoration: BoxDecoration(
                                         color: StitchColors.accentMint,
-                                        borderRadius: BorderRadius.circular(5),
+                                        borderRadius: BorderRadius.circular(6),
                                       ),
                                       child: Text(
                                         '$offPct% OFF',
                                         style: const TextStyle(
-                                          fontSize: 9.5,
-                                          fontWeight: FontWeight.w700,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w600,
                                           color: StitchColors.accentMintInk,
+                                          fontFeatures: [
+                                            FontFeature.tabularFigures(),
+                                          ],
                                         ),
                                       ),
                                     ),
                                   ],
                                 ],
                               ),
-                              const SizedBox(height: 7),
+                              const SizedBox(height: 8),
                               if (!inStock)
                                 Container(
                                   width: double.infinity,
                                   alignment: Alignment.center,
                                   padding:
-                                      const EdgeInsets.symmetric(vertical: 6),
+                                      const EdgeInsets.symmetric(vertical: 7),
                                   decoration: BoxDecoration(
                                     color: StitchColors.errorContainer,
                                     borderRadius: BorderRadius.circular(999),
@@ -2974,160 +3078,197 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
                                   child: const Text(
                                     'Out of stock',
                                     style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
                                       color: StitchColors.onErrorContainer,
                                     ),
                                   ),
                                 )
-                              else if (qty == 0)
-                                Row(
-                                  children: [
-                                    Container(
-                                      height: 30,
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 4),
-                                      decoration: BoxDecoration(
-                                        color: StitchColors.surfaceLow,
-                                        borderRadius:
-                                            BorderRadius.circular(999),
-                                        border: Border.all(
-                                            color: StitchColors.outlineVariant),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          InkWell(
-                                            onTap: () {
-                                              if (draft > 1) {
-                                                setState(() =>
-                                                    _draftQty[pid] = draft - 1);
-                                              }
-                                            },
-                                            borderRadius:
-                                                BorderRadius.circular(999),
-                                            child: const Padding(
-                                              padding: EdgeInsets.all(3),
-                                              child: Icon(Icons.remove,
-                                                  size: 13,
-                                                  color: StitchColors
-                                                      .onSurfaceVariant),
-                                            ),
-                                          ),
-                                          Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                                horizontal: 3),
-                                            child: Text(
-                                              '$draft',
-                                              style: const TextStyle(
-                                                fontSize: 11.5,
-                                                fontWeight: FontWeight.w700,
-                                                color: StitchColors.onSurface,
+                              else
+                                AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 180),
+                                  child: qty == 0
+                                      ? Row(
+                                          key: ValueKey('add_$pid'),
+                                          children: [
+                                            Container(
+                                              height: 32,
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 4),
+                                              decoration: BoxDecoration(
+                                                color: StitchColors.surfaceLow,
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
+                                                border: Border.all(
+                                                    color: StitchColors
+                                                        .outlineVariant),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  InkWell(
+                                                    onTap: () {
+                                                      if (draft > 1) {
+                                                        setState(() =>
+                                                            _draftQty[pid] =
+                                                                draft - 1);
+                                                      }
+                                                    },
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            999),
+                                                    child: const Padding(
+                                                      padding:
+                                                          EdgeInsets.all(4),
+                                                      child: Icon(Icons.remove,
+                                                          size: 13,
+                                                          color: StitchColors
+                                                              .onSurfaceVariant),
+                                                    ),
+                                                  ),
+                                                  Padding(
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                        horizontal: 4),
+                                                    child: Text(
+                                                      '$draft',
+                                                      style: const TextStyle(
+                                                        fontSize: 12,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                        color: StitchColors
+                                                            .onSurface,
+                                                        fontFeatures: [
+                                                          FontFeature
+                                                              .tabularFigures(),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  InkWell(
+                                                    onTap: () => setState(() =>
+                                                        _draftQty[pid] =
+                                                            draft + 1),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            999),
+                                                    child: const Padding(
+                                                      padding:
+                                                          EdgeInsets.all(4),
+                                                      child: Icon(Icons.add,
+                                                          size: 13,
+                                                          color: StitchColors
+                                                              .primary),
+                                                    ),
+                                                  ),
+                                                ],
                                               ),
                                             ),
-                                          ),
-                                          InkWell(
-                                            onTap: () => setState(() =>
-                                                _draftQty[pid] = draft + 1),
-                                            borderRadius:
-                                                BorderRadius.circular(999),
-                                            child: const Padding(
-                                              padding: EdgeInsets.all(3),
-                                              child: Icon(Icons.add,
-                                                  size: 13,
-                                                  color: StitchColors.primary),
+                                            const SizedBox(width: 6),
+                                            Expanded(
+                                              child: StitchPressScale(
+                                                pressedScale: 0.95,
+                                                onTap: () =>
+                                                    _setQty(pid, draft),
+                                                child: Container(
+                                                  height: 32,
+                                                  decoration: BoxDecoration(
+                                                    gradient: StitchColors
+                                                        .cobaltGradient,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            999),
+                                                    boxShadow: StitchColors
+                                                        .softCardShadow,
+                                                  ),
+                                                  child: const Row(
+                                                    mainAxisAlignment:
+                                                        MainAxisAlignment
+                                                            .center,
+                                                    children: [
+                                                      Icon(
+                                                          Icons
+                                                              .shopping_basket_outlined,
+                                                          size: 14,
+                                                          color: Colors.white),
+                                                      SizedBox(width: 4),
+                                                      Text(
+                                                        'Add',
+                                                        style: TextStyle(
+                                                          color: Colors.white,
+                                                          fontSize: 12,
+                                                          fontWeight:
+                                                              FontWeight.w600,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
                                             ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Expanded(
-                                      child: InkWell(
-                                        onTap: () => _setQty(pid, draft),
-                                        borderRadius:
-                                            BorderRadius.circular(999),
-                                        child: Container(
-                                          height: 30,
+                                          ],
+                                        )
+                                      : Container(
+                                          key: ValueKey('cart_$pid'),
+                                          height: 32,
+                                          width: double.infinity,
                                           decoration: BoxDecoration(
-                                            gradient:
-                                                StitchColors.cobaltGradient,
+                                            color: StitchColors.surfaceLow,
                                             borderRadius:
                                                 BorderRadius.circular(999),
+                                            border: Border.all(
+                                                color: StitchColors.primary),
                                           ),
-                                          child: const Row(
+                                          child: Row(
                                             mainAxisAlignment:
-                                                MainAxisAlignment.center,
+                                                MainAxisAlignment.spaceEvenly,
                                             children: [
-                                              Icon(
-                                                  Icons
-                                                      .shopping_basket_outlined,
-                                                  size: 13,
-                                                  color: Colors.white),
-                                              SizedBox(width: 4),
+                                              InkWell(
+                                                onTap: () =>
+                                                    _setQty(pid, qty - 1),
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
+                                                child: const Padding(
+                                                  padding: EdgeInsets.symmetric(
+                                                      horizontal: 8,
+                                                      vertical: 5),
+                                                  child: Icon(Icons.remove,
+                                                      size: 14,
+                                                      color:
+                                                          StitchColors.primary),
+                                                ),
+                                              ),
                                               Text(
-                                                'Add',
-                                                style: TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 11.5,
+                                                '$qty in cart',
+                                                style: const TextStyle(
+                                                  fontSize: 12,
                                                   fontWeight: FontWeight.w700,
+                                                  color: StitchColors.primary,
+                                                  fontFeatures: [
+                                                    FontFeature
+                                                        .tabularFigures(),
+                                                  ],
+                                                ),
+                                              ),
+                                              InkWell(
+                                                onTap: () =>
+                                                    _setQty(pid, qty + 1),
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
+                                                child: const Padding(
+                                                  padding: EdgeInsets.symmetric(
+                                                      horizontal: 8,
+                                                      vertical: 5),
+                                                  child: Icon(Icons.add,
+                                                      size: 14,
+                                                      color:
+                                                          StitchColors.primary),
                                                 ),
                                               ),
                                             ],
                                           ),
                                         ),
-                                      ),
-                                    ),
-                                  ],
-                                )
-                              else
-                                Container(
-                                  height: 30,
-                                  width: double.infinity,
-                                  decoration: BoxDecoration(
-                                    color: StitchColors.surfaceLow,
-                                    borderRadius: BorderRadius.circular(999),
-                                    border: Border.all(
-                                        color: StitchColors.primary),
-                                  ),
-                                  child: Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceEvenly,
-                                    children: [
-                                      InkWell(
-                                        onTap: () => _setQty(pid, qty - 1),
-                                        borderRadius:
-                                            BorderRadius.circular(999),
-                                        child: const Padding(
-                                          padding: EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 5),
-                                          child: Icon(Icons.remove,
-                                              size: 14,
-                                              color: StitchColors.primary),
-                                        ),
-                                      ),
-                                      Text(
-                                        '$qty in cart',
-                                        style: const TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: StitchColors.primary,
-                                        ),
-                                      ),
-                                      InkWell(
-                                        onTap: () => _setQty(pid, qty + 1),
-                                        borderRadius:
-                                            BorderRadius.circular(999),
-                                        child: const Padding(
-                                          padding: EdgeInsets.symmetric(
-                                              horizontal: 8, vertical: 5),
-                                          child: Icon(Icons.add,
-                                              size: 14,
-                                              color: StitchColors.primary),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
                                 ),
                             ],
                           ),
@@ -3147,79 +3288,83 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
     final units = _cartTotalUnits;
     final sub = _cartSubtotal;
     final subStr = sub % 1 == 0 ? sub.toInt().toString() : sub.toStringAsFixed(2);
+    final bool hasShellBottomNav =
+        widget.initialStore == null && !Navigator.of(context).canPop();
     return SafeArea(
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-        decoration: BoxDecoration(
-          color: StitchColors.surfaceLowest,
-          border: const Border(
-            top: BorderSide(color: StitchColors.outlineVariant),
-          ),
-          boxShadow: StitchColors.softCardShadow,
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    _cartStoreCount > 1
-                        ? '$units ${units == 1 ? 'item' : 'items'} • $_cartStoreCount stores'
-                        : '$units ${units == 1 ? 'item' : 'items'} in Cart',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: StitchColors.onSurfaceVariant,
-                    ),
-                  ),
-                  Text(
-                    '₹$subStr',
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                      color: StitchColors.onSurface,
-                    ),
-                  ),
-                ],
-              ),
+      top: false,
+      child: StitchFadeSlideIn(
+        dy: 8,
+        child: Container(
+          padding: EdgeInsets.fromLTRB(
+              16, 12, 16, hasShellBottomNav ? 88 : 14),
+          decoration: BoxDecoration(
+            color: StitchColors.surfaceLowest,
+            border: const Border(
+              top: BorderSide(color: StitchColors.outlineVariant),
             ),
-            const SizedBox(width: 12),
-            Container(
-              decoration: BoxDecoration(
-                gradient: StitchColors.cobaltGradient,
-                borderRadius: BorderRadius.circular(999),
-                boxShadow: StitchColors.softCardShadow,
-              ),
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  onTap: _openCartScreen,
-                  borderRadius: BorderRadius.circular(999),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.shopping_cart_checkout_rounded,
-                            size: 19, color: Colors.white),
-                        SizedBox(width: 8),
-                        Text(
-                          'View Cart',
-                          style: TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ],
+            boxShadow: StitchColors.softCardShadow,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _cartStoreCount > 1
+                          ? '$units ${units == 1 ? 'item' : 'items'} • $_cartStoreCount stores'
+                          : '$units ${units == 1 ? 'item' : 'items'} in Cart',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: StitchColors.onSurfaceVariant,
+                      ),
                     ),
+                    Text(
+                      '₹$subStr',
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: StitchColors.onSurface,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              StitchPressScale(
+                pressedScale: 0.96,
+                onTap: _openCartScreen,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 20, vertical: 12),
+                  decoration: BoxDecoration(
+                    gradient: StitchColors.cobaltGradient,
+                    borderRadius: BorderRadius.circular(999),
+                    boxShadow: StitchColors.softCardShadow,
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.shopping_cart_checkout_rounded,
+                          size: 19, color: Colors.white),
+                      SizedBox(width: 8),
+                      Text(
+                        'View Cart',
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -3343,4 +3488,61 @@ class _PartnerStoreOrderScreenState extends State<PartnerStoreOrderScreen> {
       onSelected: (v) => setState(() => _catalogFilterMode = v),
     );
   }
+
+  IconData _catalogCategoryIcon(String cat) {
+    final c = cat.toLowerCase();
+    if (c == 'all') return Icons.apps_rounded;
+    if (c.contains('atta') || c.contains('rice') || c.contains('staple')) {
+      return Icons.rice_bowl_outlined;
+    }
+    if (c.contains('dairy') || c.contains('milk') || c.contains('paneer')) {
+      return Icons.local_drink_outlined;
+    }
+    if (c.contains('vegetable') || c.contains('fruit') || c.contains('green')) {
+      return Icons.eco_outlined;
+    }
+    if (c.contains('masala') || c.contains('oil')) {
+      return Icons.restaurant_outlined;
+    }
+    return Icons.grid_view_rounded;
+  }
+}
+
+class _StorefrontIdentityMapPainter extends CustomPainter {
+  const _StorefrontIdentityMapPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sx = size.width / 360.0;
+    final sy = size.height / 140.0;
+
+    final park = Path()
+      ..moveTo(235 * sx, 0)
+      ..lineTo(340 * sx, 0)
+      ..lineTo(360 * sx, 55 * sy)
+      ..lineTo(265 * sx, 70 * sy)
+      ..close();
+    canvas.drawPath(
+      park,
+      Paint()..color = StitchColors.accentMint.withValues(alpha: 0.60),
+    );
+
+    final road = Paint()
+      ..color = Colors.white.withValues(alpha: 0.63)
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+    canvas.drawLine(
+      Offset(160 * sx, 140 * sy),
+      Offset(375 * sx, 35 * sy),
+      road..strokeWidth = 9 * sx,
+    );
+    canvas.drawLine(
+      Offset(240 * sx, -10 * sy),
+      Offset(330 * sx, 150 * sy),
+      road..strokeWidth = 8 * sx,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

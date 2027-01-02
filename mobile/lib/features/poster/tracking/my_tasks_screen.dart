@@ -14,7 +14,6 @@ import '../../../shared/models/task.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/stitch_theme.dart';
 import '../../../shared/widgets/task_card.dart';
-import '../../../shared/widgets/task_empty_state_illustration.dart';
 import '../../../core/notifications/notification_service.dart';
 import 'edit_task_screen.dart';
 import 'task_applicants_screen.dart';
@@ -26,14 +25,24 @@ class MyTasksScreen extends StatefulWidget {
   State<MyTasksScreen> createState() => _MyTasksScreenState();
 }
 
-class _MyTasksScreenState extends State<MyTasksScreen> {
+class _MyTasksScreenState extends State<MyTasksScreen>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabController;
+
   @override
   void initState() {
     super.initState();
+    _tabController = TabController(length: 2, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       context.read<TaskProvider>().fetchMyTasks();
     });
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
   }
 
   @override
@@ -57,35 +66,41 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
     final wallet = context.watch<WalletProvider>();
     final notifications = context.watch<NotificationProvider>();
     final firstName = auth.user?.name.split(' ').first ?? 'V';
+    final currentUserId = auth.user?.id;
+    final currentUserPhone = auth.user?.phone;
 
-    return DefaultTabController(
-      key: ValueKey(isPartner),
-      length: 2,
-      child: Scaffold(
-        backgroundColor: StitchColors.canvas,
-        body: StitchMapCanvasBackground(
-          child: SafeArea(
-            bottom: false,
-            child: Column(
-              children: [
-                StitchBrandTopBar(
-                  userInitial: firstName,
-                  avatarImage: avatarImage(auth.user?.avatar),
-                  onAvatarTap: () => context.go('/profile'),
-                  walletBalanceText:
-                      '₹${wallet.balance.balance.toStringAsFixed(0)}',
-                  onWalletTap: () => context.push('/wallet'),
-                  unreadCount: notifications.unreadCount,
-                  onNotificationTap: () => context.push('/notifications'),
-                ),
-                // ── Refined Cobalt Top Header & Segmented Tab Pill ──
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Consumer<TaskProvider>(
+    return Scaffold(
+      backgroundColor: StitchColors.canvas,
+      body: StitchMapCanvasBackground(
+        child: SafeArea(
+          top: false,
+          bottom: false,
+          child: Column(
+            children: [
+              StitchBrandTopBar(
+                includeStatusBarPadding: true,
+                backgroundColor: Colors.transparent,
+                showBottomBorder: false,
+                userInitial: firstName,
+                avatarImage: avatarImage(auth.user?.avatar),
+                onAvatarTap: () => context.go('/profile'),
+                walletBalanceText:
+                    '₹${wallet.balance.balance.toStringAsFixed(0)}',
+                onWalletTap: () => context.push('/wallet'),
+                unreadCount: notifications.unreadCount,
+                onNotificationTap: () => context.push('/notifications'),
+              ),
+              // ── Refined Cobalt Top Header & Segmented Tab Pill ──
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    AnimatedBuilder(
+                      animation: _tabController,
+                      builder: (_, __) => Consumer<TaskProvider>(
                         builder: (_, tProv, __) {
+                          final onCompletedTab = _tabController.index == 1;
                           final activeCount = isPartner
                               ? tProv.myAcceptedTasks.length
                               : tProv.myPostedTasks
@@ -93,6 +108,15 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
                                       !_PostedTaskList._terminalStatuses
                                           .contains(t.status))
                                   .length;
+                          final recentCount = _CompletedTaskList.filterRoleScoped(
+                            tProv.myCompletedTasks,
+                            isPartnerApp: isPartner,
+                            currentUserId: currentUserId,
+                            currentUserPhone: currentUserPhone,
+                          ).length;
+                          final badgeText = onCompletedTab
+                              ? '$recentCount recent'
+                              : '$activeCount active';
                           return Row(
                             children: [
                               Expanded(
@@ -104,10 +128,10 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
                                           ? 'My Partner Jobs'
                                           : 'My Tasks',
                                       style: const TextStyle(
-                                        fontSize: 26,
-                                        fontWeight: FontWeight.w800,
+                                        fontSize: 28,
+                                        fontWeight: FontWeight.w700,
                                         color: StitchColors.onSurface,
-                                        letterSpacing: -0.4,
+                                        letterSpacing: -0.32,
                                       ),
                                     ),
                                     const SizedBox(height: 2),
@@ -116,186 +140,313 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
                                           ? 'Track your accepted & completed jobs'
                                           : 'Track your posted & completed tasks',
                                       style: const TextStyle(
-                                        fontSize: 13,
+                                        fontSize: 13.5,
                                         color: StitchColors.onSurfaceVariant,
                                       ),
                                     ),
                                   ],
                                 ),
                               ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 5),
-                                decoration: BoxDecoration(
-                                  color: StitchColors.surfaceLowest,
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(
-                                      color: StitchColors.outlineVariant),
-                                  boxShadow: StitchColors.softCardShadow,
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Container(
-                                      width: 7,
-                                      height: 7,
-                                      decoration: const BoxDecoration(
-                                        color: StitchColors.primary,
-                                        shape: BoxShape.circle,
+                              AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 160),
+                                child: Container(
+                                  key: ValueKey(badgeText),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 11, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: StitchColors.surfaceLowest,
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(
+                                        color: StitchColors.outlineVariant),
+                                    boxShadow: StitchColors.softCardShadow,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
+                                        width: 8,
+                                        height: 8,
+                                        decoration: const BoxDecoration(
+                                          color: StitchColors.primary,
+                                          shape: BoxShape.circle,
+                                        ),
                                       ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Flexible(
-                                      child: Text(
-                                        '$activeCount active',
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        badgeText,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w700,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
                                           color: StitchColors.primary,
+                                          fontFeatures: [
+                                            FontFeature.tabularFigures(),
+                                          ],
                                         ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
                             ],
                           );
                         },
                       ),
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(
-                          color: StitchColors.surfaceLowest,
+                    ),
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: StitchColors.surfaceLowest,
+                        borderRadius: BorderRadius.circular(999),
+                        border:
+                            Border.all(color: StitchColors.outlineVariant),
+                        boxShadow: StitchColors.softCardShadow,
+                      ),
+                      child: TabBar(
+                        controller: _tabController,
+                        dividerColor: Colors.transparent,
+                        indicatorSize: TabBarIndicatorSize.tab,
+                        indicator: BoxDecoration(
+                          gradient: StitchColors.cobaltGradient,
                           borderRadius: BorderRadius.circular(999),
-                          border:
-                              Border.all(color: StitchColors.outlineVariant),
-                          boxShadow: StitchColors.softCardShadow,
+                          boxShadow: [
+                            BoxShadow(
+                              color: StitchColors.brandCobalt
+                                  .withValues(alpha: 0.22),
+                              blurRadius: 8,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
                         ),
-                        child: TabBar(
-                          dividerColor: Colors.transparent,
-                          indicatorSize: TabBarIndicatorSize.tab,
-                          indicator: BoxDecoration(
-                            gradient: StitchColors.cobaltGradient,
-                            borderRadius: BorderRadius.circular(999),
-                            boxShadow: [
-                              BoxShadow(
-                                color: StitchColors.brandCobalt
-                                    .withValues(alpha: 0.22),
-                                blurRadius: 8,
-                                offset: const Offset(0, 2),
+                        labelColor: Colors.white,
+                        unselectedLabelColor: StitchColors.onSurfaceVariant,
+                        labelStyle: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        unselectedLabelStyle: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        tabs: [
+                          Tab(
+                            height: 40,
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.assignment_outlined,
+                                    size: 16),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    isPartner ? 'Accepted' : 'Posted',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Tab(
+                            height: 40,
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.task_alt_rounded, size: 16),
+                                SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    'Completed',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Consumer<TaskProvider>(
+                  builder: (_, tasks, __) {
+                    // Show full spinner only on the very first load (no cached data yet).
+                    // On subsequent refreshes show cached data + a subtle top progress bar.
+                    final firstLoad =
+                        tasks.isLoadingMy && !tasks.hasMyTasksData;
+                    if (firstLoad) {
+                      return const Center(
+                        child: CircularProgressIndicator(
+                          color: StitchColors.primary,
+                        ),
+                      );
+                    }
+
+                    // Bottom inset so content never hides behind the floating navbar.
+                    final navbarInset =
+                        MediaQuery.of(context).viewPadding.bottom + 75;
+
+                    return Padding(
+                      padding: EdgeInsets.only(bottom: navbarInset),
+                      child: Stack(
+                        children: [
+                          TabBarView(
+                            controller: _tabController,
+                            children: [
+                              if (!isPartner)
+                                _PostedTaskList(tasks: tasks.myPostedTasks),
+                              if (isPartner)
+                                _TaskList(
+                                  tasks: tasks.myAcceptedTasks,
+                                  emptyMsg: 'No accepted jobs',
+                                  onTap: (t) => context
+                                      .push('/task-in-progress/${t.id}'),
+                                ),
+                              _CompletedTaskList(
+                                tasks: tasks.myCompletedTasks,
+                                onTap: (t) => context.push('/task/${t.id}'),
                               ),
                             ],
                           ),
-                          labelColor: Colors.white,
-                          unselectedLabelColor: StitchColors.onSurfaceVariant,
-                          labelStyle: const TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                          unselectedLabelStyle: const TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                          tabs: [
-                            Tab(
-                              height: 40,
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(Icons.assignment_outlined,
-                                      size: 16),
-                                  const SizedBox(width: 6),
-                                  Flexible(
-                                    child: Text(
-                                      isPartner ? 'Accepted' : 'Posted',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ],
+                          // Subtle top bar shown while silently refreshing cached data.
+                          if (tasks.isLoadingMy)
+                            const Positioned(
+                              top: 0,
+                              left: 0,
+                              right: 0,
+                              child: LinearProgressIndicator(
+                                minHeight: 2,
+                                color: StitchColors.primary,
                               ),
                             ),
-                            const Tab(
-                              height: 40,
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.check_circle_outline_rounded,
-                                      size: 16),
-                                  SizedBox(width: 6),
-                                  Flexible(
-                                    child: Text(
-                                      'Completed',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ],
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StitchTaskEmptyCard extends StatelessWidget {
+  final bool completedVariant;
+  final String title;
+  final String subtitle;
+  final Widget footer;
+
+  const _StitchTaskEmptyCard({
+    required this.completedVariant,
+    required this.title,
+    required this.subtitle,
+    required this.footer,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(
+            16, 16, 16, MediaQuery.of(context).viewPadding.bottom + 80),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight - 32),
+          child: Center(
+            child: StitchFadeSlideIn(
+              child: Container(
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  color: StitchColors.surfaceLowest,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: StitchColors.outlineVariant),
+                  boxShadow: StitchColors.softCardShadow,
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(19),
+                  child: Stack(
+                    children: [
+                      if (!completedVariant)
+                        Positioned(
+                          top: -48,
+                          right: -48,
+                          child: IgnorePointer(
+                            child: Container(
+                              width: 144,
+                              height: 144,
+                              decoration: const BoxDecoration(
+                                color: StitchColors.surfaceLow,
+                                shape: BoxShape.circle,
                               ),
                             ),
-                          ],
+                          ),
+                        )
+                      else
+                        const Positioned(
+                          top: 48,
+                          left: 0,
+                          right: 0,
+                          height: 96,
+                          child: IgnorePointer(
+                            child: StitchCitySkylineSilhouette(),
+                          ),
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 32, 24, 32),
+                        child: SizedBox(
+                          width: double.infinity,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              StitchClipboardIllustration(
+                                completedVariant: completedVariant,
+                                size: completedVariant ? 128 : 122,
+                              ),
+                              const SizedBox(height: 14),
+                              Text(
+                                title,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: StitchColors.onSurface,
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: -0.18,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              ConstrainedBox(
+                                constraints:
+                                    const BoxConstraints(maxWidth: 280),
+                                child: Text(
+                                  subtitle,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    color: StitchColors.onSurfaceVariant,
+                                    fontSize: 14,
+                                    height: 1.4,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 18),
+                              footer,
+                            ],
+                          ),
                         ),
                       ),
                     ],
                   ),
                 ),
-                Expanded(
-                  child: Consumer<TaskProvider>(
-                    builder: (_, tasks, __) {
-                      // Show full spinner only on the very first load (no cached data yet).
-                      // On subsequent refreshes show cached data + a subtle top progress bar.
-                      final firstLoad =
-                          tasks.isLoadingMy && !tasks.hasMyTasksData;
-                      if (firstLoad) {
-                        return const Center(
-                            child: CircularProgressIndicator());
-                      }
-
-                      // Bottom inset so content never hides behind the floating navbar.
-                      final navbarInset =
-                          MediaQuery.of(context).viewPadding.bottom + 75;
-
-                      return Padding(
-                        padding: EdgeInsets.only(bottom: navbarInset),
-                        child: Stack(
-                          children: [
-                            TabBarView(
-                              children: [
-                                if (!isPartner)
-                                  _PostedTaskList(tasks: tasks.myPostedTasks),
-                                if (isPartner)
-                                  _TaskList(
-                                    tasks: tasks.myAcceptedTasks,
-                                    emptyMsg: 'No accepted jobs',
-                                    onTap: (t) => context
-                                        .push('/task-in-progress/${t.id}'),
-                                  ),
-                                _CompletedTaskList(
-                                  tasks: tasks.myCompletedTasks,
-                                  onTap: (t) => context.push('/task/${t.id}'),
-                                ),
-                              ],
-                            ),
-                            // Subtle top bar shown while silently refreshing cached data.
-                            if (tasks.isLoadingMy)
-                              const Positioned(
-                                top: 0,
-                                left: 0,
-                                right: 0,
-                                child: LinearProgressIndicator(minHeight: 2),
-                              ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -322,91 +473,43 @@ class _PostedTaskList extends StatelessWidget {
         tasks.where((t) => !_terminalStatuses.contains(t.status)).toList();
 
     if (visibleTasks.isEmpty) {
-      return LayoutBuilder(
-        builder: (context, constraints) => SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(
-              16, 16, 16, MediaQuery.of(context).viewPadding.bottom + 80),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: constraints.maxHeight - 32),
-            child: Center(
-              child: StitchFadeSlideIn(
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.fromLTRB(24, 28, 24, 28),
-                  decoration: BoxDecoration(
-                    color: StitchColors.surfaceLowest,
-                    borderRadius: BorderRadius.circular(24),
-                    border: Border.all(color: StitchColors.outlineVariant),
-                    boxShadow: StitchColors.softCardShadow,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const StitchHeroBob(
-                        offset: 4,
-                        child: StitchClipboardIllustration(
-                          completedVariant: false,
-                          size: 118,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'No posted tasks',
-                        style: TextStyle(
-                          color: StitchColors.onSurface,
-                          fontSize: 20,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      const Text(
-                        'Tap + to post a new task for local helpers',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: StitchColors.onSurfaceVariant,
-                          fontSize: 13.5,
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      Container(
-                        decoration: BoxDecoration(
-                          gradient: StitchColors.cobaltGradient,
-                          borderRadius: BorderRadius.circular(999),
-                          boxShadow: [
-                            BoxShadow(
-                              color: StitchColors.brandCobalt
-                                  .withValues(alpha: 0.28),
-                              blurRadius: 12,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: ElevatedButton.icon(
-                          onPressed: () => context.push('/post-task'),
-                          icon: const Icon(Icons.add_rounded, size: 18),
-                          label: const Text(
-                            'Post a Task',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.transparent,
-                            shadowColor: Colors.transparent,
-                            foregroundColor: Colors.white,
-                            minimumSize: const Size(0, 44),
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 22, vertical: 10),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+      return _StitchTaskEmptyCard(
+        completedVariant: false,
+        title: 'No posted tasks',
+        subtitle: 'Tap + to post a new task for local helpers',
+        footer: StitchPressScale(
+          pressedScale: 0.98,
+          child: Container(
+            decoration: BoxDecoration(
+              gradient: StitchColors.cobaltGradient,
+              borderRadius: BorderRadius.circular(999),
+              boxShadow: [
+                BoxShadow(
+                  color: StitchColors.brandCobalt.withValues(alpha: 0.28),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: ElevatedButton.icon(
+              onPressed: () => context.push('/post-task'),
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: const Text(
+                'Post a Task',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.transparent,
+                shadowColor: Colors.transparent,
+                foregroundColor: Colors.white,
+                minimumSize: const Size(0, 46),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(999),
                 ),
               ),
             ),
@@ -441,63 +544,67 @@ class _PostedTaskList extends StatelessWidget {
           final canEdit = !hasHelper &&
               (t.status == 'posted' || t.status == 'open' || t.status == 'active');
 
-          final isEven = i.isEven;
-          final cardBg =
-              isEven ? const Color(0xFFEEF2FF) : const Color(0xFFFEF7EE);
-          final cardBorder =
-              isEven ? const Color(0xFFC7D2FE) : const Color(0xFFFDE2C4);
-
-          return Card(
-            color: cardBg,
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: cardBorder, width: 1.2),
-            ),
-            margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-            child: InkWell(
-              onTap: () => openInProgress
-                  ? context.push('/poster-task-in-progress/${t.id}')
-                  : context.push('/task/${t.id}'),
-              borderRadius: BorderRadius.circular(16),
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // ── Title + budget row ───────────────────────────────
-                    Row(
+          return StitchFadeSlideIn(
+            delay: Duration(milliseconds: (i.clamp(0, 6)) * 30),
+            child: Container(
+              margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+              decoration: BoxDecoration(
+                color: StitchColors.surfaceLowest,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: StitchColors.outlineVariant),
+                boxShadow: StitchColors.softCardShadow,
+              ),
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: () => openInProgress
+                      ? context.push('/poster-task-in-progress/${t.id}')
+                      : context.push('/task/${t.id}'),
+                  borderRadius: BorderRadius.circular(20),
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Container(
-                          width: 40, height: 40,
-                          decoration: BoxDecoration(
-                            color: AppColors.primary.withValues(alpha: 0.08),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Center(child: Text(TaskCategory.iconFor(t.category),
-                              style: const TextStyle(fontSize: 20))),
+                        // ── Title + budget row ───────────────────────────────
+                        Row(
+                          children: [
+                            Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                color: StitchColors.surfaceLow,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                    color: StitchColors.outlineVariant),
+                              ),
+                              child: Center(
+                                child: Text(TaskCategory.iconFor(t.category),
+                                    style: const TextStyle(fontSize: 20)),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(t.title,
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 14,
+                                          color: StitchColors.onSurface),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis),
+                                  const SizedBox(height: 2),
+                                  Text(t.category,
+                                      style: const TextStyle(
+                                          color: StitchColors.onSurfaceVariant,
+                                          fontSize: 12)),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(t.title,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 14,
-                                      color: AppColors.dark),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis),
-                              const SizedBox(height: 2),
-                              Text(t.category,
-                                  style: const TextStyle(
-                                      color: AppColors.gray, fontSize: 12)),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
 
                     // ── Status badge + Time Slot badge ───────────────────
                     const SizedBox(height: 8),
@@ -756,6 +863,8 @@ class _PostedTaskList extends StatelessWidget {
                 ),
               ),
             ),
+          ),
+            ),
           );
         },
       ),
@@ -946,6 +1055,24 @@ class _CompletedTaskList extends StatelessWidget {
 
   const _CompletedTaskList({required this.tasks, required this.onTap});
 
+  static List<Task> filterRoleScoped(
+    List<Task> tasks, {
+    required bool isPartnerApp,
+    required String? currentUserId,
+    required String? currentUserPhone,
+  }) {
+    return tasks.where((t) {
+      final isPoster = currentUserId != null &&
+          (t.posterId == currentUserId ||
+              (currentUserPhone != null &&
+                  currentUserPhone.isNotEmpty &&
+                  t.posterPhone == currentUserPhone));
+      // Keep Completed tab strictly role-scoped so Poster tasks never appear
+      // in Partner "My Partner Jobs -> Completed" (and vice versa).
+      return isPartnerApp ? !isPoster : isPoster;
+    }).toList();
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
@@ -953,106 +1080,51 @@ class _CompletedTaskList extends StatelessWidget {
     final currentUserPhone = auth.user?.phone;
 
     final isPartnerApp = AppConfig.isPartnerApp;
-    final visible = tasks.where((t) {
-      final isPoster = currentUserId != null &&
-          (t.posterId == currentUserId ||
-              (currentUserPhone != null &&
-                  currentUserPhone.isNotEmpty &&
-                  t.posterPhone == currentUserPhone));
-      // Keep Completed tab strictly role-scoped so Poster tasks never appear
-      // in Partner "My Partner Jobs → Completed" (and vice versa).
-      return isPartnerApp ? !isPoster : isPoster;
-    }).toList();
+    final visible = filterRoleScoped(
+      tasks,
+      isPartnerApp: isPartnerApp,
+      currentUserId: currentUserId,
+      currentUserPhone: currentUserPhone,
+    );
 
     if (visible.isEmpty) {
-      return LayoutBuilder(
-        builder: (context, constraints) => SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(
-              16, 16, 16, MediaQuery.of(context).viewPadding.bottom + 80),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: constraints.maxHeight - 32),
-            child: Center(
-              child: StitchFadeSlideIn(
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.fromLTRB(24, 28, 24, 28),
-                  decoration: BoxDecoration(
-                    color: StitchColors.surfaceLowest,
-                    borderRadius: BorderRadius.circular(24),
-                    border: Border.all(color: StitchColors.outlineVariant),
-                    boxShadow: StitchColors.softCardShadow,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const StitchHeroBob(
-                        offset: 4,
-                        child: StitchClipboardIllustration(
-                          completedVariant: true,
-                          size: 128,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'No completed tasks',
-                        style: TextStyle(
-                          color: StitchColors.onSurface,
-                          fontSize: 20,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      const Text(
-                        'Completed tasks are kept for 48 hours',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: StitchColors.onSurfaceVariant,
-                          fontSize: 13.5,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 7),
-                        decoration: BoxDecoration(
-                          color: StitchColors.surfaceLow,
-                          borderRadius: BorderRadius.circular(999),
-                          border:
-                              Border.all(color: StitchColors.outlineVariant),
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.schedule_rounded,
-                                size: 15, color: StitchColors.primary),
-                            SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                '48-hour retention policy',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: StitchColors.primary,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+      return _StitchTaskEmptyCard(
+        completedVariant: true,
+        title: 'No completed tasks',
+        subtitle: 'Completed tasks are kept for 48 hours',
+        footer: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          decoration: BoxDecoration(
+            color: StitchColors.surfaceLow,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: StitchColors.outlineVariant),
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.schedule_rounded,
+                  size: 15, color: StitchColors.primary),
+              SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  '48-hour retention policy',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: StitchColors.primary,
                   ),
                 ),
               ),
-            ),
+            ],
           ),
         ),
       );
     }
 
     return RefreshIndicator(
+      color: StitchColors.primary,
       onRefresh: () => context.read<TaskProvider>().fetchMyTasks(),
       child: ListView.builder(
         padding: EdgeInsets.only(
@@ -1066,18 +1138,24 @@ class _CompletedTaskList extends StatelessWidget {
 
           final expiry = _expiryLabel(t.completedAt);
           final expiryClr = _expiryColor(t.completedAt);
-          return Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            child: Card(
-              elevation: 1,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14)),
-              child: InkWell(
-                onTap: () => onTap(t),
-                borderRadius: BorderRadius.circular(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+          return StitchFadeSlideIn(
+            delay: Duration(milliseconds: (i.clamp(0, 6)) * 30),
+            child: Container(
+              margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+              decoration: BoxDecoration(
+                color: StitchColors.surfaceLowest,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: StitchColors.outlineVariant),
+                boxShadow: StitchColors.softCardShadow,
+              ),
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: () => onTap(t),
+                  borderRadius: BorderRadius.circular(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                     // ── Task info ──────────────────────────────────────────
                     Padding(
                       padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
@@ -1228,8 +1306,8 @@ class _CompletedTaskList extends StatelessWidget {
                         decoration: BoxDecoration(
                           color: expiryClr.withValues(alpha: 0.07),
                           borderRadius: const BorderRadius.only(
-                            bottomLeft: Radius.circular(14),
-                            bottomRight: Radius.circular(14),
+                            bottomLeft: Radius.circular(19),
+                            bottomRight: Radius.circular(19),
                           ),
                           border: Border(
                             top: BorderSide(
@@ -1251,7 +1329,8 @@ class _CompletedTaskList extends StatelessWidget {
                           ],
                         ),
                       ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1304,40 +1383,39 @@ class _TaskList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (tasks.isEmpty) {
-      return LayoutBuilder(
-        builder: (context, constraints) => SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(24, 16, 24, MediaQuery.of(context).viewPadding.bottom + 80),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: constraints.maxHeight - 20),
-            child: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const EmptyTasksClipboardIllustration(type: EmptyTasksClipboardType.accepted),
-                  const SizedBox(height: 12),
-                  Text(
-                    emptyMsg,
-                    style: const TextStyle(
-                      color: AppColors.dark,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    'Browse available tasks and accept one to start earning',
-                    style: TextStyle(color: AppColors.gray, fontSize: 13),
-                  ),
-                ],
+      return _StitchTaskEmptyCard(
+        completedVariant: false,
+        title: emptyMsg,
+        subtitle: 'Browse available tasks and accept one to start earning',
+        footer: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          decoration: BoxDecoration(
+            color: StitchColors.surfaceLow,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: StitchColors.outlineVariant),
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.explore_outlined,
+                  size: 15, color: StitchColors.primary),
+              SizedBox(width: 6),
+              Text(
+                'Check nearby tasks on Home',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: StitchColors.primary,
+                ),
               ),
-            ),
+            ],
           ),
         ),
       );
     }
 
     return RefreshIndicator(
+      color: StitchColors.primary,
       onRefresh: () => context.read<TaskProvider>().fetchMyTasks(),
       child: ListView.builder(
         padding: EdgeInsets.fromLTRB(
@@ -1345,14 +1423,14 @@ class _TaskList extends StatelessWidget {
         itemCount: tasks.length,
         itemBuilder: (_, i) {
           final t = tasks[i];
-          final isEven = i.isEven;
-          return TaskCard(
-            task: t,
-            cardColor:
-                isEven ? const Color(0xFFEEF2FF) : const Color(0xFFFEF7EE),
-            borderColor:
-                isEven ? const Color(0xFFC7D2FE) : const Color(0xFFFDE2C4),
-            onTap: () => onTap(t),
+          return StitchFadeSlideIn(
+            delay: Duration(milliseconds: (i.clamp(0, 6)) * 30),
+            child: TaskCard(
+              task: t,
+              cardColor: StitchColors.surfaceLowest,
+              borderColor: StitchColors.outlineVariant,
+              onTap: () => onTap(t),
+            ),
           );
         },
       ),

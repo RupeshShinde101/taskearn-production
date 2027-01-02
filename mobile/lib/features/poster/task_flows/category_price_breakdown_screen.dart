@@ -5,13 +5,16 @@ import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import '../store_orders/partner_store_order_screen.dart';
 import '../../../shared/models/care_service_option.dart';
+import '../../../shared/models/drawing_booking_option.dart';
 import '../../../shared/models/photography_pricing_option.dart';
 import '../../../shared/models/task.dart';
 import '../../../shared/providers/auth_provider.dart';
 import '../../../shared/providers/task_provider.dart';
+import '../../../core/theme/stitch_theme.dart';
 import '../../../core/utils/task_validation.dart';
 import '../post_task/widgets/care_service_configurator.dart';
 import '../widgets/category_task_posting_dialog.dart';
+import '../../../shared/widgets/drawing_artwork_configurator.dart';
 import '../post_task/widgets/photography_configurator.dart';
 import '../../../shared/widgets/app_dialogs.dart';
 import '../../../shared/widgets/profile_mode_switch_dialog.dart';
@@ -81,6 +84,14 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
   late ElderCareConfig _elderCareConfig;
   late PetCareConfig _petCareConfig;
 
+  // Drawing & Sketching Pune Artist order state
+  late DrawingArtworkConfig _drawingConfig;
+  final TextEditingController _drawingPinCtrl = TextEditingController();
+  final TextEditingController _drawingRecipientCtrl = TextEditingController();
+  final TextEditingController _drawingPhoneCtrl = TextEditingController();
+  final TextEditingController _drawingDeliveryAddrCtrl = TextEditingController();
+  final TextEditingController _drawingVenueCtrl = TextEditingController();
+
   String get _effectiveCategoryId =>
       _careSubCategoryOverride ??
       widget.subCategory?.id ??
@@ -94,6 +105,7 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
       _groupLabel.contains('care') || Task.isCareServiceCategory(_effectiveCategoryId);
   bool get _isFreelancer => Task.isFreelancerCategory(_effectiveCategoryId);
   bool get _isPhotography => Task.isPhotographyCategory(_effectiveCategoryId);
+  bool get _isDrawing => Task.isDrawingCategory(_effectiveCategoryId);
   bool get _isProfessional =>
       _groupLabel.contains('professional') ||
       _isFreelancer ||
@@ -220,6 +232,11 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
   }
 
   String get _heroSubtitle {
+    if (_isDrawing) {
+      return _drawingConfig.isLiveEvent
+          ? 'Live Event Booking • Solo Artist • Transparent Quotation'
+          : 'Commissioned Artwork • Transparent Itemised Estimate';
+    }
     if (_isFreelancer) {
       return 'Remote • Verified Freelancers • Pay After Approval';
     } else if (_isCare) {
@@ -310,6 +327,9 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
   }
 
   double get _currentOffer {
+    if (_isDrawing) {
+      return _drawingQuote.totalPayable;
+    }
     if (_isPhotography) {
       return _photoBookingDetails.totalBudget;
     }
@@ -321,6 +341,9 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
     }
     return _budgetSuggestion.suggestedBudget;
   }
+
+  DrawingQuoteBreakdown get _drawingQuote =>
+      DrawingCommissionCatalog.calculateQuote(_drawingConfig);
 
   double get _platformFee =>
       Task.posterPlatformFeeForCategory(_effectiveCategoryId);
@@ -353,6 +376,13 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
     _childCareConfig = ChildCareConfig(startDate: today);
     _elderCareConfig = ElderCareConfig(startDate: today);
     _petCareConfig = PetCareConfig(startDate: today);
+    _drawingConfig = DrawingArtworkConfig(
+      eventDate: today.add(const Duration(days: 7)),
+      deliveryAddress: widget.address,
+      venueAddress: widget.address,
+    );
+    _drawingDeliveryAddrCtrl.text = widget.address;
+    _drawingVenueCtrl.text = widget.address;
 
     _titleCtrl = TextEditingController(
       text: (widget.initialTitle != null && widget.initialTitle!.trim().isNotEmpty)
@@ -403,30 +433,107 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
     _titleCtrl.dispose();
     _instructionsCtrl.dispose();
     _referenceLinkCtrl.dispose();
+    _drawingPinCtrl.dispose();
+    _drawingRecipientCtrl.dispose();
+    _drawingPhoneCtrl.dispose();
+    _drawingDeliveryAddrCtrl.dispose();
+    _drawingVenueCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _onPostTask() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
+    if (_isDrawing) {
+      if (!_drawingConfig.isLiveEvent) {
+        if (_drawingConfig.referencePhotos.isEmpty &&
+            !_drawingConfig.noReferenceNeeded) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Please upload at least one reference photo for your portrait / artwork commission (or select conceptual art).',
+              ),
+              backgroundColor: Color(0xFFDC2626),
+            ),
+          );
+          return;
+        }
+        if (_drawingConfig.deliveryMethodId != 'studio_pickup') {
+          if (_drawingPinCtrl.text.trim().length != 6) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Please enter a valid 6-digit delivery PIN code.'),
+                backgroundColor: Color(0xFFDC2626),
+              ),
+            );
+            return;
+          }
+          if (_drawingDeliveryAddrCtrl.text.trim().isEmpty ||
+              _drawingRecipientCtrl.text.trim().isEmpty ||
+              _drawingPhoneCtrl.text.trim().length < 10) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Please enter recipient name, 10-digit contact number & delivery address.',
+                ),
+                backgroundColor: Color(0xFFDC2626),
+              ),
+            );
+            return;
+          }
+        }
+      } else {
+        if (_drawingVenueCtrl.text.trim().isEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Please enter the live event venue address.'),
+              backgroundColor: Color(0xFFDC2626),
+            ),
+          );
+          return;
+        }
+      }
+    }
+
     final catId = _effectiveCategoryId;
     final quote = _freelancerQuote;
     final careQuote = _careQuote;
+    final drawingQuote = _isDrawing ? _drawingQuote : null;
     final rawTitle = _titleCtrl.text.trim();
     final title = rawTitle.isNotEmpty
         ? rawTitle
-        : (_isFreelancer && quote != null
-            ? '${widget.subCategory?.label ?? 'Freelancer'} — ${quote.scopeSummary}'
-            : (_isCare && careQuote != null
-                ? '${widget.subCategory?.label ?? 'Care Service'} — ${careQuote.basisLabel}'
-                : (widget.subCategory?.label ?? widget.parentGroup.label)));
+        : (_isDrawing && drawingQuote != null
+            ? '${_drawingConfig.isLiveEvent ? "Live Event Art" : "Artwork"} — ${drawingQuote.serviceSummary}'
+            : (_isFreelancer && quote != null
+                ? '${widget.subCategory?.label ?? 'Freelancer'} — ${quote.scopeSummary}'
+                : (_isCare && careQuote != null
+                    ? '${widget.subCategory?.label ?? 'Care Service'} — ${careQuote.basisLabel}'
+                    : (widget.subCategory?.label ?? widget.parentGroup.label))));
     final instructions = _instructionsCtrl.text.trim();
     final baseDesc = instructions.isNotEmpty
         ? instructions
-        : '${widget.subCategory?.label ?? widget.parentGroup.label} task';
+        : (_isDrawing && drawingQuote != null
+            ? drawingQuote.serviceSummary
+            : '${widget.subCategory?.label ?? widget.parentGroup.label} task');
     final photoDetails = _isPhotography ? _photoBookingDetails : null;
     final refLink = _referenceLinkCtrl.text.trim();
-    final fullDescription = (_isPhotography && photoDetails != null)
+    final fullDescription = (_isDrawing && drawingQuote != null)
+        ? [
+            baseDesc,
+            '• Service: ${drawingQuote.serviceSummary}',
+            if (drawingQuote.detailBreakdownNote != null)
+              '• Scope: ${drawingQuote.detailBreakdownNote}',
+            '• Completion: ${drawingQuote.completionEstimateWorkingDays}',
+            '• Delivery: ${drawingQuote.deliveryEstimateTime}',
+            if (!_drawingConfig.isLiveEvent &&
+                _drawingConfig.deliveryMethodId != 'studio_pickup')
+              '• Dispatch To: ${_drawingRecipientCtrl.text.trim()}, ${_drawingDeliveryAddrCtrl.text.trim()} (PIN: ${_drawingPinCtrl.text.trim()}, Ph: ${_drawingPhoneCtrl.text.trim()})',
+            if (_drawingConfig.isLiveEvent)
+              '• Venue: ${_drawingVenueCtrl.text.trim()} (${_drawingConfig.isOutdoorVenue ? "Outdoor" : "Indoor"}, ${_drawingConfig.expectedGuests} guests)',
+            '• 50% Advance: ₹${drawingQuote.advance50Amount.toInt()} · 50% Balance: ₹${drawingQuote.balance50Amount.toInt()}',
+            drawingQuote.encodeTag(_drawingConfig),
+          ].join('\n')
+        : (_isPhotography && photoDetails != null)
         ? [
             baseDesc,
             '• Shoot Package: ${photoDetails.packageName} (${photoDetails.unitSummary})',
@@ -564,6 +671,13 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
             (_effectiveCategoryId == 'elder_care' &&
                 _elderCareConfig.serviceDuration == '24-Hr Shift'))
           'is_two_stage_escrow': true,
+      },
+      if (_isDrawing && drawingQuote != null) ...{
+        'commission_type': _drawingConfig.serviceCategory.name,
+        'pricing_tier': _drawingConfig.packageId,
+        'advance_amount': drawingQuote.advance50Amount,
+        'balance_amount': drawingQuote.balance50Amount,
+        'completion_working_days': drawingQuote.completionEstimateWorkingDays,
       },
       if (Task.isRepairCategory(catId)) ...{
         'separate_costs': 'Materials & spare parts required for service (paid separately by poster)',
@@ -720,6 +834,22 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
                         const SizedBox(height: 14),
                       ],
 
+                      if (_isDrawing) ...[
+                        DrawingArtworkConfigurator(
+                          config: _drawingConfig,
+                          quote: _drawingQuote,
+                          onChanged: (next) =>
+                              setState(() => _drawingConfig = next),
+                          descriptionController: _instructionsCtrl,
+                          deliveryAddressController: _drawingDeliveryAddrCtrl,
+                          pinController: _drawingPinCtrl,
+                          recipientController: _drawingRecipientCtrl,
+                          phoneController: _drawingPhoneCtrl,
+                          venueController: _drawingVenueCtrl,
+                        ),
+                        const SizedBox(height: 14),
+                      ],
+
                       if (_isCare) ...[
                         CareServiceConfigurator(
                           activeCategoryId: _effectiveCategoryId,
@@ -741,9 +871,10 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
                       // 2. Task Details / Freelancer Project Brief Card
                       if (_isFreelancer)
                         _buildFreelancerBriefCard()
-                      else if (!_isCare)
+                      else if (!_isCare && !_isDrawing)
                         _buildTaskDetailsCard(),
-                      SizedBox(height: _isFreelancer ? 9 : 14),
+                      if (!_isCare && !_isDrawing)
+                        SizedBox(height: _isFreelancer ? 9 : 14),
 
                       // 3. Price Breakdown Card
                       _buildPriceBreakdownCard(offer, fee, total),
@@ -1995,16 +2126,23 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
     final quote = _freelancerQuote;
     final photoDetails = _isPhotography ? _photoBookingDetails : null;
     final careQuote = _careQuote;
-    final serviceLabel = (_isPhotography && photoDetails != null)
-        ? '${photoDetails.packageName} (${photoDetails.unitSummary})'
-        : (_isFreelancer && quote != null)
-            ? quote.scopeSummary
-            : 'Service Estimate (${_budgetSuggestion.localityName})';
-    final primaryLineAmount = (_isPhotography && photoDetails != null)
-        ? photoDetails.packagePrice
-        : (careQuote != null)
-            ? careQuote.baseAmount
-            : offer;
+    final drawingQuote = _isDrawing ? _drawingQuote : null;
+    final serviceLabel = drawingQuote != null
+        ? (drawingQuote.isLiveEvent
+            ? 'Event package (${drawingQuote.serviceSummary})'
+            : 'Artwork base (${drawingQuote.serviceSummary})')
+        : (_isPhotography && photoDetails != null)
+            ? '${photoDetails.packageName} (${photoDetails.unitSummary})'
+            : (_isFreelancer && quote != null)
+                ? quote.scopeSummary
+                : 'Service Estimate (${_budgetSuggestion.localityName})';
+    final primaryLineAmount = drawingQuote != null
+        ? drawingQuote.artworkOrEventBase
+        : (_isPhotography && photoDetails != null)
+            ? photoDetails.packagePrice
+            : (careQuote != null)
+                ? careQuote.baseAmount
+                : offer;
     return Container(
       padding: EdgeInsets.all(_isFreelancer ? 11 : 16),
       decoration: BoxDecoration(
@@ -2109,6 +2247,48 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
               ),
             ],
           ),
+          if (drawingQuote != null) ...[
+            if (drawingQuote.detailSubjectsBgTotal != 0)
+              _drawingBreakdownLine(
+                drawingQuote.isLiveEvent
+                    ? 'Event add-ons (hrs / colour / branding)'
+                    : 'Detail / subjects / background',
+                drawingQuote.detailSubjectsBgTotal,
+              ),
+            if (drawingQuote.materialUpgradeTotal > 0)
+              _drawingBreakdownLine(
+                'Paper / canvas / gesso upgrade',
+                drawingQuote.materialUpgradeTotal,
+              ),
+            if (drawingQuote.packageAddonAmount > 0)
+              _drawingBreakdownLine(
+                '${_drawingConfig.packageId == "signature" ? "Signature" : "Premium"} package tier',
+                drawingQuote.packageAddonAmount,
+              ),
+            if (drawingQuote.frameAmount > 0)
+              _drawingBreakdownLine('Frame', drawingQuote.frameAmount),
+            if (drawingQuote.packagingAmount > 0)
+              _drawingBreakdownLine('Packaging', drawingQuote.packagingAmount),
+            if (drawingQuote.urgencyAmount > 0)
+              _drawingBreakdownLine('Urgency fee', drawingQuote.urgencyAmount),
+            if (drawingQuote.deliveryAmount > 0)
+              _drawingBreakdownLine(
+                'Postage / delivery',
+                drawingQuote.deliveryAmount,
+              ),
+            if (drawingQuote.packageNote != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  drawingQuote.packageNote!,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: StitchColors.accentMintInk,
+                  ),
+                ),
+              ),
+          ],
           if (photoDetails != null && photoDetails.addonsPrice > 0) ...[
             const SizedBox(height: 9),
             Row(
@@ -2260,6 +2440,93 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
               ],
             ),
           ),
+          if (_isDrawing && drawingQuote != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(11),
+              decoration: BoxDecoration(
+                color: StitchColors.accentMint,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: StitchColors.accentMintInk.withValues(alpha: 0.25),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.verified_outlined,
+                          size: 15, color: StitchColors.accentMintInk),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          drawingQuote.isLiveEvent
+                              ? '50% Advance Reserves Event Date'
+                              : '50% Advance & Milestone Schedule',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: StitchColors.accentMintInk,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    drawingQuote.isLiveEvent
+                        ? '50% Advance to reserve date: ₹${drawingQuote.advance50Amount.toInt()} • 50% Balance before/on event date: ₹${drawingQuote.balance50Amount.toInt()}.'
+                        : '50% Advance to confirm order: ₹${drawingQuote.advance50Amount.toInt()} • 50% Balance before dispatch: ₹${drawingQuote.balance50Amount.toInt()}.\n'
+                            'Completion: ${drawingQuote.completionEstimateWorkingDays} • 1 minor revision at sketch-preview stage included.',
+                    style: const TextStyle(
+                      fontSize: 11.2,
+                      color: StitchColors.accentMintInk,
+                      height: 1.38,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (drawingQuote.requiresManualQuote) ...[
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: StitchColors.accentPeach,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: StitchColors.accentPeachInk.withValues(alpha: 0.30),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Manual Review / Artist Confirmation',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: StitchColors.accentPeachInk,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    ...drawingQuote.manualQuoteReasons.map(
+                      (r) => Text(
+                        '• $r',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: StitchColors.accentPeachInk,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
           if (_isPhotography && offer >= 2000) ...[
             const SizedBox(height: 10),
             Container(
@@ -2341,6 +2608,39 @@ class _CategoryPriceBreakdownScreenState extends State<CategoryPriceBreakdownScr
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _drawingBreakdownLine(String label, double amount) {
+    final prefix = amount < 0 ? '-₹' : '+₹';
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF475569),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            '$prefix${amount.abs().toInt()}',
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+              color: amount < 0 ? StitchColors.accentMintInk : const Color(0xFF0F172A),
+            ),
+          ),
         ],
       ),
     );

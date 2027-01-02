@@ -182,16 +182,40 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
           _ticketStatus == 'escalated' ||
           _hasAgentReply);
 
+  bool _isLiveChatTicket(String? ticketId, {String? channel}) {
+    final tid = (ticketId ?? '').trim().toUpperCase();
+    if (tid.isEmpty || tid.startsWith('APP-')) return false;
+    final ch = (channel ?? '').trim().toLowerCase();
+    if (ch.isNotEmpty && !ch.contains('chat')) return false;
+    return true;
+  }
+
+  bool _isLegacyMockCache(String? cachedJson) {
+    if (cachedJson == null || cachedJson.isEmpty) return false;
+    return cachedJson.contains('"welcome_1"') ||
+        cachedJson.contains('Workmate AI Assistant') ||
+        cachedJson.contains('Support Desk Bot');
+  }
+
+  void _clearCachedChatState() {
+    StorageService.setString('${_userStorageKey}_ticket_id', '');
+    StorageService.setString('${_userStorageKey}_ticket_is_local', '0');
+    StorageService.setString(_userStorageKey, '');
+  }
+
   Future<void> _initChat() async {
     // 1. Check backend first while keeping spinner visible so pre-ticket FAQs never flash & vanish
     await _checkExistingActiveTicket();
 
-    // 2. If backend didn't return an active ticket, check cached real ticket (only if still active/ended locally)
+    // 2. If backend didn't return an active live-chat ticket, only restore a valid non-legacy local chat ticket
     if (!_hasTicket && mounted) {
       final cachedJson = StorageService.getString(_userStorageKey);
       final cachedTicket = StorageService.getString('${_userStorageKey}_ticket_id');
       _isLocalFallbackTicket = StorageService.getString('${_userStorageKey}_ticket_is_local') == '1';
-      if (cachedTicket != null && cachedTicket.isNotEmpty && !_isLocalFallbackTicket) {
+      if (!_isLiveChatTicket(cachedTicket) || _isLocalFallbackTicket || _isLegacyMockCache(cachedJson)) {
+        _clearCachedChatState();
+        _isLocalFallbackTicket = false;
+      } else {
         _ticketId = cachedTicket;
         if (cachedJson != null && cachedJson.isNotEmpty) {
           try {
@@ -221,29 +245,32 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
       if (!mounted) return;
       if (activeRes is Map && activeRes['has_active_ticket'] == true && activeRes['ticket'] != null) {
         final t = Map<String, dynamic>.from(activeRes['ticket'] as Map);
-        setState(() {
-          _ticketId = t['id']?.toString();
-          _isLocalFallbackTicket = false;
-          _ticketStatus = t['status']?.toString() ?? 'open';
-          _messages = [];
-        });
-        StorageService.setString('${_userStorageKey}_ticket_id', _ticketId!);
-        StorageService.setString('${_userStorageKey}_ticket_is_local', '0');
-        _syncServerMessages(t['messages'] as List? ?? []);
-        _ensureSocketJoined();
-      } else {
-        // No active ticket on backend — clear any stale local cache so the 3 FAQ questions stay visible
-        StorageService.setString('${_userStorageKey}_ticket_id', '');
-        StorageService.setString('${_userStorageKey}_ticket_is_local', '0');
-        StorageService.setString(_userStorageKey, '');
-        if (mounted) {
+        final tid = t['id']?.toString();
+        final ch = t['channel']?.toString();
+        if (_isLiveChatTicket(tid, channel: ch)) {
           setState(() {
-            _ticketId = null;
+            _ticketId = tid;
             _isLocalFallbackTicket = false;
-            _ticketStatus = 'open';
+            _ticketStatus = t['status']?.toString() ?? 'open';
             _messages = [];
           });
+          StorageService.setString('${_userStorageKey}_ticket_id', _ticketId!);
+          StorageService.setString('${_userStorageKey}_ticket_is_local', '0');
+          _syncServerMessages(t['messages'] as List? ?? []);
+          _ensureSocketJoined();
+          return;
         }
+      }
+
+      // No active Chat ticket on backend — clear any stale local/email cache so the 3 FAQ questions stay visible
+      _clearCachedChatState();
+      if (mounted) {
+        setState(() {
+          _ticketId = null;
+          _isLocalFallbackTicket = false;
+          _ticketStatus = 'open';
+          _messages = [];
+        });
       }
     } catch (_) {}
   }
@@ -315,9 +342,7 @@ class _SupportChatScreenState extends State<SupportChatScreen> {
 
   void _resetForNewTicket() {
     _disconnectSocket();
-    StorageService.setString('${_userStorageKey}_ticket_id', '');
-    StorageService.setString('${_userStorageKey}_ticket_is_local', '0');
-    StorageService.setString(_userStorageKey, '');
+    _clearCachedChatState();
     setState(() {
       _ticketId = null;
       _isLocalFallbackTicket = false;

@@ -326,13 +326,15 @@ class _HomeScreenState extends State<HomeScreen> {
             SliverAppBar(
               floating: true,
               snap: true,
-              backgroundColor: StitchColors.surfaceLowest.withValues(alpha: 0.95),
+              backgroundColor: const Color(0xFFFAFCFF).withValues(alpha: 0.92),
               surfaceTintColor: Colors.transparent,
               elevation: 0,
               automaticallyImplyLeading: false,
               titleSpacing: 0,
               toolbarHeight: 57,
               title: StitchBrandTopBar(
+                backgroundColor: Colors.transparent,
+                showBottomBorder: false,
                 userInitial: firstName,
                 avatarImage: avatarProvider,
                 onAvatarTap: () => context.go('/profile'),

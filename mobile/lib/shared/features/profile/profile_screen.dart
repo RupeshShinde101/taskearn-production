@@ -97,10 +97,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
       backgroundColor: StitchColors.canvas,
       body: StitchMapCanvasBackground(
         child: SafeArea(
+          top: false,
           bottom: false,
           child: Column(
             children: [
               StitchBrandTopBar(
+                includeStatusBarPadding: true,
+                backgroundColor: Colors.transparent,
+                showBottomBorder: false,
                 userInitial: firstName,
                 avatarImage: avatarImage(user?.avatar),
                 onAvatarTap: () => _showEditDialog(context, auth),

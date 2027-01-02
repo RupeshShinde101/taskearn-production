@@ -700,14 +700,20 @@ class StoreProductThumbnail extends StatelessWidget {
   final String? storeCategory;
   final Map<String, dynamic> item;
   final double size;
+  final double? width;
+  final double? height;
   final double borderRadius;
+  final bool showBorder;
 
   const StoreProductThumbnail({
     super.key,
     required this.storeCategory,
     required this.item,
     this.size = 64,
+    this.width,
+    this.height,
     this.borderRadius = 12,
+    this.showBorder = true,
   });
 
   @override
@@ -717,14 +723,14 @@ class StoreProductThumbnail extends StatelessWidget {
     final assetPath = productAssetForStoreCategory(storeCategory, item);
 
     Widget fallbackIcon() => Container(
-          color: OnboardingPalette.bg,
+          color: const Color(0xFFEDF3FC),
           alignment: Alignment.center,
           child: Icon(
             (storeCategory ?? '').toLowerCase() == 'garage'
                 ? Icons.build_circle_outlined
                 : Icons.shopping_bag_outlined,
             color: OnboardingPalette.black,
-            size: size * 0.44,
+            size: (size * 0.44).clamp(24.0, 44.0),
           ),
         );
 
@@ -733,10 +739,14 @@ class StoreProductThumbnail extends StatelessWidget {
       inner = Image.network(
         imageUrl,
         fit: BoxFit.cover,
+        width: double.infinity,
+        height: double.infinity,
         errorBuilder: (_, __, ___) => assetPath != null
             ? Image.asset(
                 assetPath,
                 fit: BoxFit.cover,
+                width: double.infinity,
+                height: double.infinity,
                 errorBuilder: (_, __, ___) => fallbackIcon(),
               )
             : fallbackIcon(),
@@ -745,6 +755,8 @@ class StoreProductThumbnail extends StatelessWidget {
       inner = Image.asset(
         assetPath,
         fit: BoxFit.cover,
+        width: double.infinity,
+        height: double.infinity,
         errorBuilder: (_, __, ___) => fallbackIcon(),
       );
     } else {
@@ -752,15 +764,16 @@ class StoreProductThumbnail extends StatelessWidget {
     }
 
     return Container(
-      width: size,
-      height: size,
+      width: width ?? size,
+      height: height ?? size,
       decoration: BoxDecoration(
         color: OnboardingPalette.bg,
         borderRadius: BorderRadius.circular(borderRadius),
-        border: Border.all(color: OnboardingPalette.border),
+        border: showBorder ? Border.all(color: OnboardingPalette.border) : null,
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular((borderRadius - 1).clamp(0, 24)),
+        borderRadius: BorderRadius.circular(
+            showBorder ? (borderRadius - 1).clamp(0, 24) : borderRadius),
         child: inner,
       ),
     );

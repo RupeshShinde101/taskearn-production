@@ -25,10 +25,18 @@ android {
             storePassword = "android"
         }
         create("release") {
-            keyAlias = "upload"
-            keyPassword = "Cbzxp#3422@"
-            storeFile = file("keystore/release-keystore.jks")
-            storePassword = "Cbzxp#3422@"
+            val releaseKeystore = file("keystore/release-keystore.jks")
+            if (releaseKeystore.exists()) {
+                keyAlias = "upload"
+                keyPassword = "Cbzxp#3422@"
+                storeFile = releaseKeystore
+                storePassword = "Cbzxp#3422@"
+            } else {
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+                storeFile = file("keystore/debug-keystore.jks")
+                storePassword = "android"
+            }
         }
     }
 
